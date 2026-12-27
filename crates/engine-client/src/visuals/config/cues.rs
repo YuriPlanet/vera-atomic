@@ -66,12 +66,17 @@ impl VisualConfig {
             // The simulation commits the actual three-dimensional port position.
             return Some(source_pose.position);
         }
-        self.firing_point(
+        let burst_index = match *cue {
+            CueKind::WeaponFired { burst_index, .. } => burst_index,
+            _ => 0,
+        };
+        self.shot_point(
             source_template,
             ability,
             source_pose.position,
             facing,
             facing_override,
+            burst_index,
         )
     }
 }

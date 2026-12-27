@@ -5,7 +5,7 @@
 //! only samples a bit per voice per buffer. It never owns or drops a fog grid.
 use super::*;
 use crate::presentation::audio::{
-    AudioEvent::{Ambient, MoveLoop},
+    AudioEvent::{Ambient, MoveLoop, TurretLoop},
     SourceVisibility,
 };
 use engine_render_proto::RenderFramePacket;
@@ -15,7 +15,7 @@ struct Slot {
     alive: Arc<AtomicBool>,
     cell: [i32; 2],
     visibility: SourceVisibility,
-    follow: Option<u64>,
+    follow: Option<FollowKey>,
     renewed: bool,
     moving_until: Option<u64>,
 }
@@ -25,14 +25,14 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Sources {
     slots: Vec<Slot>,
-    loops: HashMap<u64, usize>,
+    loops: HashMap<FollowKey, usize>,
     free: Vec<usize>,
 }
 
 impl Sources {
     pub(super) fn bind(
         &mut self,
-        follow: Option<u64>,
+        follow: Option<FollowKey>,
         cell: [i32; 2],
         visibility: SourceVisibility,
         moving_until: Option<u64>,
@@ -77,7 +77,7 @@ impl Sources {
 
     // A decay is audible only for a visible stop, never on destruction, loss
     // of authority, a template change, or eviction from the listener's range.
-    fn stop(&mut self, id: u64, cell: [i32; 2], tx: Option<&SyncSender<Message>>) {
+    fn stop(&mut self, id: FollowKey, cell: [i32; 2], tx: Option<&SyncSender<Message>>) {
         if let Some(i) = self.loops.remove(&id) {
             let slot = &mut self.slots[i];
             slot.follow = None;
@@ -148,7 +148,7 @@ impl AudioPlayer {
         if config
             .events
             .keys()
-            .any(|(k, _)| matches!(k, MoveLoop | Ambient))
+            .any(|(k, _)| matches!(k, MoveLoop | Ambient | TurretLoop))
             && (!self.attempted || self.sender.is_some())
         {
             self.drive_loops(config, previous, frame);
@@ -168,95 +168,105 @@ impl AudioPlayer {
             .entities
             .iter()
             .filter(|e| {
-                !e.blueprint_pending && config.events.contains_key(&(MoveLoop, Some(e.template_id)))
+                !e.blueprint_pending
+                    && [MoveLoop, TurretLoop]
+                        .iter()
+                        .any(|event| config.events.contains_key(&(*event, Some(e.template_id))))
             })
             .map(|e| (e.handle, e))
             .collect();
         for e in &frame.entities {
-            let ambient = config.events.get(&(Ambient, Some(e.template_id)));
-            let Some(&sound) =
-                ambient.or_else(|| config.events.get(&(MoveLoop, Some(e.template_id))))
-            else {
-                continue;
-            };
-            let index = sound as usize;
-            let (volume, spatial) = self.mix[index];
-            let cell = [(e.x >> 32) as i32, (e.y >> 32) as i32];
-            if e.blueprint_pending || !spatial.visibility.allows(frame, cell) {
-                continue;
-            }
-            let source = Some(crate::project_entity(e));
-            if self
-                .listener
-                .is_some_and(|l| l.mix(source, spatial).is_none())
-            {
-                continue;
-            }
-            let id = e.handle.0;
-            let mut moving_until = None;
-            if ambient.is_none() {
-                // Gaps, teleports and identity changes are discontinuities.
-                // Let finish revoke the old loop without a false landing tail.
-                let Some(o) = old.get(&e.handle).filter(|o| {
-                    previous.frame.checked_add(1) == Some(frame.frame)
-                        && crate::presentation::can_interpolate(o, e)
-                }) else {
+            for event in [Ambient, MoveLoop, TurretLoop] {
+                let Some(&sound) = config.events.get(&(event, Some(e.template_id))) else {
                     continue;
                 };
-                if (o.x, o.y, o.z) != (e.x, e.y, e.z) {
-                    moving_until = Some(config.movement_until(frame.frame));
-                } else {
-                    moving_until = self
-                        .sources
-                        .loops
-                        .get(&id)
-                        .and_then(|&slot| self.sources.slots[slot].moving_until);
-                    if moving_until.is_none_or(|until| until < frame.frame) {
-                        self.sources.stop(id, cell, self.sender.as_ref());
+                let index = sound as usize;
+                let (volume, spatial) = self.mix[index];
+                let cell = [(e.x >> 32) as i32, (e.y >> 32) as i32];
+                if e.blueprint_pending || !spatial.visibility.allows(frame, cell) {
+                    continue;
+                }
+                let source = Some(crate::project_entity(e));
+                if self
+                    .listener
+                    .is_some_and(|l| l.mix(source, spatial).is_none())
+                {
+                    continue;
+                }
+                let id = (e.handle.0, event);
+                let mut moving_until = None;
+                if event != Ambient {
+                    // Gaps, teleports and identity changes are discontinuities.
+                    // Let finish revoke the old loop without a false landing tail.
+                    let Some(o) = old.get(&e.handle).filter(|o| {
+                        previous.frame.checked_add(1) == Some(frame.frame)
+                            && crate::presentation::can_interpolate(o, e)
+                    }) else {
                         continue;
+                    };
+                    if event == TurretLoop {
+                        let Some((before, after)) = o.turret_facing.zip(e.turret_facing) else {
+                            continue;
+                        };
+                        if before == after {
+                            self.sources.stop(id, cell, self.sender.as_ref());
+                            continue;
+                        }
+                    } else if (o.x, o.y, o.z) != (e.x, e.y, e.z) {
+                        moving_until = Some(config.movement_until(frame.frame));
+                    } else {
+                        moving_until = self
+                            .sources
+                            .loops
+                            .get(&id)
+                            .and_then(|&slot| self.sources.slots[slot].moving_until);
+                        if moving_until.is_none_or(|until| until < frame.frame) {
+                            self.sources.stop(id, cell, self.sender.as_ref());
+                            continue;
+                        }
                     }
                 }
-            }
-            if active >= VOICES / 2 {
-                continue;
-            }
-            let count = counts.entry(sound).or_default();
-            if *count >= config.sounds[index].limit {
-                continue;
-            }
-            let Some(&AudioControl::Loop(a, d)) = self.controls.get(index) else {
-                continue;
-            };
-            let (a, d) = (usize::from(a), usize::from(d));
-            let n = self.clips[index].len();
-            if !self.attempted {
-                self.open();
-            }
-            let Some(sender) = &self.sender else { break };
-            let Some(grant) = self
-                .sources
-                .bind(Some(id), cell, spatial.visibility, moving_until)
-            else {
-                continue;
-            };
-            let seed = id as usize;
-            let request = Request {
-                spatial,
-                volume,
-                follow: Some(id),
-                grant: Some(grant),
-                speaker: None,
-                sound: index,
-                variant: seed % if a == 0 { n - d } else { a },
-                sustain: Some(a + seed % (n - a - d)),
-                decay: (d != 0).then(|| n - d + seed % d),
-                all: false,
-                channel: AudioChannel::Effect,
-                source,
-            };
-            if sender.try_send(Message::Follow(request)).is_ok() {
-                *count += 1;
-                active += 1;
+                if active >= VOICES / 2 {
+                    continue;
+                }
+                let count = counts.entry(sound).or_default();
+                if *count >= config.sounds[index].limit {
+                    continue;
+                }
+                let Some(&AudioControl::Loop(a, d)) = self.controls.get(index) else {
+                    continue;
+                };
+                let (a, d) = (usize::from(a), usize::from(d));
+                let n = self.clips[index].len();
+                if !self.attempted {
+                    self.open();
+                }
+                let Some(sender) = &self.sender else { break };
+                let Some(grant) =
+                    self.sources
+                        .bind(Some(id), cell, spatial.visibility, moving_until)
+                else {
+                    continue;
+                };
+                let seed = e.handle.0 as usize;
+                let request = Request {
+                    spatial,
+                    volume,
+                    follow: Some(id),
+                    grant: Some(grant),
+                    speaker: None,
+                    sound: index,
+                    variant: seed % if a == 0 { n - d } else { a },
+                    sustain: Some(a + seed % (n - a - d)),
+                    decay: (d != 0).then(|| n - d + seed % d),
+                    all: false,
+                    channel: AudioChannel::Effect,
+                    source,
+                };
+                if sender.try_send(Message::Follow(request)).is_ok() {
+                    *count += 1;
+                    active += 1;
+                }
             }
         }
     }

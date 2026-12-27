@@ -12,22 +12,36 @@ use crate::{
 use engine_render_proto::{RenderFramePacket, fog::FogCell};
 use engine_schema::{ActorSelector, DestinationSelector, EffectOp};
 
+/// Only orders whose exit effect consumes the rally destination can
+/// acknowledge a destination change. Some queue hosts only place blueprints.
+pub(in crate::window) fn rally_offsets(
+    host: &SessionHost,
+    id: EntityId,
+) -> impl Iterator<Item = Option<(i32, i32)>> + '_ {
+    let rules = host.rules();
+    let def = host
+        .sim()
+        .template(id)
+        .map(|template| &rules.templates()[template.0 as usize]);
+    def.into_iter()
+        .flat_map(|t| &t.abilities)
+        .filter_map(move |ability| {
+            let a = &rules.abilities[ability.0 as usize];
+            let queue = &rules.queue_managers[a.queue_manager?.0 as usize];
+            a.eject_effect
+                .contains(&EffectOp::MoveTo(
+                    ActorSelector::Child,
+                    DestinationSelector::RallyPoint,
+                ))
+                .then_some(queue.rally_offset)
+        })
+}
+
 fn endpoint(host: &SessionHost, id: EntityId, origin: CellCoord) -> Option<CellCoord> {
     if let Some(cell) = host.sim().factory_rally_point(id) {
         return Some(cell);
     }
-    let rules = host.rules();
-    let def = &rules.templates()[host.sim().template(id)?.0 as usize];
-    let mut offsets = def.abilities.iter().filter_map(|ability| {
-        let a = &rules.abilities[ability.0 as usize];
-        let queue = &rules.queue_managers[a.queue_manager?.0 as usize];
-        a.eject_effect
-            .contains(&EffectOp::MoveTo(
-                ActorSelector::Child,
-                DestinationSelector::RallyPoint,
-            ))
-            .then_some(queue.rally_offset)
-    });
+    let mut offsets = rally_offsets(host, id);
     let first = offsets.next()?;
     let (dx, dy) = first?;
     if offsets.any(|o| o != first) {

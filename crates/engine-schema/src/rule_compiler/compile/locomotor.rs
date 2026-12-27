@@ -140,6 +140,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         None
     };
     let mirror_burst = reader.optional::<bool>("MirrorBurst").unwrap_or(false);
+    let independent_firepower = !reader.optional::<bool>("InheritFirepower").unwrap_or(true);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
     let lifetime = reader
         .optional::<u32>("Lifetime")
@@ -497,6 +498,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         "LeadFactor",
         "LaunchPivot",
         "MirrorBurst",
+        "InheritFirepower",
         "FollowupOffsets",
         "LaunchLink",
         "LaunchDelay",
@@ -608,6 +610,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         launch_pivot,
         terrain_step,
         launch: super::super::LaunchPolicy {
+            independent_firepower,
             mirror: mirror_burst,
             velocity_spread,
             followup_offsets: followup_offsets.map_or_else(Vec::new, |v| v.0),

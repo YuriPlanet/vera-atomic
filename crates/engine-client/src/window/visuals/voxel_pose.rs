@@ -17,6 +17,8 @@ use std::collections::HashMap;
 #[cfg(test)]
 mod motion_tests;
 #[cfg(test)]
+mod receiver_tests;
+#[cfg(test)]
 mod surface_tests;
 #[cfg(test)]
 mod tests;

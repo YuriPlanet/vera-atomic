@@ -1,6 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod marks;
+
 use super::{SceneVisuals, world};
 use crate::{
     Camera, HALF_HEIGHT, HALF_WIDTH,
@@ -89,7 +91,7 @@ impl Effect {
 struct Smudge {
     frame: u64,
     style: SmudgeStyle,
-    template: u32,
+    template: Option<u32>,
     art_name: Option<String>,
     sequence: u32,
     depth: u32,
@@ -108,14 +110,27 @@ impl Smudges {
         self.cells.clone_from(&previous.cells);
         self.oldest.clone_from(&previous.oldest);
         self.materials.clear();
-        for smudge in self.cells.values_mut() {
-            let name = config.and_then(|config| config.smudge_art_name(smudge.template));
+        self.cells.retain(|cell, smudge| {
+            smudge.image = None;
+            let Some(template) = smudge.template else {
+                let keep = config.is_some_and(|config| {
+                    smudge
+                        .art_name
+                        .as_ref()
+                        .is_some_and(|art| config.smudge_catalog.contains_key(art))
+                });
+                if !keep {
+                    self.oldest.remove(&(smudge.frame, smudge.sequence, *cell));
+                }
+                return keep;
+            };
+            let name = config.and_then(|config| config.smudge_art_name(template));
             if smudge.art_name.as_deref() != name {
                 smudge.depth = 0;
                 smudge.art_name = name.map(str::to_owned);
             }
-            smudge.image = None;
-        }
+            true
+        });
     }
 
     pub fn retain_at(&mut self, now: u64) {
@@ -139,10 +154,27 @@ impl Smudges {
     ) -> bool {
         let cell = ((point.x >> 32) as i32, (point.y >> 32) as i32);
 
+        self.record(
+            cell,
+            (cue.frame, cue.sequence),
+            style,
+            Some(template),
+            art_name,
+        )
+    }
+
+    fn record(
+        &mut self,
+        cell: (i32, i32),
+        (frame, sequence): (u64, u32),
+        style: SmudgeStyle,
+        template: Option<u32>,
+        art_name: Option<&str>,
+    ) -> bool {
         if self
             .cells
             .get(&cell)
-            .is_some_and(|old| (cue.frame, cue.sequence) <= (old.frame, old.sequence))
+            .is_some_and(|old| (frame, sequence) <= (old.frame, old.sequence))
         {
             return true;
         }
@@ -164,15 +196,15 @@ impl Smudges {
             self.cells.remove(&old_cell);
             dropped = true;
         }
-        self.oldest.insert((cue.frame, cue.sequence, cell));
+        self.oldest.insert((frame, sequence, cell));
         self.cells.insert(
             cell,
             Smudge {
-                frame: cue.frame,
+                frame,
                 style,
                 template,
                 art_name: art_name.map(str::to_owned),
-                sequence: cue.sequence,
+                sequence,
                 depth,
                 image: None,
             },
@@ -205,7 +237,13 @@ impl Smudges {
             if smudge.image.is_none()
                 && let Some(resolved) = {
                     let (config, mut assets) = assets.at(config, x, y);
-                    assets.resolve_smudge(config, smudge.template, smudge.depth)?
+                    match (smudge.template, smudge.art_name.as_deref()) {
+                        (Some(template), _) => {
+                            assets.resolve_smudge(config, template, smudge.depth)?
+                        }
+                        (None, Some(name)) => assets.resolve_mark(config, name, smudge.depth)?,
+                        (None, None) => None,
+                    }
                 }
             {
                 let count = resolved.frame.width as usize * resolved.frame.height as usize;
@@ -275,7 +313,7 @@ pub fn append_effects_interpolated(
         super::beam::draw_in_view(geometry, camera, ray, style, seed, frame, 1.);
     }
     for (&cell, smudge) in &visuals.smudges.cells {
-        if smudge.image.is_none() {
+        if smudge.template.is_some() && smudge.image.is_none() {
             draw_smudge(geometry, camera, terrain, cell, smudge, frame);
         }
     }
@@ -598,7 +636,7 @@ mod light_tests {
                 width: 1,
                 height: 1,
             },
-            template: 0,
+            template: Some(0),
             art_name: None,
             sequence: 0,
             depth: 0,

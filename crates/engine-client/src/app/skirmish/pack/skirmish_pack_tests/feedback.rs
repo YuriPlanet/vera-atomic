@@ -42,7 +42,7 @@ fn skirmish_pack_range_sites_placement_power_and_visibility() {
     for _ in 0..121 {
         sim.step(&[]).unwrap();
     }
-    assert_eq!(sim.fog_at(rival, point), Some(engine_sim::FogCell::Fog));
+    assert_eq!(sim.fog_at(rival, point), Some(engine_sim::FogCell::Visible));
     for (name, power) in [("MapNAPSIS", 50), ("NAPSYB", 100)] {
         let id = spawn_template(&mut sim, s, name, PLAYER, 25, 25);
         assert_ne!(sim.is_blueprint_pending(id), Some(true));

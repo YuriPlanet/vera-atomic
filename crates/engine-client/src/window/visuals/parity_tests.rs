@@ -321,6 +321,7 @@ fn retail_plant_status_sale_and_debris() {
         frame: f.frame + 1,
         sequence: 1,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             entity: handle,
             template,
             pose: Some(Pose {
@@ -443,6 +444,7 @@ fn retail_voxel_debris_tumbles_then_settles_without_fading_in_air() {
         frame: 1,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             entity: Handle(1),
             template,
             pose: Some(pose(16, 16)),
@@ -649,6 +651,7 @@ fn retail_no_extra_flash_without_a_muzzle_animation() {
             frame: 1,
             sequence: j as u32,
             kind: CueKind::WeaponFired {
+                burst_index: 0,
                 port: None,
                 source: Handle(handle),
                 source_template: id,

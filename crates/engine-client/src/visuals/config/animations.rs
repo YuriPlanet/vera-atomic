@@ -26,6 +26,7 @@ pub(crate) struct Clip {
     pub name: String,
     pub visual: VisualDef,
     pub palette_fallback: Option<String>,
+    pub smudge: Option<super::smudge::ClipMark>,
     ticks: u16,
     ticks_by_rate: Option<[u16; 6]>,
     loop_start: u32,
@@ -330,11 +331,13 @@ pub(super) fn compile(
                 Ok(name)
             })
             .transpose()?;
+        let smudge = super::smudge::clip(source, &mut section, visual.idle.frames, run.is_some())?;
         unknown(source, &section)?;
         names.insert(name.clone(), result.clips.len());
         result.clips.push(Clip {
             name,
             palette_fallback,
+            smudge,
             visual,
             ticks,
             ticks_by_rate,

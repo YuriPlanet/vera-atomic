@@ -15,6 +15,7 @@ pub enum CommandRejection {
 }
 
 pub(super) struct CommandDiagnostics {
+    front: Option<engine_schema::AbilityId>,
     pub(super) production: usize,
     pub(super) ability: usize,
     weapon: usize,
@@ -22,8 +23,9 @@ pub(super) struct CommandDiagnostics {
 }
 
 impl CommandDiagnostics {
-    pub(super) fn start(sim: &Sim) -> Self {
+    pub(super) fn start(sim: &Sim, command: Option<&Command>) -> Self {
         Self {
+            front: command.and_then(|command| sim.affected_front_order(command)),
             production: sim.production_diagnostics().len(),
             ability: sim.ability_diagnostics().len(),
             weapon: sim.weapon_diagnostics().len(),
@@ -38,6 +40,7 @@ impl CommandDiagnostics {
 pub struct AbilityReceipts {
     admitted: Vec<(usize, OperationId)>,
     rejected: Vec<(usize, CommandRejection)>,
+    front: Vec<(usize, engine_schema::AbilityId)>,
 }
 
 impl AbilityReceipts {
@@ -65,10 +68,19 @@ impl AbilityReceipts {
     }
 
     pub fn retain_prefix(&mut self, command_count: usize) {
+        self.front
+            .truncate(self.front.partition_point(|(i, _)| *i < command_count));
         self.admitted
             .truncate(self.admitted.partition_point(|(i, _)| *i < command_count));
         self.rejected
             .truncate(self.rejected.partition_point(|(i, _)| *i < command_count));
+    }
+
+    /// A successful first admission, head cancellation or changed head hold.
+    /// A tail append/removal and a repeated hold have no such transition.
+    pub fn front_order(&self, index: usize) -> Option<engine_schema::AbilityId> {
+        let at = self.front.binary_search_by_key(&index, |(i, _)| *i).ok()?;
+        Some(self.front[at].1)
     }
 
     pub(super) fn admit(&mut self, index: usize, id: OperationId) {
@@ -95,13 +107,14 @@ impl AbilityReceipts {
         let rejection = match command {
             Command::RequestAbility { .. } | Command::DispatchAbility { .. } => {
                 if self.admitted.last().is_some_and(|(i, _)| *i == index) {
-                    return;
+                    None
+                } else {
+                    Some(
+                        production()
+                            .or_else(ability)
+                            .unwrap_or(CommandRejection::NoAdmission),
+                    )
                 }
-                Some(
-                    production()
-                        .or_else(ability)
-                        .unwrap_or(CommandRejection::NoAdmission),
-                )
             }
             Command::SetOperationHold { operation, .. }
             | Command::CancelOperation { operation, .. } => match operation {
@@ -130,6 +143,8 @@ impl AbilityReceipts {
         };
         if let Some(reason) = rejection {
             self.rejected.push((index, reason));
+        } else if let Some(ability) = start.front {
+            self.front.push((index, ability));
         }
     }
 }

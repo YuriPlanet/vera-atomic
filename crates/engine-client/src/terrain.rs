@@ -115,7 +115,7 @@ impl TerrainIndex {
                 .and_modify(|cell| {
                     cell.index = i;
                     cell.height = c.height;
-                    cell.ramp = art.and_then(|art| art.tiles[art.cells[i] as usize].ramp);
+                    cell.ramp = art.and_then(|art| art.tiles[art.cells[i] as usize].ramp_id());
                     cell.walkable |= !c.blocked;
                     cell.all_walkable &= !c.blocked;
                 })
@@ -124,7 +124,7 @@ impl TerrainIndex {
                     height: c.height,
                     walkable: !c.blocked,
                     all_walkable: !c.blocked,
-                    ramp: art.and_then(|art| art.tiles[art.cells[i] as usize].ramp),
+                    ramp: art.and_then(|art| art.tiles[art.cells[i] as usize].ramp_id()),
                 });
             let p = project_cell(c.x, c.y, c.height);
             let (min, max) = art.map_or_else(

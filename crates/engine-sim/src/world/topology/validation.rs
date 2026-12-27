@@ -36,6 +36,12 @@ pub(crate) fn template_unsupported_field(
     {
         return Some("ExitSurfaces (requires mapped factory with valid surfaces)");
     }
+    if def.container_max_depth.is_some_and(|n| {
+        def.container_capacity.is_none()
+            || !(1..=engine_schema::EntityDef::MAX_CONTAINER_DEPTH).contains(&n)
+    }) {
+        return Some("Container.MaxDepth");
+    }
     if (def.count_members && def.container_capacity.is_none())
         || !(1..=256).contains(&def.cargo_size)
         || def

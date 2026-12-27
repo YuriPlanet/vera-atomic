@@ -84,7 +84,7 @@ fn sample_sprite(v: Output) -> Fragment {
     }
     o.color = vec4<f32>(lit, o.color.a);
     // Visibility is explicit. An unexplored anchor cannot exempt a whole building.
-    if (v.mask_fog.w != 0u) {
+    if ((v.mask_fog.w & 1u) != 0u) {
         o.color = fog_ground(o.color, v.fog_pos, v.position.xy);
     }
     var local = textureLoad(depth_picture, at, 0).r;
@@ -104,10 +104,21 @@ fn sample_sprite(v: Output) -> Fragment {
 @fragment fn fs_main(v: Output) -> Fragment {
     return sample_sprite(v);
 }
-@fragment fn fs_darken(v: Output) -> Fragment {
+struct TaggedSprite { @location(0) color: vec4<f32>, @location(1) tag:f32, @builtin(frag_depth) depth:f32 };
+@fragment fn fs_masked(v:Output)->TaggedSprite{
+    let pixel=sample_sprite(v);
+    let tag=select(0.5,1.,(v.mask_fog.w & 2u)!=0u);
+    return TaggedSprite(pixel.color,select(0.,tag,light_sample_allowed(v.fog_pos)),pixel.depth);
+}
+@fragment fn fs_darken(v: Output) -> Fragment { return shade_shadow(v); }
+@fragment fn fs_shadow_masked(v:Output)->TaggedSprite{
+    let pixel=shade_shadow(v);
+    return TaggedSprite(pixel.color,0.,pixel.depth);
+}
+fn shade_shadow(v: Output) -> Fragment {
     // A shadow is an observation of its receiving cell, even when its owner
     // remains authorized in unexplored terrain. Never mark the shroud itself.
-    if (fog_uniform.options.x != 0u && v.mask_fog.w != 0u && fog_state(vec2<i32>(floor(v.fog_pos))) == 0u) { discard; }
+    if (fog_uniform.options.x != 0u && (v.mask_fog.w & 1u) != 0u && fog_state(vec2<i32>(floor(v.fog_pos))) == 0u) { discard; }
     var o = sample_sprite(v);
     // White on an sRGB target becomes 0.5 encoded; other values retain
     // a constant linear-light multiplier, so their encoded ratios can differ.

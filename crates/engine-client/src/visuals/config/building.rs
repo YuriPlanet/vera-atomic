@@ -5,6 +5,9 @@
 use crate::ini::{Fields, IniError, diagnostic, number};
 use engine_schema::{CounterId, Rules, Scope, Symbols, TagId, TemplateId};
 
+mod placement;
+pub(crate) use placement::Placement;
+
 const MAX_LAYERS: usize = 64;
 const MAX_DEPTH_OFFSET: u32 = 256;
 
@@ -473,20 +476,7 @@ pub(super) fn compile(
                 .ok_or_else(|| diagnostic(source, section, at, "unknown When.Replaces template"))
         })
         .transpose()?;
-    let event = match fields.remove("When.Event") {
-        None => None,
-        Some((_, value)) if value == "BlueprintPlaced" => Some(Placement::Blueprint),
-        Some((_, value)) if value == "ProductPlaced" => Some(Placement::Producer),
-        Some((_, value)) if value == "UnitProduced" => Some(Placement::Delivery),
-        Some((at, _)) => {
-            return Err(diagnostic(
-                source,
-                section,
-                at,
-                "When.Event must be BlueprintPlaced, ProductPlaced or UnitProduced",
-            ));
-        }
-    };
+    let event = placement::parse(fields, source, section, symbols)?;
     let playback = match fields.remove("Playback") {
         None => Playback::Loop,
         Some((_, value)) if value == "Loop" => Playback::Loop,
@@ -779,11 +769,4 @@ pub(super) fn compile(
         sync_body,
         playback,
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Placement {
-    Blueprint,
-    Producer,
-    Delivery,
 }

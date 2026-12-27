@@ -6,6 +6,7 @@ use super::typed::*;
 use super::{CellSelector, OccupiedSurfacePolicy};
 use crate::{CounterId, TagId, TemplateId};
 
+mod actors;
 mod appearance;
 mod event;
 mod transfer;
@@ -14,7 +15,12 @@ impl ActorSelector {
     pub fn resolves_owner(self) -> bool {
         matches!(
             self,
-            Self::Self_ | Self::Source | Self::Target | Self::CasterHouse | Self::OwnerHouse
+            Self::Self_
+                | Self::Source
+                | Self::Target
+                | Self::CasterHouse
+                | Self::OwnerHouse
+                | Self::SourceHouse
         )
     }
 
@@ -58,28 +64,6 @@ fn area_origin(s: &str, i: &mut Index) -> Result<ActorSelector, String> {
     }
 }
 
-impl Parse for ActorSelector {
-    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
-        Ok(match s.trim() {
-            "Self" => Self::Self_,
-            "Target" => Self::Target,
-            "TargetCell" => Self::TargetCell,
-            "PreviousCell" => Self::PreviousCell,
-            "Actor" => Self::Actor,
-            "OwnerHouse" => Self::OwnerHouse,
-            "CasterHouse" => Self::CasterHouse,
-            "OwnerAlliance" => Self::OwnerAlliance,
-            "OwnerSide" => Self::OwnerSide,
-            "Global" => Self::Global,
-            "PreviousOwner" => Self::PreviousOwner,
-            "NewOwner" => Self::NewOwner,
-            "TargetGroup" => Self::TargetGroup,
-            "Child" => Self::Child,
-            "Source" => Self::Source,
-            _ => return Err(format!("invalid actor {s}")),
-        })
-    }
-}
 impl Parse for ConditionOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
@@ -476,6 +460,11 @@ impl Parse for EffectOp {
                 TagId::parse(t, i)?,
                 EffectId::parse(e, i)?,
             ),
+            ("Eff_Notify", [audience, anchor, tag]) => Self::Notify(
+                NoticeAudience::parse(audience, i)?,
+                ActorSelector::parse(anchor, i)?.entity_subject()?,
+                TagId::parse(tag, i)?,
+            ),
             ("Eff_ExploreMap", [a, explored]) => {
                 Self::ExploreMap(ActorSelector::parse(a, i)?, bool::parse(explored, i)?)
             }
@@ -585,7 +574,13 @@ impl Parse for EffectOp {
                 match options {
                     [] => RelocationMode::Atomic,
                     ["Available"] => RelocationMode::Available,
-                    _ => return Err("expected optional Available relocation policy".into()),
+                    ["Available", callback] => {
+                        let name = callback
+                            .strip_prefix("OnTerrainMismatch=")
+                            .ok_or("expected OnTerrainMismatch=Effect")?;
+                        RelocationMode::AvailableOnMismatch(EffectId::parse(name, i)?)
+                    }
+                    _ => return Err("expected Available[,OnTerrainMismatch=Effect]".into()),
                 },
             ),
             ("Eff_SpawnEntity", [a0]) => Self::SpawnEntity(TemplateId::parse(a0, i)?),

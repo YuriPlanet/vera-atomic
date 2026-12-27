@@ -178,6 +178,8 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 | 原语 | 含义 |
 | :--- | :--- |
 | `OwnedCount(标签)` / `Side(OwnerHouse)` | 事件所属玩家持有该标签的实体数 / 玩家国家编号 |
+| `OwnedCount(标签,角色)` | 按 `Self`、`Source` 或 `Target` 的当前所有者计数。用于已绑定相应实体的表达式，不可用于生产 `CostScale` 或 `OnWatch` |
+| `OwnedCount(标签,Alliance)` | 统计事件所属玩家及其当前盟友持有该标签的实体总数，与共享视野无关 |
 | `Contributors(角色)` | [协作网络](#协作与来源占用)的唯一有效来源数 |
 | `FieldLevel(角色,场名)` / `SiteLevel(角色,场名)` | [脚下合计强度 / 本格场源等级](#地格场如何结算) |
 | `HeightAboveSupport(角色)` | 相对支承面的高度，单位为格 |
@@ -187,6 +189,7 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 | `ContentsCount(选择器)` | 实体容器中的直属成员数，不含外挂与嵌套成员 |
 | `Counter(选择器, 计数器)` | 读取作用域计数器数值 |
 | `Distance(角色A, 角色B)` | 两实体水平欧氏距离（格） |
+| `Distance3D(角色A, 角色B)` | 两个实体的三维直线距离（格），高度也计入。用于按斜距限制最小射程。范围中心的距离仍使用下一行的写法 |
 | `Distance(AreaCenter,Target)` | 当前范围搜索中心到命中目标的距离；圆柱使用水平距离、球形包含高度、方形使用轴向最大距离，可反转参数顺序。仅在搜索的子效果中可用。 |
 | `ArmorFactor(护甲名)` | 在当前弹头继承链中查询指定护甲倍率 |
 | `DamageContext.Raw` / `Absorbed` / `Final` | 简写 `Raw` / `Absorbed` / `Final`：护甲前原伤 / 已被改写吸收量 / 当前剩余（或战后实损） |
@@ -238,8 +241,9 @@ Effect=Eff_DealDamage(Self,5)
 
 | 字段 | 说明 |
 | :--- | :--- |
-| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority`。声明覆盖运动器时可用 `LandingFacing=0..7` 指定八方向的着陆朝向，按运动器转速逐帧对准。`CancelOnMove=yes` 允许移动命令撤销该状态。`AutoTargets=Ally` 只允许自动获取本方和同盟的其他对象，`Any` 允许获取敌我双方，缺省只搜敌方。多个同时有效时 `Ally` 优先。首次生效清除原攻击指令。用 `BlockOrders=yes` 独立控制新指令。显式 `AllowRelation` 优先，所有权和视野不变，详见[混乱回归](../milestones/m10-04-11-combat-and-production-audit.md#special-ops) |
+| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority`。声明覆盖运动器时可用 `LandingFacing=0..7` 指定八方向的着陆朝向，按运动器转速逐帧对准。`CancelOnMove=yes` 允许移动命令撤销该状态。`AutoTargets=Ally` 只允许自动获取本方和同盟的其他对象，`Any` 允许获取敌我双方，缺省只搜敌方。多个同时有效时 `Ally` 优先。首次生效清除原攻击指令。用 `BlockOrders=yes` 独立控制新指令。`ClearOrdersOnActivate=yes` 在状态首次生效和从禁用恢复时各清除一次既有行军和作战任务，缺省关闭。显式 `AllowRelation` 优先，所有权和视野不变，详见[混乱回归](../milestones/m10-04-11-combat-and-production-audit.md#special-ops) |
 | **隐形与反隐** | 隐藏对象声明 `Visibility.HiddenTag` 和 `Visibility.DetectorTag`。具有后一个标签的探测者用 `Visibility.DetectorArea` 作几何查询，或用 `Vision.Sensors` 作中心格传感。两者都不扩大普通视野 |
+| **状态的可见性** | `[Status:名称]` 可成对设置 `Visibility.DetectorTag` 和 `Visibility.DetectorRadius`，半径为 `1..65535` 格。目标可见、身份已确认，且本方有效探测者中心与目标中心的三维距离严格小于半径时才显示。`Visibility.RevealToCaster=yes` 额外允许原施加方在识别目标后查看，缺省为 `no`。未配置这组字段时状态没有额外观察限制 |
 | **`[TileEffect:名称]`** | 必填 `Duration`（正帧）、`Interval`（正帧）、`Signal`（具名 `Event`）；通过 `Eff_ApplyTileEffect(位置, 名称)` 施加于地格（辐射/修理区/检查点），按周期向该格占用地面实体派发 `OnCustomSignal`（同格每类仅保留 1 份，最大同时保留 65,536 个格-类型组合，每帧最多处理 4,096 节点） |
 
 <a id="follow-transform"></a>
@@ -325,7 +329,7 @@ Watch.Surface=7
 
 ### `ActorSelector`（角色选择器）与 `ModifierKind`（修饰器种类）
 
-- **选择器**：`Self`（订阅者/主体）、`Target`（目标/受击者/接触者）、`Source`（触发来源）、`Actor`（当前操作发起者）、`Child`（生产/出厂子体）、`OwnerHouse`（当前所属方）、`CasterHouse`（捕获的施法/发射方，来源死亡后仍有效）、`OwnerAlliance`、`OwnerSide`、`Global`、`PreviousOwner`、`NewOwner`（仅 `OnOwnerChanged`）、`TargetGroup`（仅 `CastStep` 捕获组）。
+- **选择器**包括 `Self`（订阅者/主体）、`Target`（目标/受击者/接触者）、`Source`（触发来源）、`Actor`（当前操作发起者）、`Child`（生产/出厂子体）、`OwnerHouse`（当前所属方）、`SourceHouse`（事件来源实体的当前所属方，来源失效后不再绑定）、`CasterHouse`（捕获的施法/发射方，来源死亡后仍有效）、`OwnerAlliance`、`OwnerSide`、`Global`、`PreviousOwner`、`NewOwner`（仅 `OnOwnerChanged`）、`TargetGroup`（仅 `CastStep` 捕获组）。
 - **地格与目的地选择器**：地格 `CellSelector` 支持 `Self` / `Source` / `Target` / `TargetCell`，部分效果还可使用 `FootprintCenter` 或 `PreviousCell`。移动目的地 `DestinationSelector` 支持 `RallyPoint` / `Target` / `TargetCell`。
 - **修饰器 `ModifierKind`**：`WeaponDamage`、`DamageTaken`、`MoveSpeed`、`BuildSpeed`、`RechargeSpeed`、`AttackSpeed`、`Range`。
 
@@ -367,6 +371,8 @@ Watch.Surface=7
 | 伤害与治疗 | `Eff_DealDamage(目标,值[,Warhead=弹头,Source=来源])`、`Eff_Heal(目标,正值)`、`Eff_SetDamage(值)`（仅同步伤害钩子）、`Eff_PreventDeath`（仅 `OnPreFatalDamage`） |
 | 空间与搜索 | `Eff_SearchArea(中心角色或TargetCell,SearchArea,效果)`、`Eff_SearchCells(中心格,CellQuery,效果)`、`Eff_PlaceEntity(CellPlacement)`、`Eff_ChooseWeighted(种子,Choice(权,效果),...)`、[即时分发与派生弹体](#命中后派生投射物) |
 | 区域视野 | `Eff_RevealArea(地格,半径,持续帧数[,Beneficiary=实体][,IfHidden=yes])`、`Eff_ShroudArea(地格,半径,关系)`。半径为 `0..64` 格，持续帧数为 `0` 时仅探索，正值提供限时实时视野。默认给事件所属方。Beneficiary 选择实体所属方，目标缺失时不执行。IfHidden 按该方及授权共享视野判断中心格，已有实时视野时跳过。实战包的 `OnFire` 用 `Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)`，按射击提交时的目标所属方结算，支持致死一击，强攻空地无对象。重盖可按 `Self`、`Ally` 或 `Enemy` 筛选 House。全图实时视野源用 `Eff_SetMapSight(实体,true\|false)` 增删，局部遮蔽源用 `Eff_SetMapShroud(实体,半径0..64,true\|false)` 增删；两类源按实体计数、实体移除或易主时清理或转移，解除后只保留已写入的探索记忆 |
+| 全图探索 | `Eff_ExploreMap(实体或House,true\|false)` 按实体所属方或指定 House 增删探索记忆。清除时保留现有视野来源覆盖的格。见[战争迷雾和雷达条件](02-entities-and-world.md#战争迷雾和雷达条件) |
+| 单帧通知 | `Eff_Notify(接收方,锚点,标签)` 在提交时登记，不会把标签挂到对象上。`AnchorOwner` 授权给锚点原所有者，`CasterHouse` 授权给施加方，`Observed` 仅发送给当帧仍能识别锚点且可见该位置的观察者。锚点为实体选择器。前两者会直接授予位置和模板信息，应只用于确实有权获知的当事人。标签需公开才能供[声音](07-audio-and-eva.md)或[战术提示](06-battlefield-visuals.md)绑定 |
 | 瓦片 | `Eff_ApplyTileEffect(地格,TileEffect)`、`Eff_AddTileResource(地格,TileResource,正数量)`、`Eff_TransferTileCounter(TileResource,角色,计数器,正倍率[,上限])`、`Eff_SetSurfaceSpan(SurfaceSpan,true\|false,Reject\|Destroy)` |
 | 移动与拓扑 | `Eff_MoveTo(角色,目的地)`、`Eff_Relocate(角色,目的地)`、`Eff_ApplyImpulse(目标,原点,x,y,z,径向[,Locomotor])`、`Eff_SpawnEntity(模板)`、`Eff_DestroyEntity(角色)`、`Eff_EnterContainer(成员,宿主)`、`Eff_ExitContainer(成员)`、`Eff_AttachEntity(部件,宿主)`、`Eff_DetachEntity(部件)`、`Eff_PlaceBlueprint(角色)`、`Eff_PlaceBlueprintAt(角色,目的地)`、[`Eff_TransformEntity` 选项](02-entities-and-world.md#实体变形) |
 | 关联与成员 | [`Eff_LinkEntities`、`Eff_VisitLinks`](05-abilities-production-and-economy.md#已有实体之间建链)、[`Eff_VisitContents`、`Eff_VisitAttachments`](02-entities-and-world.md#外吊与嵌套)、[`Eff_VisitAttachmentHost`](#挂接关系与接触效果) |

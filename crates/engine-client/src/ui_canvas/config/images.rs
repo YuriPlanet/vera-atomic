@@ -6,6 +6,25 @@ use crate::ini::{Fields, IniError};
 use crate::ui_canvas::{ImageMode, ImageSpec};
 use std::collections::BTreeMap;
 
+pub(super) fn accent_source(
+    source: &str,
+    section: &str,
+    line: usize,
+    value: &str,
+    has_accent: bool,
+) -> Result<[u8; 3], IniError> {
+    let rgb: [u8; 3] = tuple(value, source, section, line, "AccentFrom")?;
+    if !has_accent || (rgb[0] == rgb[1] && rgb[1] == rgb[2]) {
+        return Err(fail(
+            source,
+            section,
+            line,
+            "AccentFrom requires Accent and a chromatic source",
+        ));
+    }
+    Ok(rgb)
+}
+
 pub(super) fn parse(
     fields: &mut Fields,
     source: &str,
@@ -79,6 +98,12 @@ pub(super) fn parse(
     let fallback_color = field(fields, "FallbackColor")
         .map(|(line, value)| tuple(&value, source, section, line, "FallbackColor"))
         .transpose()?;
+    let accent = field(fields, "Accent")
+        .map(|(line, value)| tuple(&value, source, section, line, "Accent"))
+        .transpose()?;
+    let accent_from = field(fields, "AccentFrom")
+        .map(|(line, value)| accent_source(source, section, line, &value, accent.is_some()))
+        .transpose()?;
     let tint = field(fields, "Tint")
         .map(|(line, value)| tuple(&value, source, section, line, "Tint"))
         .transpose()?;
@@ -93,6 +118,8 @@ pub(super) fn parse(
         mode,
         insets,
         fallback_color,
+        accent,
+        accent_from,
         tint,
     })
 }

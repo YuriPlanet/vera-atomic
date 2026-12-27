@@ -54,10 +54,12 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 | `StartCondition` | `Condition` 列表 | 启动前置条件 |
 | `AbandonWhen` | 一个条件名，仅限队列 | 成立时撤销未放行订单，见[队列撤权](#order-revoke) |
 | `SearchArea` | `SearchArea` 名 | 实体/地格目标的武器索敌范围；可与自动或手动入口组合 |
+| `RangeElevation` | 可选的 `Planar(层差,增量,上限)` 或 `Spatial(层差,增量,上限)` | 要求非方形 `SearchArea`。仅在地对地时使用。向低处射击每满指定正整数层差增加一档，增量和上限均在 (0,64] 格内。前者按水平距离判定，后者将已限幅的水平增量和正高差合成斜距增量，再按球形范围判定 |
 | `SelectCondition` | `Condition` 列表 | 候选目标选择阶段求值，可引用 `Target`；与 `StartCondition` 分别在各自阶段判断 |
 | `TargetFilter` | `Filter` 名 | 目标合法性校验 |
 | `Burst` / `BurstDelay` | `1..256`（缺省 1）/ 非负整数帧（缺省 0） | 连发次数与间隔；单发间隔必须为零，多发间隔必须为正 |
 | `ChargeTime` | 非负整数帧（缺省 0） | 蓄力或工时总帧数 |
+| `ChargeCondition` | 一个条件名或内联条件，缺省总是蓄力 | 仅适用于 `ChargeTime>0` 且没有 `QueueManager` 的直接技能。开工快照只取一次条件值。真时取完整工时，假时直接跳过蓄力。连发各发沿用本次取值。费用、资格和提交仍使用同一技能 |
 | `ChargeModifier` | `BuildSpeed` 或 `RechargeSpeed` | 指定工时倍率，未写时固定为 `RechargeSpeed`，是否绑定队列不改变其含义。队列生产的 `BuildSpeed` 由规则包的 `YRBuild` / `YRTrain` 显式绑定。该选值同时控制启动、暂停恢复和后续推进 |
 | `Cooldown` | 非负整数帧（缺省 0） | 武器每次中间发成功均写入短间隔，成功末发写入完整冷却。中断不会撤销已写的截止帧 |
 | `CooldownKey` | 技能名，缺省为自身 | 指定同一施法者的[共享冷却键](#多个技能共用冷却) |
@@ -138,6 +140,7 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 | `Input` | `Cell`（选格） \| `Entity`（选实体）；无 `Input` 时自动步进 |
 | `CaptureArea` | 引用 `[SearchArea]`，按玩家选点捕获实体进 `TargetGroup`（记录相对偏移以便 `Eff_Relocate`） |
 | `TargetFilter` | 约束该步骤输入目标 |
+| `RequireVisibleStatus` | 仅适用于 `Input=Entity`，要求施法方能观察目标上的指定有效状态。上下文操作、点选、接近与到达时均复核。同属一方或已识别建筑本身不能代替状态探测。见[工程师拆弹](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) |
 | `AutoSearchArea` | 自动入口（AI/自动队列）选点所用的 `[SearchArea]`（须同时配 `Input`） |
 | `CaptureOrigin` | 必须配 `CaptureArea`。缺省 `Selected` 取本次选择，`Previous` 在当前步重查上次输入处的成员，相对偏移也从上次输入处计算 |
 | `AutoSearchOrigin` | `Self`（默认） \| `Previous`（须配 `AutoSearchArea`）。两种 Previous 都要求前面有输入步骤。显式表面点保留层和精确坐标，普通地格使用地面格心，实体按原身份重新验证可见性并取当前位置 |
@@ -284,7 +287,7 @@ Locomotor=Track
 Vitality.MaxHP=1000
 Vitality.Armor=Medium
 Vision.Radius=4
-Tags=RadImmune,Combatant,FieldRecipient,Crusher,MatchAsset,Machine
+Tags=RadImmune,Combatant,FieldRecipient,Crusher,MatchAsset,Machine,UnarmedDelivery
 Statuses=Regenerating,VehicleDamagedSpeed
 Events=CrushInfantry
 Miner.Ore=ChronoOre
@@ -320,7 +323,8 @@ Miner.GemEvent=GatherGem
 
 - `YRMiner` 的 `Miner.SearchRadius` 默认为 48 格，`Miner.ContinueRadius` 为 6 格，`Miner.RescanAfterUnload` 为 `yes`。因此卸货后若近处有空矿位，采矿车会去近处，即使上一处仍有余矿。`YRSortie` 用 `Sortie.Radius` 同时指定空载和续采范围，空载也要返回所属设施。参见[两种采矿车回交](../../crates/engine-client/tests/yr_core_equivalence/field/delivery.rs)及[指定目标与搜索边界](../../crates/engine-sim/tests/production/gather/route_search.rs)。
 - 采矿脉冲用 `Eff_TransferTileCounter`，卸货结算用 `Eff_TransferCounterScaled`。正整数基础单价和可选 `Limit` 分别指定每份入账额和一次最多转出多少份。`Scale` 可引用按收款方计算的 `ValueExpr`，`Remainder` 指定独立 House 结转计数器；`YRMiner`/`YRSortie` 默认把矿石与宝石分别接到 `HarvesterOreScale`/`HarvesterGemScale`（每座已落位 `GAOREP` 加 25%）与 `OreBonusCarry`/`GemBonusCarry`，一次交与分次交均按确定性定点累计。
-- 收款目标为 `OwnerHouse` 时可成对传入 `Scale` 与 `Remainder`。前者引用具名数值表达式，按事件前态求倍率。结果不为正时不成交。后者引用专用 House 计数器，初值和下限为 0，上限为 4294967295，不能带仓储或与本笔借贷计数器重名。同一玩家共用该计数器的交易共享 Q32.32 小数，独立渠道请分别声明。只对实际成交数量结转，超出上限、丢弃的余货和内部调仓不重复计价。
+- 收款目标为 `OwnerHouse` 或 `SourceHouse` 时可成对传入 `Scale` 与 `Remainder`。前者引用具名数值表达式，按事件前态求倍率。结果不为正时不成交。后者引用专用 House 计数器，初值和下限为 0，上限为 4294967295，不能带仓储或与本笔借贷计数器重名。同一玩家共用该计数器的交易共享 Q32.32 小数，独立渠道请分别声明。只对实际成交数量结转，超出上限、丢弃的余货和内部调仓不重复计价。
+- [回收入账](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)在 `OnEnterContainer` 以进入者为主体，按其生产倍率定价，以 `SourceHouse` 指向接收设施的所属方。盟友交付时两者可以不同。[研磨厂](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)分别访问乘员和附着物。使用 `OwnedCount(IndustrialPlantActive,Target)` 按每个对象自己的工业工厂数量结算，收款方仍为研磨厂所属玩家。
 - 纯 INI 回归见 [分批交矿](../../crates/engine-sim/tests/production/economy_transfer.rs) 与 [仓储容量](../../crates/engine-sim/tests/production/reserve.rs)。单价 25、倍率 1.25 时连续四次交一份，实收依次为 31、31、31、32。
 
 ### 从属采集与迁矿

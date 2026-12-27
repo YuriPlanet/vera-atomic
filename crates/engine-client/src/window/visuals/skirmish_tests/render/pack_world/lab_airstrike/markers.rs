@@ -3,6 +3,7 @@
 
 //! A shared-target line is live, authorized state. A transient weapon cue,
 //! the presence of an aircraft or a private order alone is insufficient.
+mod temporal;
 use super::*;
 
 fn marks(w: &World) -> usize {
@@ -379,7 +380,11 @@ fn retail_displacement_pulses_center_and_only_authorized_occupied_ports() {
         w.host.step(&[]).unwrap();
         w.frame = w.host.snapshot_for(PLAYER, None);
         sample(&mut w);
-        if !w.host.sim().has_sustained() {
+        if w.host
+            .sim()
+            .sustained_target(Some(PLAYER), source)
+            .is_none()
+        {
             continue;
         }
         samples += 1;

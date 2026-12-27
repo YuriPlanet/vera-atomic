@@ -183,7 +183,7 @@ pub(super) fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
             | ValueOp::Hp(actor)
             | ValueOp::MaxHp(actor)
             | ValueOp::Counter(actor, _) => available(actor),
-            ValueOp::Distance(a, b) => available(a) && available(b),
+            ValueOp::Distance(a, b) | ValueOp::Distance3D(a, b) => available(a) && available(b),
             _ => true,
         })
 }

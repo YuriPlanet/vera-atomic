@@ -34,7 +34,7 @@ fn skirmish_status_power_pulse_and_expiry_compose_without_affecting_pick_or_opac
     let mut state = StateTints::default();
     let mut packet = host.snapshot();
     state.observe(&packet, Some(&config), host);
-    assert!(!state.0.contains_key(&handle));
+    assert!(!state.values.contains_key(&handle));
     host.step(&[
         request(host, tank, "TestProtection"),
         request(host, tank, "TestHaste"),
@@ -53,7 +53,7 @@ fn skirmish_status_power_pulse_and_expiry_compose_without_affecting_pick_or_opac
     state.observe(&packet, Some(&config), host);
     let ObservedTint {
         color, brightness, ..
-    } = state.0[&handle];
+    } = state.values[&handle];
     assert!((color[0] - 128.0 / 255.0).abs() < 0.0001);
     assert!((color[1] - (192.0 * 221.0 * 96.0) / (255.0 * 255.0 * 255.0)).abs() < 0.0001);
     assert!((brightness - 1.2 * 1.3 * 0.8).abs() < 0.0001);
@@ -68,10 +68,10 @@ fn skirmish_status_power_pulse_and_expiry_compose_without_affecting_pick_or_opac
     assert_eq!(scene.instances[1].tint, [1.0; 3]);
     packet.frame = 3;
     state.observe(&packet, Some(&config), host);
-    assert!((state.0[&handle].brightness - 1.2 * 0.8).abs() < 0.0001);
+    assert!((state.values[&handle].brightness - 1.2 * 0.8).abs() < 0.0001);
     packet.frame = 5;
     state.observe(&packet, Some(&config), host);
-    assert!((state.0[&handle].brightness - 1.2).abs() < 0.0001);
+    assert!((state.values[&handle].brightness - 1.2).abs() < 0.0001);
     for _ in 0..155 {
         host.step(&[]).unwrap();
     }
@@ -79,11 +79,11 @@ fn skirmish_status_power_pulse_and_expiry_compose_without_affecting_pick_or_opac
     packet.frame = 0;
     state.observe(&packet, Some(&config), host);
     assert!(
-        (state.0[&handle].brightness - 1.2 * 0.8).abs() < 0.0001,
+        (state.values[&handle].brightness - 1.2 * 0.8).abs() < 0.0001,
         "speed expires independently"
     );
     state.observe(&packet, None, host);
-    assert!(state.0.is_empty());
+    assert!(state.values.is_empty());
 }
 
 #[test]
@@ -123,13 +123,13 @@ fn stock_protection_curves_add_light_until_the_observed_status_expires() {
         );
         frame.entities.retain(|e| e.handle != handle);
         state.observe(&frame, Some(&config), host);
-        assert!(!state.0.contains_key(&handle));
+        assert!(!state.values.contains_key(&handle));
         assert_eq!(hash, host.sim().state_hash());
         for _ in age..=total {
             host.step(&[]).unwrap();
         }
         state.observe(&host.snapshot(), Some(&config), host);
-        assert!(!state.0.contains_key(&handle));
+        assert!(!state.values.contains_key(&handle));
     }
 }
 
@@ -141,6 +141,9 @@ fn native_state_tint_requires_valid_conditions_and_pulse() {
         "Color=FFFFFF",
         "When.Tag=Missing",
         "When.Status=Missing",
+        "When.Tag=On\nPauseAnimations=yes",
+        "When.Tag=On\nPauseAnimations=invalid",
+        "When.Tag=On\nPauseOpacity=0.5",
         "When.Tag=On\nBrightness=NaN",
         "When.Tag=On\nBrightness=3",
         "When.Tag=On\nPulse.Period=4",
@@ -170,7 +173,7 @@ fn legacy_tint_and_new_tag_style_share_the_same_composition() {
     state.observe(&host.snapshot(), Some(&config), host);
     let ObservedTint {
         color, brightness, ..
-    } = state.0[&handle];
+    } = state.values[&handle];
     assert!((color[0] - 128.0 / 255.0).abs() < 0.0001);
     assert!((color[1] - 128.0 / 255.0).abs() < 0.0001);
     assert!((brightness - 1.5).abs() < 0.0001);
@@ -222,7 +225,7 @@ fn owner_at_least_uses_the_same_counter_condition_as_layers() {
     let tank = Handle(entity(host, "GTNK").to_wire());
     let mut state = StateTints::default();
     state.observe(&host.snapshot(), Some(&config), host);
-    assert!(state.0.contains_key(&tank));
+    assert!(state.values.contains_key(&tank));
     host.step(&[engine_sim::Command::AddCounter {
         target: engine_sim::ScopeTarget::House(engine_sim::HouseId(0)),
         counter: host.symbols().counter("PowerDemand").unwrap(),
@@ -233,7 +236,7 @@ fn owner_at_least_uses_the_same_counter_condition_as_layers() {
         host.step(&[]).unwrap();
     }
     state.observe(&host.snapshot(), Some(&config), host);
-    assert!(!state.0.contains_key(&tank));
+    assert!(!state.values.contains_key(&tank));
 }
 
 #[test]
@@ -255,8 +258,8 @@ fn reobserving_same_frame_after_reload_replaces_old_style() {
     let handle = Handle(entity(host, "GTNK").to_wire());
     let mut state = StateTints::default();
     state.observe(&packet, Some(&compile("FF0000")), host);
-    assert_eq!(state.0[&handle].color, [1.0, 0.0, 0.0]);
+    assert_eq!(state.values[&handle].color, [1.0, 0.0, 0.0]);
     state.observe(&packet, Some(&compile("00FF00")), host);
-    assert_eq!(state.0[&handle].color, [0.0, 1.0, 0.0]);
+    assert_eq!(state.values[&handle].color, [0.0, 1.0, 0.0]);
     assert_eq!(host.sim().state_hash(), hash);
 }

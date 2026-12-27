@@ -244,6 +244,13 @@ impl Sim {
             .as_ref()
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
         let hold = profile.launch.hold;
+        // The source and house remain authoritative for credits, even for
+        // payloads with their own damage rather than a launcher multiplier.
+        let firepower = if profile.launch.independent_firepower {
+            1_i64 << 32
+        } else {
+            firepower
+        };
         if let Some(queue) = self.launch_queue(template)
             && mount.is_none_or(|id| self.local_queue_free(id, queue) == 0)
         {

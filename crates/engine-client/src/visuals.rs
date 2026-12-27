@@ -4,6 +4,8 @@
 //! Client-owned, data-driven appearance definitions and bounded asset caches.
 
 mod assets;
+#[cfg(all(test, feature = "window"))]
+pub(crate) mod audit;
 mod building_depth;
 mod config;
 #[cfg(feature = "window")]

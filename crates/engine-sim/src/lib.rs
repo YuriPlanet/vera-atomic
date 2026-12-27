@@ -368,7 +368,7 @@ pub use movement::{
     MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 pub use presentation::{
-    ChargePhase, CounterReceipt, MAX_PRESENTATION_EVENTS_PER_FRAME, OperationFeedback,
+    ChargePhase, CounterReceipt, MAX_PRESENTATION_EVENTS_PER_FRAME, Notice, OperationFeedback,
     OperationPhase, PresentationEvent, SiteAnnouncement,
 };
 pub use production::{

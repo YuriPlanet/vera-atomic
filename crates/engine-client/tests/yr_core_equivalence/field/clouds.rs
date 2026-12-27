@@ -3,6 +3,22 @@
 
 use super::*;
 const FOE: HouseId = HouseId(1);
+const VIRUS_WINDUP: usize = 5;
+
+fn commit_first_shot(m: &mut Match, symbols: &Symbols, target: &str) {
+    let victim = unit(&m.sims[0], symbols, target);
+    // Trigger from first contact. A different firing stage must not shorten
+    // the time from death to the first cloud, drift or dissipation.
+    assert_eq!(m.frame, 1);
+    m.until(VIRUS_WINDUP);
+    assert!(m.sims[0].is_alive(victim));
+    for kind in ["SporeSeed", "Spore"] {
+        assert!(find(&m.sims[0], symbols, kind).is_empty());
+    }
+    m.step(&[]);
+    assert!(!m.sims[0].is_alive(victim));
+}
+
 fn game() -> (Match, Symbols) {
     let paths = inputs();
     let s = paths[0].symbols.clone();
@@ -24,6 +40,7 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
         spawn(&s, FOE, "VIRUS", 10, 8),
         spawn(&s, PLAYER, "ENGINEER", 10, 12),
     ]);
+    commit_first_shot(&mut m, &s, "ENGINEER");
     assert!(find(&m.sims[0], &s, "ENGINEER").is_empty());
     let seed = unit(&m.sims[0], &s, "SporeSeed");
     let shooter = m.sims[0]
@@ -42,14 +59,14 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
     let hp =
         |game: &Match| [vulnerable, adjacent, immune].map(|e| game.sims[0].health(e).unwrap().0);
     let full = hp(&m);
-    m.until(17);
+    m.until(VIRUS_WINDUP + 17);
     assert!(find(&m.sims[0], &s, "Spore").is_empty());
     assert_eq!(find(&m.sims[0], &s, "SporeSeed"), [seed]);
     m.step(&[]);
     let clouds = find(&m.sims[0], &s, "Spore");
     assert_eq!(clouds.len(), 3);
     assert!(find(&m.sims[0], &s, "SporeSeed").is_empty());
-    m.until(47);
+    m.until(VIRUS_WINDUP + 47);
     assert_eq!(hp(&m), full);
     m.step(&[]);
     assert_eq!(
@@ -58,7 +75,7 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
         "{:?}",
         m.sims[0].diagnostics()
     );
-    m.until(74);
+    m.until(VIRUS_WINDUP + 74);
     assert!(
         clouds
             .iter()
@@ -68,11 +85,11 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
         Command::Despawn { entity: vulnerable },
         Command::Despawn { entity: adjacent },
     ]);
-    m.until(1017);
+    m.until(VIRUS_WINDUP + 1017);
     assert_eq!(find(&m.sims[0], &s, "Spore"), clouds);
     let mut births = std::collections::BTreeMap::new();
     let mut expires = Vec::new();
-    while m.frame < 2118 {
+    while m.frame < VIRUS_WINDUP + 2118 {
         m.step(&[]);
         let live = find(&m.sims[0], &s, "SporeTail");
         for &t in &live {
@@ -88,7 +105,7 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
     }
     assert_eq!(expires.len(), 3);
     for (start, duration) in expires {
-        assert!((1018..=2017).contains(&start));
+        assert!((1018..=2017).contains(&(start - VIRUS_WINDUP)));
         assert!((50..=99).contains(&duration));
     }
     assert!(m.sims[0].diagnostics().is_empty());
@@ -100,10 +117,11 @@ fn nonhuman_poison_death_is_immediate_and_single() {
         spawn(&s, FOE, "VIRUS", 10, 8),
         spawn(&s, PLAYER, "ADOG", 10, 12),
     ]);
+    commit_first_shot(&mut m, &s, "ADOG");
     assert!(find(&m.sims[0], &s, "ADOG").is_empty());
     assert!(find(&m.sims[0], &s, "SporeSeed").is_empty());
     let cloud = unit(&m.sims[0], &s, "Spore");
-    m.until(31);
+    m.until(VIRUS_WINDUP + 31);
     assert_eq!(find(&m.sims[0], &s, "Spore"), [cloud]);
 }
 #[test]
@@ -135,6 +153,7 @@ fn support_samples_only_the_occupied_cell_on_the_current_side_of_the_deck() {
             }
         };
         m.step(&[spawn(&s, FOE, "VIRUS", 24, 10), engineer(surface_id)]);
+        commit_first_shot(&mut m, &s, "ENGINEER");
         assert_eq!(find(&m.sims[0], &s, "SporeSeed").len(), 1);
         let gun = m.sims[0]
             .entities()
@@ -157,7 +176,7 @@ fn support_samples_only_the_occupied_cell_on_the_current_side_of_the_deck() {
                 delta: 125,
             }]);
         }
-        m.until(48);
+        m.until(VIRUS_WINDUP + 48);
         for e in entities {
             let same = m.sims[0].spatial_pose(e).unwrap().surface_id == surface_id;
             assert_eq!(

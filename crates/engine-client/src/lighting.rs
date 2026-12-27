@@ -45,6 +45,7 @@ pub struct PointLight {
 /// Spatial buckets bound the candidates visited by each terrain/object sample.
 #[derive(Default)]
 pub struct LightGrid {
+    pub(crate) smooth_terrain: bool,
     // Cell-local sources have no spill across cell boundaries. Sampling these
     // directly avoids testing every neighbouring source in dense fields.
     local: HashMap<(i32, i32), Vec<PointLight>>,
@@ -52,6 +53,11 @@ pub struct LightGrid {
 }
 
 impl LightGrid {
+    /// Filter the terrain field, independently of actor and sprite illumination.
+    pub fn with_terrain_smoothing(mut self, enabled: bool) -> Self {
+        self.smooth_terrain = enabled;
+        self
+    }
     pub fn new(lights: &[PointLight]) -> Self {
         let mut grid = Self::default();
         for &light in lights {

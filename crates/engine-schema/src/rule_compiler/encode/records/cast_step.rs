@@ -7,7 +7,8 @@ use super::*;
 // belongs to this input only, never to the movement or ability definition.
 impl Encode for CastStepDef {
     fn encode(&self, out: &mut Vec<u8>) {
-        let context = u8::from(self.context) << 7;
+        let context =
+            (u8::from(self.context) << 7) | (u8::from(self.require_visible_status.is_some()) << 6);
         match self.admission {
             StepAdmission::Direct => context.encode(out),
             StepAdmission::Adjacent => (context | 1).encode(out),
@@ -18,6 +19,9 @@ impl Encode for CastStepDef {
                 mask.encode(out);
                 radius.encode(out);
             }
+        }
+        if let Some(status) = self.require_visible_status {
+            status.encode(out);
         }
         self.input.encode(out);
         self.capture.encode(out);
@@ -31,7 +35,7 @@ impl Encode for CastStepDef {
 impl Decode for CastStepDef {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let flags = u8::decode(r)?;
-        let admission = match flags & 0x7f {
+        let admission = match flags & 0x3f {
             0 => StepAdmission::Direct,
             1 => StepAdmission::Adjacent,
             3 => StepAdmission::Enter,
@@ -49,6 +53,11 @@ impl Decode for CastStepDef {
         Ok(Self {
             admission,
             context: flags & 0x80 != 0,
+            require_visible_status: if flags & 0x40 != 0 {
+                Some(Decode::decode(r)?)
+            } else {
+                None
+            },
             input: Decode::decode(r)?,
             capture: Decode::decode(r)?,
             auto_search_area: Decode::decode(r)?,

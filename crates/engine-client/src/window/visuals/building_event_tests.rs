@@ -279,6 +279,7 @@ fn blueprint_event_requires_a_single_valid_once_then_hide_trigger() {
     let compiled = compile_ini("rules", "[Entity:A]\n[Entity:B]\n").unwrap();
     for invalid in [
         VISUAL.replace("When.Event=BlueprintPlaced", "When.Event=EntityDestroyed"),
+        VISUAL.replace("When.Event=BlueprintPlaced", "When.Event=Notice(Unknown)"),
         VISUAL.replace(
             "When.Event=BlueprintPlaced",
             "When.Event=BlueprintPlaced\nWhen.Replaces=A",
@@ -476,6 +477,7 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
     );
 }
 
+mod grinder;
 mod handoff;
 
 #[test]

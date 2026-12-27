@@ -12,7 +12,11 @@ use engine_render_proto::Handle;
 use engine_sim::{AbilityTarget, Command, EntityId, HouseId};
 use std::collections::BTreeSet;
 
+mod camera;
 pub(super) mod comms;
+#[cfg(test)]
+mod continuous;
+mod dispatch;
 mod feedback;
 mod groups;
 mod hotkeys;
@@ -21,7 +25,7 @@ mod movement;
 mod navigation;
 mod overlay;
 mod radar;
-mod rally;
+pub(in crate::window) mod rally;
 pub(super) mod selection;
 mod surface_pick;
 pub(super) mod tactical;
@@ -31,7 +35,7 @@ pub use groups::ControlGroups;
 #[cfg(test)]
 use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
-pub(super) use hotkeys::{Action, WindowKey, shortcut};
+pub(super) use hotkeys::{Action, Binding, Mods, ReservedKey, Trigger, WindowKey, shortcut};
 pub(super) use hotkeys::{action_named, command_named};
 pub(crate) use overlay::append_order_flash;
 pub use overlay::{append_formation_preview, append_shortcuts};
@@ -49,16 +53,6 @@ pub enum TargetMode {
 }
 
 impl TargetMode {
-    pub(super) fn control_click(shift: bool, alt: bool) -> Self {
-        if shift {
-            Self::AttackMove
-        } else if alt {
-            Self::Guard
-        } else {
-            Self::ForceAttack
-        }
-    }
-
     /// Force-fire command for a visible entity or an explicit layered surface point.
     pub fn force_attack_command(
         self,
@@ -135,19 +129,6 @@ impl TargetMode {
     }
 }
 
-pub(super) fn exclusive_pointer(
-    right_button: bool,
-    pressed: bool,
-    right_down: bool,
-    left_down: bool,
-) -> bool {
-    if right_button {
-        !(pressed && left_down)
-    } else {
-        !right_down
-    }
-}
-
 fn gatherers<'a>(
     host: &'a crate::session::SessionHost,
     selected: impl Iterator<Item = EntityId> + Clone + 'a,
@@ -217,36 +198,15 @@ fn attack_order(entities: Vec<EntityId>, target: EntityId) -> Option<Command> {
     })
 }
 
-fn command_key_allowed(code: WindowKey, control: bool, shift: bool, alt: bool) -> bool {
-    match code {
-        WindowKey::Action(Action::Route) => true,
-        WindowKey::Action(Action::Combat | Action::Rank | Action::Health) => !control && !alt,
-        WindowKey::Action(_) => !(control || shift || alt),
-        _ => true,
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Chord {
+pub(super) enum Chord {
     Order(TargetMode),
     ForceMove,
-}
-
-fn click_chord(control: bool, shift: bool, alt: bool) -> Option<Chord> {
-    if control {
-        Some(Chord::Order(TargetMode::control_click(shift, alt)))
-    } else if alt && !shift {
-        Some(Chord::ForceMove)
-    } else {
-        None
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OrdinaryClick {
     Select,
-    Ignore,
-    Cancel,
     Context,
     Patrol,
     Move,
@@ -257,41 +217,21 @@ enum RightAction {
     Pan,
     CancelTool,
     Deselect,
-    Order,
 }
 
-fn right_action(dragged: bool, armed: bool, right_orders: bool) -> RightAction {
+fn right_action(dragged: bool, armed: bool) -> RightAction {
     if dragged {
         RightAction::Pan
     } else if armed {
         RightAction::CancelTool
-    } else if right_orders {
-        RightAction::Order
     } else {
         RightAction::Deselect
     }
 }
 
-fn ordinary_click(
-    right_orders: bool,
-    right_button: bool,
-    shift: bool,
-    entity: bool,
-    patrol: bool,
-) -> OrdinaryClick {
-    if right_button != right_orders {
-        return if right_button {
-            OrdinaryClick::Cancel
-        } else {
-            OrdinaryClick::Select
-        };
-    }
+fn ordinary_click(shift: bool, entity: bool, patrol: bool) -> OrdinaryClick {
     if shift && entity {
-        return if right_button {
-            OrdinaryClick::Ignore
-        } else {
-            OrdinaryClick::Select
-        };
+        return OrdinaryClick::Select;
     }
     if patrol {
         OrdinaryClick::Patrol
@@ -394,7 +334,9 @@ impl super::App {
                 true
             }
             CursorKind::Deploy => {
-                self.issue_tactical(camera, picked, crate::sidebar::TacticalAbility::Deploy);
+                if let Some(entity) = picked {
+                    self.issue_tactical(camera, picked, self.self_click_role(entity));
+                }
                 true
             }
             CursorKind::Gather => self.issue_gather_order(camera, picked),
@@ -442,20 +384,19 @@ impl super::App {
             || self.patrol.is_some()
     }
 
-    fn release_right(&mut self, camera: &Camera, dragged: bool) {
-        match right_action(dragged, self.tool_armed(), self.right_click_orders) {
+    fn release_right(&mut self, dragged: bool) {
+        match right_action(dragged, self.tool_armed()) {
             RightAction::Pan => (),
             RightAction::CancelTool => self.key(WindowKey::Escape),
             RightAction::Deselect => {
                 self.controls.tactical.examined = None;
                 self.selected.clear();
             }
-            RightAction::Order => self.issue_context_click(camera, true),
         }
     }
 
-    fn issue_context_click(&mut self, camera: &Camera, right: bool) {
-        match click_chord(self.control, self.shift, self.alt) {
+    fn issue_context_click(&mut self, camera: &Camera) {
+        match self.pointer_chord() {
             Some(Chord::Order(mode)) => {
                 self.issue_target(camera, mode, false);
             }
@@ -464,35 +405,15 @@ impl super::App {
             }
             None => {
                 let picked = self.pick_entity(camera);
-                let route = ordinary_click(
-                    self.right_click_orders,
-                    right,
-                    self.shift,
-                    picked.is_some(),
-                    self.patrol.is_some(),
-                );
+                let route = ordinary_click(self.shift, picked.is_some(), self.patrol.is_some());
                 self.apply_ordinary_order(camera, route, picked);
             }
         }
     }
 
-    pub(super) fn click(
-        &mut self,
-        button: winit::event::MouseButton,
-        state: winit::event::ElementState,
-    ) {
+    fn world_select(&mut self, state: winit::event::ElementState) {
         use super::WorldPress;
-        use winit::event::{ElementState, MouseButton};
-        if matches!(button, MouseButton::Left | MouseButton::Right)
-            && !exclusive_pointer(
-                button == MouseButton::Right,
-                state == ElementState::Pressed,
-                self.right_pressed.is_some(),
-                self.world_pressed.is_some() || self.dragging_minimap,
-            )
-        {
-            return;
-        }
+        use winit::event::ElementState;
         let Some(camera) = self.display_camera else {
             return;
         };
@@ -501,8 +422,8 @@ impl super::App {
             .sidebar
             .as_ref()
             .is_some_and(|sidebar| sidebar.preview.is_some());
-        match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => {
+        match state {
+            ElementState::Pressed => {
                 if !preview
                     && target.is_none()
                     && self.tactical_mode.is_none()
@@ -541,7 +462,6 @@ impl super::App {
                                 );
                                 let (count, air_only) = self.formation_composition();
                                 WorldPress::Formation {
-                                    start: self.cursor,
                                     path,
                                     count,
                                     air_only,
@@ -552,26 +472,23 @@ impl super::App {
                             })
                     })
                     .or_else(|| {
-                        (!preview && !self.right_click_orders)
-                            .then(|| click_chord(self.control, self.shift, self.alt))
-                            .flatten()
-                            .map(|chord| match chord {
-                                Chord::Order(mode) => WorldPress::Chord(mode, self.cursor),
-                                Chord::ForceMove => WorldPress::ForceMove(self.cursor),
-                            })
-                    })
-                    .or_else(|| {
                         (!preview).then(|| {
-                            WorldPress::Select(self.cursor, self.controls.type_key.begin_pick())
+                            let chord = self.pointer_chord();
+                            WorldPress::Select {
+                                start: self.cursor,
+                                dragged: false,
+                                by_type: chord.is_none() && self.controls.type_key.begin_pick(),
+                                chord,
+                            }
                         })
                     });
             }
-            (MouseButton::Left, ElementState::Released) => {
+            ElementState::Released => {
                 let Some(pressed) = self.world_pressed.take() else {
                     return;
                 };
-                let by_type = matches!(&pressed, WorldPress::Select(_, true));
-                let start = match pressed {
+                let drag = pressed.drag_origin(self.cursor);
+                let (by_type, chord) = match pressed {
                     WorldPress::Formation { mut path, .. } => {
                         path.push(camera.world(self.cursor));
                         match crate::window::formation_lock::release(
@@ -583,7 +500,7 @@ impl super::App {
                                 return;
                             }
                             crate::window::formation_lock::Release::Cancel => return,
-                            crate::window::formation_lock::Release::Ordinary => self.cursor,
+                            crate::window::formation_lock::Release::Ordinary => (false, None),
                         }
                     }
                     WorldPress::Tactical(role) => {
@@ -606,39 +523,13 @@ impl super::App {
                         }
                         return;
                     }
-                    WorldPress::Chord(mode, start) if target.is_none() && !preview => {
-                        if (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0 {
-                            self.issue_target(&camera, mode, false);
-                            return;
-                        }
-                        start
+                    WorldPress::Select { by_type, chord, .. } if target.is_none() && !preview => {
+                        (by_type, chord)
                     }
-                    WorldPress::ForceMove(start) if target.is_none() && !preview => {
-                        if (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0 {
-                            self.issue_move(&camera);
-                            return;
-                        }
-                        start
-                    }
-                    WorldPress::Select(start, _) if target.is_none() && !preview => start,
                     _ => return,
                 };
-                self.finish_pick(camera, start, by_type);
+                self.finish_pick(camera, drag, by_type, chord);
             }
-            (MouseButton::Right, ElementState::Pressed) => {
-                self.right_pressed = Some(self.cursor);
-                self.right_dragged = false;
-            }
-            (MouseButton::Right, ElementState::Released) => {
-                if self.right_pressed.take().is_none() {
-                    return;
-                }
-                self.pan = None;
-                self.controls.last_click = None;
-                let dragged = std::mem::take(&mut self.right_dragged);
-                self.release_right(&camera, dragged);
-            }
-            _ => {}
         }
     }
     pub(super) fn owned_selected(&self, factories_only: bool) -> Vec<EntityId> {

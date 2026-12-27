@@ -380,6 +380,7 @@ Sound=Announcement
             factory,
         },
         CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: entity,
             source_template: template,
@@ -390,6 +391,7 @@ Sound=Announcement
             aim: pose,
         },
         CueKind::EntityDestroyed {
+            contact_source: None,
             entity,
             template,
             pose: Some(pose),

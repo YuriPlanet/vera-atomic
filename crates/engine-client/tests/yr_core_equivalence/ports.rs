@@ -4,6 +4,9 @@
 use super::naval::embark;
 use super::*;
 
+#[path = "ports/facilities.rs"]
+mod facilities;
+
 #[test]
 fn mixed_bunker_uses_each_occupants_weapon_and_releases_them() {
     for input in inputs() {

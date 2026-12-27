@@ -12,6 +12,7 @@ use crate::{
 use engine_math::mix_u64;
 
 mod electric;
+mod pulse;
 #[derive(Clone, Copy)]
 struct Point {
     screen: [f32; 2],
@@ -174,21 +175,9 @@ fn polyline(
     (0..=count)
         .map(|i| {
             let t = i as f32 / count as f32;
-            let mut world: [f32; 3] =
+            let world: [f32; 3] =
                 std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * t);
-            let shift = if style.kind == BeamKind::Radiation {
-                world[2] += (t * std::f32::consts::TAU * 2.0 + age as f32 * 0.45).sin()
-                    * (t * std::f32::consts::PI).sin()
-                    * f32::from(style.amplitude)
-                    / 256.;
-                return Point {
-                    screen: project(world[0], world[1], world[2]),
-                    world,
-                    lift: 0.,
-                };
-            } else {
-                offsets[i]
-            };
+            let shift = offsets[i];
             Point {
                 screen: [
                     from_screen[0] + delta[0] * t + normal[0] * shift,
@@ -422,9 +411,7 @@ fn draw_segment(
             );
         }
         BeamKind::Radiation => {
-            let points = sampled(age, 0);
-            line(geometry, &points, rgb(style.color, 0.5), width, 0.0);
-            line(geometry, &points, rgb(style.core, 1.0), width * 0.4, 0.0);
+            pulse::draw(geometry, Segment { from, to, lift }, style, age, opacity)
         }
     }
 }

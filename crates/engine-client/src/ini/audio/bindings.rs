@@ -10,6 +10,10 @@ pub(super) fn validate_sound(event: AudioEvent, sound: &AudioSound) -> Result<()
     match event {
         Victory
         | Defeat
+        | Training
+        | OnHold
+        | Canceled
+        | UnableToComply
         | RemovedBy(_)
         | Detected
         | OwnershipGained
@@ -22,25 +26,29 @@ pub(super) fn validate_sound(event: AudioEvent, sound: &AudioSound) -> Result<()
         {
             Err("observer announcements require Channel=EVA")
         }
-        TagEntered(_) | CombatAlert | ConditionEntered(_) | ConditionExited(_)
+        Notice(_) | TagEntered(_) | CombatAlert | ConditionEntered(_) | ConditionExited(_)
             if sound.channel == AudioChannel::Music =>
         {
             Err("tag and combat sounds require Channel=EVA or Effect")
         }
-        Ambient | MoveLoop
+        Notice(_) if matches!(sound.control, AudioControl::Loop(..)) => {
+            Err("notices require one-shot sounds")
+        }
+        Ambient | MoveLoop | TurretLoop
             if !matches!(sound.control, AudioControl::Loop(..))
                 || sound.channel != AudioChannel::Effect =>
         {
             Err("continuous events require Control=loop and Channel=Effect")
         }
-        BaseAlarm | MoveStart | PassengerEntered | PassengerExited | PassengerReleased
-        | Order(_) | Gather | Deliver
+        ControlLost | ControlRestored | SelectDisabled | BaseAlarm | MoveStart
+        | PassengerEntered | PassengerExited | PassengerReleased | Order(_) | Gather | Deliver
             if sound.channel != AudioChannel::Effect =>
         {
             Err("this event requires an Effect sound")
         }
-        ConditionEntered(_) | ConditionExited(_) | BaseAlarm | PassengerEntered
-        | PassengerExited | PassengerReleased | Order(_) | Gather | Deliver | CombatAlert
+        ControlLost | ControlRestored | SelectDisabled | ConditionEntered(_)
+        | ConditionExited(_) | BaseAlarm | PassengerEntered | PassengerExited
+        | PassengerReleased | Order(_) | Gather | Deliver | CombatAlert
             if matches!(sound.control, AudioControl::Loop(..)) =>
         {
             Err("this event requires a one-shot sound")
@@ -115,12 +123,17 @@ pub(super) fn side_voices(
         if !matches!(
             event,
             AudioEvent::Building
+                | AudioEvent::Training
+                | AudioEvent::OnHold
+                | AudioEvent::Canceled
+                | AudioEvent::UnableToComply
                 | AudioEvent::Ready
                 | AudioEvent::LowPower
                 | AudioEvent::HarvesterUnderAttack
                 | AudioEvent::UnitLost
                 | AudioEvent::Detected
                 | AudioEvent::OwnershipGained
+                | AudioEvent::Notice(_)
                 | AudioEvent::CounterPositive(_)
                 | AudioEvent::Activated(_)
                 | AudioEvent::Broadcast(_)
@@ -134,6 +147,7 @@ pub(super) fn side_voices(
                 | AudioEvent::RemovedBy(_)
                 | AudioEvent::BaseUnderAttack
                 | AudioEvent::Funds
+                | AudioEvent::RallyPoint
                 | AudioEvent::Select
                 | AudioEvent::Move
                 | AudioEvent::Attack
@@ -166,6 +180,21 @@ pub(super) fn side_voices(
 }
 
 impl Reader<'_> {
+    pub(super) fn house_condition(
+        &self,
+        line: usize,
+        name: Option<&str>,
+        symbols: &Symbols,
+    ) -> Result<engine_schema::ConditionId, IniError> {
+        name.and_then(|name| {
+            symbols
+                .iter()
+                .find(|s| s.kind == engine_schema::RuleKind::Condition && s.name == name)
+        })
+        .map(|s| engine_schema::ConditionId(s.id))
+        .ok_or_else(|| self.error(line, "expected a published house condition"))
+    }
+
     pub(super) fn house_counter(
         &self,
         line: usize,
@@ -202,8 +231,12 @@ pub(super) fn event(
         .map_or((name, None), |(a, b)| (a, Some(b)));
     let event = match kind {
         "Select" => AudioEvent::Select,
+        "SelectDisabled" => AudioEvent::SelectDisabled,
+        "ControlLost" => AudioEvent::ControlLost,
+        "ControlRestored" => AudioEvent::ControlRestored,
         "Move" => AudioEvent::Move,
         "MoveLoop" => AudioEvent::MoveLoop,
+        "TurretLoop" => AudioEvent::TurretLoop,
         "Ambient" => AudioEvent::Ambient,
         "MoveStart" => AudioEvent::MoveStart,
         "PassengerEntered" => AudioEvent::PassengerEntered,
@@ -231,8 +264,13 @@ pub(super) fn event(
         "Gather" => AudioEvent::Gather,
         "Deliver" => AudioEvent::Deliver,
         "Building" => AudioEvent::Building,
+        "Training" => AudioEvent::Training,
+        "OnHold" => AudioEvent::OnHold,
+        "Canceled" => AudioEvent::Canceled,
+        "UnableToComply" => AudioEvent::UnableToComply,
         "Ready" => AudioEvent::Ready,
         "Funds" => AudioEvent::Funds,
+        "RallyPoint" => AudioEvent::RallyPoint,
         "LowPower" => AudioEvent::LowPower,
         "HarvesterUnderAttack" => AudioEvent::HarvesterUnderAttack,
         "Cheer" => AudioEvent::Cheer,
@@ -244,17 +282,7 @@ pub(super) fn event(
         "BaseAlarm" => AudioEvent::BaseAlarm,
         "Discovered" => AudioEvent::Discovered,
         edge @ ("ConditionEntered" | "ConditionExited") => {
-            let condition = subject
-                .take()
-                .and_then(|name| {
-                    symbols
-                        .iter()
-                        .find(|s| s.kind == engine_schema::RuleKind::Condition && s.name == name)
-                })
-                .map(|s| engine_schema::ConditionId(s.id))
-                .ok_or_else(|| {
-                    reader.error(reader.section.line, "expected a published house condition")
-                })?;
+            let condition = reader.house_condition(reader.section.line, subject.take(), symbols)?;
             config.watches.entry(condition.0).or_default();
             let event = if edge == "ConditionEntered" {
                 AudioEvent::ConditionEntered(condition.0)
@@ -312,6 +340,19 @@ pub(super) fn event(
                 _ => AudioEvent::RemovedBy(id.0),
             }
         }
+        "Notice" => {
+            let key = subject
+                .take()
+                .ok_or_else(|| reader.error(reader.section.line, "Notice requires a tag"))?;
+            let (tag, template) = key
+                .split_once(':')
+                .map_or((key, None), |(tag, name)| (tag, Some(name)));
+            subject = template;
+            let id = symbols
+                .tag(tag)
+                .ok_or_else(|| reader.error(reader.section.line, "unknown notice tag"))?;
+            AudioEvent::Notice(id.0)
+        }
         "TagEntered" => {
             let id = subject
                 .take()
@@ -338,8 +379,12 @@ pub(super) fn event(
     };
     if matches!(
         event,
-        AudioEvent::MoveStart
+        AudioEvent::SelectDisabled
+            | AudioEvent::ControlLost
+            | AudioEvent::ControlRestored
+            | AudioEvent::MoveStart
             | AudioEvent::MoveLoop
+            | AudioEvent::TurretLoop
             | AudioEvent::Ambient
             | AudioEvent::PassengerEntered
             | AudioEvent::PassengerExited
@@ -355,7 +400,14 @@ pub(super) fn event(
     }
     if matches!(
         event,
-        AudioEvent::BaseAlarm | AudioEvent::Cheer | AudioEvent::Victory | AudioEvent::Defeat
+        AudioEvent::BaseAlarm
+            | AudioEvent::Cheer
+            | AudioEvent::Victory
+            | AudioEvent::Defeat
+            | AudioEvent::Training
+            | AudioEvent::OnHold
+            | AudioEvent::Canceled
+            | AudioEvent::UnableToComply
     ) && template.is_some()
     {
         return Err(reader.error(reader.section.line, "this is a house-wide event"));

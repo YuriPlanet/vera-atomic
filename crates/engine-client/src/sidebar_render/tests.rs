@@ -18,6 +18,7 @@ fn clipped_text_uses_shared_advance_and_never_draws_outside_parent() {
         &mut geometry,
         &camera,
         &[SidebarDraw::ClippedText {
+            role: crate::ui_canvas::FontRole::Body,
             origin: [0.0, 0.0],
             text: "MMMM".into(),
             color: [1.0; 4],
@@ -50,6 +51,7 @@ fn fractional_canvas_text_uses_matching_measurement_and_clipping() {
             &mut geometry,
             &camera,
             &[SidebarDraw::ClippedText {
+                role: crate::ui_canvas::FontRole::Body,
                 origin: [0.0, 0.0],
                 text: "MMMM".into(),
                 color: [1.0; 4],

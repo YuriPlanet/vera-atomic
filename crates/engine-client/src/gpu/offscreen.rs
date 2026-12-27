@@ -19,6 +19,8 @@ pub struct OffscreenDrawCalls {
     pub opaque_sprites: usize,
     pub transparent_sprites: usize,
     pub effects: usize,
+    /// Full-screen VXL edge resolve, only when admitted world batches contain a voxel.
+    pub vxl_fxaa: usize,
     /// `Draw::Dynamic` includes overlays and other dynamic colored geometry.
     pub dynamic: usize,
     pub textures: usize,
@@ -523,6 +525,13 @@ async fn render_profile(
         opaque_sprites,
         transparent_sprites,
         dynamic: usize::from(draw::backdrop(geometry).is_some()),
+        vxl_fxaa: usize::from(
+            geometry.vxl_fxaa
+                && sprites.has_voxels()
+                && geometry
+                    .world_clip
+                    .is_none_or(|(r, _)| draw::scissor(r, [width, height]).is_some()),
+        ),
         effects: usize::from(
             !geometry.waves.is_empty()
                 && geometry
@@ -682,6 +691,10 @@ mod darken_tests;
 
 #[cfg(test)]
 mod fog_tests;
+#[cfg(test)]
+mod fxaa_tests;
+#[cfg(test)]
+mod smooth_tests;
 
 #[cfg(test)]
 mod water_tests;

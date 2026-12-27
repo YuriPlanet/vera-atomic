@@ -46,6 +46,16 @@ impl VisualAssets {
         else {
             return Ok(None);
         };
+        self.resolve_mark(config, name, depth)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn resolve_mark(
+        &mut self,
+        config: &VisualConfig,
+        name: &str,
+        depth: u32,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
         let Some(range) = config.smudge_catalog.get(name) else {
             return Ok(None);
         };

@@ -220,7 +220,7 @@ fn wait_health_below(sim: &mut Sim, target: EntityId, hp: i64, frames: usize) ->
 
 #[test]
 fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
-    // Direct BFRT: +2 range reaches 5.75 cells and x1.2 turns 15 into 17 (fixed-point truncation).
+    // A direct port adds two cells to the deployed machine gun's five.
     {
         let (mut sim, symbols) = scenario();
         let house = HouseId(0);
@@ -241,19 +241,31 @@ fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
             "{:?}",
             sim.ability_diagnostics()
         );
+        // BFRT's six-cell sight ends before the mounted weapon's reach.
+        spawn(
+            &mut sim,
+            symbols.template("C3Outer").unwrap(),
+            0,
+            CellCoord { x: 17, y: 13 },
+        );
         let target = spawn_at(
             &mut sim,
             symbols.template("C3Target").unwrap(),
             1,
-            center(CellCoord { x: 16, y: 10 }),
+            center(CellCoord { x: 17, y: 10 }),
         );
-        let hp = wait_health_below(&mut sim, target, 100_000, 30).expect("GI reaches 5.75 via +2");
+        let hp = wait_health_below(&mut sim, target, 100_000, 30).expect("GI reaches 6.75 via +2");
         assert_eq!(
             hp,
-            100_000 - 17,
-            "15 scaled once by 1.2 fixed-point multiplier, not twice"
+            100_000 - 29,
+            "25 scaled once by 1.2 with fixed-point truncation"
         );
-        assert!(fired(&sim, bfrt, symbols.ability("GIPrimary").unwrap()));
+        assert!(fired(
+            &sim,
+            bfrt,
+            symbols.ability("GIDeployedPrimary").unwrap()
+        ));
+        assert!(!fired(&sim, bfrt, symbols.ability("GIPrimary").unwrap()));
     }
     // Standalone GI without the host bonus cannot reach 5.75.
     {
@@ -311,7 +323,7 @@ fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
         let start = 100_000;
         let changed = wait_health_below(&mut sim, target, start, 30);
         if expect_hit {
-            assert_eq!(changed, Some(start - 17), "outer bonuses must not stack");
+            assert_eq!(changed, Some(start - 29), "outer bonuses must not stack");
         } else {
             assert_eq!(changed, None, "nested={nested}, target_x={target_x}");
             assert_eq!(sim.health(target), Some((start, 100_000)));
@@ -367,7 +379,7 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         let mut saw_body = false;
         for _ in 0..60 {
             sim.step(&[]).unwrap();
-            saw_gi |= fired(&sim, bfrt, symbols.ability("GIPrimary").unwrap());
+            saw_gi |= fired(&sim, bfrt, symbols.ability("GIDeployedPrimary").unwrap());
             saw_body |= fired(&sim, bfrt, symbols.ability("BFRTPrimary").unwrap());
         }
         assert!(
@@ -410,6 +422,11 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         for _ in 0..40 {
             sim.step(&[]).unwrap();
             assert!(!fired(&sim, gi, symbols.ability("GIPrimary").unwrap()));
+            assert!(!fired(
+                &sim,
+                hind,
+                symbols.ability("GIDeployedPrimary").unwrap()
+            ));
         }
     }
     // Empty FV and crewed FV inside BFRT: vehicle gun never uses the outer port.
@@ -474,7 +491,7 @@ fn five_alternate_ports_follow_eight_host_facings_and_altitude() {
     let bfrt_t = symbols.template("BFRT").unwrap();
     let gi_t = symbols.template("GI").unwrap();
     let target_t = symbols.template("C3Target").unwrap();
-    let gi_ability = symbols.ability("GIPrimary").unwrap();
+    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
     let bfrt = spawn(&mut sim, bfrt_t, 0, CellCoord { x: 12, y: 12 });
     let mut gunners = Vec::new();
     for at in [
@@ -639,7 +656,7 @@ fn five_alternate_ports_follow_eight_host_facings_and_altitude() {
         "{:?}",
         sim.ability_diagnostics()
     );
-    let gi_ability = symbols.ability("GIPrimary").unwrap();
+    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
     let mut airborne = false;
     sim.step(&[Command::Move {
         house,

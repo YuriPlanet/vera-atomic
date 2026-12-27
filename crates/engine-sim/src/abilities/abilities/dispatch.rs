@@ -256,6 +256,7 @@ impl Sim {
                             entity,
                             event,
                             [def.target_filter, step.target_filter],
+                            step.require_visible_status,
                             work,
                         )
                         .map_err(|_| Denied::AdmissionWorkLimit)?

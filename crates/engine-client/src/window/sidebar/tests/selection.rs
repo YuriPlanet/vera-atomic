@@ -303,6 +303,15 @@ fn rejects_unknown_templates_modes_duplicate_group_and_invalid_deploy_eligibilit
         ("Modes.FV=SeatRifle", "Modes.FV=NotACondition"),
         ("Modes.FV=SeatRifle", "Modes.FV=SeatRepair"),
         ("LowBoxPriority=HORNET", "LowBoxPriority=HARV"),
+        (
+            "PreferredProducer=ChosenProducer",
+            "PreferredProducer=Undefined",
+        ),
+        (
+            "ChosenProducer,TXT_PRIMARY,主厂",
+            "ChosenProducer,TXT_PRIMARY",
+        ),
+        ("TacticalAction=ClickSelf", "TacticalAction=ClickOthers"),
         ("Binding.Temporary", "Binding.Persistent"),
         ("Binding.Temporary", "Condition.Unregistered"),
         ("Binding.Temporary", "Binding.Temporary,NotAName"),

@@ -271,14 +271,13 @@ fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
             assert_eq!(arrived.len(), released.len());
             assert!(arrived.iter().all(|(_, p)| *p == cell));
             assert_eq!(damages.len(), released.len());
-            // HP deltas on 1,000 HP heavy armour. The pack snapshots one
-            // VeteranCombat factor (11/10, never compounded) in both ranks.
-            // Only the last naval hit is limited by the victim's remaining HP.
+            // Both naval hits fit in 1,000 HP. The ranked round already
+            // includes its elite amount and does not inherit launcher power.
             let expected: &[i64] = match (launcher, elite) {
                 ("V3", 0) => &[139],
-                ("V3", 1) => &[307],
+                ("V3", 1) => &[279],
                 ("DRED", 0) => &[239, 239],
-                ("DRED", 1) => &[527, 473],
+                ("DRED", 1) => &[479, 479],
                 _ => unreachable!(),
             };
             assert_eq!(damages, expected);

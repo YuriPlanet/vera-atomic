@@ -38,6 +38,7 @@ pub(in crate::window) struct Feedback {
     amounts: VecDeque<indicators::Amount>,
     confirmed: Option<u64>,
     last_capture_check: Option<u64>,
+    last_notice_frame: Option<u64>,
     hover: crate::window::hover::Hover<Handle>,
     messages: VecDeque<(Instant, String)>,
 }
@@ -172,6 +173,36 @@ impl Feedback {
             };
             if index.get(&entity) == Some(&template) {
                 self.push(style, now, format!("{prefix}  {name}"));
+            }
+        }
+    }
+
+    pub(in crate::window) fn observe_notices(
+        &mut self,
+        style: &TacticalStyle,
+        history: &mut super::EventHistory,
+        host: &crate::session::SessionHost,
+        frame: &RenderFramePacket,
+        now: Instant,
+    ) {
+        use crate::window::display::{Alert, notices, project_point};
+        if self.last_notice_frame.replace(frame.frame) == Some(frame.frame) {
+            return;
+        }
+        for (tag, template, point) in notices(host, frame) {
+            if let Some(&(radius, ttl)) = style.locate_notices.get(&tag)
+                && history.accept(
+                    frame.frame,
+                    Alert::Notice(tag),
+                    [(point.x >> 32) as i32, (point.y >> 32) as i32],
+                    ttl,
+                    radius,
+                )
+            {
+                history.push(project_point(point));
+            }
+            if let Some(message) = style.notice_message(tag, template) {
+                self.push(style, now, message.to_owned());
             }
         }
     }
@@ -320,6 +351,7 @@ pub(in crate::window) fn append_tip_lines<'a>(
     }
     for (i, line) in rows.iter().enumerate() {
         paint_label(
+            crate::ui_canvas::FontRole::Body,
             draws,
             area,
             [x + 5., y + 4. + stride * i as f32],
@@ -330,6 +362,7 @@ pub(in crate::window) fn append_tip_lines<'a>(
     }
 }
 fn paint_label(
+    role: crate::ui_canvas::FontRole,
     draws: &mut Vec<SidebarDraw>,
     clip: [f32; 4],
     [x, y]: [f32; 2],
@@ -339,6 +372,7 @@ fn paint_label(
 ) {
     for (delta, tint) in [(1., [0., 0., 0., 1.]), (0., color)] {
         draws.push(SidebarDraw::ClippedText {
+            role,
             origin: [x.round() + delta, y.round() + delta],
             text: value.to_owned(),
             color: tint,
@@ -348,7 +382,40 @@ fn paint_label(
     }
 }
 
+/// Labels use the very same observer predicate that ranks admitted casters.
+/// The gauge pass supplies selected or hovered entities, never an extra map scan.
+pub(in crate::window) struct ProducerLabel<'a> {
+    condition: engine_schema::ConditionId,
+    label: &'a str,
+    sim: &'a engine_sim::Sim,
+    color: [f32; 4],
+    scale: f32,
+    budget: usize,
+}
+impl<'a> ProducerLabel<'a> {
+    pub(in crate::window) fn new(
+        selection: &'a crate::sidebar::SelectionRules,
+        sim: &'a engine_sim::Sim,
+        config: &crate::visuals::VisualConfig,
+        scale: f32,
+    ) -> Option<Self> {
+        let (condition, label) = selection.preferred_producer.as_ref()?;
+        let color = config
+            .representative_color(LOCAL_HOUSE.0)
+            .unwrap_or([255; 3]);
+        Some(Self {
+            condition: *condition,
+            label,
+            sim,
+            scale,
+            color: rgba(color),
+            budget: crate::window::sidebar::MAX_TACTICAL_CONDITION_WORK,
+        })
+    }
+}
+
 pub(in crate::window) struct Hud<'a> {
+    pub producer: Option<ProducerLabel<'a>>,
     pub health_numbers: bool,
     pub style: &'a TacticalStyle,
     pub frame: &'a RenderFramePacket,
@@ -356,6 +423,20 @@ pub(in crate::window) struct Hud<'a> {
     pub hidden: &'a BTreeSet<Handle>,
     pub clip: [f32; 4],
     pub draws: Vec<SidebarDraw>,
+}
+
+fn clock_parts<'a>(
+    text: &'a str,
+    label: &str,
+    frames: u64,
+    paused: bool,
+    percent: bool,
+) -> (&'a str, &'a str) {
+    if percent || (frames == 0 && !paused) {
+        return (text, "");
+    }
+    // The producer owns the prefix. A digit in an authored name never becomes a timer.
+    text.split_at(label.len() + if paused { 4 } else { 1 })
 }
 
 fn clock_text(label: &str, frames: u64, total: u64, paused: bool, percent: bool) -> String {
@@ -376,9 +457,10 @@ impl Hud<'_> {
         &mut self,
         sim: &engine_sim::Sim,
         config: &crate::visuals::VisualConfig,
+        font_scale: f32,
     ) {
         let [left, top, right, bottom] = self.clip;
-        let mut y = bottom - 20.;
+        let mut y = bottom - 20. * font_scale;
         for (&binding, label) in &self.style.public_clocks {
             for (owner, timer) in sim
                 .public_timers(engine_schema::UiBindingId(binding))
@@ -394,24 +476,94 @@ impl Hud<'_> {
                 }
                 let color = config.representative_color(owner).unwrap_or([255; 3]);
                 let text = clock_text(label, frames, total, paused, self.style.clock_percent);
-                let x = (right - measure_scaled_text(&text, 1.) - 8.).max(left);
-                self.label(
-                    [x, y],
-                    &text,
-                    [
-                        f32::from(color[0]) / 255.,
-                        f32::from(color[1]) / 255.,
-                        f32::from(color[2]) / 255.,
-                        1.,
-                    ],
+                let tint = [
+                    f32::from(color[0]) / 255.,
+                    f32::from(color[1]) / 255.,
+                    f32::from(color[2]) / 255.,
                     1.,
-                );
-                y -= 17.;
+                ];
+                let (body, remaining) =
+                    clock_parts(&text, label, frames, paused, self.style.clock_percent);
+                let advance = measure_scaled_text(body, font_scale);
+                let width = advance
+                    + crate::sidebar_render::measure_role(
+                        crate::ui_canvas::FontRole::Countdown,
+                        remaining,
+                        font_scale,
+                    );
+                let x = (right - width - 8. * font_scale).max(left);
+                self.label([x, y], body, tint, font_scale);
+                if !remaining.is_empty() {
+                    let role = crate::ui_canvas::FontRole::Countdown;
+                    let dy = crate::sidebar_render::measure_height(
+                        crate::ui_canvas::FontRole::Body,
+                        body,
+                        font_scale,
+                    ) - crate::sidebar_render::measure_height(role, remaining, font_scale);
+                    paint_label(
+                        role,
+                        &mut self.draws,
+                        self.clip,
+                        [x + advance, y + dy.max(0.) * 0.5],
+                        remaining,
+                        tint,
+                        font_scale,
+                    );
+                }
+                y -= 17. * font_scale;
             }
         }
     }
     fn label(&mut self, [x, y]: [f32; 2], value: &str, color: [f32; 4], scale: f32) {
-        paint_label(&mut self.draws, self.clip, [x, y], value, color, scale);
+        paint_label(
+            crate::ui_canvas::FontRole::Body,
+            &mut self.draws,
+            self.clip,
+            [x, y],
+            value,
+            color,
+            scale,
+        );
+    }
+
+    pub(in crate::window) fn producer_label(&mut self, entity: &Entity, [x, y]: [f32; 2]) {
+        let Some(mark) = self.producer.as_mut() else {
+            return;
+        };
+        if !entity.identity.controlled_by(LOCAL_HOUSE.0)
+            || self.frame.observer != Some(LOCAL_HOUSE.0)
+            || !disclosed(self.frame, entity)
+            || self.hidden.contains(&entity.handle)
+            || !engine_sim::EntityId::from_wire(entity.handle.0).is_some_and(|id| {
+                mark.sim
+                    .observe_entity_condition(LOCAL_HOUSE, id, mark.condition, &mut mark.budget)
+                    .unwrap_or(false)
+            })
+        {
+            return;
+        }
+        let role = crate::ui_canvas::FontRole::Body;
+        let (label, scale, color) = (mark.label, mark.scale, mark.color);
+        let w = measure_scaled_text(label, scale);
+        let h = crate::sidebar_render::measure_height(role, label, scale);
+        let [x0, y0, x1, y1] = self.clip;
+        let origin = [(x - w * 0.5).round(), (y + 4. * scale).round()];
+        for (padding, tint) in [
+            (3. * scale, color),
+            (2. * scale, rgba(self.style.group_fill)),
+        ] {
+            let rect = [
+                (origin[0] - padding).max(x0),
+                (origin[1] - padding).max(y0),
+                (origin[0] + w + padding).min(x1),
+                (origin[1] + h + padding).min(y1),
+            ];
+            if rect[0] >= rect[2] || rect[1] >= rect[3] {
+                return;
+            }
+            self.draws.push(SidebarDraw::Rect { rect, color: tint });
+        }
+        self.label(origin, label, color, scale);
     }
 
     pub(in crate::window) fn number(
@@ -470,6 +622,7 @@ impl Hud<'_> {
         panel(0., color);
         panel(z, rgba(self.style.group_fill));
         self.draws.push(SidebarDraw::ClippedText {
+            role: crate::ui_canvas::FontRole::Body,
             origin: [x, y],
             text: digit.to_string(),
             color,
@@ -487,4 +640,20 @@ fn public_clock_reports_progress_without_early_completion() {
     assert_eq!(clock_text("A", 0, 9000, false, true), "A 100%");
     assert_eq!(clock_text("A", 8999, 9000, false, false), "A 10:00");
     assert_eq!(clock_text("A", 0, 9000, false, false), "A READY");
+}
+
+#[test]
+fn funds_and_clocks_only_style_the_numeric_reading() {
+    for (ticks, paused, percent, expected) in [
+        (2355, false, false, ("Nuke 2 ", "02:37")),
+        (2355, true, false, ("Nuke 2 || ", "02:37")),
+        (0, false, false, ("Nuke 2 READY", "")),
+        (0, false, true, ("Nuke 2 100%", "")),
+    ] {
+        let text = clock_text("Nuke 2", ticks, 9000, paused, percent);
+        assert_eq!(
+            clock_parts(&text, "Nuke 2", ticks, paused, percent),
+            expected
+        );
+    }
 }

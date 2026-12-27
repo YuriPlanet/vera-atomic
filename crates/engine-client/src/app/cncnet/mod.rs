@@ -20,6 +20,8 @@ pub struct MatchConfig {
     pub mode: MatchMode,
     pub scenario: PathBuf,
     pub players: Vec<Player>,
+    /// Display metadata only. No rule, replay or alliance decision uses a name.
+    pub local_name: Option<String>,
     pub seed: u32,
     pub credits: Option<u32>,
     pub speed: u8,
@@ -383,7 +385,17 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             switches.push((key.to_owned(), flag(&s, "settings", key, false)?));
         }
     }
+    let local_name = get(&s, "settings", "name")
+        .map(|raw| {
+            raw.trim()
+                .chars()
+                .filter(|c| !c.is_control() && *c != '\u{fffd}')
+                .take(48)
+                .collect::<String>()
+        })
+        .filter(|name| !name.trim().is_empty());
     let consumed = [
+        "name",
         "scenario",
         "gamemode",
         "playercount",
@@ -494,6 +506,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         }
     }
     Ok(MatchConfig {
+        local_name,
         mode,
         scenario,
         players,
@@ -631,6 +644,7 @@ fn assemble_captured<T>(
         // Report unsupported fields rather than suggesting they took effect.
         for (key, _) in &config.switches {
             if !matches!(key.as_str(), "bases" | "bridgedestroy" | "crates")
+                && !(key == "fogofwar" && pack.room_fog)
                 && !pack.room_counters.contains_key(key)
             {
                 config.unconsumed.push(format!("[Settings] {key}"));

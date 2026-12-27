@@ -352,7 +352,14 @@ fn twin_superweapon_buildings_charge_fire_and_pause_independently() {
 fn sensor_reveals_only_exploration_without_power_or_strategic_permission() {
     use engine_sim::FogCell;
     for input in inputs() {
-        let (mut sim, s) = match_with(input, 9, 10000, &[]);
+        let (mut sim, s) = roster_with_fog(
+            input,
+            9,
+            10000,
+            &[],
+            2,
+            Some(engine_schema::FogMode::ShroudAndFog),
+        );
         sim.step(&[
             Command::AddCounter {
                 target: ScopeTarget::Global,
@@ -488,6 +495,9 @@ fn grid_follows_factory_prerequisites_room_switch_and_one_order_limit() {
         assert_eq!(unit_charge(&sim, &s, blueprint, "NAIRONCharge"), 1);
     }
 }
+
+#[path = "support/chrono_terrain.rs"]
+mod chrono_terrain;
 
 #[test]
 fn chrono_preserves_offsets_and_only_moves_available_members_at_confirmation() {

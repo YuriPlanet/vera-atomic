@@ -74,30 +74,39 @@ impl StaticGeometry {
                 (x + tile.width) as f32 / atlas.width as f32,
                 (y + tile.height) as f32 / atlas.height as f32,
             ];
+            let ramp_corners = tile.ramp.map_or(0, |r| u32::from_le_bytes(r.half_levels));
             let corners = [
                 TextureVertex {
                     position: min,
                     uv: uv_min,
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
                 TextureVertex {
                     position: [max[0], min[1]],
                     uv: [uv_max[0], uv_min[1]],
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
                 TextureVertex {
                     position: max,
                     uv: uv_max,
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
                 TextureVertex {
                     position: [min[0], max[1]],
                     uv: [uv_min[0], uv_max[1]],
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
             ];
             vertices.extend_from_slice(&[
@@ -126,6 +135,7 @@ impl StaticGeometry {
             vertices: Vec::new(),
             unlit_colors: Vec::new(),
             light_buckets: lighting::buckets(terrain, &keys),
+            light_centers: Default::default(),
             texture_vertices: vertices,
             texture: Some(TerrainTexture {
                 width: atlas.width,
@@ -214,6 +224,7 @@ impl StaticGeometry {
             vertices,
             unlit_colors,
             light_buckets: lighting::buckets(terrain, &keys),
+            light_centers: Default::default(),
             texture_vertices: Vec::new(),
             texture: None,
             keys,

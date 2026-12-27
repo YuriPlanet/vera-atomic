@@ -4,6 +4,14 @@
 //! Authored client-side action clips and their 32-direction frame mapping.
 use super::{FrameLayout, VisualPose};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct FiringAction {
+    pub ability: engine_schema::AbilityId,
+    pub lead: u64,
+    pub conditional: bool,
+    pub secondary: bool,
+}
+
 pub const ACTION_NAMES: [&str; 42] = [
     "Ready",
     "Guard",
@@ -57,6 +65,30 @@ pub struct InfantrySequence {
 }
 
 impl InfantrySequence {
+    pub(crate) fn firing_action(
+        &self,
+        airborne: bool,
+        prone: bool,
+        secondary: bool,
+        wet: bool,
+    ) -> u8 {
+        if airborne && self.layout(26).is_some() {
+            26
+        } else if self.layout(29).is_some() {
+            29
+        } else if secondary && prone && self.layout(41).is_some() {
+            41
+        } else if secondary && self.layout(40).is_some() {
+            40
+        } else if prone && self.layout(8).is_some() {
+            8
+        } else if wet && self.layout(22).is_some() {
+            22
+        } else {
+            4
+        }
+    }
+
     pub fn action(&self, name: &str) -> Option<u8> {
         ACTION_NAMES
             .iter()

@@ -4,7 +4,7 @@
 
 本表集中回答玩家能观察到什么差异、哪些已经有证据、下一次该怎样复验。对照范围包括局内 UI、操作、世界表现、音视频、战绩与对局管理、外部接入、字体、雷达和玩法。相同现象只在一个主题维护。计划优先级见路线图，详细参数与回归记录按链接查阅。
 
-**M10 已冻结新增范围。** [按优先级交接给 M10.5](#priority-checks) 的条目仍在本表维护。先看影响单位生死、归属、资金和观察权限的差异，再查操作与反馈。冻结前已改的项目按[定向回归和复测范围](#freeze-evidence)核对。其他里程碑原有边界不变。
+**M10.5 实战复核。** [31 项差异](#priority-checks)记录规则、表现和操作反馈各自的证据与边界。另见[框选、显示、武器和弹窗](../milestones/m10-5-in-game.md)，以及[M10 冻结前的定向回归](#freeze-evidence)。
 
 <a id="progress"></a>
 
@@ -32,7 +32,7 @@
 
 | 我要查 | 入口 |
 | --- | --- |
-| M10.5 先处理什么 | [已知差异与复测顺序](#priority-checks) · [冻结前已改项](#freeze-evidence) |
+| M10.5 验证了什么 | [差异和复测范围](#priority-checks) · [冻结前已改项](#freeze-evidence) |
 | 操作不一致、按钮不可用 | [鼠标与键盘](#input) · [侧栏和文字](#hud-ui) · [小地图](#radar) |
 | 看不清、听不到、对象显示错误 | [场景与指示](#visuals-world) · [声音与音乐](#audio) |
 | 科技和战斗表现不同 | [生产与经济](#tech-gaps) · [运动、战斗与信息权限](#sim-map-physics) |
@@ -41,62 +41,62 @@
 
 <a id="priority-checks"></a>
 
-## M10.5 已知差异交接
+## M10.5 实战差异复核
 
-以下从默认 [skirmish-pack](../../crates/engine-client/scenarios/skirmish-pack/) 的实际入口追到配置和消费者。**逻辑**影响结算，**交叉**指规则结果、命令或权限与音画反馈之间的差异，**表现**只涉及显示或声音，**口径**区分来源与既定选择。已有回归只证明注明的部分。本地门禁结果见 [G20](../milestones/m10-skirmish-acceptance.md#g20)，真人手测另记。冻结时列有 31 项复核记录（P0 六项、P1 二十项、P2 五项），包括静态差异、待复现现象、部分实现和口径选择。优先级供 M10.5 排期参考，证据等级见[表头](#progress)。
+下表跟踪 [G20 冻结](../milestones/m10-skirmish-acceptance.md#g20)时列出的 31 项差异，保留原优先级和排列，便于逐项回查。P0 六项，P1 二十项，P2 五项。**逻辑**涉及仿真结算，**交叉**串联命令、权限和声画，**表现**涉及显示或声音。采用[表头定义](#progress)的证据等级。「已验」只覆盖注明的条件，实窗操作和听感单列。默认场景是 [skirmish-pack](../../crates/engine-client/scenarios/skirmish-pack/)。
 
 `rules/`、`yr-core/`、`audio/`、`visuals/` 相对实战包，`window/` 相对 [engine-client/src](../../crates/engine-client/src/)，`sim/` 相对 [engine-sim/src](../../crates/engine-sim/src/)。`src/` 相对 `ra2-decomp`。标准表与正式扩展按[来源约定](../milestones/m10-skirmish-acceptance.md#sources)叠加。
 
 ### P0 · 单位生死、资金结算与观察权限
 
-| 状态与类别 | 影响及证据 | 复测通过条件 |
+| 状态与类别 | 标准、源码与修前差异 | 实测结果及剩余复核 |
 | --- | --- | --- |
-| 静态 · 逻辑 | **铁幕保护中的步兵仍满足碾压和经验条件。** `extenginerules.ini:204` 允许有机目标获得无敌。`src/object.cpp:1513–1522`、`src/unit.cpp:3912–3935` 在移除前排除铁幕。`rules/common.ini:7` 允许碾过敌对 `Crushable`，`rules/combat.ini:21–30` 的移除及经验事件均不验保护。`sim/events/events/writes/submission.rs:783–792` 直接移除，绕过 `DamageTaken(0)`。 | 让犀牛在施放前、保护中、失效后穿越敌军 `GI`，逐帧对照存活、占格、经验及声画。保护中不能进占、更不能领奖。已有[接触免疫与伤害拦截测试](../../crates/engine-sim/tests/movement/movement/contact_v2.rs)使用独立配置，需另验实战移除路径。 |
-| 静态 · 逻辑 | **战斗要塞手动行进时缺少对普通战车的碾压。** `rulesmd.ini:6941–6942,6972` 分开普通碾压、全碾压与免疫。`extenginerules.ini:977` 关闭主动碾压。`src/object.cpp:1513–1522` 的接触资格和 `src/unit.cpp:3878–3884` 的主动接近是两步。实战 `rules/allied/roster.ini` 的 `BFRT` 走普通 `Crusher`，`sim/world/passage.rs:49–77` 只能匹配 `rules/common.ini` 中的 `Crushable`。 | 对敌方犀牛下达穿越命令，检查接触移除、车身摇摆、碾压声和经验。静置时不主动追碾。盟友、铁幕、另一辆要塞与免疫载具不能压，另验桥上桥下不串层。 |
-| 静态 · 交叉 | **伊文炸弹的倒计时和拆弹提示缺少探测权限。** `rulesmd.ini:3804,4455,5051` 三方工程师均有 `BombSight=4`。`src/techno.cpp:1119–1124,1382,1436`、`src/bomb.cpp:251–271` 规定挂弹方可见，其他玩家须有本方探测器距目标严格小于 4 格，另受迷雾约束。`visuals/soviet/roster.ini::TimedCharge` 经 `window/visuals/gauges/insignia.rs` 对已识别目标直接读 `sim/combat/status/observation.rs::observe_status_cycle`。`rules/economy.ini::IvanBombedTargets` 只检同主和标签。 | 同一目标按挂弹方、受害方、盟友和第三方分别检查倒计时、拆弹指针、下令及到达时复验。覆盖无工程师、三维距离等于或小于 4 格、探测器离场、视野丢失和切换观察方。`src/infantry.cpp:2245` 要求先看见炸弹。现有[拆弹回归](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)只证明本方拆弹优先于维修。 |
-| 静态 · 交叉 | **研磨厂在邻格就能回收单位。** `rules/yuri/base.ini` 的 `YAGRND` 复用 `rules/passengers.ini::EmbarkCarrier`。`sim/abilities/abilities/approach.rs:138–206` 对 `Adjacent` 到邻格即放行，`rules/combat.ini::GrinderIntake` 与 `yr-core/production.ini:138–139` 随入仓移除和入账。`src/infantry.cpp:652–675`、`src/unit.cpp:1608–1666` 到建筑占地内才处理。 | [现有价格回归](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)只核对最终入账。逐帧核对门外停止、失去建筑与进门当帧，门外不扣人、不发钱。入厂时检查 `rulesmd.ini:738`、`soundmd.ini:5405–5406` 的研磨声和 `artmd.ini:2501–2503` 的 `YAGRND_B/BD`。普通载具仍可相邻上车。 |
-| 待验 · 逻辑 | **回收目标和乘员退款。** `FriendlyCarrier` 的 `FreeChassis` 排除被控单位，未区分目标手动关机。`src/building.cpp:477–487` 先检查 `IsOn`，再单独处理研磨。`src/unit.cpp:1629–1650` 对车内乘员逐个退款。 | 对比普通亏电与手动 `TogglePower`，优先测载具入厂指令，再测步兵。分别核对被控者、正在控制他人者、载人车和寄生车的可选性、收款方、乘员去留与断链。原有单人定价回归未覆盖这些组合。 |
-| 口径 · 逻辑 | **将敌方坦克传入空水面，目前会让它留在原处。** `src/teleport.cpp:215–259,475–510` 落地时处理沉没和归因，区分悬浮供电、海军、步兵和桥面。`rules/grid.ini::ChronoSphereImpact` 采用 `Available`，`sim/events/events/cast/execution.rs` 调 `sim/motion/movement/relocation.rs::relocation_pass`，跳过运动器禁行的落点。 | [已有验收](../milestones/m10-ability-acceptance.md#strategic-cases)把受阻成员留在原处，用 `FV` 占格验证。空水面、海军落陆、桥上与断桥需单独明确，分开测沉没、乘员、击杀归属和施放方扣费。已有占格测试不能证明海陆处置。 |
+| 已验 · 逻辑 | **铁幕期内犀牛不能碾死敌兵。** `extenginerules.ini` 的 `IronCurtain.EffectOnOrganics` 允许有机目标无敌。`src/object.cpp` 与 `src/unit.cpp` 在移除前判断保护。原先直接移除，测试第 39 帧误杀。 | `curtain_preserves_life_lease_and_credit_until_a_fresh_contact` 逐帧核对保护期内生命不变、犀牛未入格、经验为零。到期后再次接触才移除并入格，获 200 经验。另验隐蔽和同槽复用不泄露来源。待实窗复测保护到期声画。 |
+| 已验 · 逻辑 | **战斗要塞可受令碾过敌车，静置不追碾。** `rulesmd.ini` 区分全碾压和免疫，`extenginerules.ini` 关闭主动碾压。`src/object.cpp` 判断碾压资格，`src/unit.cpp` 区分主动接近与实际接触。原先仅普通碾压，至第 110 帧犀牛仍存活。 | `fortress_crosses_an_enemy_tank_only_on_a_move_order` 验证静置不动，受令后移除敌车一次并获 900 经验。另验友军、铁幕、免疫基地车、另一要塞和桥面上下同坐标均不误杀。已验俯仰和音效绑定，待实窗复测混音。 |
+| 已验 · 交叉 | **伊文炸弹的倒计时与拆弹提示共用探测权限。** `rulesmd.ini:3804,4455,5051` 规定三方工程师 `BombSight=4`。按 `src/techno.cpp:1119–1124,1382,1436`、`src/bomb.cpp:251–271` 及 `src/infantry.cpp:2245–2247`，须先看见并识别目标。布设方可见炸弹，其他方须有本方探测器与目标的三维距离严格小于 4 格。此前仅凭目标身份就能读倒计时，远处工程师也会得到拆弹指令。 | [`defuse_requires_a_current_detector_not_just_an_owned_target`](../../crates/engine-client/tests/yr_core_equivalence/ordnance/visibility.rs) 已在两种迷雾和三种装配下验证同盟不共享探测、第三方看到炸弹也不能代拆、探测器离场即取消接近。[距离回归](../../crates/engine-sim/tests/observation/status_visibility.rs) 覆盖高差及恰好 4 格。另验三方工程师拆弹优先于维修。待实机切换观察方，对照倒计时、指针与断视野时的消失帧。 |
+| 已验 · 交叉 | **进厂当帧才移除单位并付款。** `src/infantry.cpp:652–675`、`src/unit.cpp:1608–1666` 要求进入建筑占地。研磨厂曾复用相邻登车动作，犀牛在门外就被回收并入账 900。研磨声及 `YAGRND_B/BD` 门动画见 `rulesmd.ini:738`、`soundmd.ini:5405–5406`、`artmd.ini:2501–2503,2538–2564,2593–2618`。 | `grinder_does_not_pay_for_a_unit_outside_or_after_interruption` 已验门外停止或厂房消失均保人、不付款。实际入厂只发一次研磨声，正常门动画持续 96 个逻辑帧后复位，普通载具仍可相邻登车。待现场对照受损厂门与声音同步。 |
+| 已验 · 逻辑 | **按各对象的归属计价，款项归厂主。** `rulesmd.ini:31,13527–13557`、`src/building.cpp:477–487`、`src/unit.cpp:1629–1650`、`src/parasite.cpp:436–494`。原先误拒受控者、漏退乘员款，敌方寄生者还会套用车主折扣。 | `grinder_pays_for_the_host_and_suppressed_land_parasite_once` 三路逐帧核对 `CMIN` 携带敌方 `DRON`，无工业工厂、仅车主有厂及仅寄生者有厂，分别入账 1900、1550、1775，无重复或逃逸。另验盟友嵌套交付与控制链清理。手动关机拒车、己方步兵可进，普通亏电不拒车。待复测海上寄生。 |
+| 部分 · 逻辑 | **超时空传送遇占用留在原位，空闲落点海陆错位才致死。** `rulesmd.ini` 与 `extenginerules.ini` 定义施放入口。`src/super.cpp` 选取单位，`src/teleport.cpp` 处理落地。原先空水面也被跳过。 | `tank_on_open_water_and_ship_on_dry_ground_receive_one_hostile_lethal_hit` 验证坦克入水、舰船上岸各致死一次。另验桥梁通断、悬浮供电、乘员、隐蔽目标、施放方归属与单次扣费。当前立即结算，未模拟逐帧下沉。待实窗复核落点声画。 |
 
 ### P1 · 进驻、维修、供电与战斗资格
 
-| 状态与类别 | 影响及证据 | 复测通过条件 |
+| 状态与类别 | 标准、源码与修前差异 | 实测结果及剩余复核 |
 | --- | --- | --- |
-| 静态 · 交叉 | **战斗要塞的乘员沿用步行武器。** `rulesmd.ini:3697,3843,5237` 为 `GI/GGI/YURIPR` 指定车内副武器。`src/infantry.cpp:3436–3437`、`src/techno.cpp:395–396,3180–3183` 还检查车内禁用。`sim/combat/weapons/selection.rs:53–72` 遍历乘员自身技能。`rules/combat.ini` 的 `GI` 只为驻楼另选武器，`rules/allied/roster.ini` 的 `GGI` 仅展开后有导弹，`rules/yuri/control.ini` 的 `YURIPRPulse` 需主动下令。 | [五射孔回归](../../crates/engine-client/tests/yr_core_equivalence/ports.rs)仅证实轮换。按 `rulesmd.ini:879–880,22797–22805,23161–23166,25356–25364,25526–25531` 核对 `GI` 普通与精英有效射程 7、8 格，`GGI` 能对地、对空发射导弹，射程 10 格。另查尤里改的心灵波、下车复原及 `BRUTE` 四种拳法在车内禁用（23951、23962、25195、25208 行）。 |
-| 静态 · 逻辑 | **坦克碉堡的入堡资格和开火资格不一致。** `rules/garrisons.ini::ArmoredSeat` 按 `ArmoredGuest` 放行。`rules/yuri/roster.ini` 的 `CAOS` 和 `rules/yuri/control.ini` 的 `MIND` 都有此标签。前者明确 `Bunkerable=no`，后者的 `Turret=yes` 是注释，炮塔缺省关闭。见 `rulesmd.ini:8656,8786,8831`、`src/techtype.cpp:286,738`、`src/techno.cpp:9746–9766`。 | 两车应拒入。`FV/HTK` 有炮塔，见 `rulesmd.ini:6682–6684,7654–7655`。两车可以进入，但 `sim/world/topology.rs:217–235` 对空车也因定义了载位而禁用射孔，`sim/combat/weapons/collector.rs:126` 跳过。分别测空车自身武器、载人车换装和乘员独立开火。保留[犀牛入位后开火](../../crates/engine-client/tests/yr_core_equivalence/ports.rs)和嵌套载具隔离。 |
-| 静态 · 逻辑 | **生化反应炉把狂兽人挡在门外。** `rulesmd.ini:5122,13183,13187–13189` 为 `BRUTE` 指定尺寸 2，`YAPOWR` 可吸纳五名步兵，单体尺寸上限 15。`src/building.cpp:476–486,5634–5638` 按人数计位与供电。`rules/yuri/roster.ini` 的狂兽人已挂 `YRPowerGuest`，但 `rules/yuri/base.ini` 的 `Container.SizeLimit=1` 经 `rules/passengers.ini::FriendlyCarrier` 和 `sim/world/topology/commit.rs::cargo_cost` 拒绝尺寸 2。 | 满血反应炉先收一名狂兽人再收四名普通步兵，总供电应从 150 增至 650，第六人不能进入。比较单人退出、卖出和受损后的供电及乘员条。载具、悬空兵、仍在控制他人的尤里不可因放宽尺寸而获准。 |
-| 静态 · 交叉 | **工程师不能修复盟友的受损建筑。** `src/infantry.cpp:746–755,2249–2274` 允许修理受损盟友建筑和中立可驻军建筑，进入时复查血量。`rules/economy.ini::EngineerRepairTargets` 在 `AllowRelation=Ally` 后另加 `Cond_SameOwner`，`yr-core/structures.ini` 的民用驻军预设未授予 `Repairable`。 | 分别对本方、盟友、可驻军中立建筑和敌方建筑下令。比较绿箭头、失去同盟、满血中断、入内补满及工程师是否消耗。保留桥头维修与敌方占领的独立条件。 |
-| 待验 · 交叉 | **遥控坦克断电停驶，选区、旧令和声音还需联验。** `rules/power.ini::CarrierLost` 归零移速，`LinkPowered` 控制开火和起伏。`src/techno.cpp:3029–3035,7114–7117,9789–9804` 停机时转守卫、取消选择并区分停机应答。`window/controls/keyboard.rs::valid_group_member` 核对归属和位置，`sim/motion/movement/motion.rs` 的零速路径跳过推进。`audio/allied.ini` 只见通常选择声。 | 两个控制中心逐个断电，最后一路失效时检查选区、编组召回和启停声。停电前后分别发移动，再复电且不补令，观察是否自行续走。对照 `rulesmd.ini:7448,7454–7455`、`soundmd.ini:5445–5456,5644–5646`。[既有回归](../../crates/engine-client/tests/yr_core_equivalence/field.rs)在复电后另发移动，不能证明旧令已清理。 |
-| 静态 · 交叉 | **神经突击车只有原地释放，缺少向敌方目标下达攻击的入口。** `rulesmd.ini:8777–8779,8828–8831,23734–23744` 把 `ChaosAttack` 设为主武器，禁止自行索敌与还击，允许部署开火。`src/techno.cpp:4377–4391,7192–7200,3805–3809` 区分主动点攻和被动寻敌，效果中心始终在自己脚下。`rules/yuri/roster.ini` 只有无目标的 `TriggerMode=Active`，`sidebar/yuri.ini` 绑定部署。`engine-client/src/session/input.rs:47–52` 和 `sim/combat/weapons.rs::weapon_abilities` 只识别带 `SearchArea` 的武器。 | 在 3 格内外对可见、可受影响的敌兵下令，核对攻击指针、接近、释放位置和 45 帧冷却。与原地部署共用冷却，失去目标不盲放。[现有用例](../../crates/engine-client/tests/yr_core_equivalence/nations.rs)显式请求脉冲。`extenginerules.ini:216` 允许弹头控制友伤，但本弹头 `rulesmd.ini:27241` 明确 `AffectsAllies=no`。 |
-| 静态 · 逻辑 | **高地打低地时，符合条件的武器没有射程增量。** `rulesmd.ini:949–955,23578–23582,25679–25681` 规定犀牛的弧线炮弹 `Cannon` 可吃高差加成。`src/techno.cpp:1474–1558` 区分双方是否着地、弹种、弹道与高差，弧线炮每 4 层增加 2 格，上限 2 格。`rules/combat.ini:284–285,372–385` 的两级主炮都用 5.75 格。`sim/combat/weapons.rs::elevation_factor` 和 `weapons/targeting.rs` 只用全局高差倍率，实战包未配，默认为 1。 | 在无阻挡的两级平台对比高差 3、4、8 层，目标距离 6.5 格。手动、自动和追击停止应一致，保留最小射程和弹道可达性。另验 `InvisibleLow` 的距离算法、不享受加成的弹种和空中目标，不扩大所有武器的半径。 |
-| 静态 · 逻辑 | **履带和轮式载具下坡没有配置 1.2 倍地表速度系数。** `rulesmd.ini:412–415`、`src/drive.cpp:1290–1315`、`src/ship.cpp:1270–1294` 先看目的地与当前高度和运动类型，再应用损伤修正。`sim/motion/movement/kinematics.rs::slope_factor_node` 支持按运动器取值，实战包沿用 `DownhillSpeedFactor` 默认 1。 | 让犀牛和多功能步兵车过相同坡道，比较平地、上坡、下坡的逐帧位移和限速。半血重测时 `extenginerules.ini:93` 的 0.8 已由 `rules/common.ini:132–136` 和 `yr-core/combat.ini::YDriveDamage` 接入，不再以早期记录的 0.75 判错。 |
-| 静态 · 交叉 | **狂兽人主副拳的动作和出手时机未分开。** `artmd.ini:205–208,14301–14302` 分别从 116、196 起播，在动作第 6、7 阶出手。`src/infatype.cpp:351–354`、`src/infantry.cpp:3073–3107` 到阶才重选武器和校验目标。`rules/yuri/weapons.ini` 的 `Hit.Delay=60` 经 `yr-core/combat.ini:45–69` 只设冷却。`visuals/yuri/units.ini` 的 `BruteSequence` 仅挂主拳。 | 用 `E2` 和 `HTNK` 分别引出两种拳法，逐帧比对动作、命中、声音和下次可攻击时间。出手前目标离开或失效应取消。现有[光标](../../crates/engine-client/tests/yr_core_equivalence/field/acquisition.rs)和[语音](../../crates/engine-client/src/window/audio/pack_tests.rs)只验选武器与声音，另抽查 `artmd.ini:282,302,311` 的 GI、狙击手、病毒狙击手。 |
-| 待验 · 交叉 | **步兵站立、卧射和部署时共用开火时机。** `src/infantry.cpp:1421–1427,3059–3105` 先检查出手阶，再处理动作结束。`E2` 的 `CONS` 图像 `FireUp=6`，`GI/GGI` 部署取 `DeployedFire`，缺独立副动作仍用 `FireUp=2`。未写 `FireProne` 时缺省 0。实战 `rules/combat.ini`、`rules/allied/weapons.ini` 对这些武器未挂独立起手，`SHK` 则两级均有 `ChargeTime=2`。 | 站立、卧倒、展开或收起、跨级换装时按 `artmd.ini:140,195,282,292` 对照第一次动作、武器提交和冷却起始。六帧动作的第 6 阶仍可能触发。抽查目标离开、撤令和失去观察权，不得把取消动作当成开火。 |
-| 部分 · 交叉 | **多座工厂能接手订单，缺少玩家持续指定主厂的入口。** `src/event.cpp:531–536`、`src/building.cpp:3835–3860` 同类工厂分海陆切换主厂并播报。`src/objtype.cpp:255–280` 优先可用主厂。`yr-core/structures.ini::YFactoryLine` 使用玩家共享队列，`window/sidebar/casters.rs` 以可用性与句柄排序，`sim/abilities/production/house.rs::choose` 优先当前执行者再找后备。 | 建两座同类工厂，各设不同集结点。切主厂、取消选中、继续下单，核对实际出厂位置与主厂标记。另测失电、易主、摧毁和恢复。`src/building.cpp:2511–2521` 的集结点确认语音应与切主厂分开，排除建造场及收矿设施。 |
-| 部分 · 逻辑 | **分段火箭的精英伤害是否叠加平台火力。** `rulesmd.ini:22,171–202` 分别定义 `VeteranCombat=1.1` 和火箭普通、精英伤害。`src/rocket.cpp:166,190,217,355–371` 记录发射者军衔，命中选择弹头和专用伤害。当前 `LauncherContext` 另带平台火力倍率。 | [实战导弹](../../crates/engine-client/tests/yr_core_equivalence/launches.rs)对同一重甲样本实测，V3 普通和精英为 139、307，无畏两发普通各 239，精英 527、473（次发截于剩余生命），[雷鸣双发](../../crates/engine-client/tests/m10_3_d4_pack.rs)普通各 159、精英各 219。M10.5 追到 `Explosion_Damage` 下游，分别隔离平台晋升、弹体数值和其他加成。现有数字只固定 Atomic 行为。 |
+| 已验 · 交叉 | **战斗要塞内按乘员资格换武器。** 过去沿用步行武器，普通美国大兵在 7 格处不开火，狂兽人仍能出拳。见 `rulesmd.ini:879–880,3697,3843,5237,22797–22805,23161–23166,23951,23962,25195,25208,25356–25364,25526–25531`、`src/infantry.cpp:3436–3437`、`src/techno.cpp:395–396,3180–3189`。 | `mobile_ports_replace_foot_weapons_and_forbid_melee` 已验普通与精英机枪射程 7、8 格，重装大兵 10 格地空导弹、尤里改心灵波、四种拳法禁用和下车复原。待现场核对移动射孔火光及弹道。 |
+| 已验 · 逻辑 | **坦克碉堡分别检查入堡与开火资格。** `rulesmd.ini:8656,8786,8831,6682–6684,7654–7655`、`src/techtype.cpp:286,738`、`src/techno.cpp:9746–9766`。原先误收禁入的 `CAOS` 和无炮塔的 `MIND`，有载位的合格车辆即使空车也不能开火。 | `bunker_checks_real_turret_and_uses_the_platform_weapon_only` 已验两车均被拒收。空 `FV` 发射自身武器，载美国大兵时换装。载人 `HTK` 只发射车载武器。内层乘员未独立开火。待复测其他换装组合和撤出时的画面。 |
+| 已验 · 逻辑 | **生化反应炉按人数计位与供电。** `rulesmd.ini:5122,13183,13187–13189` 规定狂兽人尺寸 2，反应炉单体尺寸上限 15，可收五名步兵。`src/building.cpp:476–486,5634–5638` 按人数结算。以前将单体上限设为 1，首名狂兽人即被拒绝。 | `reactor_counts_heads_and_rejects_a_vehicle_or_sixth_guest` 三路核对狂兽人和四名普通步兵依次入内，满血供电从 150 每人增加 100 至 650，第六人、坦克和火箭飞行兵均不获准。全部退出后恢复 150。待复测逐人退出、受损、卖出、控制中的尤里及乘员条变化。 |
+| 已验 · 交叉 | **工程师可修复友方及空置的中立可驻军建筑。** `rulesmd.ini:3807,4458,5054,21244–21246`、`src/infantry.cpp:746–755,2249–2274`。原先强制同一所有者，又漏掉民用驻军建筑。到达时须复查同盟关系和血量，维修不改变建筑归属。 | `engineers_recheck_the_alliance_and_repair_vacant_civilian_buildings` 已验盟友建造场与中立 `CAARMY01` 军帐修满并各消耗一人，敌方目标仍走占领。中途断盟保留工程师，两人并赴同一目标时只消耗先修好的一人。待现场核对绿箭头、满血取消及驻军变化时的指针。 |
+| 已验 · 交叉 | **遥控坦克只在最后一路控制失效时停机。** 修前只停驶，仍能选中并保留旧目标。按 `rulesmd.ini:7448,7454–7455` 和 `src/techno.cpp:3028–3035,7114–7117,9789–9804`，`rules/power.ini` 用 `ClearOrdersOnActivate` 清旧令，`BlockOrders` 拒新令。失联即移出选区，不能用编组召回，恢复后需重新下令。 | [双中心与声音](../../crates/engine-client/src/window/controls/continuous/missions.rs)逐一断开控制中心，核对停机、误选停机单位、恢复三种应答与 `soundmd.ini:5445–5456,5644–5646`。[三路逐帧回归](../../crates/engine-client/tests/yr_core_equivalence/field.rs) `field_orders_and_producer_choice_match_all_three_inputs_each_frame` 核对本行断复电、下行点攻和主厂集结点。实际扬声器播放与实窗操作待验。 |
+| 已验 · 交叉 | **神经突击车能主动点攻，也能原地部署。** 修前指向有效敌兵显示禁止。`rules/yuri/roster.ini` 让同一武器同时接受两种命令。3 格外先接近，范围内以自身为中心释放，友军不受影响。按 `rulesmd.ini:8777–8779,8828–8831,23734–23744,27241` 和 `src/techno.cpp:3805–3809,4377–4391,7192–7200`，不自行寻敌或还击。 | [点攻回归](../../crates/engine-client/src/window/controls/continuous/missions.rs)用 `manual-area.scene.ini` 验证攻击光标、远追、近处前后两名敌兵同时受影响，两种命令共用 45 帧冷却。途中失去目标不空放、不消耗冷却。另保留[部署用例](../../crates/engine-client/tests/yr_core_equivalence/nations.rs)。实窗连续改点和追击手感待验。 |
+| 已验 · 逻辑 | **犀牛地对地弧线炮每高 4 层增加 2 格射程，最多增加 2 格。** `rulesmd.ini` 规定 `Cannon` 受高差加成，`src/techno.cpp` 的 `Elevation_Distance` 区分着地与弹道。原先高 4 层仍按 5.75 格追击。 | `rhino_activation_and_automatic_fire_share_steps_and_cap` 验证相距 7 格时高 3 层不可射，高 4、8 层均可射，高 8 层仍打不到 8 格。另验点地预览、手动停步、直射斜距、最小射程和对空隔离。待实图复测崖边追击。 |
+| 已验 · 逻辑 | **履带和轮式载具下坡按平地的 1.2 倍推进，上坡保持平地速度。** `rulesmd.ini` 与 `extenginerules.ini` 分别规定坡速和受损速度。`src/drive.cpp` 和 `src/ship.cpp` 区分高差与损伤。原先实战包缺下坡系数，平地和下坡单步位移相同。 | `downhill_drive_is_independent_of_the_half_health_modifier` 对比犀牛、多功能步兵车满血和半血的定点位移。半血基础速度为满血的 0.8，下坡仍按受损平地速度乘 1.2。待实测连续坡道与编队限速。 |
+| 已验 · 交叉 | **狂兽人两种拳法到阶才命中。** `artmd.ini:205–208,14301–14302` 指定从 116、196 起播。`src/infatype.cpp:351–354`、`src/infantry.cpp:3073–3107` 要求出手时复查目标。旧包只播主拳，首击立即扣血。 | `strike_primary_and_secondary_do_not_land_before_their_stage` 三路逐帧核对，打 `E2`、`HTNK` 分别到第 6、7 阶才扣血并开始 60 帧冷却。撤令、目标离开或消失均取消。精英两拳的实机音画待验。 |
+| 已验 · 交叉 | **步兵按起手姿态确定出手阶。** `artmd.ini:140,195,282,292,302,311`、`src/infantry.cpp:1421–1427,3059–3105` 先出手再结束动作。旧包多数站射和卧射都立即提交。 | `strike_stage_depends_on_stance_and_rank_keeps_the_same_window` 验证动员兵第 6 阶、美国大兵及沙袋形态和重装大兵第 2 阶、两种狙击手第 5 阶，卧射缺省 0。`repeated_attack_keeps_the_paid_cast_and_changing_target_restarts_it` 验证同令同目标连点不重置前摇，换目标重新起手。部署中升阶待验。 |
+| 已验 · 交叉 | **再次左击已选中的另一座同类工厂可指定主厂。** 修前只会重复选择。现显示主厂标记，取消选中后仍按生产类别优先接新单，不转移在制订单，重复点击现任主厂不撤销。依据 `src/building.cpp:2429–2433,2511–2521,3835–3860`、`src/event.cpp:531–536` 和 `src/objtype.cpp:255–280`。 | [双兵营回放](../../crates/engine-client/src/window/sidebar/tests/production_visibility/primary.rs)从侧栏下单，核对实际出厂、抵达各自集结点、易主、摧毁重建与逐帧哈希。手动断复电用 `testing/switchable-factories.ini` 单验。[语音回归](../../crates/engine-client/src/window/controls/continuous/missions.rs)区分指定成功的 055 与有效出厂集结点的 100，建造场和无效落点不报 100。海陆混合生产仍需实窗复测。 |
+| 已验 · 逻辑 | **分段火箭按军衔选伤害，不叠加平台火力。** `rulesmd.ini` 分列 `VeteranCombat` 与三型导弹伤害。`src/rocket.cpp` 选弹头，`src/combat.cpp` 结算。原先精英 V3 对重甲扣 307。 | `rocket_damage_ignores_an_independent_platform_boost_and_clips_to_remaining_hp` 等实测每发伤害。普通与精英 V3 扣 139、279，无畏为 239、479，雷鸣为 159、199。无畏打剩余 800 血扣 479、321。其他装甲待验。 |
 
 ### P1 · 情报与操作反馈
 
-| 状态与类别 | 影响及证据 | 复测通过条件 |
+| 状态与类别 | 标准、源码与修前差异 | 实测结果及剩余复核 |
 | --- | --- | --- |
-| 待验 · 交叉 | **部署矿场受击可能播成基地警报。** `YAREFN` 的 2×2 占地及 `UndeploysInto=SMIN`、`ResourceGatherer=yes` 见 `artmd.ini:1800`、`rulesmd.ini:13318,13322`。`src/builtype.cpp:1892`、`src/building.cpp:2259`、`src/house.cpp:1375` 将它归入矿车受袭。`window/display.rs::attack_class` 却以是否挂采集路线判定矿车，展开宿主无路线，有路线的是工人。 | 同屏和屏外分别打击部署矿场、单个工人、普通基地及 `HARV`。核对 `window/audio.rs` 的语音类型、雷达与 Space 的位置。矿场和基地同时受击不应因同类去重吞掉其中一条。 |
-| 部分 · 交叉 | **渗透后缺少双方可区分的警报。** [实战回归](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)覆盖停电、窃款、科技、单座超武复位及雷达重盖。`src/building.cpp:8574–8655` 在成功渗透时给相关方登记事件并按结果播报。`rules/intelligence.ini` 经 `Intrusions` 触发结算，`window/display.rs::tactical_events` 与 `audio/` 未见相应的双向反馈入口。 | 让间谍真正进入矿厂、电厂及雷达，分别核对攻守方与无关第三方的语音和 Space。卫星有效时雷达渗透不应谎报重盖。按 `src/revent.cpp`，渗透事件可定位但可见期为零，不要求额外闪圈。失败或中途取消不得报成功。 |
-| 待验 · 交叉 | **反潜首次发现的战术告警需要联验。** `src/techno.cpp:8515–8546,8753–8761` 只对已探测、非盟友、未被迷雾遮住的隐蔽目标登记事件，`src/revent.cpp:70–88,405–445` 为青色警示。`rules/naval/roster.ini` 的隐蔽与探测器已接通。对照 `engine-client/src/presentation/tag_edges.rs`、`window/display.rs` 的实际事件和[独立测试配置](../../crates/engine-client/src/window/audio/observed_tests.rs)。 | 用驱逐舰探测敌方潜艇，验首次发现、失去接触、再次探测、关雷达及切换观察方。核对 Space 定位及 `rulesmd.ini:473–475` 的 6 格事件抑制。`extenginerules.ini:37–38` 的 `StealthSpeakDelay=1` 只给出一分钟间隔，零售 `evamd.ini` 未给隐形探测录音，默认不增加语音。 |
-| 口径 · 交叉 | **最后一座卫星离场后的探索记忆。** [D15](../milestones/m10-04-11-combat-and-production-audit.md#evidence)保留已探索地形，`rules/buildings.ini:453–463` 撤销全图视野，雷达遭渗透才另行重盖。`src/house.cpp:6656–6686` 在最后一个卫星来源消失时调用 `src/map.cpp:5745–5769` 清除探索并重建可见区。 | [现有回归](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)证明停电后远格先变雾，渗透后才回黑幕。另验两座卫星逐一卖出、摧毁、易主，保留近处己方视野。单独记录手动断电与全局亏电，不把它们等同于最后一座被毁。 |
-| 部分 · 交叉 | **科技建筑失守与普通建筑易主的提示不完整。** `src/building.cpp:3890–3907` 对需工程师的科技设施区分原主失守、新主取得。普通建筑走占领雷达事件。`engine-client/src/presentation/tag_edges.rs::gained` 和 `audio/eva.ini` 已接科技设施新主人提示，未见原主人失守及普通建筑通告。 | 对比从中立首次占领、从玩家手中夺回、普通敌方建筑破坏与接管。失败、暂时心控、归还中立或只恢复视野都不能冒充新占领。保留[秘密实验室原有验收](../milestones/m10-skirmish-acceptance.md#batch-f)。 |
-| 待验 · 表现 | **部分移除可能误报单位损失。** `src/foot.cpp:2072–2078` 排除 `Spawned`，建筑的 `src/building.cpp:5306–5312` 只记受击位置。`window/audio.rs:349–371` 对通过移除过滤的实体统一回退 `UnitLost`。`audio/library.ini:9` 排除部分主动消耗，`audio/battle.ini:326` 仍提供通用语音。 | 先逐个比较普通战车、建筑、`ASW/HORNET`（`rulesmd.ini:10669,10717`）和研磨入厂，再让它们同帧离场，检查错误提示是否抢占真正损失。另验本方卖出、工程师消耗和视野外移除。 |
-| 待验 · 表现 | **生产语音缺少阶段区分。** `src/sidebar.cpp:2371–2499` 区分训练、建造、暂停、取消与忙碌时追加。`src/house.cpp:1220–1224` 另有工厂在场、资金低于 100 的预警，受 `rulesmd.ini:781` 的 `SpeakDelay` 限制。`window/audio.rs` 对成功的队列请求统一发 `Building`，`Funds` 依赖拒单，另有 `audio/alerts.ini::FundsAdvisory` 的低款提示。`yr-core/production.ini` 的 `DuringCharge` 也可能在开工后才缺款。 | 三阵营分别首训步兵、追加、暂停、恢复、撤销、建造。测试资金 100→99、后续停付和补款，区分低款提醒、分期等待和真实拒单。比较事件、声音与订单状态，完成语音的既有测试不覆盖开工和暂停。 |
-| 部分 · 交叉 | **维修与电源操作有状态变化，缺少分阶段确认。** `audio/announcements.ini:80` 已绑定建筑维修启动。`rules/buildings.ini::ServiceTick` 扣款修车，`sim/abilities/abilities/approach/service.rs` 复验归属并判断离坪。`src/building.cpp:4990–5046,6864–6900` 分开入坪、资金不足、修好与手动通断电的语音。`window/audio.rs` 尚未从这些结果生成相应通告。 | [盟友维修回归](../../crates/engine-client/tests/yr_core_equivalence/repairs.rs)已验证客方付费。另验缺钱中止、满血离坪和中途易主。`src/techno.cpp:4736–4748`、`src/infantry.cpp:717–725` 的工程师修复和修桥分别核对 `urepair` 空间声、桥头语音和 Space。仅下令或修复失败不报完成。手动开关不得与全局低电混播。 |
+| 已验 · 交叉 | **部署后的奴隶矿场受击应报矿车遇袭。** `artmd.ini:1800`、`rulesmd.ini:13318,13322` 指明 `YAREFN` 占 2×2 格，可收起为 `SMIN`，并有采矿属性。`src/builtype.cpp:1892`、`src/building.cpp:2259`、`src/house.cpp:1375` 将其归为矿车。此前按采集路线判断，展开宿主没有路线，容易误报基地并吞掉附近的另一条警报。 | [`nearby_collector_and_base_hits_share_a_frame_but_not_their_suppression_window`](../../crates/engine-client/src/window/audio/alerts_tests/intelligence.rs) 对实战包中已部署的矿场与建造场注入同帧受击事件，验证按 `CollectorAlerts` 配置区分受击对象，两类警报分别去重，语音各触发一次，Space 可轮换到两个位置。相同事件再次送入时均被抑制，验证只到触发器和声样编号。待实机分别攻击屏内外的矿场、工人和 `HARV`，核对雷达标记与实际听感。 |
+| 已验 · 交叉 | **渗透结果应分别通知攻守双方。** 按 `src/building.cpp:8574–8655`、`src/revent.cpp:70–88,405–445` 和 `evamd.ini:1165–1195,1283–1338`，成功进入后按实际结果播报，事件可定位，显示期为零。此前实战包已能结算停电、窃款、科技和雷达重盖，双方缺少可区分的结果反馈。 | [`submitted_entry_and_transfer_only_notify_the_two_participants_on_success`](../../crates/engine-client/src/window/audio/alerts_tests/intelligence.rs) 已让间谍进入电厂、矿厂、雷达和科技中心，验证双方各收到一次相应提示、Space 指向目标，第三方无消息。间谍接近目标时仍保持静默，结算下一帧不重复播报。中途取消无通知，卫星有效时只留位置，不误报雷达重盖。待实机试听三阵营语音及同帧多处渗透时的播放次序。 |
+| 已验 · 交叉 | **反潜警报只在新发现时登记。** `src/techno.cpp:8515–8546,8753–8761`、`src/revent.cpp:70–88,405–445` 要求已探测、非盟友且未被迷雾遮住的隐蔽目标以青色提示。`rulesmd.ini:473–475` 规定 6 格抑制。此前持续接触也会重复触发。`extenginerules.ini:37–38` 只规定语音间隔，零售 `evamd.ini` 没有对应录音，默认不新增语音。 | [`destroyer_sonar_distinguishes_new_contacts_from_continuous_observation`](../../crates/engine-client/src/window/audio/alerts_tests/intelligence.rs) 已验驱逐舰初次探测敌潜艇、持续观察、失联重获、雷达停用及切换观察方的定位记录，并核对雷达标记颜色、半径和静音配置。连续观察同一目标只登记首次发现，失联后再次探测才重新登记。待实机检查多艘潜艇相距恰好 6 格时的抑制边界及 Space 定位。 |
+| 已验 · 交叉 | **最后一座卫星离场时按原主现有视野重建黑幕。** `rulesmd.ini:12216,12226` 规定 `GASPYSAT` 需要供电。`src/house.cpp:6656–6686`、`src/map.cpp:5745–5772` 在最后一处来源消失时清除探索并重建可见区。此前按 [D15](../milestones/m10-04-11-combat-and-production-audit.md#evidence) 保留远处地形，卖掉最后一座仍能看到远格。手动断电或全局亏电应保留探索记忆。 | [`last_satellite_rebuilds_shroud_from_physical_sight_for_the_former_owner`](../../crates/engine-client/tests/yr_core_equivalence/support/satellite.rs) 在经典黑幕和动态迷雾下三路验证逐座卖出、移除及工程师接管，近处仍可见，远格回黑。另验断电、恢复和雷达渗透。停电后远格在经典模式仍可见，在动态模式变雾。卫星在线时渗透雷达不会重盖。毁损用直接移除模拟，待实机以武器摧毁并核对多方视野。 |
+| 已验 · 交叉 | **科技设施失守和普通建筑易主都应通知相关玩家。** `src/building.cpp:3890–3907` 区分需工程师的科技设施由谁失去、由谁取得，普通建筑登记占领事件。`evamd.ini:1165–1195,1409–1414` 给出相应语音。此前只对科技设施的新主人提示，原主人失守及普通建筑接管缺少通告。 | [`submitted_entry_and_transfer_only_notify_the_two_participants_on_success`](../../crates/engine-client/src/window/audio/alerts_tests/intelligence.rs) 已让工程师接管秘密实验室和间谍卫星，核对成功前静默、双方消息、声样及 Space 定位，第三方不获通知。实验室取得与失守使用不同声样，普通建筑按占领事件分别定位。保留[秘密实验室验收](../milestones/m10-skirmish-acceptance.md#batch-f)。待实机复测临时心控、归还中立或恢复视野时是否误报易主。 |
+| 已验 · 表现 | **单位损失只报本方真实伤亡。** `rulesmd.ini:10669,10717`、`evamd.ini:1109–1115`、`src/foot.cpp:2072–2078`、`src/building.cpp:5306–5312` 区分子机离场、建筑受击与作战单位阵亡。此前混合移除把一次真实损失报了六次。 | `mixed_removals_report_only_a_real_local_loss` 已验同帧含敌车、建筑、舰载子机、工程师消耗和研磨，只有本方阵亡单位收到一次 064。实战入厂只派发一次 `bgrinda`，卖出有独立反馈。待现场听验视野外损失及同帧高优先级播报的打断顺序。 |
+| 已验 · 表现 | **按实际队首变化播报生产进度。** `src/sidebar.cpp:2371–2499`、`src/house.cpp:1220–1224`、`rulesmd.ini:781`、`evamd.ini:989–1025,1053–1059,1095–1101,1123–1129`。过去首训误用建造语音，未分清追加、暂停、撤单及开工后停付。 | `radio_follows_the_active_order_for_each_side` 已验三阵营首训 066、暂停 056、恢复 066、撤单 051、造车 052、完成 062，追加和取消队尾静默。有生产设施时余额 100 不报、99 提醒，间隔 1800 帧，补款续工不重复报开工。待现场听验快速连点下的排队顺序。 |
+| 已验 · 交叉 | **扣款才开修，欠款留站，修满离站。** 原先漏报，曾误将支付失败当作离站。见 `rulesmd.ini:33–36,2999`、`src/building.cpp:4951–5075,6864–6900`、`src/techno.cpp:1014–1046,4736–4748`、`src/infantry.cpp:717–725`、`src/house.cpp:1233–1247`、`evamd.ini:982–988,1032–1038,1060–1066,1081–1094,1151`、`soundmd.ini:3062–3064,5357–5361`。 | `service_arrival_and_final_paid_heal_are_separate_from_denial` 覆盖余额 0、2、3、6。站主收开修、复工及修满通知，途中用尽资金只通知付款方一次。补足后下一次扣款加 8 点并清除恐怖机器人。手动开关不叠播缺电，低电须有建造场，恢复后再报。待实机核对易主、`urepair` 声像及修桥定位。 |
 
 ### P2 · 动作、音效与遮挡
 
-| 状态与类别 | 影响及证据 | 复测通过条件 |
+| 状态与类别 | 标准、源码与修前差异 | 实测结果及剩余复核 |
 | --- | --- | --- |
-| 待验 · 表现 | **火箭飞行兵、谭雅副武器缺对应动作选择。** `artmd.ini` 的 `RocketeerSequence.FireFly` 为 `370,6,6`，`TanyaSequence.SecondaryFire/SecondaryProne` 均为 `458,6,6`。`extenginerules.ini:157` 允许水上使用副动作。`visuals/allied/units.ini` 已有空中切片，`engine-client/src/visuals/config.rs::pose_on_surface` 的常规选择只有部署、水上与站立，另见 `window/visuals/infantry.rs`。 | 对比 `JUMPJET` 空中开火和悬停，谭雅在陆上、卧倒及水面对可攻击目标切换双枪与 `Sapper`。副动作存在且副出手阶未定义时取 0。鲍里斯的 `LinkedEffect` 是独立照射路径，避免覆盖。 |
-| 静态 · 表现 | **固定翼飞机跨高桥时，阴影仍取底层地形。** `extenginerules.ini:273–279` 的高度缩放已有 `yr-core/visuals/units.ini::YRAircraft` 配置。`src/aircraft.cpp:305–344` 另按飞行高度、桥跨与邻格决定承影面。`engine-client/src/session.rs:94–104` 只给 `TerrainPacket` 写底层格高，`window/visuals/shadow.rs::append` 和 `subframe.rs::reanchor_air_shadows` 都从这张表取高度。 | 让 `ORCA` 或 `BEAG` 从桥头穿过连续高桥至水面，核对跨中和断桥两侧的承影高度、缩放及插帧，桥下低空不吸附到上层。分层地面载具夹具和普通坡面插帧均不能证明这一点。 |
-| 待验 · 表现 | **瞬发武器的光束或枪焰与发射轴不符。** `artmd.ini:217,868–879,929,989–990` 分别要求 `DESO` 站姿横移 25、`YTNK` 前移 140、`SREF` 的 `Weapon1FLH=48,0,184`、`SHAD` 炮轴 50 和 `175,0,10`。`visuals/soviet/roster.ini`、`visuals/yuri/units.ini` 前两项为 −25、160，后两项检查 `visuals/allied/units.ini` 与 `window/visuals/cue_effects.rs` 的源点回退。 | 对准八向目标逐发比枪焰、射线与炮口，另验 `YTNK/YAGGUN` 短连射是否按 `src/techno.cpp:629` 交替横移，检查视野外事件被过滤。已发生的直击不因调整特效延迟结算。 |
-| 待验 · 表现 | **巨炮开火后坐和转动音效缺实战绑定。** `rulesmd.ini:12419–12425` 指定炮管行程 8、压缩/停留/复位 3/3/40 帧，`soundmd.ini:2202–2206` 指定旋转声。`src/building.cpp:1027–1041` 独立绘制炮管，`src/techno.cpp:2426–2440,3998–4001` 管理转动声和后坐。`visuals/allied/structures.ini` 炮管使用 `yr-core/visuals/structures.ini` 的 `YRBuildingTurret`，未声明后坐。 | 从待机跟随目标转至发射，逐帧分开观察炮塔、炮管和影帧。对照旋转声的起止、距离与停转，复验转向越过前后遮挡分界及再次开火。已有初始朝向回归不证明后坐。 |
-| 待验 · 表现 | **狂兽人击杀普通步兵仍可能倒地。** `rulesmd.ini:571,27553` 的 `Battering` 指定 `InfDeath=10`。`src/infantry.cpp:320–417` 在普通人形目标上生成 `BRUTDIE`，`artmd.ini:15534–15537` 指定地面层、焦痕和 `InfantryPsyCrush`。`visuals/units/infantry.ini` 的 `E2` 未见对应覆盖，`window/visuals/infantry.rs::death_selection` 陆地缺省取 `Die1`。 | 在平地用普通和精英狂兽人击杀 `E2`，检查特殊死亡动画、声音、落地层与焦痕只触发一次。另测存活者、非人形目标和未授权观察者。 |
+| 已验 · 表现 | **飞行兵和谭雅按姿态、武器选帧。** `artmd.ini:14111–14114,14643–14645` 指定空中开火从 370 起，副武器站卧从 458 起，各 6 帧。`src/infantry.cpp:3035–3107` 与 `extenginerules.ini:157` 允许水上副动作。旧包漏选空中和副动作。 | `retail_animation_air_and_secondary_strips_follow_real_orders` 实测悬停、空中开火、复位及谭雅双枪与接近车辆后的副动作。同帧生灭的未授权目标不外泄。卧射和涉水已验选帧，涉水实击待验。 |
+| 已验 · 表现 | **飞机飞越可见高桥时，桥面承影。** `extenginerules.ini` 的 `HeightShadowScaling` 控制缩放，`src/aircraft.cpp` 结合高度和桥跨选面。原先整帧、插帧都取桥下水面。 | `air_shadow_uses_pack_aircraft_scale_over_the_switchable_water_span` 用 ORCA、BEAG 核对断桥、复通时的阴影高度与缩放，查询前后状态哈希相同。另验桥头插帧、桥下低飞不吸附、不可见断桥不改变阴影。仅验 CPU 数据，原版素材实飞、GPU 像素和连续缩放待复测。 |
+| 已验 · 表现 | **发射轴随连射交替侧偏。** `artmd.ini:217,868–879,929,989–990`、`src/techno.cpp:627–629` 指定辐射工兵横移 25、盖特坦克前移 140，曾错用 −25、160。`rulesmd.ini:24017–24019`、`soundmd.ini:972–973` 要求部署实际放射时发声，关闭径向波。 | 八向核对上述枪口及光棱、夜鹰、盖特机炮。`pack_deployed_field_reports_every_real_discharge_once_and_stops_on_release` 验证第 0、360、840 帧各触发一次，原地重新部署不误响。远近对位和听感待验。 |
+| 已验 · 表现 | **巨炮独立后坐和转动声。** `rulesmd.ini:12419–12425`、`soundmd.ini:2202–2206` 指定炮塔行程 0、炮管 8。`src/building.cpp:1027–1041`、`src/techno.cpp:2426–2440,9328–9369` 分管绘制、旋转声与后坐。旧包缺后坐与旋转声。 | `retail_animation_grand_cannon_tracks_and_resets_between_actual_shots` 实测追踪移动目标，两发均按 3、3、40 帧压缩、保持、复位。已验转动声独立启停。跨遮挡投影、距离与实际听感待验。 |
+| 部分 · 表现 | **狂兽人击杀普通步兵触发地面特殊死亡。** `rulesmd.ini:571,27553`、`artmd.ini:15534–15537`、`src/infantry.cpp:320–417` 指定 `BRUTDIE` 和 `InfantryPsyCrush`。`src/anim.cpp:1051–1054`、`src/smudtype.cpp:241–279,324–354` 约束焦痕。旧包漏接焦痕，重绘还会重复死亡。 | `retail_battering_plays_one_ground_death_for_one_actual_kill` 实击 `E2` 只播一条 60 帧地面死亡，音效起止各一次，第 30 帧留痕。按原生地表筛选，未复现旧瓦片标记与随机图池。精英和非人形目标待验。 |
 
 <a id="freeze-evidence"></a>
 
@@ -132,22 +132,22 @@
 
 ## 鼠标、键盘与命令
 
-实现入口见 [controls](../../crates/engine-client/src/window/controls/) 和[界面手册](../manual/08-interface-and-controls.md)。表现参考见 Base `src/app/input/cursor.rs`、`hotkeys.rs`、`selection_navigation.rs` 和 `src/ui/sidebar/command_bar.rs`。
+M10.5 的经典操控依据 `ra2-decomp/src/scroll.cpp:405–411,476–503`、`src/display.cpp:1691–1711,1744–1778,1827–1868` 和 `src/tactical.cpp:2570–2594`。见 [controls](../../crates/engine-client/src/window/controls/) 和[界面手册](../manual/08-interface-and-controls.md)。下列回归用客户端实际输入处理和会话验证命令，未注入操作系统鼠标事件。
 
 | 状态 | 对象 | 当前行为与差异 | 如何复验 |
 | --- | --- | --- | --- |
-| 已验 | 左右键与强攻 | 默认左键选择和下令，右键取消或拖屏。Atomic 另提供默认关闭的 `--right-click-orders`。Ctrl 强攻先选可见实体，再取鼠标指向的可见表面 | 同一像素分别摆桥面、桥下和迷雾目标，换键模式复查拾取及伤害 |
-| 部分 | 规划及路径点 | Shift 追加与 Z 折线编辑已有入口。完整规划、分步执行和撤销仍缺，底栏规划槽保持禁用 | 分别测试移动、攻击和目标模式取消。不能用仅绘制折线证明计划已提交 |
-| 部分 | 单选、框选与类型选择 | `visuals/hud/tactical.ini:77–82` 开启 `RangeVisibility=All`。`window/controls/selection.rs:129–165` 允许单击已识别、获准显示、配置了范围圈的非己方 `GAGAP/NAPSIS/MapNAPSIS`。只读查看不进入命令选区、编组或选中语音 | 在无待执行指令时单击盟军与敌方设施，检查失去视野和身份变化后及时撤圈。另测空框、建筑混选、Shift、双击同一对象及按住 T 连选 |
-| 待验 | 编队与命令线 | 十组编号、F 编队线、O 锁定已有实现。待核武装目标模式下能否进入编队线、攻击移动能否保持队形，以及锁存格的选择 | 同队分别下移动、攻击移动和中途改令，对比实际落点与队形 |
-| 待验 | 光标与滚屏 | 软件指针已有上下文、热点、动画和缺图回退。静止相机时的响应、焦点丢失、边界禁滚、滚轮捕获及中键行为需窗口复验 | 同时覆盖拖屏、跨入侧栏、窗口失焦、弹窗和缩放 |
-| 部分 | 快捷键及设置 | M/N 前后选择、Tab 外交、视角书签与用户覆盖已接。绑定冲突、组合键、解除绑定、菜单吞键和焦点返回仍需交叉验收 | 保存后重启，恢复默认，再用 Esc 逐层退出。禁止改写包内配置 |
+| 已验 | 左右键与强攻 | 普通启动与本地 `-SPAWN` 默认左键选择和下令，右键轻点先取消目标模式，再取消选区。已移除旧的右键下令开关。Ctrl 强攻先取可见实体，再取指向的可见表面 | [改绑与命令](../../crates/engine-client/src/window/controls/continuous/devices.rs)验证侧键选择、改绑强攻、攻移和编组。仍要用桥面、桥下、雾中目标在同一像素复查拾取和实际伤害 |
+| 部分 | 规划及路径点 | Shift 可追加命令。Z 开始编辑巡逻路径，再按 Z 或 Enter 提交，Esc 放弃草稿。底栏规划槽保持禁用，未提供完整的分步执行和撤销 | 分别检查移动、攻击、提交巡逻和取消目标模式后的实际任务，不能只看路径线 |
+| 已验 | 单选、框选与同类选择 | 修前框选后立即点地，第二次按放偏移 5 像素可清空选区。现在无 Shift 且真正框空时按松手点下令，框到对象但筛选后无合格成员时不补发。双击不扩选同类，按住 T 可连选。`RangeVisibility=All` 可只读查看获准识别的非己方 `GAGAP/NAPSIS/MapNAPSIS` 范围，不进入编组或触发选中声 | [首令回归](../../crates/engine-client/src/window/controls/continuous.rs) `box_then_first_ground_order_preserves_units_without_redraw` 覆盖 0、4、5、6 像素及斜向偏移，均保留两车且只发一次移动。另验折返、Shift、连续换队和 12 帧回放。实窗复测设施失去视野及身份变化后撤圈 |
+| 部分 | 编队与命令线 | 十个数字编组支持保存、召回、追加与居中，可分别改绑。默认 F 拖编队线、O 锁定队形。停止、散开按下时记录执行成员 | `stop_and_scatter_snapshot_members_at_key_down` 与 `consecutive_orders_capture_the_current_team_then_replay_every_tick` 已验切队后不串令。仍需比较移动、攻击移动和中途改令的实际队形，复测目标模式下拖线与锁定落格 |
+| 已验 | 主动滚屏、缩放和指针 | 指针停在屏幕边缘不再自动滚屏。右拖以按下点为原点，偏离后停住仍持续滚动，回原点、松手或失焦即停，拖动不会取消选区。可改用中键。滚轮默认平滑缩放，可改即时，缩放和滚屏速度独立。方向与热点参照 `src/scroll.cpp:547–576,636–735`、`src/mouse.cpp:596–604` 和 `extenginerules.ini:376–384` | `stationary_drag_scroll_is_clock_based_and_a_drag_never_cancels` 在 30、60、144 FPS 模拟两秒位移一致。`mid_zoom_box_and_first_ground_click_use_last_presented_geometry` 验证过渡中按已显示画面选取。另验四边四角静止、滚轮反向与热点。跨侧栏、雷达拖动和贴边放置仍需实窗复测 |
+| 已验 | 快捷键与输入归属 | 原先 F1–F4 书签和 F6/F7 调速绕过改键表。参照 `src/init.cpp:3719–3941,4182–4190`、`src/options.cpp:489–526` 和 `src/mainloop.cpp:628–648`，四组视角的保存与调用可分别改绑，调速、暂停、静音、聊天、信标和 Tab 外交也共用动作表。游戏控制或 Ctrl+K 录入组合键、鼠标键与滚轮。Esc、诊断和系统组合保留 | `edit_is_staged_conflict_checked_and_round_trips` 已验冲突、解绑与读回。[弹窗切换](../../crates/engine-client/src/window/controls/continuous/devices/modal.rs)已验松开 Tab 不撤掉按钮。[书签与时钟用例](../../crates/engine-client/src/window/controls/continuous/devices/shortcuts.rs)已验按显示画面保存战术中心、重绑、锁帧与输入隔离。重启后的实窗按键和焦点恢复另验 |
 
 <a id="hud-ui"></a>
 
 ## 侧栏、文本与局内提示
 
-查 [M7 验收](../milestones/m07-interface-acceptance.md)、[M8 操作回归](../milestones/m08-combat-acceptance.md#m8-e23-tools)和 [UI 画布](../../crates/engine-client/src/ui_canvas/)。参考 Base `src/render/bit_font.rs`、`src/app/presentation/sidebar_build.rs`、`src/ui/tooltips.rs`。
+M10.5 沿用原版面板和按钮，重新安排局内弹窗。按 Esc 或点选项按钮后，可从“游戏控制”调节游戏速度、滚屏、缩放和提示，进入声音、键盘与鼠标、显示页。Esc 逐层返回，放弃对局须确认。参照 `ra2-decomp/src/goptions.cpp:65–90,205–221,319–343` 和 `src/gamedlg.cpp:97` 的窗口 181、3003、182。`retail_skirmish_pack_canvas_countries` 在 `XMP29U2.MAP` 离屏核对三阵营控件、原图和盟蓝、苏红、尤紫的按钮像素。见[菜单检查](../../crates/engine-client/src/window/visuals/skirmish_tests/render/menu.rs)、[UI 画布](../../crates/engine-client/src/ui_canvas/)、[M7 验收](../milestones/m07-interface-acceptance.md)和 [M8 操作回归](../milestones/m08-combat-acceptance.md#m8-e23-tools)。
 
 | 状态 | 对象 | 现有能力 | 保留差异或复验条件 |
 | --- | --- | --- | --- |
@@ -155,8 +155,8 @@
 | 待验 | 队列手势 | 支持普通入队、取消和待放 | 按下与释放跨控件、暂停后撤销、Shift 批量、Ctrl 无限和 Alt 插队分别实测。无真实订单状态时不画无限符号 |
 | 部分 | 电力、资金与操作模式 | 电力柱、资金跳字、维修、变卖和切换电源已有入口 | 断电恢复、目标易主、按空地退出与失焦重入要核对实际光标和声音 |
 | 部分 | 提示和消息 | 有战场名称、价格、按键及有界消息队列 | 对照普通控件延时、文字溢出、队列原因和低分辨率遮挡。屏上旁白与聊天消息另需来源 |
-| 部分 | 字体和本地化 | 位图字体、中文回退、测量与裁剪可用 | 复杂字形整形、双向排版、断行缩字、占位符和复数语言目录仍待设计。Windows 和 Linux 要用相同样例比较 |
-| 取舍 | 布局 | 实战保留经典布局 | 多列侧栏已从范围移除。自由拖动布局、高清辅助显示不作为原版缺口 |
+| 部分 | 字体和本地化 | 原先英文、数字优先走点阵。现在按用途分别选字和回退，正文、快捷键默认用高清系统字体，资金和倒计时优先 `GAME.FNT`。原版加载见 `src/bittext.cpp:309`，用途分流与独立字号为 Atomic 扩展 | `font_roles_validate_independent_fallback_lists` 检查独立覆盖和非法引用，`font_cjk_font_rasterizes_distinct_characters` 验证汉字字形，`fractional_canvas_text_uses_matching_measurement_and_clipping` 验证非整数倍率下的测量与裁剪。Windows 与 Linux 仍需以中英混排、长昵称、9999→10000 和 02:37 比较测量与裁剪。复杂整形、双向排版和复数目录未覆盖 |
+| 部分 | 窗口、布局与倍率 | 侧栏每行保留两枚生产图标，进度图随阵营，缺图用对应色细条。窗口可选分辨率，无边框跟随桌面，切换后 12 秒未确认自动恢复。按实际像素高度和 `WorldHeight=720` 计算战场基准，保留玩家缩放和战术中心。界面、字号、指针分别从自动值调整，热点跟随指针 | [视口回归](../../crates/engine-client/src/window/viewport.rs)验证高度与超宽适配、暂停时确认倒计时。[输入回归](../../crates/engine-client/src/window/controls/continuous/devices/modal.rs)模拟最小化、失焦、切到 1080p、4K、3440×1440 后旧松手无效。另验[三阵营 12 个页签](../../crates/engine-client/tests/presentations/skirmish_pack_canvas.rs)。真实跨屏 DPI、普通启动和本地 `-SPAWN` 中的反复切换仍待手测 |
 
 <a id="radar"></a>
 
@@ -181,7 +181,7 @@
 | 状态 | 主题 | 目前能验证什么 | 仍需关注 |
 | --- | --- | --- | --- |
 | 已验 | 血条与选框 | 步兵 8 格、车机 17 格、建筑沿边排列。黄色和红色阈值含 50% 和 25% | 缩放时血条、编队号、军衔与载荷标记相对位置保持一致。敌方载荷不外泄 |
-| 部分 | 世界标记 | 已接指令线、集结线、范围圈、修理与电力提示、实际入账飘字 | [主厂选择](#priority-checks)、生产内容文字、舰载槽和吸收仓 Pip 仍须核对各自的公开状态。赏金按启用配置单验。心控连线仅在两端可见时绘制，临时与永久标记分开。无正半径时不画圈 |
+| 部分 | 世界标记 | 已接指令线、集结线、范围圈、修理与电力提示、实际入账飘字和[本方主厂标记](#priority-checks) | 生产内容文字、舰载槽和吸收仓 Pip 仍须核对各自的公开状态。赏金按启用配置单验。心控连线仅在两端可见时绘制，临时与永久标记分开。无正半径时不画圈 |
 | 已验 | 心灵探测器 | `NAPSIS/MapNAPSIS` 限获授权一方接收敌方最后目的地在探测范围内的行动线及核弹落点警示，不授予单位或地形视野。[行动线与授权](../../crates/engine-client/tests/yr_core_equivalence/identity/signals.rs)和[逐帧离屏用例](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/sensors.rs)分别核对命令与显示 | 复测 15 格边界、追加点移出、切换同盟、停电与拆除时的清除，核弹 `PSIWARN` 的新图案见下行。主动揭幕和范围反隐分别验收 |
 | 口径 | 核弹预警图案 | **玩家指定默认使用独立的 `psiwarn.shp` 和 `anim.pal`，索引 0–14 每帧 1 个逻辑帧，循环 15 帧。** 这项显示选择覆盖标准 `artmd.ini:16292–16304` 的 `PSIWARN Image=MOUSE`。原始零售定义无 `Image` 改写，`src/animtype.cpp:225–245` 按节名取 SHP。标准表的 `mouse.shp` 第 78–87 帧与 `extenginerules.ini:349` 的 `DesolatorDeploy=78,10,4` 共用绿色辐射标志，普通指针仍取 `mouse.sha`，没有证据表明核弹预警调用第 191–198 帧的感叹号 | 旧十帧的对照只证明鼠标两份素材对应帧的索引与边框相同。`visuals/hud/tactical.ini:94` 已启用独立动画。`retail_intent_lines_need_power_and_the_impact_warning_loops_all_ring_frames` 通过，15 帧非空互异，第 16 帧回到首帧，切换观察方清空。图案选择不改变发送权限与落点。 |
 | 已验 | 雾边与遮挡 | 有逐像素迷雾、建筑残影、VXL 主体与阴影时钟、坡面深度和桥隧遮挡回归 | 用连续帧观察阴影接缝和洞口换层。静态截图只证明该帧正确 |
@@ -236,14 +236,14 @@
 
 ## 对局、联机与外部边界
 
-对照 Base `src/app/frontend/cncnet_spawn.rs`、`src/app/presentation/observer_strip.rs` 和 `src/app/input/diplomacy.rs`。当前启动条件以[启动协议和复现流程](testing-and-replays.md)为准。
+局内弹窗的暂停与输入分开处理。本地时钟下，游戏选项、放弃确认和改键会暂停对局，外交名单不暂停。放弃确认仅退出本地对局，不向其他玩家发送投降。外交参照 `ra2-decomp/src/resources/gamemd.rc` 的窗口 115 与 `src/radar.cpp:2100–2184,2283–2304,2327–2362`。启动条件见[启动协议和复现流程](testing-and-replays.md)。
 
 | 状态 | 对象 | 保留边界与验收方式 |
 | --- | --- | --- |
-| 部分 | 终局 | 有胜负结算和局内通知。判定胜负、结束输入、播放提示、退出交接需分别复验。没有可靠战绩账本时不能推算击杀、损失与建造统计。局外结果页由启动器负责 |
-| 部分 | 聊天、外交与信标 | [本地回归](../milestones/m10-skirmish-acceptance.md#batch-f)覆盖实时对局 J 放置信标、第四个替换最早者、雷达脉冲与输入权限。外交信息只读。[M10 两种模式](../milestones/m10-skirmish-acceptance.md#modes)判定同盟资格与胜负。[M13](../roadmap.md#m13)再验跨端请求、消息、信标广播与接收授权 |
+| 已验 | 整局胜负与退出 | 原顶部英文提示改为在战术区居中显示 `GRFXTXT.SHP` 胜利帧 2、失败帧 3，缺图用文字。见 `src/house.cpp:2789,2817`、`src/tactical.cpp:1105–1126`。本方提前淘汰只提示一次，不结束全局。整局结束后关闭弹窗、停止接令，按 `rulesmd.ini:772` 的 `SavourDelay=.1` 等待 90 个逻辑帧，EVA 忙时最多再等两秒后自动退出。[终局回归](../../crates/engine-client/src/window/outcome.rs)覆盖中立方排除、同帧全灭、限帧及录制保护。不同速度下的实窗停留、设备发声和退出交接待验，局外结果页由启动器负责 |
+| 部分 | 聊天、外交与信标 | 默认 Tab 或外交按钮打开只读弹窗，替换调试列表。按公开槽位列出参与者，本方在前，每页 8 行，不列空槽与中立方。无公开姓名显示槽号。阵营旗和房间玩家色分开，关系随可信同盟变更刷新，无击杀列或玩家改盟入口。[名单回归](../../crates/engine-client/src/window/popups.rs) `diplomacy_reads_trusted_changes_live_and_respects_locked_alliances` 验证禁盟和关系变化，另用合成 32 行核对滚动边界。[本地信标](../milestones/m10-skirmish-acceptance.md#batch-f)已验 J 放置、第四个替换最早者、雷达脉冲与输入权限。[两种模式](../milestones/m10-skirmish-acceptance.md#modes)判定同盟资格与胜负。真实房间、跨端请求、聊天、信标广播与接收授权归 [M13](../roadmap.md#m13) |
 | 待做 | 观察席 | 显示夹具可验证旗帜、底板和时间。真实观察者准入、视野范围、输入限制和切换清理归 [M13](../roadmap.md#m13) |
-| 部分 | 现场、存档和回放 | F9 可导出命令、地图和规则供无头复验。缺少帧耗时和完整鼠标轨迹时无法据此证明卡顿原因。[M12 存读档](../roadmap.md#m12)与交互式回放另验 |
+| 部分 | 现场、存档和回放 | 读取、保存、删除在游戏选项中原位灰显，`Action=Unavailable` 不读写文件。原版入口见 `src/goptions.cpp:120–155` 和 `src/loaddlg.cpp`，实际存读档归 [M12](../roadmap.md#m12)。F9 导出命令、地图和规则供无头复验，自动退出需等已受理的现场包完成。`terminal_result_counts_logical_ticks_waits_for_audio_and_honors_explicit_capture` 检查等待条件。真实落盘与交互式回放另验，现场包不提供完整鼠标轨迹或帧耗时 |
 | 取舍 | 外围 | 大厅、账号、房主选图、局外战役壳和联机房间均留在外部。只读启动协议、地图转换与回放不能算成已完成联机 |
 
 <a id="origin-classification"></a>

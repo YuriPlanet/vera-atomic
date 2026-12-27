@@ -36,11 +36,13 @@ impl ToolName {
     }
 }
 
-/// Deploy is the contextual action on a selected object. PickSelf is
+/// ClickSelf overrides the selected-object click while Deploy remains the
+/// explicit deployment order and the default self-click. PickSelf is
 /// explicitly armed and points at a caster, independent of selection.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum TacticalAbility {
     Deploy,
+    ClickSelf,
     PickSelf(ToolName),
 }
 
@@ -68,7 +70,7 @@ impl TacticalAbility {
         };
         Ok(Some(match value.as_str() {
             "Deploy" => Self::Deploy,
-            "PickSelf" => {
+            "PickSelf" | "ClickSelf" => {
                 if rules.abilities[id.0 as usize]
                     .cast_steps
                     .iter()
@@ -80,8 +82,11 @@ impl TacticalAbility {
                     })
                 {
                     return Err(error(
-                        "PickSelf requires a skill without additional cast targets",
+                        "self targeting requires a skill without additional cast targets",
                     ));
+                }
+                if value == "ClickSelf" {
+                    return Ok(Some(Self::ClickSelf));
                 }
                 section.strip_prefix("Button:").and_then(Self::pick)
                     .ok_or_else(||error("PickSelf needs a 1..32 character ASCII button name (letters, digits, _ or -)"))?

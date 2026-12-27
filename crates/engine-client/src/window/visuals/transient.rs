@@ -46,16 +46,6 @@ impl SceneVisuals {
             )?;
         }
         dropped += self.apply_cue_effects(cues, frame, host);
-        if let (Some((config, assets)), Some(terrain)) = (&mut self.assets, terrain) {
-            self.smudges.append_art(
-                config,
-                assets,
-                &mut self.sprites,
-                terrain,
-                now,
-                frame.fog.as_ref(),
-            )?;
-        }
         dropped += self.emitters.update(
             emitters::Observation {
                 frame,
@@ -94,6 +84,31 @@ impl SceneVisuals {
                 },
                 &mut self.animation_pool,
             )?;
+        }
+        if let Some(host) = host
+            && terrain.is_some()
+        {
+            dropped += self.place_clip_marks(frame, host);
+        }
+        if let (Some((config, assets)), Some(terrain)) = (&mut self.assets, terrain) {
+            self.smudges.append_art(
+                config,
+                assets,
+                &mut self.sprites,
+                terrain,
+                now,
+                frame.fog.as_ref(),
+            )?;
+            #[cfg(test)]
+            if let Some(audit) = &mut self.audit {
+                self.smudges.observe_marks(
+                    audit,
+                    config,
+                    &self.animation_pool.stamps,
+                    now,
+                    &self.sprites,
+                );
+            }
         }
         Ok(dropped)
     }

@@ -348,21 +348,36 @@ impl Sim {
         self.cancel_gather(&sorted);
         for entity in sorted {
             self.clear_force_attack(entity);
-            if self.air_waypoints(entity).is_none() {
-                continue;
-            }
-            let body = self
-                .entities
-                .vector_bodies
-                .get_mut(entity.slot)
-                .expect("validated flight");
-            body.order_source = None;
-            let flight = body.waypoints_mut().expect("validated guidance");
-            flight.clear_orders();
-            flight.holding = self.entities.positions[entity.slot as usize].cell_floor();
+            self.clear_flight_orders(entity);
         }
         self.movement.work.orders_accepted += 1;
         true
+    }
+
+    fn clear_flight_orders(&mut self, entity: SlotHandle) {
+        if self.air_waypoints(entity).is_none() {
+            return;
+        }
+        let body = self
+            .entities
+            .vector_bodies
+            .get_mut(entity.slot)
+            .expect("validated flight");
+        body.order_source = None;
+        let flight = body.waypoints_mut().expect("validated guidance");
+        flight.clear_orders();
+        flight.holding = self.entities.positions[entity.slot as usize].cell_floor();
+    }
+
+    /// Status transitions own no player input and must not count as admitted
+    /// commands. Reuse the same cancellation and ground lease rules as Stop.
+    pub(crate) fn clear_field_orders(&mut self, entity: SlotHandle) {
+        self.cancel_gather(std::slice::from_ref(&entity));
+        self.clear_force_attack(entity);
+        self.cancel_combat_movement(entity);
+        self.clear_flight_orders(entity);
+        self.cancel_approach(entity);
+        self.interrupt_weapon_operations(entity);
     }
 
     pub(crate) fn issue_route_move(&mut self, entity: SlotHandle, target: CellCoord) -> bool {

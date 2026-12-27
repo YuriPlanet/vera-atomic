@@ -252,6 +252,7 @@ fn poll_only_private_and_non_deterministic_predicates_never_compile() {
         ("Cond_Chance(50)", "deterministic"),
         ("Cond_ValueGT(Draw(10,7),1)", "deterministic"),
         ("Cond_ValueLT(HP(Target),5)", "deterministic"),
+        ("Cond_ValueLT(OwnedCount(Plant,Target),5)", "deterministic"),
     ] {
         reject(&format!("{data}Condition={predicate}\n"), error);
         reject(

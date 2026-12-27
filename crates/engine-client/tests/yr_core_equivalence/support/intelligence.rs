@@ -142,7 +142,11 @@ fn infiltrate(sim: &mut Sim, s: &Symbols, target: EntityId, x: i32, y: i32) {
 }
 
 fn setup(input: Compilation) -> (Sim, Symbols) {
-    let (mut sim, s) = match_with(input, 5, 10001, &[]);
+    setup_with_fog(input, None)
+}
+
+fn setup_with_fog(input: Compilation, mode: Option<engine_schema::FogMode>) -> (Sim, Symbols) {
+    let (mut sim, s) = roster_with_fog(input, 5, 10001, &[], 2, mode);
     sim.step(&[
         spawn(&s, PLAYER, "SMCV", 11, 11),
         Command::AddCounter {
@@ -232,7 +236,22 @@ fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
             sim.step(&[Command::Despawn { entity: tank }]).unwrap();
             let health = sim.health(target).unwrap();
             assert!(health.0 < full.0);
+            // Approach until the engineer can detect the charge, before selecting Defuse.
+            sim.step(&[Command::Move {
+                house: PLAYER,
+                entities: vec![technician],
+                target: CellCoord { x: 14, y: 13 },
+                append: false,
+            }])
+            .unwrap();
+            for _ in 0..300 {
+                if sim.position(technician).unwrap().cell_floor() == (CellCoord { x: 14, y: 13 }) {
+                    break;
+                }
+                tick(&mut sim, 1);
+            }
             let start = sim.position(technician);
+            assert_eq!(start.unwrap().cell_floor(), CellCoord { x: 14, y: 13 });
             sim.step(&[spawn(&s, AGENT, "IVAN", 19, 10)]).unwrap();
             let bomber = sim
                 .entities()
@@ -273,7 +292,10 @@ fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
                 assert_eq!(
                     sim.context_cast(PLAYER, technician, target),
                     s.ability(expected),
-                    "{engineer}"
+                    "{engineer}: technician at {:?}, target at {:?}, diagnostics {:?}",
+                    sim.position(technician),
+                    sim.position(target),
+                    sim.diagnostics()
                 );
                 assert_eq!(
                     armed(&sim),
@@ -506,7 +528,7 @@ fn delayed_demolition_survives_planter_loss_and_does_not_follow_a_reused_slot() 
 fn radar_infiltration_only_clears_unobserved_memory_after_satellite_power_loss() {
     use engine_sim::FogCell;
     for input in inputs() {
-        let (mut sim, s) = setup(input);
+        let (mut sim, s) = setup_with_fog(input, Some(engine_schema::FogMode::ShroudAndFog));
         let radar = site(&mut sim, &s, "NARADR", 15, 10);
         let sat = site(&mut sim, &s, "GASPYSAT", 15, 15);
         let far = CellCoord { x: 40, y: 36 };
@@ -527,6 +549,12 @@ fn radar_infiltration_only_clears_unobserved_memory_after_satellite_power_loss()
         assert_eq!(sim.fog_cell_with_mask(2, far), FogCell::Unexplored);
     }
 }
+
+#[path = "satellite.rs"]
+mod satellite;
+
+#[path = "grinder.rs"]
+mod grinder;
 
 #[test]
 fn grinder_prices_follow_the_product_scale_only_at_intake() {
@@ -553,8 +581,8 @@ fn grinder_prices_follow_the_product_scale_only_at_intake() {
                 _ => {}
             }
             let before = funds(&sim, &s);
-            super::super::naval::embark(&mut sim, &s, passenger, processor);
-            tick(&mut sim, 120);
+            grinder::approach(&mut sim, processor, passenger);
+            wait_for_entry(&mut sim, passenger);
             assert!(!sim.is_alive(passenger), "{name} {:?}", sim.diagnostics());
             assert_eq!(
                 funds(&sim, &s) - before,
@@ -592,8 +620,8 @@ Train.Frames=100
         .unwrap();
     let passenger = unit(&sim, &s, "SalvageProbe");
     let before = funds(&sim, &s);
-    super::super::naval::embark(&mut sim, &s, passenger, processor);
-    tick(&mut sim, 120);
+    grinder::approach(&mut sim, processor, passenger);
+    wait_for_entry(&mut sim, passenger);
     assert!(!sim.is_alive(passenger));
     assert_eq!(funds(&sim, &s) - before, 300);
 }

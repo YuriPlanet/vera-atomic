@@ -483,9 +483,9 @@ fn cmisl_normal_and_elite_warheads_deliver_200_and_250_base_damage() {
             "elite={elite} expected {expected_round:?} got {launched:?}"
         );
         assert_eq!(damage.len(), 2, "elite={elite}");
-        // On heavy armor 200 gives 159. Elite uses 250 and snapshots one
-        // 1.1 firepower multiplier before the fixed-point 80% resistance.
-        let expected_hit = if elite { 219 } else { 159 };
+        // Staged payloads use their nominal amount once. The fixed-point
+        // 80% heavy armor resistance rounds both HP deltas down.
+        let expected_hit = if elite { 199 } else { 159 };
         assert_eq!(damage, vec![expected_hit, expected_hit], "elite={elite}");
     }
 }

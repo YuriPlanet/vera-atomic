@@ -166,7 +166,9 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                         .tiles
                         .iter()
                         .find(|tile| {
-                            tile.ramp.unwrap_or(0) == 0 && tile.width == 60 && tile.height == 30
+                            tile.ramp_id().unwrap_or(0) == 0
+                                && tile.width == 60
+                                && tile.height == 30
                         })
                         .unwrap();
                     check_ground(&gpu, &resource, flat.clone());
@@ -176,7 +178,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                                 .terrain
                                 .tiles
                                 .iter()
-                                .find(|t| t.ramp == Some(ramp))
+                                .find(|t| t.ramp_id() == Some(ramp))
                                 .unwrap_or_else(|| panic!("missing retail ramp {ramp}"));
                             let mut ore = resource.clone();
                             ore.frame = assets
@@ -301,7 +303,7 @@ fn check_ground(
         tiles: vec![tile],
         ..Default::default()
     };
-    let radius = i32::from(art.tiles[0].ramp.unwrap_or(0) == 0);
+    let radius = i32::from(art.tiles[0].ramp_id().unwrap_or(0) == 0);
     for x in -radius..=radius {
         for y in -radius..=radius {
             terrain.cells.push(engine_render_proto::Cell {

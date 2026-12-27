@@ -98,6 +98,7 @@ impl<'a> Geometry<'a> {
                 depth_mode: self.depth_mode,
                 highest_band: self.highest_band,
                 world_clip: self.world_clip.map(|(rect, _)| (rect, mapped_boundary)),
+                vxl_fxaa: self.vxl_fxaa,
                 fog: self.fog.clone(),
                 light_stamps: self.light_stamps.clone(),
                 dropped_stamps: self.dropped_stamps,

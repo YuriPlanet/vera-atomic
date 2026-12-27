@@ -49,6 +49,7 @@ Debris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=3\nDebris.Mot
         pose: Some(pose),
     };
     let death = CueKind::EntityDestroyed {
+        contact_source: None,
         ability: None,
         entity: Handle(1),
         template: tree,

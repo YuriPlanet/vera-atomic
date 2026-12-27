@@ -69,6 +69,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
             frame: 5,
             sequence: 0,
             kind: CueKind::EntityDestroyed {
+                contact_source: None,
                 ability: None,
                 entity: Handle(1),
                 template: symbols.template(template).unwrap().0,
@@ -86,6 +87,27 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
             usize::from(template == "GAPOWR"),
             "destroyed {template}"
         );
+    }
+    for (template, asset) in [("GI", "igensqua"), ("HTNK", "vcrusha")] {
+        let cue = Cue {
+            frame: 5,
+            sequence: 0,
+            kind: CueKind::EntityDestroyed {
+                contact_source: Some(Handle(2)),
+                ability: None,
+                entity: Handle(1),
+                template: symbols.template(template).unwrap().0,
+                pose: Some(Pose {
+                    position: point,
+                    layer: RenderLayer::Ground,
+                    surface_id: 0,
+                }),
+                warhead: None,
+            },
+        };
+        let triggers = audio.triggers(&[cue]);
+        assert_eq!(triggers.len(), 1);
+        assert_eq!(audio.sound(triggers[0].sound).unwrap().asset, asset);
     }
     for (event, assets) in [
         (

@@ -19,10 +19,14 @@ mod networks;
 #[path = "pace.rs"]
 mod pace;
 
+#[path = "air_spread.rs"]
+mod air_spread;
 #[path = "armament.rs"]
 mod armament;
 #[path = "authority.rs"]
 mod authority;
+#[path = "contact_passage.rs"]
+mod contact_passage;
 #[path = "control.rs"]
 mod control;
 #[path = "handoff.rs"]
@@ -41,8 +45,12 @@ mod service_limits;
 mod standard;
 #[path = "storage.rs"]
 mod storage;
+#[path = "strike.rs"]
+mod strike;
 #[path = "support.rs"]
 mod support;
+#[path = "weapon_terrain.rs"]
+mod weapon_terrain;
 const PLAYER: HouseId = HouseId(0);
 
 // Single-input fixtures keep independent simulations without launching the
@@ -92,6 +100,17 @@ fn match_roster(
     ore: &[(i32, i32, &str)],
     houses: u32,
 ) -> (Sim, Symbols) {
+    roster_with_fog(input, side, cash, ore, houses, None)
+}
+
+fn roster_with_fog(
+    input: Compilation,
+    side: u32,
+    cash: i64,
+    ore: &[(i32, i32, &str)],
+    houses: u32,
+    fog_mode: Option<engine_schema::FogMode>,
+) -> (Sim, Symbols) {
     let ground = TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -103,6 +122,7 @@ fn match_roster(
         .flat_map(|y| (0..64).map(move |x| (CellCoord { x, y }, ground)))
         .collect();
     let scene = InitialScene {
+        fog_mode,
         resources: ore
             .iter()
             .map(|&(x, y, name)| InitialTileResource {

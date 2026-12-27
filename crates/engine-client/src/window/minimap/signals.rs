@@ -33,12 +33,13 @@ impl Minimap {
                 .as_ref()
                 .is_some_and(|view| Some(view.observer) != frame.observer)
         {
+            self.contacts.clear();
             return;
         }
-        let mut locate = |history: &mut EventHistory, point, color| {
+        let locate = |map: &mut Self, history: &mut EventHistory, point, color| {
             history.push(project_point(point));
             if frame.radar_enabled {
-                self.push_pulse(Pulse {
+                map.push_pulse(Pulse {
                     at: frame.frame,
                     point,
                     hit: None,
@@ -52,6 +53,7 @@ impl Minimap {
         if let Some(color) = style.site_color {
             for event in host.sim().site_announcements(LOCAL_HOUSE) {
                 locate(
+                    self,
                     history,
                     Point {
                         x: event.position.x.to_bits(),
@@ -63,10 +65,18 @@ impl Minimap {
             }
         }
         let Some(color) = style.detection_color.filter(|_| frame.radar_enabled) else {
+            self.contacts.clear();
             return;
         };
         for e in &frame.entities {
-            if !sensed_contact(host, frame, e)
+            if !sensed_contact(host, frame, e) {
+                continue;
+            }
+            // Remember every contact, even if another signal suppresses its
+            // ping. A continuous sighting must not restart after the cooldown.
+            let key = e.observed_key();
+            let previous = self.contacts.insert(e.handle, (key, frame.frame));
+            if previous.is_some_and(|(prior, _)| prior == key)
                 || !history.accept(
                     frame.frame,
                     Alert::Detected,
@@ -78,6 +88,7 @@ impl Minimap {
                 continue;
             }
             locate(
+                self,
                 history,
                 Point {
                     x: e.x,
@@ -87,5 +98,6 @@ impl Minimap {
                 color,
             );
         }
+        self.contacts.retain(|_, (_, seen)| *seen == frame.frame);
     }
 }

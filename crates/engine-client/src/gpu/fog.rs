@@ -18,7 +18,8 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
     o.color = v.color; o.fog_pos = v.fog_pos; return o;
 }
-@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return fog_ground(v.color, v.fog_pos, v.position.xy); }
+fn shade(v:Output)->vec4<f32>{return fog_ground(v.color,v.fog_pos,v.position.xy);}
+fn world_tag(v:Output)->f32{return select(0.,0.5,light_sample_allowed(v.fog_pos));}
 "#;
 
 pub(super) const MARKER_SHADER: &str = r#"
@@ -34,7 +35,8 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.color = v.color; o.fog_pos = v.fog_pos; return o;
 }
 fn premul(c:vec4<f32>)->vec4<f32>{return vec4<f32>(c.rgb*c.a,c.a);}
-@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> {
+fn world_tag(v:Output)->f32{return select(0.,0.5,light_sample_allowed(v.fog_pos.xy));}
+fn shade(v:Output)->vec4<f32> {
     if (v.fog_pos.z == 0.0) { return premul(v.color); }
     if (v.fog_pos.z > 1.5) {
         var coverage=vec2<f32>(0.);
@@ -86,6 +88,10 @@ fn fog_state(cell: vec2<i32>) -> u32 {
     let at = cell - fog_uniform.bounds.xy;
     if (any(at < vec2<i32>(0)) || any(at >= fog_uniform.bounds.zw)) { return 0u; }
     return min(textureLoad(fog_texture, at, 0).r, 2u);
+}
+// A cleared material sample cannot be used as an antialiasing neighbour.
+fn light_sample_allowed(pos:vec2<f32>)->bool {
+    return fog_uniform.options.x==0u || fog_state(vec2<i32>(floor(pos)))==2u;
 }
 fn fog_level(cell: vec2<i32>) -> vec2<f32> {
     let state = fog_state(cell);
@@ -150,12 +156,47 @@ fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, 
     if (total <= 0.0) {return vec2<f32>(0.0);}
     return vec2<f32>(clamp(coverage/total,0.0,1.0),1.0);
 }
+// A compact radial kernel is evaluated in continuous map coordinates. At each
+// diamond boundary the entering/leaving row has zero weight. The two masks
+// share the same nine state reads; no terrain colour is sampled here.
+fn smooth_fog_weight(cell: vec2<i32>, local: vec2<f32>, state: u32) -> vec2<f32> {
+    var density=vec2<f32>(0.);
+    var nearest=vec2<f32>(2.25);
+    let delta=local-vec2<f32>(0.5);
+    for(var y=-1;y<=1;y++){
+        for(var x=-1;x<=1;x++){
+            if(x==0 && y==0){continue;}
+            let offset=vec2<i32>(x,y);
+            let distance=vec2<f32>(offset)-delta;
+            let d2=dot(distance,distance);
+            let neighbor=fog_state(cell+offset);
+            let dark=vec2<bool>(neighbor==0u,neighbor!=2u);
+            let basis=max(0.,1.-d2/2.25);
+            let w=basis*basis;
+            density+=select(vec2<f32>(0.),vec2<f32>(w*w),dark);
+            nearest=min(nearest,select(vec2<f32>(2.25),vec2<f32>(d2),dark));
+        }
+    }
+    // The farthest point on a cell edge is sqrt(.5) from an adjacent
+    // centre. Closing that contour guarantees an opaque unexplored side.
+    // Include the footprint of edge pixels at fractional zoom in the dark band.
+    let guard=vec2<f32>(1.)-smoothstep(vec2<f32>(0.57),vec2<f32>(0.98),nearest);
+    let average=smoothstep(vec2<f32>(0.002),vec2<f32>(0.54),density);
+    // Leave a visible core even in a single isolated, uncovered cell.
+    let core=smoothstep(vec2<f32>(0.68),vec2<f32>(1.12),nearest);
+    let coverage=max(guard,average*(vec2<f32>(1.)-core*min(vec2<f32>(0.8),density*1.8)));
+    let fog=select(coverage.y,1.,state==1u);
+    return vec2<f32>(coverage.x,select(fog,0.,fog_uniform.options.y==1u));
+}
 fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
     let cell = vec2<i32>(floor(pos));
     let local = fract(pos);
     let center = fog_level(cell);
     // Never reveal unexplored terrain, including the dark side of an edge.
     if (fog_state(cell) == 0u) { return center; }
+    if (fog_uniform.stamp_mode.y != 0u) {
+        return smooth_fog_weight(cell,local,fog_state(cell));
+    }
     let edge = 0.15;
     var result = center;
     let west = clamp((edge - local.x) / edge, 0.0, 1.0) * 0.5;
@@ -479,7 +520,12 @@ impl FogGpu {
         };
         let uniform = FogUniform {
             stamp_bounds: self.stamps.bounds,
-            stamp_mode: [u32::from(self.stamps.rgb()), 0, 0, 0],
+            stamp_mode: [
+                u32::from(self.stamps.rgb()),
+                u32::from(fog.is_some_and(|f| f.smooth_edges)),
+                0,
+                0,
+            ],
             bounds: [min[0], min[1], size[0] as i32, size[1] as i32],
             color_opacity: [
                 to_linear(color[0]),

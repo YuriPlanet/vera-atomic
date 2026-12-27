@@ -32,10 +32,14 @@ impl Sim {
         else {
             return false;
         };
-        if loco.mode != Some(engine_schema::LocomotorMode::Ground)
-            || loco.speed_per_tick.is_none_or(|n| n <= 0)
-            || self.combined_modifier(actor, engine_schema::ModifierKind::MoveSpeed) <= 0
-        {
+        let mobile = match loco.mode {
+            Some(engine_schema::LocomotorMode::Teleport) => true,
+            Some(engine_schema::LocomotorMode::Ground) => {
+                loco.speed_per_tick.is_some_and(|n| n > 0)
+            }
+            _ => false,
+        };
+        if !mobile || self.combined_modifier(actor, engine_schema::ModifierKind::MoveSpeed) <= 0 {
             return false;
         }
         straight::open_cross_configured(

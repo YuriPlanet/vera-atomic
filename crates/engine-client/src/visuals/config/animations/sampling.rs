@@ -69,6 +69,21 @@ impl Clip {
             .max()
             .map_or_else(|| self.duration(), |delay| self.duration_for(delay))
     }
+    /// First visit to a source frame, including a reversed or repeated strip.
+    #[cfg(feature = "window")]
+    pub(crate) fn first_visit(&self, frame: u32) -> u64 {
+        let stage = if self.reverse {
+            self.visual.idle.frames - 1 - frame
+        } else {
+            frame
+        };
+        let repeats = if stage >= self.loop_end {
+            self.extra()
+        } else {
+            0
+        };
+        (u64::from(stage) + repeats) * u64::from(self.ticks)
+    }
     pub(crate) fn duration(&self) -> u64 {
         self.duration_for(self.ticks)
     }

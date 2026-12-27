@@ -28,6 +28,53 @@ pub(super) fn buckets(
 #[cfg(test)]
 mod tests;
 
+// The centre cache belongs to the current terrain. Computing all centres before
+// writing corners makes an incremental edit independent of cell/draw order.
+type Centers = HashMap<(i32, i32), [f32; 4]>;
+
+fn pack_rgb(rgb: [f32; 3]) -> u32 {
+    let [r, g, b] = rgb.map(|value| (value.clamp(0., 4.) * 255.).round() as u32);
+    // Bit 31 marks interpolated lighting, including an all-black light field.
+    0x8000_0000 | (b << 20) | (g << 10) | r
+}
+
+fn center_light(
+    cell: &engine_render_proto::Cell,
+    profile: Lighting,
+    lights: &LightGrid,
+) -> [f32; 4] {
+    let sample = lights.sample(
+        profile,
+        [cell.x as f32 + 0.5, cell.y as f32 + 0.5],
+        cell.height,
+    );
+    [
+        sample.tint[0],
+        sample.tint[1],
+        sample.tint[2],
+        sample.intensity,
+    ]
+}
+
+fn corner(centers: &Centers, x: i64, y: i64) -> [f32; 3] {
+    let mut channels = [0.; 3];
+    let mut count = 0;
+    for y in [y - 1, y] {
+        for x in [x - 1, x] {
+            let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) else {
+                continue;
+            };
+            if let Some(light) = centers.get(&(x, y)) {
+                for i in 0..3 {
+                    channels[i] += light[i] * light[3];
+                }
+                count += 1;
+            }
+        }
+    }
+    channels.map(|v| v / count.max(1) as f32)
+}
+
 impl StaticGeometry {
     fn relight_one(
         &mut self,
@@ -37,38 +84,55 @@ impl StaticGeometry {
         draw: usize,
     ) {
         let cell = &terrain.cells[self.keys[draw].2];
-        let sample = lights.sample(
-            profile,
-            [cell.x as f32 + 0.5, cell.y as f32 + 0.5],
-            cell.height,
-        );
+        let light = if lights.smooth_terrain {
+            self.light_centers[&(cell.x, cell.y)]
+        } else {
+            center_light(cell, profile, lights)
+        };
+        let corners = if lights.smooth_terrain {
+            let (x, y) = (i64::from(cell.x), i64::from(cell.y));
+            [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)]
+                .map(|(x, y)| corner(&self.light_centers, x, y))
+        } else {
+            [[
+                light[0] * light[3],
+                light[1] * light[3],
+                light[2] * light[3],
+            ]; 4]
+        };
         let start = draw * 6;
         if !self.texture_vertices.is_empty() {
-            let light = [
-                sample.tint[0],
-                sample.tint[1],
-                sample.tint[2],
-                sample.intensity,
-            ];
+            let packed = if lights.smooth_terrain {
+                corners.map(pack_rgb)
+            } else {
+                [0; 4]
+            };
             for vertex in &mut self.texture_vertices[start..start + 6] {
                 vertex.lighting = light;
+                vertex.light_corners = packed;
             }
         } else {
             let base = self.unlit_colors[draw];
-            let color = [
-                base[0] * sample.tint[0] * sample.intensity,
-                base[1] * sample.tint[1] * sample.intensity,
-                base[2] * sample.tint[2] * sample.intensity,
-                base[3],
-            ];
-            for vertex in &mut self.vertices[start..start + 6] {
-                vertex.color = color;
+            for (vertex, i) in self.vertices[start..start + 6]
+                .iter_mut()
+                .zip([0, 1, 2, 0, 2, 3])
+            {
+                let [r, g, b] = corners[i];
+                vertex.color = [base[0] * r, base[1] * g, base[2] * b, base[3]];
             }
         }
     }
 
-    /// Initial map-wide lighting setup; later changes use `relight_regions`.
+    /// Initial map-wide lighting setup; later changes use 'relight_regions'.
     pub fn relight(&mut self, terrain: &TerrainPacket, profile: Lighting, lights: &LightGrid) {
+        self.light_centers.clear();
+        if lights.smooth_terrain {
+            self.light_centers.reserve(terrain.cells.len());
+            for cell in &terrain.cells {
+                self.light_centers
+                    .insert((cell.x, cell.y), center_light(cell, profile, lights));
+            }
+        }
         for draw in 0..self.keys.len() {
             self.relight_one(terrain, profile, lights, draw);
         }
@@ -82,8 +146,19 @@ impl StaticGeometry {
         lights: &LightGrid,
         regions: &[[i32; 4]],
     ) -> Vec<Range<usize>> {
+        if lights.smooth_terrain == self.light_centers.is_empty() && !self.keys.is_empty() {
+            self.relight(terrain, profile, lights);
+            return std::iter::once(0..self.terrain_vertex_count()).collect();
+        }
         let mut dirty = HashSet::new();
         for &[x0, y0, x1, y1] in regions {
+            let halo = i32::from(lights.smooth_terrain);
+            let (x0, y0, x1, y1) = (
+                x0.saturating_sub(halo),
+                y0.saturating_sub(halo),
+                x1.saturating_add(halo),
+                y1.saturating_add(halo),
+            );
             for y in y0.div_euclid(16)..=y1.div_euclid(16) {
                 for x in x0.div_euclid(16)..=x1.div_euclid(16) {
                     if let Some(cells) = self.light_buckets.get(&(x, y)) {
@@ -99,6 +174,13 @@ impl StaticGeometry {
         }
         let mut dirty: Vec<_> = dirty.into_iter().collect();
         dirty.sort_unstable();
+        if lights.smooth_terrain {
+            for &draw in &dirty {
+                let cell = &terrain.cells[self.keys[draw].2];
+                self.light_centers
+                    .insert((cell.x, cell.y), center_light(cell, profile, lights));
+            }
+        }
         let mut ranges: Vec<Range<usize>> = Vec::new();
         for draw in dirty {
             self.relight_one(terrain, profile, lights, draw);

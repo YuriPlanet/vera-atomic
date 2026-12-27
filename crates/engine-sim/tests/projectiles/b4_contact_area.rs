@@ -501,6 +501,78 @@ Vitality.MaxHP=150
 }
 
 #[test]
+fn terrain_mismatch_can_be_nonlethal_and_cannot_remove_a_lease_during_commit() {
+    use engine_schema::CastStepId;
+    use engine_sim::{
+        AbilityEffectSite, PresentationEvent, RuntimeUnsupportedEffect, RuntimeUnsupportedReason,
+    };
+    let (base, _) = RULES.split_once("CastSteps=").unwrap();
+    let rules = format!(
+        "{}CastSteps=Pick,Move
+[CastStep:Pick]
+Input=Cell
+[CastStep:Move]
+Input=Cell
+CaptureArea=ContactArea
+CaptureOrigin=Previous
+Effects=Eff_Relocate(TargetGroup,TargetCell,Available,OnTerrainMismatch=Blast)
+[SurfaceSpan:Pool]
+SurfaceId=8
+From=3,2
+To=3,2
+Height=1
+LandType=Water
+",
+        base.replace("Radius=2.5", "Radius=0.4")
+    );
+    let mut f = with_rules(&rules);
+    f.sim.set_presentation_enabled(true);
+    cast(&mut f, deck(3));
+    let cell = CellCoord { x: 3, y: 2 };
+    confirm(
+        &mut f,
+        AbilityTarget::Surface(SurfaceTarget {
+            node: SurfaceNode {
+                cell,
+                surface: SurfaceId(8),
+            },
+            position: center(cell),
+        }),
+    );
+    assert_eq!(f.sim.health(f.deck), Some((60, 100)));
+    assert_eq!(f.sim.health(f.under), Some((100, 100)));
+    let pose = f.sim.spatial_pose(f.deck).unwrap();
+    assert_eq!(pose.surface_id, 7);
+    assert_eq!(pose.position, center(CellCoord { x: 3, y: 1 }));
+    assert!(f.sim.presentation_events().iter().any(|e| matches!(e,
+        PresentationEvent::DamageApplied{entity,pose:Some(hit),..} if *entity==f.deck && *hit==pose
+    )));
+    let invalid = rules.replace(
+        "Eff_DealDamage(Target,40,Warhead=Blast)",
+        "Eff_DestroyEntity(Target)",
+    );
+    let c = compile_ini("invalid-relocation.ini", &invalid).unwrap();
+    let ability = c.symbols.ability("Pulse").unwrap();
+    let error = Sim::try_new_on_map(
+        c.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map(),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error.details.iter().any(|detail| matches!(detail.reason,
+            RuntimeUnsupportedReason::AbilityEffect(id,AbilityEffectSite::CastStep(CastStepId(_)),
+                RuntimeUnsupportedEffect::Operation{named:Some(_),..}) if id==ability
+        )),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn unavailable_tail_does_not_vacate_source_for_the_next_offset() {
     let (base, _) = RULES.split_once("CastSteps=").unwrap();
     let rules = format!(

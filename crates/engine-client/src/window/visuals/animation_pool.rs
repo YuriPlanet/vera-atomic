@@ -15,6 +15,10 @@ const CELL: f64 = 4_294_967_296.0;
 
 #[derive(Clone)]
 struct Instance {
+    #[cfg(test)]
+    observed_binding: Option<(usize, u32)>,
+    #[cfg(test)]
+    drawn: Option<(u64, bool)>,
     phase: super::phase::Phase,
     clip: usize,
     start: u64,
@@ -24,7 +28,33 @@ struct Instance {
     offset: [f32; 3],
     attached: Option<Attachment>,
     started: bool,
+    marked: bool,
     sequence: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ClipStamp {
+    pub clip: usize,
+    pub sequence: u32,
+    pub position: [f32; 3],
+}
+
+impl Instance {
+    fn stamp(&mut self, clip: &crate::visuals::AnimationClip, age: u64, out: &mut Vec<ClipStamp>) {
+        if !self.marked
+            && clip
+                .smudge
+                .as_ref()
+                .is_some_and(|m| age >= clip.first_visit(m.frame))
+        {
+            self.marked = true;
+            out.push(ClipStamp {
+                clip: self.clip,
+                sequence: self.sequence,
+                position: self.position,
+            });
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -60,7 +90,10 @@ struct TrailSample {
 
 #[derive(Default)]
 pub(super) struct Pool {
+    #[cfg(test)]
+    pub audit_enabled: bool,
     instances: Vec<Instance>,
+    pub(super) stamps: Vec<ClipStamp>,
     sounds: Vec<SoundEvent>,
     previous: BTreeMap<Handle, TrailSample>,
     last_frame: Option<(Option<u32>, u64)>,
@@ -79,6 +112,10 @@ impl Pool {
             return 1;
         }
         self.instances.push(Instance {
+            #[cfg(test)]
+            observed_binding: None,
+            #[cfg(test)]
+            drawn: None,
             phase: Default::default(),
             clip,
             start,
@@ -88,6 +125,7 @@ impl Pool {
             attached: None,
             until_healed: 0,
             started: false,
+            marked: false,
             sequence,
         });
         0
@@ -116,6 +154,10 @@ impl Pool {
                     .wrapping_add(u64::from(tag));
                 let clip = b.clips[(seq % b.clips.len() as u64) as usize];
                 let lost = self.emit(clip, now, position, seq as u32);
+                #[cfg(test)]
+                if lost == 0 {
+                    self.instances.last_mut().unwrap().observed_binding = Some((i, tag));
+                }
                 if lost == 0 && b.follow {
                     self.instances.last_mut().unwrap().owner = Some(entity.observed_key());
                 }
@@ -167,6 +209,7 @@ impl Pool {
         } = input;
         let defs = &config.animations;
         self.replaced.clear();
+        self.stamps.clear();
         if defs.clips.is_empty() {
             self.instances.clear();
             return Ok(0);
@@ -200,7 +243,9 @@ impl Pool {
                     && !entity.blueprint_pending
                     && sim
                         .zip(engine_sim::EntityId::from_wire(entity.handle.0))
-                        .is_some_and(|(s, id)| s.active_statuses(id).any(|v| v == status))
+                        .is_some_and(|(s, id)| {
+                            s.status_visible_to(frame.observer.map(engine_sim::HouseId), id, status)
+                        })
             })
         };
         let sounds = &mut self.sounds;
@@ -243,6 +288,8 @@ impl Pool {
                 && now >= item.start
                 && item.phase.elapsed(now - item.start) >= duration
             {
+                // A skipped draw must still consume a crossed mark at most once.
+                item.stamp(clip, duration, &mut self.stamps);
                 if item.started && sounds.len() < MAX_ANIMATIONS * 2 {
                     sounds.push(sound(
                         clip.name.clone(),
@@ -323,7 +370,13 @@ impl Pool {
                     });
                     let clip =
                         b.clips[(e.handle.0.wrapping_add(slot) % b.clips.len() as u64) as usize];
-                    dropped += self.emit(clip, now, position, e.handle.0 as u32);
+                    let lost = self.emit(clip, now, position, e.handle.0 as u32);
+                    #[cfg(test)]
+                    if lost == 0 {
+                        self.instances.last_mut().unwrap().observed_binding =
+                            Some((i, e.template_id));
+                    }
+                    dropped += lost;
                 }
             }
             self.previous = next;
@@ -535,6 +588,10 @@ impl Pool {
                         continue;
                     }
                     self.instances.push(Instance {
+                        #[cfg(test)]
+                        observed_binding: Some((binding_id, key.1)),
+                        #[cfg(test)]
+                        drawn: None,
                         phase: Default::default(),
                         clip,
                         start,
@@ -544,6 +601,7 @@ impl Pool {
                         attached: None,
                         until_healed: threshold,
                         started: false,
+                        marked: false,
                         sequence: cue.sequence,
                     });
                     self.replaced.insert((cue.frame, cue.sequence));
@@ -560,6 +618,23 @@ impl Pool {
 
     // Fragment trails are emitted after cue processing. Draw only the new suffix
     // so that frame zero is visible even when one render equals one logic tick.
+    #[cfg(test)]
+    pub(super) fn audit(
+        &self,
+        audit: &mut crate::visuals::audit::Recorder,
+        config: &VisualConfig,
+        now: u64,
+    ) {
+        for item in &self.instances {
+            if let Some((tick, visible)) = item.drawn
+                && tick == now
+            {
+                let id = item.owner.map_or(u64::from(item.sequence), |e| e.handle.0);
+                audit.clip(config, item.clip, item.observed_binding, id, visible);
+            }
+        }
+    }
+
     pub(super) fn draw_from(
         &mut self,
         first: usize,
@@ -576,6 +651,7 @@ impl Pool {
             if now < item.start {
                 continue;
             }
+            item.stamp(clip, elapsed, &mut self.stamps);
             if !item.started {
                 queue_start(
                     &mut self.sounds,
@@ -596,6 +672,20 @@ impl Pool {
             };
             let visual = assets.animation_frame(config, item.clip, stage)?;
             let opacity = visual.opacity;
+            #[cfg(test)]
+            if self.audit_enabled {
+                item.drawn = Some((
+                    now,
+                    opacity > 0.
+                        && visual
+                            .frame
+                            .rgba()
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|p| p[3] > 0),
+                ));
+            }
             if let Some(shadow) = &visual.shadow {
                 scene.instances.push(SpriteInstance {
                     entity: item.owner.map_or(Handle(u64::MAX), |o| o.handle),

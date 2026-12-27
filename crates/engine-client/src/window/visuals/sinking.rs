@@ -205,6 +205,7 @@ mod tests {
             frame,
             sequence: 0,
             kind: CueKind::EntityDestroyed {
+                contact_source: None,
                 ability: None,
                 entity: handle,
                 template,

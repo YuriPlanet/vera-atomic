@@ -4,7 +4,7 @@
 //! Display a single projection of each active product on its native icon.
 use crate::{
     sidebar::{GridVisual, SidebarDraw},
-    sidebar_render::measure_scaled_text,
+    sidebar_render::{measure_role, measure_scaled_text},
     ui_canvas::{budget::HudBudget, layout::intersect},
 };
 
@@ -26,12 +26,12 @@ pub(super) fn labels(
 ) {
     let [left, top, right, bottom] = slot.rect;
     let mut limit = right;
-    let mut label = |value: &str, start: f32, size: f32| {
-        let height = if value.is_ascii() { 8. } else { 12. };
+    let mut label = |value: &str, start: f32, size: f32, role: crate::ui_canvas::FontRole| {
+        let height = crate::sidebar_render::measure_height(role, value, 1.);
         let bounds = [
             start - 2. * size,
             top,
-            start + measure_scaled_text(value, size) + 2. * size,
+            start + measure_role(role, value, size) + 2. * size,
             (top + (height + 2.) * size).min(bottom),
         ];
         let clip = intersect(slot.clip, bounds);
@@ -41,6 +41,7 @@ pub(super) fn labels(
                 color: [0., 0., 0., 0.60],
             });
             out.push(SidebarDraw::ClippedText {
+                role,
                 origin: [start.round(), top + size],
                 text: value.to_owned(),
                 color,
@@ -52,7 +53,7 @@ pub(super) fn labels(
     if let Some(n) = slot.quantity {
         let digits = n.to_string();
         let w = measure_scaled_text(&digits, scale);
-        label(&digits, right - w, scale);
+        label(&digits, right - w, scale, crate::ui_canvas::FontRole::Body);
         limit -= w + 2. * scale;
     }
     if let Some(text) = slot
@@ -64,14 +65,14 @@ pub(super) fn labels(
         if available <= 0. {
             return;
         }
-        let width = measure_scaled_text(text, 1.).max(1.);
+        let width = measure_role(slot.caption_role, text, 1.).max(1.);
         let fit = (available / width).min(scale);
         let x = if slot.quantity.is_some() {
             left + 2. * scale
         } else {
             left + (right - left - width * fit) * 0.5
         };
-        label(text, x, fit);
+        label(text, x, fit, slot.caption_role);
     }
 }
 

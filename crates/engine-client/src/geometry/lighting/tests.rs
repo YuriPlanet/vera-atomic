@@ -46,7 +46,7 @@ fn changed_regions_match_full_relight_without_touching_the_map() {
         position: [11.5, 10.5],
         ..old
     };
-    for textured in [false, true] {
+    for (textured, smooth) in [(false, false), (true, false), (true, true), (false, true)] {
         let build = || {
             if textured {
                 StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap()
@@ -55,18 +55,35 @@ fn changed_regions_match_full_relight_without_touching_the_map() {
             }
         };
         let mut changed = build();
-        changed.relight(&terrain, Lighting::default(), &LightGrid::new(&[old]));
+        changed.relight(
+            &terrain,
+            Lighting::default(),
+            &LightGrid::new(&[old]).with_terrain_smoothing(smooth),
+        );
         let ranges = changed.relight_regions(
             &terrain,
             Lighting::default(),
-            &LightGrid::new(&[new]),
+            &LightGrid::new(&[new]).with_terrain_smoothing(smooth),
             &[[9, 9, 12, 12], [10, 9, 13, 12]],
         );
         assert!(ranges.iter().map(|r| r.len()).sum::<usize>() < terrain.cells.len() * 6 / 10);
         assert!(ranges.windows(2).all(|w| w[0].end < w[1].start));
         let mut full = build();
-        full.relight(&terrain, Lighting::default(), &LightGrid::new(&[new]));
+        full.relight(
+            &terrain,
+            Lighting::default(),
+            &LightGrid::new(&[new]).with_terrain_smoothing(smooth),
+        );
         assert_eq!(changed.vertices(), full.vertices());
         assert_eq!(changed.texture_vertices(), full.texture_vertices());
+        if smooth {
+            let dark = LightGrid::default().with_terrain_smoothing(true);
+            let ranges =
+                changed.relight_regions(&terrain, Lighting::default(), &dark, &[[11, 10, 11, 10]]);
+            assert_eq!(ranges.iter().map(|r| r.len()).sum::<usize>(), 9 * 6);
+            full.relight(&terrain, Lighting::default(), &dark);
+            assert_eq!(changed.vertices(), full.vertices());
+            assert_eq!(changed.texture_vertices(), full.texture_vertices());
+        }
     }
 }

@@ -8,6 +8,7 @@ use crate::{MuzzleOffset, TagId};
 pub(super) struct CargoSpec {
     pub capacity: Option<u16>,
     pub size_limit: Option<u16>,
+    pub max_depth: Option<u8>,
     pub cargo_size: u16,
     pub fire: Option<super::FirePorts>,
     pub nested_fire: bool,
@@ -76,6 +77,15 @@ pub(super) fn parse(r: &mut Reader<'_>) -> CargoSpec {
         );
     }
 
+    let max_depth = r.optional::<u8>("Container.MaxDepth");
+    if max_depth.is_some_and(|n| {
+        container_capacity.is_none() || !(1..=crate::EntityDef::MAX_CONTAINER_DEPTH).contains(&n)
+    }) {
+        r.report(
+            &s.fields["Container.MaxDepth"],
+            "Container.MaxDepth requires Container.Capacity and 1..3 edges",
+        );
+    }
     let open = r
         .optional::<bool>("Container.FireFromHost")
         .unwrap_or(false);
@@ -89,6 +99,15 @@ pub(super) fn parse(r: &mut Reader<'_>) -> CargoSpec {
         );
     }
     let nested = r.optional::<bool>("Container.NestedFire").unwrap_or(false);
+    let platform_fire = r
+        .optional::<bool>("Container.PlatformFire")
+        .unwrap_or(false);
+    if platform_fire && !open {
+        r.report(
+            &s.fields["Container.PlatformFire"],
+            "Container.PlatformFire requires Container.FireFromHost",
+        );
+    }
     let blocked_by = r.optional("Container.FireBlockedBy");
     if blocked_by.is_some() && !open {
         r.report(
@@ -189,10 +208,12 @@ pub(super) fn parse(r: &mut Reader<'_>) -> CargoSpec {
     CargoSpec {
         capacity: container_capacity,
         size_limit: container_size_limit,
+        max_depth,
         cargo_size,
         fire: open.then_some(super::FirePorts {
             range_bonus: bonus.unwrap_or(0),
             alternate,
+            platform_fire,
             blocked_by,
             damage_multiplier,
         }),

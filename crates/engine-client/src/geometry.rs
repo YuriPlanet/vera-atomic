@@ -41,6 +41,8 @@ pub struct TextureVertex {
     pub uv: [f32; 2],
     pub depth: f32,
     pub lighting: [f32; 4],
+    pub light_corners: [u32; 4],
+    pub ramp_corners: u32,
 }
 
 pub struct TerrainTexture {
@@ -149,6 +151,7 @@ pub struct StaticGeometry {
     texture: Option<TerrainTexture>,
     keys: Vec<(i64, u8, usize)>,
     light_buckets: HashMap<(i32, i32), Vec<usize>>,
+    light_centers: HashMap<(i32, i32), [f32; 4]>,
     bounds: Vec<([f32; 2], [f32; 2])>,
     depth_range: [f32; 2],
     #[cfg(feature = "window")]
@@ -210,6 +213,7 @@ pub struct Geometry<'a> {
     pub(crate) depth_mode: crate::sprite::DepthMode,
     highest_band: crate::sprite::DisplayBand,
     pub(crate) world_clip: Option<([f32; 4], usize)>,
+    pub vxl_fxaa: bool,
     pub(crate) fog: Option<FogRender>,
     #[cfg(feature = "window")]
     pub(crate) light_stamps: Vec<LightStamp>,
@@ -232,6 +236,7 @@ pub(crate) const MAX_WORLD_EFFECT_VERTICES: usize = 65_532;
 /// Presentation-only observer grid and visual parameters.
 #[derive(Clone)]
 pub struct FogRender {
+    pub smooth_edges: bool,
     pub view: engine_render_proto::fog::FogView,
     pub shroud_color: [u8; 3],
     pub fog_opacity: f32,
@@ -248,6 +253,7 @@ impl FogRender {
         fog_opacity: f32,
     ) -> Self {
         Self {
+            smooth_edges: false,
             view,
             shroud_color,
             fog_opacity,
@@ -271,6 +277,7 @@ impl<'a> Geometry<'a> {
             depth_mode: crate::sprite::DepthMode::Placeholder,
             highest_band: Default::default(),
             world_clip: None,
+            vxl_fxaa: true,
             fog: None,
             #[cfg(feature = "window")]
             light_stamps: Vec::new(),
@@ -659,6 +666,7 @@ fn build_inner<'a>(
         commands,
         textures: Vec::new(),
         world_clip: None,
+        vxl_fxaa: true,
         fog: None,
         #[cfg(feature = "window")]
         light_stamps: Vec::new(),

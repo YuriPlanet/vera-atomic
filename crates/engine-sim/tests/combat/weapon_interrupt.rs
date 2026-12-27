@@ -18,6 +18,60 @@ const RULES: &str = "[Tag:Enabled]\n\
 [Ability:Shot]\nSearchArea=Aim\nTriggerMode=Auto\nChargeTime=20\nCooldown=30\nStartCondition=Cond_HasTag(Self,Enabled)\nCostMode=Prepay\nCost=Wallet(30)\nEffects=Eff_DealDamage(Target,10)\n";
 
 #[test]
+fn repeated_attack_keeps_the_paid_cast_and_changing_target_restarts_it() {
+    use engine_sim::AbilityTarget;
+    for forced in [false, true] {
+        let (mut sim, symbols) = setup(RULES);
+        let shooter = symbols.template("Shooter").unwrap();
+        let target = symbols.template("Target").unwrap();
+        let wallet = symbols.counter("Wallet").unwrap();
+        let fired = symbols.counter("Fired").unwrap();
+        sim.step(&[
+            spawn(shooter, 0, 1, 1),
+            spawn(target, 1, 3, 1),
+            spawn(target, 1, 1, 3),
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let order = |target| {
+            if forced {
+                Command::ForceAttack {
+                    house: HouseId(0),
+                    entities: vec![ids[0]],
+                    target: AbilityTarget::Entity(target),
+                }
+            } else {
+                Command::Attack {
+                    house: HouseId(0),
+                    entities: vec![ids[0]],
+                    target,
+                }
+            }
+        };
+        sim.step(&[order(ids[1])]).unwrap();
+        let first = sim.cast_sessions(ids[0])[0].id;
+        for _ in 0..4 {
+            sim.step(&[order(ids[1])]).unwrap();
+            assert!(sim.cast_session(ids[0], first).is_some());
+        }
+        sim.step(&[order(ids[2])]).unwrap();
+        assert!(sim.cast_session(ids[0], first).is_none());
+        let second = sim.cast_sessions(ids[0])[0].id;
+        for _ in 1..20 {
+            sim.step(&[order(ids[2])]).unwrap();
+            assert!(sim.cast_session(ids[0], second).is_some());
+            assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), wallet), Some(70));
+            assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), fired), Some(0));
+        }
+        sim.step(&[order(ids[2])]).unwrap();
+        assert_eq!(sim.health(ids[1]), Some((100, 100)));
+        assert_eq!(sim.health(ids[2]), Some((90, 100)));
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), fired), Some(1));
+        assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), wallet), Some(70));
+    }
+}
+
+#[test]
 fn rejected_orders_keep_charging_and_accepted_orders_cancel_and_refund() {
     for kind in ["stop", "move", "append", "surface", "surface-append"] {
         let moving = kind != "stop";

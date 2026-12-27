@@ -86,6 +86,7 @@ Tags=ExerciseTarget         ; 标签列表
 | `Container.Capacity` | `1..256` | 无 | 声明离图容器的总容量 |
 | `CargoSize` | `1..256` | 1 | 乘员装载时占用的容量，默认按此值计量。`Container.CountBySize=no` 按人数计量，单体尺寸检查仍生效 |
 | `Container.SizeLimit` | `1..256` | 无 | 需要 `Container.Capacity`。设置后额外限制单体尺寸，省略时只检查剩余容量 |
+| `Container.MaxDepth` | `1..3` | 2 | 需要 `Container.Capacity`。从该宿主到后代的每条容器或挂接关系算一层，装入时同时检查所有祖先。例见[研磨厂](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/base.ini)接收载有步兵战车的登陆艇 |
 | `ExitSurfaces` | 地表集合 | 不额外限制 | 生产者对出口候选的限制，与产物自身通行资格同时生效。船厂使用 `Water`，两栖产物也只能从水域出港 |
 | `Attachment.Offset` | `Offset3(x,y,z)` | 无 | 在图挂点相对宿主的局部 Q32.32 偏移，每轴 `-64..64` |
 | `Attachment.Foreign` | 布尔值 | `no` | 宿主带外吊位时允许异主挂接子体（寄生关系）；无外吊位宿主沿用异主挂接资格。需同时声明 `Attachment.Offset` |
@@ -214,6 +215,7 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | `Container.SlingRequireTags` | 被吊实体须具备列出的全部标签 |
 | `Container.SlingOffset` | 相对位置，前、侧、高以 lepton 为单位，默认 `0,0,0` |
 | `Container.NestedFire` | 设置嵌套成员的射击资格，与直接乘员的 `FireFromHost` 分开声明 |
+| `Container.PlatformFire` | 默认关闭。需启用 `FireFromHost`。允许直接入座的载具使用自身武器，包括受所载乘员影响的换装武器。车内乘员独立开火仍须每层允许 `NestedFire` |
 
 对照[直升机的外吊位](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/roster.ini)与[装卸技能](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。`Eff_VisitAttachments` 枚举挂点，`Eff_VisitContents` 枚举直接乘员。放下车辆不会同时卸掉车内乘员。
 
@@ -376,16 +378,18 @@ Vision.Radius=6          ; 整数，单位为格
 | 字段 | 默认 | 用途 |
 | :--- | :--- | :--- |
 | `Enabled` | `no` | 设为 `yes` 启用格网视野、按格探索和敌方可见性限制 |
-| `Mode` | `ShroudAndFog` | 可选 `ShroudAndFog`、`ShroudOnly` 和 `FogOnly`。三种模式使用相同的敌方实时视野限制，并各自定义地形遮罩的显示方式 |
+| `Mode` | `ShroudAndFog` | `ShroudAndFog` 在侦察离场后保留地形，普通敌军退出当前视野。`ShroudOnly` 让已揭开且未受遮蔽的格持续可见，驶入该格的普通敌军也可观察和选取。`FogOnly` 初始全图已探索，仍需实时视野才能看到敌军 |
 | `ShareAllianceVision` | `yes` | 合并当前盟友的探索和实时视野。同盟改变后按当前成员计算，各自保留自己的探索记录 |
 | `RadarCondition` | 无 | 引用一个能在 House 上下文求值的 `[Condition:名称]`。缺省时雷达权限开启，可用 `Cond_OwnerHasEntityWithTag` 和房主计数器比较组合建筑存亡与电力 |
 
 `[Entity:名称]` 可填写 `Vision.Radius`。半径范围为 `0..64` 格，默认 `0` 表示该模板不产生视野。地图上的视野来源以所在格为中心覆盖整数圆盘。移动、归属变化和进出容器会更新贡献。多个来源重叠时，最后一个有效来源离开后才结束实时视野。
 
-`Eff_RevealArea` 可永久探索或限时提供实时视野。`Eff_ShroudArea` 可按施法方与其他 House 的关系重盖探索。同一事件桶同时提交两种效果时，先重盖再揭幕。重盖影响探索记录，活动视野仍提供观测。`Eff_SetMapSight` 按实体增删持续全图实时视野源，`Eff_SetMapShroud` 按实体增删局部遮蔽源；两类来源都按计数管理，来源实体销毁或易主时清理或转移，解除实时源不会抹掉探索记录。临时来源到期后，已有的探索记录可继续保留地形轮廓。敌方超出实时视野时，实体、弹体、计量条和配套提示会从该观察方的实时快照中移除。 [区域视野原语](04-combat-and-events.md#效果列表)
+遭遇战包在 [skirmish.ini](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini) 的 `[Skirmish]` 声明 `RoomFogOfWar=yes`，要求视野已启用。房间 `[Settings] FogOfWar=yes` 选择动态雾，`no` 选择经典黑幕。缺省采用[包内规则](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)的 `ShroudOnly`。该房间键不能同时映射为 `[RoomSwitches]` 的普通计数器。回放会保存本局相对规则默认值的覆盖。所有模式仍独立检查隐形、反隐与真实身份。
+
+`Eff_RevealArea` 可永久探索或限时提供实时视野，`Eff_ShroudArea` 按关系重盖探索。同一事件桶先重盖再揭幕，活动视野仍提供观测。`Eff_SetMapSight` 按实体增删全图实时视野，`Eff_SetMapShroud` 按实体增删局部遮蔽。两类来源在销毁或易主时清理或转移。解除全图实时视野只撤销该来源，失去观察资格的实体、弹体、计量条和提示从实时快照移除。[区域视野原语](04-combat-and-events.md#效果列表)
 
 ### 探索与实时视野
 
-`Eff_ExploreMap(角色,true)` 写入探索记忆，`false` 仅清除当前不可见格的探索记录。实时视野与遮蔽仍由各自的来源负责。
+`Eff_ExploreMap(角色,true)` 写入探索记忆，`false` 清除没有现存视野来源的格的探索记录。角色可以是实体或 House，实体按其所属方处理。实战包的[间谍卫星](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)短时缺电时保留已探索地形。最后一座曾提供全图视野的卫星卖出、被毁或易主时，原所属方会重新盖上黑幕，本方实际观察范围仍可见。
 
 [← 入门与配置文件](01-getting-started.md) · [说明书目录](README.md) · [移动与寻路 →](03-movement-and-pathfinding.md)

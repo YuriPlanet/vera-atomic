@@ -258,6 +258,7 @@ pub(super) fn parse(
                 ));
             }
             Widget::Button(Button {
+                dialog: boolean(fields, source, section, "Dialog", false)?,
                 progress_image,
                 multiplayer_only: boolean(fields, source, section, "MultiplayerOnly", false)?,
                 dispatch_count,
@@ -489,6 +490,7 @@ pub(super) fn parse(
             })
         }
         "Overlay" => Widget::Overlay(Overlay {
+            title: value(fields, "Title", ""),
             modal: boolean(fields, source, section, "Modal", false)?,
             close_on_escape: boolean(fields, source, section, "Escape", true)?,
             initially_open: boolean(fields, source, section, "InitiallyOpen", false)?,

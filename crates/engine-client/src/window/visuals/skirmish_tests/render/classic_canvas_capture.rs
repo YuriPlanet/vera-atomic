@@ -61,7 +61,7 @@ pub(super) fn capture(
                 minimap: Some(&mut *minimap),
                 visuals: Some(visuals),
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side,
                 target: None,
                 tactical: None,

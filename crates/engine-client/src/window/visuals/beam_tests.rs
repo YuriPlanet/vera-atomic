@@ -38,6 +38,7 @@ fn style(kind: BeamKind) -> BeamStyle {
         spread: [0; 3],
         strands: 3,
         spacing: 64,
+        wavelength: 180,
         displacement: 23,
         coupling: 102,
         fork: [255, 0, 0],
@@ -52,6 +53,22 @@ fn style(kind: BeamKind) -> BeamStyle {
         ground_ticks: 30,
         ground_color: [0, 255, 0],
         ground_opacity: 50,
+    }
+}
+
+#[test]
+fn radiation_first_frame_is_a_straight_half_bright_mono_pulse() {
+    let sprites = SpriteScene::default();
+    let mut g = Geometry::empty(&sprites);
+    let mut pulse = style(BeamKind::Radiation);
+    pulse.amplitude = 40;
+    pulse.color = [0, 255, 0];
+    pulse.core = pulse.color;
+    pulse.ticks = 15;
+    draw(&mut g, [0.; 3], [4., 0., 0.], pulse, 23, 0, 1.);
+    assert!(!g.vertices.is_empty());
+    for v in &g.vertices {
+        assert_eq!(v.color, [0., 0.5, 0., 1.]);
     }
 }
 
@@ -278,6 +295,7 @@ fn weapon_cue_creates_configured_beam_and_independent_ground_lifetime() {
         frame: 1,
         sequence: 4,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: Handle(1),
             source_template: template,
@@ -367,6 +385,7 @@ fn old_beams_and_ground_tints_clear_on_observer_change_or_rewind() {
         frame: 1,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: Handle(1),
             source_template: template,
@@ -594,7 +613,7 @@ fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
         cells: vec![0],
         palette: None,
         tiles: vec![TileImage {
-            ramp: Some(1),
+            ramp: Some(crate::app::retail::tile_ramp(1)),
             width: 60,
             height: 30,
             offset_x: 0,

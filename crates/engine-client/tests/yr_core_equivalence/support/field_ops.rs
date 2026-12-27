@@ -208,12 +208,19 @@ fn captured_outpost_repairs_one_affordable_vehicle_per_pulse() {
         tick(&mut sim, 28);
         assert_eq!(sim.health(tank).unwrap().0, hp + 8);
         assert_eq!(funds(&sim, &s), 1);
+        assert_eq!(
+            sim.position(tank).unwrap().cell_floor(),
+            CellCoord { x: 13, y: 11 }
+        );
         sim.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
             counter: s.counter("Money").unwrap(),
             delta: 1,
         }])
         .unwrap();
+        assert_eq!(sim.health(tank).unwrap().0, (hp + 16).min(400));
+        assert_eq!(funds(&sim, &s), 0);
+        tick(&mut sim, 15);
         assert_eq!(sim.health(tank).unwrap().0, (hp + 16).min(400));
         assert_eq!(funds(&sim, &s), 0);
     }

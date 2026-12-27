@@ -250,6 +250,10 @@ impl SessionHost {
             binding_budget -= statuses.len();
             let statuses = statuses
                 .iter()
+                .filter(|&&status| {
+                    self.sim
+                        .status_visible_to(Some(request.observer), entity, status)
+                })
                 .filter_map(|&status| {
                     self.sim
                         .observe_status_remaining(entity, status)

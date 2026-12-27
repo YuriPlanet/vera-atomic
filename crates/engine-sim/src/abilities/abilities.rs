@@ -119,6 +119,7 @@ struct StepInfo {
     admission: engine_schema::StepAdmission,
     input: Option<CastInput>,
     target_filter: Option<engine_schema::FilterId>,
+    require_visible_status: Option<engine_schema::StatusId>,
     capture: engine_schema::CapturePlan,
     auto_search_area: Option<engine_schema::SearchAreaId>,
     auto_search_origin: Option<engine_schema::AutoSearchOrigin>,
@@ -453,7 +454,7 @@ impl Sim {
         caster: CastActor,
         ability: AbilityId,
         remaining: &mut usize,
-    ) -> Result<Option<PayerAccount>, AbilityDiagnosticKind> {
+    ) -> Result<(Option<PayerAccount>, u64), AbilityDiagnosticKind> {
         use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
         use AbilityDiagnosticKind as Denied;
         let def = self.direct_ability_gate(house, caster, ability)?;
@@ -479,8 +480,12 @@ impl Sim {
             payment_work: false,
             order: AdmissionOrder::ConditionFirst,
         };
+        let event = request.event;
         match self.check_operation_admission(request, remaining) {
-            AdmissionResult::Allowed => Ok(payer),
+            AdmissionResult::Allowed => self
+                .sampled_charge_duration(ability, event, remaining)
+                .map(|duration| (payer, duration))
+                .map_err(|()| Denied::AdmissionWorkLimit),
             AdmissionResult::ConditionDenied => Err(Denied::StartCondition),
             AdmissionResult::WorkLimit => Err(Denied::AdmissionWorkLimit),
             AdmissionResult::InsufficientFunds => Err(Denied::InsufficientFunds),
@@ -508,7 +513,7 @@ impl Sim {
         let mut remaining = self.operation_store.admission_work[house.0 as usize];
         let check = self.direct_ability_check(house, caster, ability, &mut remaining);
         self.operation_store.admission_work[house.0 as usize] = remaining;
-        let payer = match check {
+        let (payer, duration) = match check {
             Ok(payer) => payer,
             Err(reason) => {
                 self.abilities.reject(reason);
@@ -521,6 +526,7 @@ impl Sim {
             ability,
             payer,
             crate::operation_store::TriggerContext::Manual,
+            duration,
         );
         let def = &self.rules.abilities[ability.0 as usize];
         if let Some(cost) = OperationRecord::upfront_cost(def.payment.first()) {
@@ -545,9 +551,8 @@ impl Sim {
         ability: AbilityId,
         payer: Option<PayerAccount>,
         trigger: crate::operation_store::TriggerContext,
+        duration: u64,
     ) -> (CastId, OperationHandle) {
-        let def = &self.rules.abilities[ability.0 as usize];
-        let duration = def.charge_time.unwrap_or(0) as u64;
         let rate = self.ability_charge_rate(caster, ability);
         let operation = self.create_operation(
             ability,

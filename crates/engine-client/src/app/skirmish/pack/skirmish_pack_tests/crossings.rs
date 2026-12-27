@@ -90,6 +90,7 @@ fn exercise_section(blocked: bool) {
         .find(|&id| sim.template(id) == s.template("SectionAnchor"))
         .unwrap();
     let hut = spawn_template(&mut sim, s, "CABHUT", HouseId(2), 5, 6);
+    sim.set_presentation_enabled(true);
     let engineer = spawn_template(&mut sim, s, "ENGINEER", PLAYER, 4, 6);
     let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 6, 8);
     let under = spawn_template(&mut sim, s, "GTNK", PLAYER, 10, 9);
@@ -158,6 +159,12 @@ fn exercise_section(blocked: bool) {
         .unwrap();
         assert!(sim.is_alive(e));
         assert!(!sim.surface_enabled(node(10, 8)));
+        let restored = |sim: &Sim, house| {
+            sim.notices(house)
+                .filter(|n| n.anchor == hut && Some(n.tag) == s.tag("BridgeRestored"))
+                .count()
+        };
+        assert_eq!(restored(&sim, PLAYER), 0);
         for _ in 0..64 {
             if !sim.is_alive(e) {
                 break;
@@ -168,5 +175,11 @@ fn exercise_section(blocked: bool) {
         }
         assert!(sim.surface_enabled(node(10, 8)));
         assert!(!sim.is_alive(e));
+        assert_eq!(restored(&sim, PLAYER), 1);
+        assert_eq!(restored(&sim, HouseId(2)), 0);
+        assert!(
+            sim.notices(PLAYER)
+                .any(|n| n.anchor == hut && Some(n.tag) == s.tag("BuildingRenovated"))
+        );
     }
 }

@@ -8,6 +8,7 @@ use crate::{
     gpu,
 };
 use std::{path::PathBuf, time::Instant};
+mod route;
 
 #[test]
 #[ignore = "requires installed MIX data, converter and GPU"]
@@ -25,7 +26,13 @@ fn retail_mixed_theater_geometry_and_regions() {
     }
     let mut control = None;
     for (name, map) in [("single", single.as_str()), ("mixed", mixed)] {
-        let options = cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=0\n", "").unwrap();
+        let mut options =
+            cncnet::parse("[Settings]\nSide=0\nBases=Yes\nUnitCount=0\n", "").unwrap();
+        for player in &mut options.players {
+            player.start = Some(player.slot);
+        }
+        options.switches.push(("crates".into(), false));
+        let mode = options.mode;
         let start = Instant::now();
         let (_, mut session, art) =
             cncnet::load_session_with_art_from_inputs(&root, options, map.as_bytes(), Some(&pack))
@@ -41,12 +48,12 @@ fn retail_mixed_theater_geometry_and_regions() {
             &art.biomes,
         )
         .unwrap();
-        assert_eq!(
-            art.biomes.values().collect::<BTreeSet<_>>().len(),
-            if name == "mixed" { 6 } else { 1 }
-        );
+        let regions = art.biomes.values().collect::<BTreeSet<_>>();
+        assert_eq!(regions.len() > 1, name == "mixed");
+        assert_eq!(regions.len(), 1 + cfg.regions.len());
         let mut scene =
             SceneVisuals::load(cfg, art.source(), host.map().playable_bounds()).unwrap();
+        scene.set_map_overlays(art.map_overlays.clone());
         let packet = host.terrain();
         let cached =
             StaticGeometry::with_art(packet, &art.terrain, &CacheStats::default()).unwrap();
@@ -131,22 +138,22 @@ fn retail_mixed_theater_geometry_and_regions() {
             .find(|e| e.identity.known_house() == Some(0))
             .unwrap();
         let id = engine_sim::EntityId::from_wire(unit.handle.0).unwrap();
-        let initial = host.sim().position(id).unwrap();
         check_memory(&mut scene, frame, &index, host);
-        session.host.start_recording().unwrap();
-        session
-            .host
-            .step(&[engine_sim::Command::Move {
-                house: engine_sim::HouseId(0),
-                entities: vec![id],
-                target: CellCoord { x: 9, y: 3 },
-                append: false,
-            }])
-            .unwrap();
-        for _ in 1..64 {
-            session.host.step(&[]).unwrap();
+        // Only arm the unedited map, after the synthetic fog-memory checks.
+        if name == "mixed" {
+            scene.audit = crate::visuals::audit::Recorder::open(
+                mode,
+                &art.theater,
+                "examples/mixed.amap",
+                host.symbols(),
+            )
+            .map(|mut audit| {
+                audit.regions(scene.config().unwrap(), &art.biomes);
+                audit
+            });
         }
-        assert_ne!(initial, session.host.sim().position(id).unwrap());
+        session.host.start_recording().unwrap();
+        route::cross(&mut scene, &mut session.host, &index, id, &art.biomes);
         let recording = session.host.finish_recording().unwrap();
         let stream = session.host.verify(&recording).unwrap();
         if let Some(expected) = control.take() {

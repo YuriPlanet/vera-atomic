@@ -113,7 +113,7 @@ pub(super) fn draw(
             minimap: None,
             visuals: None,
             cursor: [-1., -1.],
-            volumes: [100; 3],
+            settings: Default::default(),
             side: host.houses()[0].side,
             target: None,
             tactical: None,
@@ -551,13 +551,17 @@ fn production_progress_uses_observed_orders_and_survives_page_changes() {
         for _ in 0..15 {
             host.step(&[]).unwrap();
         }
+        let indicator = state
+            .config
+            .layout_for_side(side)
+            .unwrap()
+            .dialog
+            .highlight
+            .unwrap()
+            .map(|channel| f32::from(channel) / 255.0);
         let paint = |draws: &[SidebarDraw]| {
             draws.iter().find_map(|d| match d {
-                SidebarDraw::Rect { rect, color }
-                    if *color == [244. / 255., 204. / 255., 69. / 255., 1.] =>
-                {
-                    Some(rect[2] - rect[0])
-                }
+                SidebarDraw::Rect { rect, color } if *color == indicator => Some(rect[2] - rect[0]),
                 _ => None,
             })
         };

@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+
+impl ActorSelector {
+    pub fn accepts_scaled_credit(self) -> bool {
+        matches!(self, Self::OwnerHouse | Self::SourceHouse)
+    }
+}
+
 /// Transactional transfer limit and optional dynamic multiplier with its
 /// fractional carry in the receiving account.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -12,7 +12,18 @@ pub(super) fn spawn(w: &mut World, name: &str, owner: HouseId, at: [i32; 2]) -> 
     collect(&w.host, owner, name)
         .into_iter()
         .find(|e| !before.contains(e))
-        .unwrap_or_else(|| panic!("spawn {name} {at:?}"))
+        .unwrap_or_else(|| {
+            let cell = engine_map::CellCoord {
+                x: w.anchor.x + at[0],
+                y: w.anchor.y + at[1],
+            };
+            panic!(
+                "spawn {name} {at:?} on {:?}, diagnostics {:?}, events {:?}",
+                w.host.map().cell(cell),
+                w.host.sim().diagnostics(),
+                w.host.sim().presentation_events()
+            )
+        })
 }
 
 pub(super) fn spawn_now(w: &mut World, name: &str, owner: HouseId, at: [i32; 2]) {

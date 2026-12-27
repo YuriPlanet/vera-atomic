@@ -15,6 +15,41 @@ impl Sim {
     fn lane_length(&self, key: QueueKey) -> usize {
         self.lane_by_key(key).map_or(0, |lane| lane.orders.len())
     }
+
+    /// Read only the lane affected by this command. A later command in the
+    /// same frame may replace the head or remove it entirely.
+    pub(crate) fn affected_front_order(&self, command: &crate::Command) -> Option<AbilityId> {
+        match *command {
+            crate::Command::RequestAbility {
+                house,
+                caster: crate::AbilityCaster::Entity(id),
+                ability,
+            } => {
+                let manager = self
+                    .rules
+                    .abilities
+                    .get(ability.0 as usize)?
+                    .queue_manager?;
+                let factory = self.ui_owned(house, id).ok()?;
+                let key = self.factory_lane_key(factory, manager)?;
+                (self.lane_length(key) == 0).then_some(ability)
+            }
+            crate::Command::SetOperationHold {
+                house,
+                operation,
+                held,
+            } => {
+                let order = self.observe_production_operation(house, operation)?;
+                (order.at_head && order.held != held).then_some(order.ability)
+            }
+            crate::Command::CancelOperation { house, operation } => {
+                let order = self.observe_production_operation(house, operation)?;
+                order.at_head.then_some(order.ability)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn local_queue_free(
         &self,
         source: SlotHandle,

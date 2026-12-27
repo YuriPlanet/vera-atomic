@@ -55,6 +55,8 @@ mod mixed_tests;
 mod observe;
 pub(in crate::window) use observe::center_delta;
 #[cfg(test)]
+mod firing_tests;
+#[cfg(test)]
 mod parity_tests;
 mod particles;
 mod phase;
@@ -104,6 +106,8 @@ const Q32: f64 = 4_294_967_296.0;
 
 #[derive(Default)]
 pub struct SceneVisuals {
+    #[cfg(test)]
+    audit: Option<crate::visuals::audit::Recorder>,
     connections: connectivity::Index,
     assets: Option<(VisualConfig, VisualAssets)>,
     strips: strips::Strips,
@@ -129,11 +133,12 @@ pub struct SceneVisuals {
     environment: environment::Environment,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
-    air_shadow_samples: Vec<(usize, (i32, i32))>,
+    air_shadow_samples: Vec<subframe::AirShadow>,
     infantry_water: Option<infantry::WaterIndex>,
     marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
     last_effect_observation: Option<(Option<u32>, u64)>,
+    observed_cues: std::collections::HashSet<(u64, u32)>,
     impact: impact::Impacts,
     emitters: emitters::Emitters,
     frame_beams: Vec<(beam::Segment, crate::visuals::BeamStyle, u64)>,
@@ -383,6 +388,7 @@ impl SceneVisuals {
             });
         }
         self.last_effect_observation = previous.last_effect_observation;
+        self.observed_cues.clone_from(&previous.observed_cues);
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(
             &previous.smudges,
@@ -394,8 +400,6 @@ impl SceneVisuals {
 
     pub fn observe_cloak(&mut self, frame: &RenderFramePacket, host: &crate::session::SessionHost) {
         self.cloak
-            .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
-        self.state_tints
             .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
         self.fog_memory
             .apply_observed_tints(frame.frame, &self.state_tints);

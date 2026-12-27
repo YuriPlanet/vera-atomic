@@ -13,12 +13,14 @@ mod beams;
 mod fields;
 mod impacts;
 mod lab_airstrike;
+mod lasher;
 mod motion;
 mod mounts;
 mod selection;
 mod sensors;
 mod showcase;
 mod strategic;
+mod strike;
 mod surfaces;
 mod tools;
 
@@ -119,6 +121,7 @@ impl World {
             player.start = Some(player.slot);
         }
         config.switches.push(("crates".into(), false));
+        let mode = config.mode;
         let (_, session, art) =
             cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
         crate::sidebar::bitmap::install_font(Some(art.source()));
@@ -139,10 +142,15 @@ impl World {
         let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
         let mut visual_ini = VisualConfig::read(pack.join("visuals.ini")).unwrap();
         visual_ini.push('\n');
+        let original = visual_ini.clone();
         edit(&mut visual_ini);
         // The Allied canvas test already runs the isolated airfield pad probes.
-        let (terrain, visuals, _) =
+        let (terrain, mut visuals, _) =
             super::canvas_world::scene(&host, &frame, &art, &index, &visual_ini);
+        if visual_ini == original {
+            visuals.audit =
+                crate::visuals::audit::Recorder::open(mode, &art.theater, entry, host.symbols());
+        }
         let lighting = SceneLighting::from_map(visuals.config(), art.lighting);
         let camera = Camera {
             center: project_cell(anchor.x + 1, anchor.y + 1, index.height(anchor.x, anchor.y)),
@@ -255,6 +263,7 @@ impl World {
         if let Some(view) = frame.fog.as_ref() {
             geom.set_fog(Some(geometry::FogRender {
                 view: view.clone(),
+                smooth_edges: style.smooth_edges,
                 shroud_color: style.shroud_color,
                 fog_opacity: style.fog_opacity,
                 shroud_mask: visuals.shroud_mask().cloned(),
@@ -283,6 +292,7 @@ impl World {
                 camera,
                 camera.size.map(|x| x * 0.5),
                 Some(state),
+                1.,
                 now
             ));
         }

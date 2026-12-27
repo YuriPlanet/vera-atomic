@@ -5,6 +5,7 @@
 mod buffer_limit;
 mod draw;
 mod fog;
+mod fxaa;
 mod light;
 mod offscreen;
 #[cfg(test)]
@@ -50,7 +51,8 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
     o.color = v.color; return o;
 }
-@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return v.color; }
+fn shade(v:Output)->vec4<f32>{return v.color;}
+fn world_tag(v:Output)->f32{return 0.;}
 "#;
 
 pub struct Gpu {
@@ -60,11 +62,11 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    pipeline: wgpu::RenderPipeline,
-    marker_pipeline: wgpu::RenderPipeline,
-    ground_pipeline: wgpu::RenderPipeline,
-    effect_pipeline: wgpu::RenderPipeline,
-    fog_effect_pipeline: wgpu::RenderPipeline,
+    pipeline: fxaa::Pipeline,
+    marker_pipeline: fxaa::Pipeline,
+    ground_pipeline: fxaa::Pipeline,
+    effect_pipeline: fxaa::Pipeline,
+    fog_effect_pipeline: fxaa::Pipeline,
     buffer: wgpu::Buffer,
     capacity: u64,
     terrain_buffer: wgpu::Buffer,
@@ -513,6 +515,16 @@ fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureVi
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+const COLOR_OUTPUT: &str = r#"
+struct TaggedColor{ @location(0) color:vec4<f32>, @location(1) tag:f32, };
+@fragment fn fs_main(v:Output)->@location(0) vec4<f32>{return shade(v);}
+@fragment fn fs_masked(v:Output)->TaggedColor{
+    let color=shade(v);
+    if(color.a<=0. && all(color.rgb==vec3<f32>(0.))){discard;}
+    return TaggedColor(color,world_tag(v));
+}
+"#;
+
 fn colored_pipeline(
     device: &wgpu::Device,
     camera_layout: &wgpu::BindGroupLayout,
@@ -521,12 +533,12 @@ fn colored_pipeline(
     compare: wgpu::CompareFunction,
     fog_layout: Option<&wgpu::BindGroupLayout>,
     marker: bool,
-) -> wgpu::RenderPipeline {
+) -> fxaa::Pipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("colored geometry"),
         source: wgpu::ShaderSource::Wgsl(if fog_layout.is_some() {
             format!(
-                "{}{}{}",
+                "{}{}{}{COLOR_OUTPUT}",
                 if marker {
                     fog::MARKER_SHADER
                 } else {
@@ -537,7 +549,7 @@ fn colored_pipeline(
             )
             .into()
         } else {
-            SHADER.into()
+            format!("{SHADER}{COLOR_OUTPUT}").into()
         }),
     });
     let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -572,34 +584,39 @@ fn colored_pipeline(
             attributes: &fog_attributes,
         }));
     }
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("colored geometry"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &vertex_layouts,
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: target_format,
-                blend: Some(if marker {
-                    wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
-                } else {
-                    wgpu::BlendState::ALPHA_BLENDING
-                }),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: Some(depth_state(write_depth, compare)),
-        multisample: wgpu::MultisampleState::default(),
-        multiview_mask: None,
-        cache: None,
+    fxaa::Pipeline::new(compare != wgpu::CompareFunction::Always, |masked| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("colored geometry"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &vertex_layouts,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(if masked { "fs_masked" } else { "fs_main" }),
+                compilation_options: Default::default(),
+                targets: &fxaa::targets(
+                    wgpu::ColorTargetState {
+                        format: target_format,
+                        blend: Some(if marker {
+                            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+                        } else {
+                            wgpu::BlendState::ALPHA_BLENDING
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    },
+                    masked,
+                ),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state(write_depth, compare)),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        })
     })
 }
 

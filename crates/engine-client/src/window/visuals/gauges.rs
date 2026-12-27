@@ -126,7 +126,9 @@ pub(in crate::window) fn append_meters_excluding(
                     || hovered == Some(entity.handle))
         });
         let meters = meter_anchors.get_mut(&entity.handle);
-        let show_group = hud.as_ref().is_some_and(|hud| hud.style.groups)
+        let show_group = hud
+            .as_ref()
+            .is_some_and(|hud| hud.style.groups || hud.producer.is_some())
             && (chosen || hovered == Some(entity.handle));
         if meters.is_none() && health.is_none() && status.is_none() && !show_group {
             continue;
@@ -167,6 +169,7 @@ pub(in crate::window) fn append_meters_excluding(
             continue;
         }
         if show_group && let Some(hud) = hud.as_deref_mut() {
+            hud.producer_label(entity, [sx, sy]);
             hud.number(
                 camera,
                 entity,

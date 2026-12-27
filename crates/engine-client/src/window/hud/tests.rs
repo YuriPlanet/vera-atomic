@@ -333,7 +333,7 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
                 minimap: None,
                 visuals: None,
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: 0,
                 target: Some(target.into()),
                 tactical: None,
@@ -545,14 +545,14 @@ fn counter_text_ini_styles_scale_align_color_and_live_value() {
                 minimap: None,
                 visuals: None,
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: 0,
                 target: None,
                 tactical: None,
             },
         )
         .unwrap();
-        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { origin, text, color, scale, clip } if text == expected && *origin == [56.25, 25.0] && *scale == 1.25 && *color == [0.0, 128.0 / 255.0, 1.0, 1.0] && *clip == [10.0,25.0,110.0,40.0])), "{draws:?}");
+        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { origin, text, color, scale, clip, .. } if text == expected && *origin == [56.25, 25.0] && *scale == 1.25 && *color == [0.0, 128.0 / 255.0, 1.0, 1.0] && *clip == [10.0,25.0,110.0,40.0])), "{draws:?}");
         if expected == "0" {
             host.step(&[Command::AddCounter {
                 target: ScopeTarget::House(HouseId(0)),
@@ -604,7 +604,7 @@ fn minimap_mask_follows_radar_availability() {
                 minimap: Some(&mut minimap),
                 visuals: None,
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: 0,
                 target: None,
                 tactical: None,
@@ -681,7 +681,7 @@ fn authored_tiled_canvas_exhaustion_blocks_only_after_present() {
             minimap: None,
             visuals: None,
             cursor: [0.0, 0.0],
-            volumes: [100; 3],
+            settings: Default::default(),
             side: 0,
             target: None,
             tactical: None,

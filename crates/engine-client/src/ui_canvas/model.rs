@@ -100,6 +100,10 @@ pub struct ImageSpec {
     pub fallback_color: Option<[u8; 4]>,
     /// Optional per-channel color and alpha multiplier.
     pub tint: Option<[u8; 4]>,
+    /// Replace only chromatic material, preserving neutral metal and sprite alpha.
+    pub accent: Option<[u8; 4]>,
+    /// Optional source hue mask for multicolor button and frame art.
+    pub accent_from: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,6 +130,7 @@ pub enum DispatchCount {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Button {
+    pub dialog: bool,
     pub multiplayer_only: bool,
     pub dispatch_count: Option<DispatchCount>,
     pub action: Action,
@@ -264,6 +269,7 @@ pub struct OfflineText {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CounterText {
+    pub font: FontRole,
     pub fit_width: bool,
     pub preference: Option<UserReadout>,
     pub bands: Option<TextBands>,
@@ -333,6 +339,7 @@ impl Minimap {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Overlay {
+    pub title: String,
     pub modal: bool,
     pub close_on_escape: bool,
     pub initially_open: bool,
@@ -409,6 +416,7 @@ pub struct Node {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Layout {
+    pub dialog: DialogTheme,
     pub roots: Vec<NodeId>,
     pub base_size: [u32; 2],
 }
@@ -428,8 +436,88 @@ pub struct LocalComms {
     pub radar_beacon: Option<ImageSpec>,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DialogTheme {
+    pub accent: Option<[u8; 4]>,
+    pub highlight: Option<[u8; 4]>,
+    pub panel: Option<ImageSpec>,
+    pub button: Option<ImageSpec>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MatchEnd {
+    pub victory: ImageSpec,
+    pub defeat: ImageSpec,
+    pub ticks: u32,
+    pub victory_label: String,
+    pub defeat_label: String,
+}
+
+/// Font selection follows the producer of a label, never a guess based on digits.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub enum FontRole {
+    #[default]
+    Body,
+    Shortcut,
+    Funds,
+    Countdown,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FontSource {
+    System,
+    Game,
+    File(std::path::PathBuf),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FontStyles(pub BTreeMap<FontRole, Vec<FontSource>>);
+
+/// Local presentation preferences. All three multipliers are percentages of automatic size.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DisplayPreferences {
+    pub borderless: bool,
+    pub window_size: Option<[u32; 2]>,
+    pub ui: u16,
+    pub font: u16,
+    pub pointer: u16,
+    pub vxl_fxaa: bool,
+    pub action_lines: bool,
+    pub tooltips: bool,
+}
+
+impl DisplayPreferences {
+    pub fn pointer_scale(self, height: f32) -> f32 {
+        height / 1080. * f32::from(self.pointer) / 100.
+    }
+    pub fn font_scale(self, layout_scale: f32) -> f32 {
+        layout_scale * f32::from(self.font) / f32::from(self.ui)
+    }
+}
+
+impl Default for DisplayPreferences {
+    fn default() -> Self {
+        Self {
+            borderless: false,
+            window_size: None,
+            ui: 100,
+            font: 100,
+            pointer: 100,
+            vxl_fxaa: true,
+            action_lines: true,
+            tooltips: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CanvasConfig {
+    pub match_end: Option<MatchEnd>,
+    pub flags: BTreeMap<u32, ImageSpec>,
+    pub display: DisplayPreferences,
+    pub fonts: FontStyles,
+    /// Number of projected world pixels across the full height before player zoom.
+    pub world_height: u16,
     pub comms: LocalComms,
     pub source: String,
     pub node_locations: Vec<NodeLocation>,

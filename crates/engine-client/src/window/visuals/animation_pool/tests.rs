@@ -9,6 +9,8 @@ use engine_render_proto::{Layer, fx::Pose};
 use engine_schema::compile_ini;
 use std::sync::Arc;
 
+mod capacity;
+mod marks;
 mod status;
 struct Source;
 impl ArchiveSource for Source {
@@ -278,6 +280,8 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
     let mut pool = Pool {
         instances: (0..MAX_ANIMATIONS)
             .map(|_| Instance {
+                observed_binding: None,
+                drawn: None,
                 phase: Default::default(),
                 clip: 0,
                 start: 0,
@@ -287,6 +291,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
                 attached: None,
                 until_healed: 0,
                 started: true,
+                marked: false,
                 sequence: 0,
             })
             .collect(),
@@ -309,6 +314,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
         frame: 2,
         sequence: 99,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: owner.handle,
             source_template: tank,
@@ -389,6 +395,7 @@ fn muzzle_animation_binding_ignores_a_different_ability() {
         frame: 2,
         sequence: 1,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: owner.handle,
             source_template: tank,
@@ -560,6 +567,7 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
         frame: 2,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability: None,
             entity: Handle(4),
             template: tank,
@@ -647,9 +655,13 @@ fn same_config_f5_keeps_animation_clock_and_audio_once() {
     let mut scheduler = crate::presentation::audio::AudioScheduler::new(audio.clone());
     let starts = before.take_animation_audio(Some(&audio), 4);
     assert_eq!(scheduler.advance_combined(4, &[], &starts).starts.len(), 1);
+    before.update(&frame, &[cue], &[]).unwrap();
+    assert_eq!(before.animation_pool.len(), 1);
+    assert!(before.take_animation_audio(Some(&audio), 4).is_empty());
     let mut after = SceneVisuals::load(config, &Source, Some(bounds)).unwrap();
     after.copy_transients(&before);
-    after.update(&frame, &[], &[]).unwrap();
+    after.update(&frame, &[cue], &[]).unwrap();
+    assert_eq!(after.animation_pool.len(), 1);
     assert!(after.take_animation_audio(Some(&audio), 4).is_empty());
     frame.frame = 6;
     after.update(&frame, &[], &[]).unwrap();

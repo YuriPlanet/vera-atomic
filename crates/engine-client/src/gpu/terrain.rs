@@ -57,7 +57,7 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(3) var terrain_palette: texture_2d<f32>;
 struct SurfaceMotion { cycle:vec4<u32>, shore:vec4<u32> };
 @group(1) @binding(4) var<uniform> motion: SurfaceMotion;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) lighting: vec4<f32>, @location(4) fog_pos: vec2<f32>, @location(5) fog_owner: vec2<f32> };
+struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) lighting: vec4<f32>, @location(4) fog_pos: vec2<f32>, @location(5) fog_owner: vec2<f32>, @location(6) corners:vec4<u32>, @location(7) slope:u32 };
 struct Output {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) anchor_uv: vec2<f32>,
@@ -66,6 +66,8 @@ struct Output {
     @location(3) @interpolate(flat) lighting: vec4<f32>,
     @location(4) fog_pos: vec2<f32>,
     @location(5) @interpolate(flat) fog_owner: vec2<f32>,
+    @location(6) @interpolate(flat) corners:vec4<u32>,
+    @location(7) @interpolate(flat) slope:u32,
 };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_main(v: Input) -> Output {
@@ -78,9 +80,45 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     o.lighting = v.lighting;
     o.fog_pos = v.fog_pos;
     o.fog_owner = v.fog_owner;
+    o.corners=v.corners;
+    o.slope=v.slope;
     return o;
 }
-@fragment fn fs_main(v: Output) -> Fragment {
+fn map_coordinate(v:Output)->vec2<f32> {
+    let origin=floor(v.fog_owner);
+    let pos=v.fog_pos-origin;
+    let dx=clamp(pos.x-pos.y,-1.,1.);
+    let span=abs(dx);
+    // Terrain is a projected diamond. Match the front/back heights of the
+    // actual shared edges, including a projected face with zero screen height.
+    let height=vec4<f32>((vec4<u32>(v.slope) >> vec4<u32>(0u,8u,16u,24u))&vec4<u32>(255u)) * 0.5;
+    let side=select(height.w,height.y,dx>0.);
+    let rear=span-mix(height.x,side,span);
+    let front=2.-span-mix(height.z,side,span);
+    let width=front-rear;
+    let d=select(0.5,clamp((pos.x+pos.y-rear)/max(width,0.00001),0.,1.),width>0.00001);
+    let at=vec2<f32>(max(dx,0.),max(-dx,0.))+vec2<f32>((1.-span)*d);
+    // Overhangs and cliff side images still belong to their original tile.
+    return origin + clamp(at,vec2<f32>(0.0002),vec2<f32>(0.9998));
+}
+fn tile_rgb(bits:u32)->vec3<f32>{
+    return vec3<f32>((vec3<u32>(bits)>>vec3<u32>(0u,10u,20u))&vec3<u32>(1023u))/255.;
+}
+fn terrain_light(v:Output,position:vec2<f32>)->vec3<f32>{
+    let middle=v.lighting.rgb*v.lighting.a;
+    if(v.corners.x==0u){return middle;}
+    let uv=fract(position);
+    let a=tile_rgb(v.corners.x);
+    let b=tile_rgb(v.corners.y);
+    let c=tile_rgb(v.corners.z);
+    let d=tile_rgb(v.corners.w);
+    let gradient=mix(mix(a,b,uv.x),mix(d,c,uv.x),uv.y);
+    // Preserve a cell-local point light at the centre without introducing an
+    // edge step. A linear lighting field needs no correction.
+    let factor=16.*uv.x*(1.-uv.x)*uv.y*(1.-uv.y);
+    return clamp(gradient+(middle-(a+b+c+d)*0.25)*factor,vec3<f32>(0.),vec3<f32>(4.));
+}
+fn shade(v: Output) -> Fragment {
     var out: Fragment;
     // All tiles sample the same integer world pixel, even when rasterized at
     // fractional zoom. The atlas-to-world offset is integral per tile.
@@ -115,11 +153,13 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
         }
       }
     }
-    out.color = vec4<f32>(world_light(out.color.rgb, v.lighting.rgb * v.lighting.a), out.color.a);
+    var position=v.fog_pos;
+    if (v.corners.x!=0u || fog_uniform.stamp_mode.y!=0u){position=map_coordinate(v);}
+    out.color = vec4<f32>(world_light(out.color.rgb,terrain_light(v,position)), out.color.a);
     if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(v.fog_owner))) == 0u) {
         out.color = vec4<f32>(fog_uniform.color_opacity.rgb, out.color.a);
     } else {
-        out.color = fog_ground(out.color, v.fog_pos, v.position.xy);
+        out.color = fog_ground(out.color,select(v.fog_pos,position,fog_uniform.stamp_mode.y!=0u), v.position.xy);
     }
     if (out.color.a == 0.0) { discard; }
     // TMP Z grows away from the viewer; the flat 30-row diamond centre is 15.
@@ -127,10 +167,17 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     out.depth = clamp(1.0 - (v.depth + 15.0 - local - camera.size.z) * camera.size.w, 0.0, 1.0);
     return out;
 }
+struct TaggedTile { @location(0) color: vec4<f32>, @location(1) tag:f32, @builtin(frag_depth) depth:f32 };
+@fragment fn fs_main(v:Output)->Fragment{return shade(v);}
+@fragment fn fs_masked(v:Output)->TaggedTile{
+    let tile=shade(v);
+    let allowed=light_sample_allowed(v.fog_owner) && light_sample_allowed(select(v.fog_pos,map_coordinate(v),fog_uniform.stamp_mode.y!=0u));
+    return TaggedTile(tile.color,select(0.,0.5,allowed),tile.depth);
+}
 "#;
 
 pub(super) struct TexturedTerrain {
-    pub pipeline: wgpu::RenderPipeline,
+    pub pipeline: super::fxaa::Pipeline,
     pub bind_group: wgpu::BindGroup,
     pub buffer: wgpu::Buffer,
     cycle_buffer: wgpu::Buffer,
@@ -393,7 +440,8 @@ impl TexturedTerrain {
                 format!("{SHADER}{}{}", super::fog::SHADER, super::light::SHADER).into(),
             ),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = super::fxaa::Pipeline::new(true, |masked| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("textured terrain"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -403,7 +451,7 @@ impl TexturedTerrain {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<TextureVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4,6=>Uint32x4,7=>Uint32],
                 }), Some(wgpu::VertexBufferLayout {
                     array_stride: 16,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -412,19 +460,20 @@ impl TexturedTerrain {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(if masked{"fs_masked"}else{"fs_main"}),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
+                targets: &super::fxaa::targets(wgpu::ColorTargetState {
                     format: target_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
-                })],
+                },masked),
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(super::depth_state(true, wgpu::CompareFunction::LessEqual)),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
+        })
         });
         let contents = bytemuck::cast_slice(terrain.texture_vertices());
         super::buffer_limit::capacity(contents.len() as u64, 0, device.limits().max_buffer_size)?;

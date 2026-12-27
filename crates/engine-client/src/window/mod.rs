@@ -28,8 +28,11 @@ mod loop_events;
 mod minimap;
 mod outcome;
 mod overlay;
+mod popups;
 mod reload;
+mod settings;
 mod sidebar;
+mod viewport;
 mod visuals;
 use crate::app as support;
 use canvas_cast::TargetPrompt;
@@ -54,6 +57,14 @@ use support::session::ScenarioSession;
 use visuals::{SceneVisuals, meter_colors};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 
+fn profile_path(name: &str) -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
+        .map(|p| p.join("VERA-Atomic").join(name))
+}
+
 const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
 fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
     recording && ticks == 0 && !has_order
@@ -73,9 +84,13 @@ struct TitleState {
 }
 
 enum WorldPress {
-    Select([f32; 2], bool),
-    Formation {
+    Select {
         start: [f32; 2],
+        dragged: bool,
+        by_type: bool,
+        chord: Option<controls::Chord>,
+    },
+    Formation {
         path: formation_line::FormationPath,
         count: usize,
         air_only: bool,
@@ -85,19 +100,22 @@ enum WorldPress {
     },
     Target(TargetPrompt),
     Control(TargetMode),
-    Chord(TargetMode, [f32; 2]),
-    ForceMove([f32; 2]),
     Tactical(crate::sidebar::TacticalAbility),
 }
 
 impl WorldPress {
-    fn selection_origin(&self) -> Option<[f32; 2]> {
+    fn sample_selection(&mut self, point: [f32; 2]) {
+        if let Self::Select { start, dragged, .. } = self {
+            *dragged |= controls::is_drag(*start, point);
+        }
+    }
+
+    fn drag_origin(&self, end: [f32; 2]) -> Option<[f32; 2]> {
         match self {
-            Self::Select(start, _)
-            | Self::Chord(_, start)
-            | Self::ForceMove(start)
-            | Self::Formation { start, .. } => Some(*start),
-            Self::Target(_) | Self::Control(_) | Self::Tactical(_) => None,
+            Self::Select { start, dragged, .. } if *dragged || controls::is_drag(*start, end) => {
+                Some(*start)
+            }
+            _ => None,
         }
     }
 }
@@ -107,6 +125,7 @@ struct App {
     canvas: hud::CanvasState,
     canvas_cast: canvas_cast::CanvasCast,
     window_size: [u32; 2],
+    display: viewport::Viewport,
     frame: RenderFramePacket,
     previous_frame: RenderFramePacket,
     display_frame: RenderFramePacket,
@@ -116,6 +135,7 @@ struct App {
     audio_player: Option<crate::session::audio_output::AudioPlayer>,
     audio_feedback: audio::AudioFeedback,
     overlay: overlay::Overlay,
+    popups: popups::Popups,
     audio_started: usize,
     audio_dropped: usize,
     visuals: SceneVisuals,
@@ -139,14 +159,10 @@ struct App {
     cursor_inside: bool,
     focused: bool,
     world_pressed: Option<WorldPress>,
-    pan: Option<[f32; 2]>,
-    right_pressed: Option<[f32; 2]>,
-    right_dragged: bool,
-    right_click_orders: bool,
     subframe_interpolation: bool,
     hotkeys: Hotkeys,
     selection_preferences: crate::sidebar::SelectionPreferences,
-    formation_key: Option<winit::keyboard::KeyCode>,
+    formation_key: Option<controls::Trigger>,
     formation_locks: formation_lock::FormationLocks,
     controls: ControlFeedback,
     center_on_observer: bool,
@@ -179,46 +195,28 @@ struct App {
 }
 
 impl App {
+    fn toggle_diplomacy(&mut self) {
+        self.clear_pointer_capture();
+        self.controls.diplomacy = !self.controls.diplomacy;
+        self.popups.scroll(isize::MIN);
+    }
+
     fn input_dialog(&self) -> bool {
-        self.controls.confirm_exit
+        self.popups.result.finished()
+            || self.display.confirming()
+            || self.controls.confirm_exit
             || self.controls.diplomacy
             || self.hotkeys.editing()
             || self.controls.comms.editing()
     }
-    fn edge_scroll_direction(&self) -> [f32; 2] {
-        if self.canvas.modal()
-            || self.input_dialog()
-            || !self.hotkeys.edge_scroll()
-            || !self.focused
-            || !self.cursor_inside
-            || self.pan.is_some()
-        {
-            return [0.0, 0.0];
-        }
-        let Some(layout) = self.hud_layout() else {
-            return [0.0, 0.0];
-        };
-        display::tactical_edge(layout, self.cursor, self.canvas.hit(self.cursor).is_some())
-    }
-
-    fn tick_camera(&mut self, now: Instant) {
-        let elapsed = now
-            .saturating_duration_since(self.last_camera_tick)
-            .as_secs_f32()
-            .min(0.1);
-        self.last_camera_tick = now;
-        let direction = self.edge_scroll_direction();
-        if let Some(camera) = &mut self.camera {
-            camera.center[0] += direction[0] * 480.0 * elapsed / camera.zoom;
-            camera.center[1] += direction[1] * 480.0 * elapsed / camera.zoom;
-        }
-    }
-
     fn change_speed(&mut self, faster: bool) {
+        self.set_rate(overlay::next_rate(self.tps, faster));
+    }
+    fn set_rate(&mut self, rate: u32) {
         if self.overlay.policy != overlay::ClockPolicy::Local {
             return;
         }
-        self.tps = overlay::next_rate(self.tps, faster);
+        self.tps = rate;
         self.tick_period = timing::tick_interval(self.tps).expect("supported rate");
         self.next_tick = Instant::now() + self.tick_period;
         self.previous_frame = self.frame.clone();

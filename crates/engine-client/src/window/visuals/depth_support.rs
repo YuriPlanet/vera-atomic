@@ -176,7 +176,11 @@ impl Cache {
         }
         let x = item.position[0].floor() as i32;
         let y = item.position[1].floor() as i32;
-        item.depth_offset = if on_slope(terrain, x, y) {
+        item.depth_offset = if on_slope(terrain, x, y)
+            && terrain
+                .ground_height([item.position[0], item.position[1]])
+                .is_none_or(|z| item.position[2] <= z)
+        {
             self.lift(item, crate::sprite::depth::bottom(item), terrain, x, y)
         } else {
             0.0
@@ -374,9 +378,9 @@ mod tests {
                 },
             ],
         };
-        let tile = |ramp| TileImage {
+        let tile = |ramp: Option<u8>| TileImage {
             indices: None,
-            ramp,
+            ramp: ramp.map(crate::app::retail::tile_ramp),
             width: 1,
             height: 1,
             offset_x: 0,

@@ -39,6 +39,31 @@ fn production_fields_are_typed_and_preserve_offset_order() {
 }
 
 #[test]
+fn owned_counts_bind_entities_only_where_the_actor_is_available() {
+    let scope =
+        |actor: &str| format!("[Tag:Plant]\n[ValueExpr:Price]\nExpr=OwnedCount(Plant,{actor})\n");
+    let queue = "[Entity:Unit]\n[QueueManager:Q]\nExitOffsets=Offset(1,0)\n[Ability:Build]\nCost=Money(10)\nCostScale=Price\nCostMode=DuringCharge\nQueueManager=Q\nChargeTime=1\nProduceEntity=Unit\n";
+    for actor in ["Self", "Source", "Target"] {
+        let expr = scope(actor);
+        compile(&expr).unwrap();
+        let errors = compile(&format!("{BASE}{queue}{expr}")).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("CostScale requires"))
+        );
+    }
+    compile(&format!("{BASE}{queue}{}", scope("Alliance"))).unwrap();
+    for actor in ["Global", "TargetCell", "CasterHouse", "OwnerHouse", "Child"] {
+        let errors = compile(&scope(actor)).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains("entity selector")),
+            "{actor}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn production_static_validation_rejects_invalid_costs_and_offsets() {
     for (field, expected) in [
         ("Cost=Unknown(1)\nCostMode=Prepay", "unknown counter"),

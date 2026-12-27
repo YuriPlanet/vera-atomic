@@ -22,6 +22,7 @@ fn label(
 ) {
     for (delta, tint) in [(scale, [0., 0., 0., 1.]), (0., color)] {
         out.push(SidebarDraw::ClippedText {
+            role: crate::ui_canvas::FontRole::Body,
             origin: [x.round() + delta, y.round() + delta],
             text: text.into(),
             color: tint,

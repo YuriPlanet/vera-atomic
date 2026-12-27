@@ -41,6 +41,7 @@ fn retail_skirmish_pack_canvas_countries() {
         let style = visuals.config().unwrap().fog_visual();
         let fog = geometry::FogRender {
             view: fog_view.clone(),
+            smooth_edges: style.smooth_edges,
             shroud_color: style.shroud_color,
             fog_opacity: style.fog_opacity,
             shroud_mask: visuals.shroud_mask().cloned(),
@@ -81,7 +82,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 minimap: Some(&mut minimap),
                 visuals: Some(&visuals),
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: actual_side,
                 target: None,
                 tactical: None,
@@ -99,8 +100,8 @@ fn retail_skirmish_pack_canvas_countries() {
             .unwrap();
         let layout = state.layout.as_ref().unwrap();
         let placed = layout.node(grid.id).unwrap();
-        assert_eq!(placed.grid.unwrap().full_rows, 7, "{name} full rows");
-        assert_eq!(placed.slots.len(), 14, "{name} seven two-column rows");
+        assert_eq!(placed.grid.unwrap().full_rows, 16, "{name} full rows");
+        assert_eq!(placed.slots.len(), 32, "{name} sixteen two-column rows");
         for slot in &placed.slots {
             assert_eq!(
                 slot.clip, slot.rect,
@@ -246,7 +247,7 @@ fn retail_skirmish_pack_canvas_countries() {
                     minimap: Some(&mut minimap),
                     visuals: Some(&visuals),
                     cursor: [-1.0, -1.0],
-                    volumes: [100; 3],
+                    settings: Default::default(),
                     side: actual_side,
                     target: None,
                     tactical: None,
@@ -344,7 +345,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 minimap: Some(&mut minimap),
                 visuals: Some(&visuals),
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: actual_side,
                 target: None,
                 tactical: None,
@@ -609,7 +610,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 minimap: Some(&mut minimap),
                 visuals: Some(&visuals),
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: actual_side,
                 target: None,
                 tactical: None,
@@ -696,7 +697,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 minimap: Some(&mut minimap),
                 visuals: Some(&visuals),
                 cursor: [-1.0, -1.0],
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: actual_side,
                 target: None,
                 tactical: None,

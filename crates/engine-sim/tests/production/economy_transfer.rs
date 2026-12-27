@@ -124,6 +124,35 @@ fn transfer_carries_only_completed_units_by_owner_and_channel() {
 }
 
 #[test]
+fn entity_price_without_a_map_reads_only_the_live_owners_plants() {
+    let text = FRACTIONAL.replace(
+        "Expr=1.25",
+        "Expr=Add(1,OwnedCount(Plant,Self))\n[Entity:Plant]",
+    );
+    let c = compile_ini("live-price.ini", &text).unwrap();
+    let money = c.symbols.counter("Bank").unwrap();
+    let mut sim = Sim::try_new(c.rules, 2).unwrap();
+    sim.step(&[
+        spawn(&c.symbols, "Plant", 0, 0),
+        spawn(&c.symbols, "Source", 0, 1),
+        spawn(&c.symbols, "Source", 1, 2),
+    ])
+    .unwrap();
+    let plant = sim
+        .entities()
+        .find(|&e| sim.template(e) == c.symbols.template("Plant"))
+        .unwrap();
+    let balances =
+        |sim: &Sim| [0, 1].map(|id| sim.counter(ScopeTarget::House(HouseId(id)), money).unwrap());
+    let before = balances(&sim);
+    sim.step(&[]).unwrap();
+    assert_eq!(balances(&sim), [before[0] + 50, before[1] + 25]);
+    let before = balances(&sim);
+    sim.step(&[Command::Despawn { entity: plant }]).unwrap();
+    assert_eq!(balances(&sim), [before[0] + 25, before[1] + 25]);
+}
+
+#[test]
 fn periodic_harvest_unloads_only_same_house_and_keeps_remainder() {
     let c = compile_ini(
         "02_harvesting.ini",

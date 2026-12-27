@@ -450,8 +450,13 @@ fn skirmish_pack_force_fire_accepts_allied_entities_and_empty_cells_without_auto
                 target,
             };
             sim.step(&[force(AbilityTarget::Entity(ally))]).unwrap();
-            for _ in 0..22 {
+            // Standing GI starts at stage 2, with a 20-tick reload after each shot.
+            for tick in 1..=24 {
                 sim.step(&[]).unwrap();
+                if name == "GI" && tick < 24 {
+                    let damage = if tick < 2 { 0 } else { 15 };
+                    assert_eq!(sim.health(ally).unwrap().0, hp - damage, "tick {tick}");
+                }
             }
             assert!(
                 sim.health(ally).is_none_or(|(now, _)| now < hp),

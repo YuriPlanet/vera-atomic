@@ -21,6 +21,7 @@ fn removal_by_bound_ability_plays_one_non_pickable_reverse_strip() {
     anim.sample(&cfg, e, 1, None);
     let mut cue = placement(2, 1, 0);
     cue.kind = CueKind::EntityDestroyed {
+        contact_source: None,
         entity: e.handle,
         template: 0,
         pose: Some(Pose {

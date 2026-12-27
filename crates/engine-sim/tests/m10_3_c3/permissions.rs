@@ -15,7 +15,7 @@ fn host_order_priority_cooldown_exhaustion_and_attack_scope() {
     let gi_t = symbols.template("GI").unwrap();
     let target_t = symbols.template("C3Target").unwrap();
     let priority_t = symbols.template("C3PriorityTarget").unwrap();
-    let gi_ability = symbols.ability("GIPrimary").unwrap();
+    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
     let focus_ability = symbols.ability("C3FocusPrimary").unwrap();
     let carrier = spawn(&mut sim, carrier_t, 0, CellCoord { x: 10, y: 10 });
     let gi = spawn(&mut sim, gi_t, 0, CellCoord { x: 9, y: 10 });
@@ -49,7 +49,9 @@ fn host_order_priority_cooldown_exhaustion_and_attack_scope() {
         .find(|&&id| sim.template(id) == Some(priority_t))
         .copied()
         .unwrap();
-    let initial = shots(&sim);
+    let mut initial = shots(&sim);
+    // A GI aboard an open carrier fires the deployed machine gun on stage 2.
+    initial.extend(collect_shots(&mut sim, 2).into_iter().map(|(_, shot)| shot));
     assert!(
         initial
             .iter()
@@ -91,7 +93,7 @@ fn host_order_priority_cooldown_exhaustion_and_attack_scope() {
         .copied()
         .expect("GI waits its cooldown and then fires at the ordered target");
     assert!(
-        first_priority.0 >= 19,
+        first_priority.0 >= 14,
         "cooldown does not fall back to another target: {after_attack:?}"
     );
     assert!(
@@ -226,7 +228,7 @@ fn ground_and_air_gunners_fire_independently_inside_a_host() {
         .find(|&&id| sim.template(id) == symbols.template("C3AirTarget"))
         .copied()
         .unwrap();
-    let gi_ability = symbols.ability("GIPrimary").unwrap();
+    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
     let air_ability = symbols.ability("C3AirShot").unwrap();
     let mut saw_ground = false;
     let mut saw_air = false;

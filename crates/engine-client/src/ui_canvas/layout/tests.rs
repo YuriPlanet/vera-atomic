@@ -65,6 +65,11 @@ fn node(id: u32, dock: Dock, width: Length, height: Length) -> Node {
 
 fn config(nodes: Vec<Node>, roots: Vec<NodeId>) -> CanvasConfig {
     CanvasConfig {
+        display: Default::default(),
+        fonts: Default::default(),
+        match_end: None,
+        flags: Default::default(),
+        world_height: 720,
         comms: Default::default(),
         source: String::new(),
         node_locations: Vec::new(),
@@ -73,6 +78,7 @@ fn config(nodes: Vec<Node>, roots: Vec<NodeId>) -> CanvasConfig {
         layouts: BTreeMap::from([(
             "Default".into(),
             Layout {
+                dialog: Default::default(),
                 roots,
                 base_size: [800, 600],
             },

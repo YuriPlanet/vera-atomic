@@ -6,8 +6,14 @@ use super::*;
 use std::time::{Duration, Instant};
 
 fn valid_group_member(sim: &engine_sim::Sim, handle: Handle) -> bool {
-    EntityId::from_wire(handle.0)
-        .is_some_and(|id| sim.owner(id) == Some(LOCAL_HOUSE) && sim.position(id).is_some())
+    EntityId::from_wire(handle.0).is_some_and(|id| {
+        let mut work = crate::window::sidebar::MAX_TACTICAL_CONDITION_WORK;
+        sim.owner(id) == Some(LOCAL_HOUSE)
+            && sim.position(id).is_some()
+            && sim
+                .visibility_access(LOCAL_HOUSE, id, &mut work)
+                .is_ok_and(|a| a.controllable)
+    })
 }
 
 fn home_focus_point(
@@ -34,6 +40,21 @@ fn home_focus_point(
 }
 
 impl super::super::App {
+    pub(in crate::window) fn retain_controlled_selection(&mut self) {
+        let owned: BTreeSet<_> = self
+            .frame
+            .entities
+            .iter()
+            .filter(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
+            .map(|entity| entity.handle)
+            .collect();
+        self.selected.retain(|handle| owned.contains(handle));
+        self.refresh_formation_selection();
+        if !self.formation_locks.is_empty() {
+            self.formation_locks.retain(&owned);
+        }
+    }
+
     fn on_tactical_screen(&self, camera: &Camera, entity: &engine_render_proto::Entity) -> bool {
         let p = camera.screen(crate::project_entity(entity));
         self.hud_layout()
@@ -239,7 +260,36 @@ impl super::super::App {
         self.apply_group_action(group, action, true);
     }
 
+    pub(super) fn group_key(&mut self, group: usize, requested: Option<GroupAction>) {
+        let sim = self.session.host.sim();
+        let now = Instant::now();
+        let same_selection =
+            group_matches_selection(&mut self.groups.groups[group], &self.selected, |handle| {
+                valid_group_member(sim, handle)
+            });
+        let repeat = self.last_group.is_some_and(|(last, at)| {
+            last == group && now.duration_since(at) < Duration::from_millis(800)
+        }) && same_selection;
+        let Some(action) = requested
+            .map(|action| {
+                if action == GroupAction::Recall && repeat {
+                    GroupAction::Center
+                } else {
+                    action
+                }
+            })
+            .or_else(|| group_action(self.control, self.shift, self.alt, repeat))
+        else {
+            return;
+        };
+        if action == GroupAction::Recall {
+            self.last_group = Some((group, now));
+        }
+        self.apply_group_action(group, action, false);
+    }
+
     pub(crate) fn key(&mut self, code: WindowKey) {
+        use crate::window::overlay::Action as Local;
         if !matches!(
             code,
             WindowKey::Action(Action::Health | Action::Rank | Action::Combat)
@@ -247,25 +297,7 @@ impl super::super::App {
             self.controls.navigation = Default::default();
         }
         if let WindowKey::Group(group) = code {
-            let sim = self.session.host.sim();
-            let now = Instant::now();
-            let same_selection =
-                group_matches_selection(&mut self.groups.groups[group], &self.selected, |handle| {
-                    valid_group_member(sim, handle)
-                });
-            let repeat = self.last_group.is_some_and(|(last, at)| {
-                last == group && now.duration_since(at) < Duration::from_millis(800)
-            }) && same_selection;
-            let Some(action) = group_action(self.control, self.shift, self.alt, repeat) else {
-                return;
-            };
-            if action == GroupAction::Recall {
-                self.last_group = Some((group, now));
-            }
-            self.apply_group_action(group, action, false);
-            return;
-        }
-        if !command_key_allowed(code, self.control, self.shift, self.alt) {
+            self.group_key(group, None);
             return;
         }
         if let WindowKey::Action(action) = code
@@ -320,6 +352,35 @@ impl super::super::App {
             }
             WindowKey::Action(Action::FormationLock) => self.toggle_formation_lock(),
             WindowKey::Action(Action::SelectType) => self.key_select_type(),
+            WindowKey::Action(Action::SetView(index)) => {
+                if let Some((camera, layout)) = self.display_camera.as_ref().zip(self.hud_layout())
+                {
+                    let point = crate::window::viewport::tactical_midpoint(camera, layout.tactical);
+                    self.controls.bookmarks[index] = Some(point);
+                }
+            }
+            WindowKey::Action(Action::View(index)) => {
+                if let Some(point) = self.controls.bookmarks[index] {
+                    self.controls.follow = None;
+                    self.controls.zoom = None;
+                    self.center_tactical(point);
+                }
+            }
+            WindowKey::Action(Action::Slower) => self.local_overlay_action(Local::Slower),
+            WindowKey::Action(Action::Faster) => self.local_overlay_action(Local::Faster),
+            WindowKey::Action(Action::TogglePause) => self.local_overlay_action(Local::Pause),
+            WindowKey::Action(Action::ToggleFxMute) => self.local_overlay_action(Local::FxMute),
+            WindowKey::Action(Action::ToggleEvaMute) => self.local_overlay_action(Local::EvaMute),
+            WindowKey::Action(Action::Confirm | Action::ConfirmSecondary) => {
+                if self.patrol.is_some() {
+                    self.finish_patrol(self.shift);
+                } else {
+                    self.begin_comms(true);
+                }
+            }
+            WindowKey::Action(Action::Chat) => self.begin_comms(false),
+            WindowKey::Action(Action::BeaconNote) => self.begin_comms(true),
+            WindowKey::Action(Action::DeleteBeacon) => self.delete_beacon(),
             WindowKey::Action(Action::Home) => {
                 if let Some(base) = home_focus_point(
                     &self.frame.entities,
@@ -425,9 +486,6 @@ impl super::super::App {
                     sidebar.preview = None;
                     sidebar.clear_feedback();
                 }
-            }
-            WindowKey::Enter => {
-                self.finish_patrol(self.shift);
             }
             WindowKey::Up | WindowKey::Down | WindowKey::Left | WindowKey::Right => {
                 if let Some(camera) = &mut self.camera {

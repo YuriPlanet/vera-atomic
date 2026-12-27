@@ -17,12 +17,8 @@ fn with_overlay(
     with_allies(overlay, &[])
 }
 
-pub(super) fn with_allies(
-    overlay: Option<engine_schema::IniLayer<'_>>,
-    extra: &[HouseSetup],
-) -> (SessionHost, AudioConfig, AudioFeedback) {
-    let (_, cfg, c) = tests::pack_audio_with(overlay);
-    let map = StaticMap::from_cells(
+pub(super) fn flat_map() -> StaticMap {
+    StaticMap::from_cells(
         (0..32)
             .flat_map(|x| {
                 (0..32).map(move |y| {
@@ -40,7 +36,15 @@ pub(super) fn with_allies(
             })
             .collect(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+pub(super) fn with_allies(
+    overlay: Option<engine_schema::IniLayer<'_>>,
+    extra: &[HouseSetup],
+) -> (SessionHost, AudioConfig, AudioFeedback) {
+    let (_, cfg, c) = tests::pack_audio_with(overlay);
+    let map = flat_map();
     let setup = [
         ("BRUTE", 0, 2, 2),
         ("HTNK", 1, 5, 2),
@@ -143,6 +147,63 @@ fn pack_attack_voice_uses_the_accepted_weapon_before_contact_and_deploy_uses_the
 }
 
 #[test]
+fn pack_deployed_field_reports_every_real_discharge_once_and_stops_on_release() {
+    let (mut host, cfg, mut feed) = session();
+    let center = SimFixed::from_bits((23_i64 << 32) + (1 << 31));
+    let initial = Command::Spawn {
+        house: LOCAL_HOUSE,
+        template: host.symbols().template("DESO").unwrap(),
+        position: Position {
+            x: center,
+            y: SimFixed::from_bits((12_i64 << 32) + (1 << 31)),
+        },
+    };
+    host.step(&[initial]).unwrap();
+    let signal = host.symbols().tag("RadEruptionWeapon").unwrap();
+    let mut fired = Vec::new();
+    let mut previous = host.snapshot_for(LOCAL_HOUSE, None);
+    for tick in 0..920 {
+        let order = match tick {
+            0 => Some(submit(&host, actor(&host, "DESO"), "DesoDeploy")),
+            865 => Some(submit(&host, actor(&host, "DESO_Deployed"), "DesoUndeploy")),
+            // Already inside an active site. The second transformation itself must be silent.
+            870 => Some(submit(&host, actor(&host, "DESO"), "DesoDeploy")),
+            906 => Some(submit(&host, actor(&host, "DESO_Deployed"), "DesoUndeploy")),
+            _ => None,
+        };
+        host.step(order.as_slice()).unwrap();
+        let emitted = host.sim().notices(LOCAL_HOUSE).any(|n| n.tag == signal);
+        if emitted {
+            fired.push(tick)
+        }
+        if !emitted && tick % 60 != 0 && order.is_none() {
+            continue;
+        }
+        let current = host.snapshot_for(LOCAL_HOUSE, Some(&previous));
+        let cues = &current.transient_fx.cues;
+        let count = |voices: Vec<AudioTrigger>| {
+            voices
+                .into_iter()
+                .filter(|t| cfg.sound(t.sound).unwrap().asset == "idesat2a")
+                .count()
+        };
+        // The transform cue and the release notice can share a frame.
+        assert_eq!(count(cfg.triggers(cues)), 0);
+        assert_eq!(
+            count(feed.triggers(&cfg, &host, &previous, &current, cues, None)),
+            usize::from(emitted),
+            "tick {tick}"
+        );
+        assert_eq!(
+            count(feed.triggers(&cfg, &host, &previous, &current, cues, None)),
+            0
+        );
+        previous = current;
+    }
+    assert_eq!(fired, [0, 360, 840]);
+}
+
+#[test]
 fn pack_secret_lab_announces_actual_capture_once_in_the_new_owners_voice() {
     let (mut host, cfg, mut feed) = session();
     let engineer = actor(&host, "SENGINEER");
@@ -236,7 +297,10 @@ fn pack_order_and_capture_bindings_use_the_actual_template() {
         ("CAOILD", "ceva138"),
         ("CAOUTP", "ceva139"),
     ] {
-        assert_eq!(voice(AudioEvent::OwnershipGained, name), expected);
+        let event = AudioEvent::Notice(host.symbols().tag("SiteAcquired").unwrap().0);
+        assert_eq!(voice(event, name), expected);
+        let loss = AudioEvent::Notice(host.symbols().tag("SiteLost").unwrap().0);
+        assert_eq!(voice(loss, name), "ceva106");
     }
 }
 

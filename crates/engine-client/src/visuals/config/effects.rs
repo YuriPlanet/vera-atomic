@@ -29,7 +29,28 @@ pub(super) fn flag(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Recoil {
     pub distance_leptons: u16,
+    pub compress_ticks: u16,
+    pub hold_ticks: u16,
     pub ticks: u16,
+}
+
+impl Recoil {
+    pub fn duration(self) -> u64 {
+        u64::from(self.compress_ticks) + u64::from(self.hold_ticks) + u64::from(self.ticks)
+    }
+
+    pub fn travel_cells(self, age: u64) -> f32 {
+        let compressed = u64::from(self.compress_ticks);
+        let recover = compressed + u64::from(self.hold_ticks);
+        let fraction = if age < compressed {
+            age as f32 / compressed as f32
+        } else if age < recover {
+            1.
+        } else {
+            self.duration().saturating_sub(age) as f32 / f32::from(self.ticks)
+        };
+        f32::from(self.distance_leptons) * fraction / 256.
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -247,14 +268,22 @@ pub(super) fn smudge(
         return Ok(None);
     }
     let trigger = trigger(fields, source, section, line, "Smudge.Trigger")?;
-    let style = SmudgeStyle {
+    let style = smudge_style(fields, source, section)?;
+    Ok(Some(Triggered { trigger, style }))
+}
+
+pub(super) fn smudge_style(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+) -> Result<SmudgeStyle, IniError> {
+    Ok(SmudgeStyle {
         radius_leptons: bounded(fields, source, section, "Smudge.Radius", 36, 1..=125)?,
         ticks: bounded(fields, source, section, "Smudge.Ticks", 60, 0..=3600)?,
         color: color(fields, source, section, "Smudge.Color", [40, 32, 24])?,
         width: bounded(fields, source, section, "Smudge.Width", 1, 1..=8)?,
         height: bounded(fields, source, section, "Smudge.Height", 1, 1..=8)?,
-    };
-    Ok(Some(Triggered { trigger, style }))
+    })
 }
 
 pub(super) fn recoil(
@@ -267,6 +296,8 @@ pub(super) fn recoil(
     }
     Ok(Some(Recoil {
         distance_leptons: bounded(fields, source, section, "Recoil.Distance", 24, 1..=256)?,
+        compress_ticks: bounded(fields, source, section, "Recoil.CompressTicks", 0, 0..=256)?,
+        hold_ticks: bounded(fields, source, section, "Recoil.HoldTicks", 0, 0..=256)?,
         ticks: bounded(fields, source, section, "Recoil.Ticks", 3, 1..=256)?,
     }))
 }

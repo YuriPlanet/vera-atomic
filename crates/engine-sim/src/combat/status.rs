@@ -17,11 +17,14 @@ pub(crate) struct CarriedStatus {
     id: StatusId,
     expires: Option<u64>,
     next_pulse: Option<u64>,
+    caster: Option<HouseId>,
 }
 
 #[derive(Clone, Copy)]
 struct Entry {
     id: StatusId,
+    // Snapshot the grant at application, never resolve a possibly recycled owner.
+    caster: Option<HouseId>,
     active: bool,
     pending: bool,
     ready_index: Option<NonZeroUsize>,
@@ -62,6 +65,7 @@ impl Statuses {
         id: StatusId,
         present: bool,
         frame: u64,
+        caster: Option<HouseId>,
     ) -> bool {
         if self.entries.get(entity.slot).is_none() {
             if !present {
@@ -90,6 +94,9 @@ impl Statuses {
                         i,
                         Entry {
                             id,
+                            caster: caster.filter(|_| {
+                                def.policy.visibility.is_some_and(|v| v.reveal_to_caster)
+                            }),
                             active: false,
                             pending: true,
                             ready_index,
@@ -175,14 +182,16 @@ impl Statuses {
 
     pub(crate) fn for_transform(&self, rules: &Rules, entity: SlotHandle) -> Vec<CarriedStatus> {
         let target = TimerTarget::Entity(entity);
-        self.ids(entity)
-            .filter(|id| rules.statuses[id.0 as usize].policy.follow_transform)
-            .map(|id| {
+        self.entries_for(entity)
+            .filter(|e| rules.statuses[e.id.0 as usize].policy.follow_transform)
+            .map(|entry| {
+                let id = entry.id;
                 let kind = TimerKind::Signal(EventId(id.0));
                 CarriedStatus {
                     id,
                     expires: self.expirations.due(target, kind),
                     next_pulse: self.timers.due(target, kind),
+                    caster: entry.caster,
                 }
             })
             .collect()
@@ -352,7 +361,10 @@ impl Statuses {
         for entry in entries {
             h.u32(entry.id.0);
             h.u8(u8::from(entry.active));
-            h.u8(u8::from(entry.pending));
+            h.u8(u8::from(entry.pending) | (u8::from(entry.caster.is_some()) << 1));
+            if let Some(house) = entry.caster {
+                h.u32(house.0);
+            }
         }
     }
     pub(crate) fn hash(&self, h: &mut hash::Fnv) {
@@ -510,7 +522,7 @@ impl Sim {
             changed |= self
                 .entities
                 .statuses
-                .set(&self.rules, entity, id, true, self.frame);
+                .set(&self.rules, entity, id, true, self.frame, None);
         }
         if changed {
             self.invalidate_effective_modifiers(entity);
@@ -525,7 +537,7 @@ impl Sim {
         let target = TimerTarget::Entity(entity);
         for status in carried {
             // Re-evaluate validators against the new template, even for an existing mount.
-            self.set_status_presence(entity, status.id, true);
+            self.set_status_from(entity, status.id, true, status.caster);
             let kind = TimerKind::Signal(EventId(status.id.0));
             if let Some(due) = status.expires {
                 self.entities.statuses.expirations.set(target, kind, due);
@@ -537,6 +549,15 @@ impl Sim {
     }
 
     pub(crate) fn set_status_presence(&mut self, entity: SlotHandle, id: StatusId, present: bool) {
+        self.set_status_from(entity, id, present, None);
+    }
+    pub(crate) fn set_status_from(
+        &mut self,
+        entity: SlotHandle,
+        id: StatusId,
+        present: bool,
+        caster: Option<HouseId>,
+    ) {
         let before = self.rules.statuses[id.0 as usize]
             .override_locomotor
             .is_some()
@@ -544,7 +565,7 @@ impl Sim {
         if self
             .entities
             .statuses
-            .set(&self.rules, entity, id, present, self.frame)
+            .set(&self.rules, entity, id, present, self.frame, caster)
         {
             self.invalidate_effective_modifiers(entity);
             if let Some(before) = before {

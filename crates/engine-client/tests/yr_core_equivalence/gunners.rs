@@ -192,6 +192,7 @@ SpeedByLand=Clear(0.5),Road(0.75),Rough(0.5),Water(1),Beach(0.75),Rock(0),Cliff(
         (
             r#"[Locomotor:Arc]
 Mode=Ballistic
+InheritFirepower=no
 SpeedPerTick=0.15625
 BlockedByTerrain=yes
 LaunchLink=MountArc
@@ -228,6 +229,19 @@ ReuseDelay=10"#,
         }
         let call = explicit.lines().last().unwrap();
         assert!(compile(&format!("{compact}\n{call}")).is_err());
+        if native.contains("InheritFirepower=no") {
+            let inherited = compile(&native.replace("InheritFirepower=no\n", ""))
+                .unwrap()
+                .rules
+                .to_bytes();
+            assert_ne!(inherited, expected);
+            for text in [
+                format!("{compact}\nStage.InheritPower=yes"),
+                explicit.replace("Rearm=10)", "Rearm=10,InheritPower=yes)"),
+            ] {
+                assert_eq!(compile(&text).unwrap().rules.to_bytes(), inherited);
+            }
+        }
     }
     for invalid in [
         "[Ability:A]\nCooldown=1\nGunner.When=Missing\nGunner.Clock=Clock",
@@ -311,10 +325,14 @@ const BLUE: HouseId = HouseId(0);
 const RED: HouseId = HouseId(1);
 
 fn rig() -> (Match, Symbols) {
+    rig_with_fog(None)
+}
+
+fn rig_with_fog(fog: Option<engine_schema::FogMode>) -> (Match, Symbols) {
     let packs = inputs();
     let s = packs[0].symbols.clone();
     let mut m = Match {
-        sims: packs.map(new_match),
+        sims: packs.map(|input| new_match_with_fog(input, fog)),
         frame: 0,
     };
     m.sims[2].set_presentation_enabled(true);
@@ -350,7 +368,10 @@ fn target_order(m: &mut Match, s: &Symbols, id: EntityId, skill: &str, target: E
 }
 
 fn mounted(crew: &str) -> (Match, Symbols, EntityId, EntityId) {
-    let (mut m, s) = rig();
+    mount(crew, rig())
+}
+
+fn mount(crew: &str, (mut m, s): (Match, Symbols)) -> (Match, Symbols, EntityId, EntityId) {
     m.step(&[spawn(&s, BLUE, "FV", 10, 10), spawn(&s, BLUE, crew, 9, 10)]);
     let host = by_name(&m, &s, "FV");
     let rider = by_name(&m, &s, crew);
@@ -480,7 +501,10 @@ fn silent_rifle_and_virus_seats_do_not_disclose_the_vehicle() {
         ("SPY", "FVRifle", 15, true),
         ("PTROOP", "FVSeal", 10, true),
     ] {
-        let (mut m, s, host, _) = mounted(crew);
+        let (mut m, s, host, _) = mount(
+            crew,
+            rig_with_fog(Some(engine_schema::FogMode::ShroudAndFog)),
+        );
         m.step(&[spawn(&s, RED, "CMIN", 16, 10)]);
         let victim = by_name(&m, &s, "CMIN");
         assert!(

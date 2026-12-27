@@ -317,7 +317,17 @@ fn draw(
     );
     append_footprint(&mut geometry, &capture.preview);
     append_sidebar(&mut geometry, &camera, &capture.sidebar);
-    outcome::append(&mut geometry, &camera, capture.outcome, false, false);
+    if let Some(result) = capture.outcome {
+        let caption = outcome::result_draws(
+            result,
+            None,
+            &mut Default::default(),
+            [0., 0., camera.size[0], camera.size[1]],
+            1.,
+            1.,
+        );
+        append_sidebar(&mut geometry, &camera, &caption);
+    }
     let prepare_ms = sample.elapsed().as_secs_f64() * 1000.0;
     let mut profile =
         pollster::block_on(profile_offscreen(&camera, terrain, &geometry, 30)).unwrap();

@@ -45,12 +45,25 @@ impl Sim {
         if self.fog_mode().is_none() {
             return Ok(());
         }
-        let Some(center) = self.resolve_cell_selector(event, selector, bound_target) else {
-            return Ok(());
+        // A house can outlive its last source. A full-map operation never
+        // uses the centre or radius, so it does not need a surviving entity.
+        let house_map = matches!(effect, Effect::ExploreMap(actor, _)
+            if matches!(self.actor_target(event, actor), Some(SlotTarget::House(_))));
+        let center = if house_map {
+            self.map
+                .as_ref()
+                .and_then(|map| map.bounds())
+                .expect("enabled fog requires a bounded map")
+                .min()
+        } else {
+            let Some(center) = self.resolve_cell_selector(event, selector, bound_target) else {
+                return Ok(());
+            };
+            if self.map.as_ref().and_then(|map| map.cell(center)).is_none() {
+                return Ok(());
+            }
+            center
         };
-        if self.map.as_ref().and_then(|map| map.cell(center)).is_none() {
-            return Ok(());
-        }
         let recipient = match beneficiary {
             None => event.house(self).or(event.caster_house),
             // OnFire is dispatched after damage. Use the committed owner even
@@ -63,6 +76,7 @@ impl Sim {
             },
             Some(actor) => match self.actor_target(event, actor) {
                 Some(SlotTarget::Entity(id)) => self.owner_slot(id),
+                Some(SlotTarget::House(house)) if house_map => Some(house),
                 _ => None,
             },
         };

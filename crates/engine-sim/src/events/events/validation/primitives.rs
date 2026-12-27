@@ -38,7 +38,9 @@ fn snapshot_value(rules: &Rules, input: engine_schema::ValueInput) -> bool {
                 | ValueOp::Hp(a)
                 | ValueOp::MaxHp(a)
                 | ValueOp::Counter(a, _) => snapshot_actor(a),
-                ValueOp::Distance(a, b) => snapshot_actor(a) || snapshot_actor(b),
+                ValueOp::Distance(a, b) | ValueOp::Distance3D(a, b) => {
+                    snapshot_actor(a) || snapshot_actor(b)
+                }
                 _ => false,
             })
         }),
@@ -57,6 +59,7 @@ pub(super) fn snapshot_effect(rules: &Rules, effect: Effect) -> bool {
         Effect::VisitOwned(actor, _, _)
         | Effect::SetTag { actor, .. }
         | Effect::ResetCounter(actor, _)
+        | Effect::ExploreMap(actor, _)
         | Effect::DefeatHouse(actor)
         | Effect::VictoryHouse(actor) => snapshot_actor(actor),
         Effect::AddCounter { actor, delta, .. }
@@ -88,6 +91,7 @@ pub(super) fn tag_actor(actor: ActorSelector) -> bool {
         ActorSelector::Self_
             | ActorSelector::OwnerHouse
             | ActorSelector::CasterHouse
+            | ActorSelector::SourceHouse
             | ActorSelector::PreviousOwner
             | ActorSelector::NewOwner
             | ActorSelector::OwnerAlliance
@@ -376,7 +380,7 @@ pub(in crate::events_domain::events) fn effect_supported(
             factor > 0
                 && terms.valid(source, destination, rules.counters())
                 && terms.scale.is_none_or(|(id, c)| {
-                    to == ActorSelector::OwnerHouse
+                    to.accepts_scaled_credit()
                         && counter_ok(to, c)
                         && value_ok(engine_schema::ValueInput::Expr(id))
                 })
@@ -423,7 +427,21 @@ pub(in crate::events_domain::events) fn effect_supported(
                 ))
                 && (t.0 as usize) < rules.tag_count()
         }
-        Effect::ExploreMap(actor, _) => context.has_map && bound_entity(actor),
+        Effect::ExploreMap(actor, _) => {
+            context.has_map
+                && (bound_entity(actor)
+                    || matches!(
+                        actor,
+                        ActorSelector::OwnerHouse
+                            | ActorSelector::CasterHouse
+                            | ActorSelector::SourceHouse
+                            | ActorSelector::PreviousOwner
+                            | ActorSelector::NewOwner
+                    ))
+        }
+        Effect::Notify(_, actor, tag) => {
+            bound_entity(actor) && (tag.0 as usize) < rules.tag_count()
+        }
         Effect::SetMapSight(actor, _) => context.has_map && bound_entity(actor),
         Effect::SetMapShroud(actor, radius, _) => {
             context.has_map && radius <= 64 && bound_entity(actor)

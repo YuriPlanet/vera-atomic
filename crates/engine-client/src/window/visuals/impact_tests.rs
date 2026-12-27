@@ -482,6 +482,7 @@ fn skirmish_heat_ray_red_pulse_uses_aim_and_expires_under_fog() {
             ability: host.symbols().ability("MGTKPrimary").unwrap().0,
             source_pose: pose(0),
             facing: 0,
+            burst_index: 0,
             port: None,
             target: Some(Handle(2)),
             aim: pose(1 << 32),

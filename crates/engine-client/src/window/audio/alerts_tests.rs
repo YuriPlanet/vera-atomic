@@ -22,6 +22,8 @@ use engine_render_proto::{
 };
 use engine_sim::{AbilityTarget, HouseId, Position};
 
+mod intelligence;
+
 fn style(host: &SessionHost) -> crate::visuals::TacticalStyle {
     VisualConfig::compile(
         "visuals.ini",
@@ -148,7 +150,7 @@ fn pack_owner_collector_and_ally_share_suppression_without_disclosing_allied_uni
     assert_eq!(cfg.sound(heard[0].sound).unwrap().asset, "vspysnap");
 }
 
-fn spawn(host: &SessionHost, house: HouseId, name: &str, x: i32, y: i32) -> Command {
+pub(super) fn spawn(host: &SessionHost, house: HouseId, name: &str, x: i32, y: i32) -> Command {
     let half = |i: i32| SimFixed::from_bits((i64::from(i) << 32) + (1 << 31));
     Command::Spawn {
         house,

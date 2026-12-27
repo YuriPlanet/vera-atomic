@@ -347,3 +347,43 @@ fn after_grid_uses_placement_dependencies_per_layout() {
                     + 1
     );
 }
+
+#[test]
+fn dialog_uses_layout_colors_without_recoloring_the_shared_art() {
+    let rules = rules();
+    let parse = |s: &str| {
+        CanvasConfig::compile(
+            "test",
+            &UI.replace(
+                "[UiLayout:Main]",
+                &format!("[UiLayout:Main]\nDialogButton=Art\n{s}"),
+            ),
+            &rules.symbols,
+        )
+    };
+    let theme = parse("DialogAccent=152,58,211,255\nDialogHighlight=224,177,255,255").unwrap();
+    let dialog = &theme.layouts["Main"].dialog;
+    assert_eq!(
+        dialog.button.as_ref().unwrap().accent,
+        Some([152, 58, 211, 255])
+    );
+    assert_eq!(dialog.highlight, Some([224, 177, 255, 255]));
+    assert!(theme.images["Art"].accent.is_none());
+    for bad in [
+        "DialogAccent=256,0,0,255",
+        "DialogHighlight=1,2,3",
+        "DialogAccent=1,2,,4",
+    ] {
+        assert!(parse(bad).is_err());
+    }
+    let art = |s: &str| {
+        CanvasConfig::compile(
+            "test",
+            &UI.replace("[UiImage:Art]", &format!("[UiImage:Art]\n{s}")),
+            &rules.symbols,
+        )
+    };
+    assert!(art("Accent=152,58,211,255\nAccentFrom=255,0,0").is_ok());
+    assert!(art("Accent=152,58,211,255\nAccentFrom=22,22,22").is_err());
+    assert!(art("AccentFrom=255,0,0").is_err());
+}

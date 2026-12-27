@@ -125,6 +125,7 @@ impl Rows {
             || intro > 600
             || clip.reverse
             || clip.run.is_some()
+            || clip.smudge.is_some()
             || clip.repeats != 1
             || clip.ticks_by_rate.is_some()
             || clip.loop_start != 0

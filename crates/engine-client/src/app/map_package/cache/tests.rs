@@ -241,7 +241,11 @@ fn retail_mixed_six_profiles_ramps_shores_and_hot_load() {
         );
         assert!(none.is_none());
         assert_eq!(cold.loaded.map.fingerprint(), hot.loaded.map.fingerprint());
-        if profile != "mixed" {
+        if profile == "mixed" {
+            for loaded in [&cold.loaded, &hot.loaded] {
+                check_mixed_materials(loaded);
+            }
+        } else {
             let at = |x| {
                 hot.loaded
                     .map
@@ -268,6 +272,39 @@ fn retail_mixed_six_profiles_ramps_shores_and_hot_load() {
         assert_eq!(replay(cold, &pack), replay(Scene { loaded, ..hot }, &pack));
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+fn check_mixed_materials(loaded: &engine_map::retail::LoadedMap) {
+    use engine_map::CellCoord;
+    use engine_schema::LandType;
+    let theater = &loaded.visuals.theater;
+    // Tile family, ground passability and the regional object profile are
+    // independent. Garden shares its TMP with Temperate but uses a snow palette.
+    for (x, y, image, palette, profile) in [
+        (5, 9, "proad01.des", "isodes.pal", "SNOW"),
+        (22, 6, "plat01.tem", "isosno.pal", "DESERT"),
+    ] {
+        let point = CellCoord { x, y };
+        let cell = loaded
+            .visuals
+            .cells
+            .iter()
+            .find(|c| c.coord == point)
+            .unwrap();
+        let material = theater.material(cell.tile_index as usize).unwrap();
+        assert_eq!(
+            (material.image.as_str(), material.palette.as_str()),
+            (image, palette)
+        );
+        assert_eq!(
+            loaded.map.cell(point).unwrap().land_type,
+            LandType::Road as u8
+        );
+        assert_eq!(theater.biomes[&point], profile);
+    }
+    for (x, profile) in [(13, "URBAN"), (14, "SNOW"), (15, "NEWURBAN")] {
+        assert_eq!(theater.biomes[&CellCoord { x, y: 5 }], profile);
+    }
 }
 
 // Explicit presentation MIX files may contain stale maps, tile tables or INI

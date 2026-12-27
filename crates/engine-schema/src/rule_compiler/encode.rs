@@ -286,28 +286,7 @@ impl Encode for RouteCycleSource {
         }
     }
 }
-impl Encode for ActorSelector {
-    fn encode(&self, out: &mut Vec<u8>) {
-        match self {
-            Self::Self_ => variant!(out, 0),
-            Self::Target => variant!(out, 1),
-            Self::TargetCell => variant!(out, 14),
-            Self::FootprintCenter => variant!(out, 15),
-            Self::Actor => variant!(out, 2),
-            Self::OwnerHouse => variant!(out, 3),
-            Self::TargetGroup => variant!(out, 4),
-            Self::PreviousCell => variant!(out, 16),
-            Self::Child => variant!(out, 5),
-            Self::Source => variant!(out, 6),
-            Self::OwnerAlliance => variant!(out, 8),
-            Self::OwnerSide => variant!(out, 9),
-            Self::Global => variant!(out, 10),
-            Self::CasterHouse => variant!(out, 11),
-            Self::PreviousOwner => variant!(out, 12),
-            Self::NewOwner => variant!(out, 13),
-        }
-    }
-}
+mod actor;
 impl Encode for EventOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
@@ -426,6 +405,7 @@ impl Encode for EffectOp {
             Self::Ref(x) => variant!(out, 2, x),
             Self::VisitOwned(a, tag, e) => variant!(out, 79, a, tag, e),
             Self::ExploreMap(a, v) => variant!(out, 80, a, v),
+            Self::Notify(to, anchor, tag) => variant!(out, 99, to, anchor, tag),
             Self::SetMapSight(a, present) => variant!(out, 92, a, present),
             Self::SetMapShroud(a, radius, present) => variant!(out, 93, a, radius, present),
             Self::VisitContents(a, child) => variant!(out, 74, a, child),
@@ -484,6 +464,9 @@ impl Encode for EffectOp {
             }
             Self::Relocate(a, destination, RelocationMode::Available) => {
                 variant!(out, 86, a, destination)
+            }
+            Self::Relocate(a, destination, RelocationMode::AvailableOnMismatch(id)) => {
+                variant!(out, 98, a, destination, id)
             }
             Self::SpawnEntity(e) => variant!(out, 21, e),
             Self::ReconcileSpan(profile) => variant!(out, 81, profile),
@@ -554,6 +537,7 @@ impl Encode for ValueOp {
             Self::MaxHp(a) => variant!(out, 2, a),
             Self::Counter(a, c) => variant!(out, 3, a, c),
             Self::Distance(a, b) => variant!(out, 4, a, b),
+            Self::Distance3D(a, b) => variant!(out, 35, a, b),
             Self::Raw => variant!(out, 5),
             Self::Absorbed => variant!(out, 6),
             Self::Final => variant!(out, 7),
@@ -570,7 +554,8 @@ impl Encode for ValueOp {
             Self::IfGte => variant!(out, 17),
             Self::Integer(value) => variant!(out, 18, value),
             Self::Draw(max, salt) => variant!(out, 26, max, salt),
-            Self::OwnedCount(tag) => variant!(out, 27, tag),
+            Self::OwnedCount(ActorSelector::OwnerHouse, tag) => variant!(out, 27, tag),
+            Self::OwnedCount(actor, tag) => variant!(out, 36, actor, tag),
             Self::AllianceCount(tag) => variant!(out, 34, tag),
             Self::ActiveCount(crate::HouseGroup::House) => variant!(out, 30),
             Self::ActiveCount(crate::HouseGroup::Alliance) => variant!(out, 31),

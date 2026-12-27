@@ -6,6 +6,7 @@ pub(super) mod assets;
 #[cfg(test)]
 pub(crate) use assets::preload;
 mod cameo;
+pub(super) mod dialog;
 mod draw;
 mod frame;
 mod input;

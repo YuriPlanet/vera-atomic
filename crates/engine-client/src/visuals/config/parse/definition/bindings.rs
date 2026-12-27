@@ -8,6 +8,7 @@ use engine_schema::TagId;
 type ActionBindings = (
     Option<TagId>,
     Vec<(u8, TagId)>,
+    Vec<(u8, TagId)>,
     BTreeMap<u32, crate::visuals::FrameLayout>,
 );
 use crate::visuals::config::beam::FireMount;
@@ -53,12 +54,16 @@ pub(super) fn actions(
         is_layer,
     } = input;
     let mut action_tags = Vec::new();
+    let mut notice_actions = Vec::new();
     for (index, name) in crate::visuals::config::infantry::ACTION_NAMES
         .iter()
         .enumerate()
     {
-        let key = format!("ActionTag.{name}");
-        if let Some((at, tag)) = fields.remove(&key) {
+        for prefix in ["ActionTag", "ActionNotice"] {
+            let key = format!("{prefix}.{name}");
+            let Some((at, tag)) = fields.remove(&key) else {
+                continue;
+            };
             if animation
                 .infantry
                 .as_ref()
@@ -75,7 +80,19 @@ pub(super) fn actions(
             let tag = symbols
                 .tag(&tag)
                 .ok_or_else(|| error(source, section, at, format!("unknown tag {tag}")))?;
-            action_tags.push((index as u8, tag));
+            if prefix == "ActionNotice" {
+                if is_layer || notice_actions.iter().any(|&(_, value)| value == tag) {
+                    return Err(error(
+                        source,
+                        section,
+                        at,
+                        "ActionNotice requires one action per tag on the primary Visual",
+                    ));
+                }
+                notice_actions.push((index as u8, tag));
+            } else {
+                action_tags.push((index as u8, tag));
+            }
         }
     }
     let mut inf_death_warheads = BTreeMap::new();
@@ -135,7 +152,7 @@ pub(super) fn actions(
     } else {
         None
     };
-    Ok((prone_tag, action_tags, inf_death_warheads))
+    Ok((prone_tag, action_tags, notice_actions, inf_death_warheads))
 }
 
 pub(super) fn weapons(
@@ -147,6 +164,8 @@ pub(super) fn weapons(
     index: usize,
 ) -> Result<WeaponBindings, IniError> {
     let mut fire_flh = BTreeMap::new();
+    let mirror_at = fields.get("FireMirrorBurst").map(|(line, _)| *line);
+    let mirror = effects::flag(fields, source, section, "FireMirrorBurst")?;
     let [x, y] = mount_offset(fields, source, section, "FireOrigin")?;
     let mut fire_beam = BTreeSet::new();
     let mut assist_fire = BTreeSet::new();
@@ -213,8 +232,29 @@ pub(super) fn weapons(
                     return Err(error(source, section, line, "FireFacing requires Aim"));
                 }
             };
-            fire_flh.insert(ability.id, FireMount { origin, flh, aim });
+            let mirror_burst =
+                mirror && rules.abilities[ability.id as usize].burst > 1 && flh[1] != 0;
+            fire_flh.insert(
+                ability.id,
+                FireMount {
+                    origin,
+                    flh,
+                    aim,
+                    mirror_burst,
+                },
+            );
         }
+    }
+    if let Some(at) = mirror_at
+        && mirror
+        && !fire_flh.values().any(|m| m.mirror_burst)
+    {
+        return Err(error(
+            source,
+            section,
+            at,
+            "FireMirrorBurst requires a burst weapon with lateral FireFLH",
+        ));
     }
     Ok((fire_flh, fire_beam, assist_fire))
 }

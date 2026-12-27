@@ -586,6 +586,7 @@ mod tests {
             VisualConfig::compile("visuals.ini", text, &rules.rules, &rules.symbols).unwrap();
         let point = Point { x: 0, y: 0, z: 0 };
         let kind = CueKind::EntityDestroyed {
+            contact_source: None,
             ability: None,
             entity: Handle(1),
             template: rules.symbols.template("Tree").unwrap().0,
@@ -658,6 +659,7 @@ mod tests {
         let mut debris = Debris::default();
         for name in ["X", "Y"] {
             let kind = CueKind::EntityDestroyed {
+                contact_source: None,
                 entity: Handle(1),
                 template: c.symbols.template(name).unwrap().0,
                 pose: None,
@@ -753,6 +755,7 @@ mod tests {
             .is_err()
         );
         let kind = CueKind::EntityDestroyed {
+            contact_source: None,
             entity: Handle(1),
             template: c.symbols.template("X").unwrap().0,
             pose: None,

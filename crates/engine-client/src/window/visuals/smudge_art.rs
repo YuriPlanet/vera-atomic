@@ -173,6 +173,7 @@ mod tests {
             frame: 1,
             sequence,
             kind: CueKind::EntityDestroyed {
+                contact_source: None,
                 ability: None,
                 entity: Handle(sequence as u64),
                 template,
@@ -279,8 +280,8 @@ mod tests {
     #[ignore = "requires a working hardware or software GPU adapter"]
     fn gpu_smudge_follows_ramp_depth_and_later_terrain_covers_it() {
         use engine_render_proto::terrain_art::{TerrainArt, TileImage};
-        let tile = |offset_x, offset_y, color: [u8; 4], ramp| TileImage {
-            ramp,
+        let tile = |offset_x, offset_y, color: [u8; 4], ramp: Option<u8>| TileImage {
+            ramp: ramp.map(crate::app::retail::tile_ramp),
             width: 4,
             height: 4,
             offset_x,

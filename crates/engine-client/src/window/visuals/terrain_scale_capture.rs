@@ -134,6 +134,7 @@ fn measure_water_and_smudges(terrain_case: &str, mixed: bool) {
                 frame: 0,
                 sequence: i as u32,
                 kind: CueKind::EntityDestroyed {
+                    contact_source: None,
                     ability: None,
                     entity: Handle(i as u64 + 100_000),
                     template,
@@ -389,6 +390,7 @@ fn retail_smudge_body_frames_draw_in_each_theater() {
                 frame: 0,
                 sequence: 0,
                 kind: CueKind::EntityDestroyed {
+                    contact_source: None,
                     ability: None,
                     entity: Handle(1),
                     template,

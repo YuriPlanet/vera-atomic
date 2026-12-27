@@ -9,7 +9,8 @@ fn committed_disclosure_uses_only_the_victim_and_the_configured_attacks() {
     let inputs = inputs();
     let symbols = inputs[0].symbols.clone();
     let mut game = Match {
-        sims: inputs.map(new_match),
+        sims: inputs
+            .map(|input| new_match_with_fog(input, Some(engine_schema::FogMode::ShroudAndFog))),
         frame: 0,
     };
     // The two other inputs also act as twins with capture switched off.

@@ -39,12 +39,14 @@ impl ConfigFiles {
                 let mut config = if let Some((name, zones)) = theater.zip(biomes) {
                     VisualConfig::compile_for_map(
                         &file.name, &file.text, rules, symbols, name, zones,
-                    )?
+                    )
                 } else {
                     VisualConfig::compile_for_theater(
                         &file.name, &file.text, rules, symbols, theater,
-                    )?
-                };
+                    )
+                }
+                .map_err(|error| self.locate_asset_error(error, theater))?;
+                config.validate_bodies(symbols)?;
                 if let Some(style) = &mut config.tactical {
                     style.localize(&self.string_table()?);
                     if let Some(sidebar) = sidebar {

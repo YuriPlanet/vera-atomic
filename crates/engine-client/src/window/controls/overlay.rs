@@ -155,23 +155,30 @@ pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &
             origin: [4.0, 2.0],
             text: format!(
                 "{} STOP  {} SCATTER  {} GUARD  {} DEPLOY{}  {} ROUTE",
-                hotkeys.letter(Action::Stop),
-                hotkeys.letter(Action::Scatter),
-                hotkeys.letter(Action::Guard),
-                hotkeys.letter(Action::Deploy),
+                hotkeys.label(Action::Stop),
+                hotkeys.label(Action::Scatter),
+                hotkeys.label(Action::Guard),
+                hotkeys.label(Action::Deploy),
                 hotkeys
                     .tools()
-                    .map(|(tool, key)| format!("  {key} {}", tool.as_str()))
+                    .filter_map(|(tool, key)| key.map(|key| format!("  {key} {}", tool.as_str())))
                     .collect::<String>(),
-                hotkeys.letter(Action::Route)
+                hotkeys.label(Action::Route)
             ),
             color,
             scale: 1,
         },
         SidebarDraw::Text {
             origin: [4.0, 11.0],
-            text: "CTRL CLICK FORCE  ALT CLICK MOVE  CTRL+SHIFT CLICK ATTACK MOVE  CTRL 1-0 GROUP"
-                .into(),
+            text: format!(
+                "{} FORCE  {} MOVE  {} ATTACK MOVE  {} SCROLL  {}/{} ZOOM",
+                hotkeys.label(Action::ForceAttack),
+                hotkeys.label(Action::ForceMove),
+                hotkeys.label(Action::AttackMoveTarget),
+                hotkeys.label(Action::Scroll),
+                hotkeys.label(Action::ZoomIn),
+                hotkeys.label(Action::ZoomOut)
+            ),
             color,
             scale: 1,
         },

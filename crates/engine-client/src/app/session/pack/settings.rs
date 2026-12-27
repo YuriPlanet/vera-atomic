@@ -11,6 +11,7 @@ pub(super) struct Room {
     pub tech_level: u8,
     pub crates: bool,
     pub destroy_bridges: bool,
+    pub fog_mode: Option<engine_schema::FogMode>,
 }
 
 impl Room {
@@ -26,7 +27,24 @@ impl Room {
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| *v)
         };
+        let fog = pack.compiled.rules.fog_of_war();
+        if pack.room_fog && !fog.enabled {
+            return Err(io::Error::other(
+                "RoomFogOfWar requires [FogOfWar] Enabled=yes",
+            ));
+        }
+        let fog_mode = switch("fogofwar")
+            .filter(|_| pack.room_fog)
+            .map(|dynamic| {
+                if dynamic {
+                    engine_schema::FogMode::ShroudAndFog
+                } else {
+                    engine_schema::FogMode::ShroudOnly
+                }
+            })
+            .filter(|mode| *mode != fog.mode);
         let mut room = Self {
+            fog_mode,
             with_bases: switch("bases").unwrap_or(true),
             tech_level: config.tech_level.unwrap_or(10),
             crates: switch("crates").or(pack.crates_enabled).unwrap_or(false),

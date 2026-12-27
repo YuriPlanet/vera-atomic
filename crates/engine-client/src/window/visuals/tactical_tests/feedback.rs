@@ -27,6 +27,7 @@ fn hud<'a>(
     groups: &'a ControlGroups,
 ) -> Hud<'a> {
     Hud {
+        producer: None,
         health_numbers: false,
         style: scene.config().unwrap().tactical.as_ref().unwrap(),
         frame,
@@ -111,6 +112,7 @@ fn messages_limit_lifetime_and_previous_generation_ownership() {
         frame: previous.frame + 1,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability: None,
             entity: Handle(id(&host, name, owner).to_wire()),
             template: host.symbols().template(name).unwrap().0,
@@ -449,6 +451,7 @@ fn removal_consumers_choose_independently_without_a_reverse_layer() {
         frame: before.frame + 1,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability,
             entity: Handle(id(&host, "Cart", 0).to_wire()),
             template: host.symbols().template("Cart").unwrap().0,

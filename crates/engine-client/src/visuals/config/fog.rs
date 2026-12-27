@@ -6,6 +6,7 @@ use crate::ini::{Fields, IniError, diagnostic};
 
 #[derive(Clone, Debug)]
 pub struct FogVisual {
+    pub smooth_edges: bool,
     pub shroud_color: [u8; 3],
     pub fog_opacity: f32,
     pub shroud_image: Option<String>,
@@ -17,7 +18,8 @@ pub struct FogVisual {
 
 impl PartialEq for FogVisual {
     fn eq(&self, other: &Self) -> bool {
-        self.shroud_color == other.shroud_color
+        self.smooth_edges == other.smooth_edges
+            && self.shroud_color == other.shroud_color
             && self.fog_opacity == other.fog_opacity
             && self.shroud_image == other.shroud_image
             && self.fog_image == other.fog_image
@@ -28,6 +30,7 @@ impl PartialEq for FogVisual {
 impl Default for FogVisual {
     fn default() -> Self {
         Self {
+            smooth_edges: false,
             shroud_color: [0; 3],
             fog_opacity: 0.5,
             shroud_image: None,
@@ -64,7 +67,10 @@ pub(super) fn compile(
     source: &str,
     section: &str,
 ) -> Result<FogVisual, IniError> {
-    let mut fog = FogVisual::default();
+    let mut fog = FogVisual {
+        smooth_edges: super::effects::flag(fields, source, section, "SmoothEdges")?,
+        ..Default::default()
+    };
     fog.shroud_color =
         super::effects::color(fields, source, section, "ShroudColor", fog.shroud_color)?;
     fog.radar_offline_color = super::effects::color(

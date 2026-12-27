@@ -59,7 +59,7 @@ fn each_supply_result_uses_the_claimant_and_never_stacks_permanent_bonuses() {
     draw(&mut sim, &s, tank, 5);
     assert_eq!(
         sim.fog_at(PLAYER, CellCoord { x: 59, y: 45 }),
-        Some(engine_sim::FogCell::Fog)
+        Some(engine_sim::FogCell::Visible)
     );
     assert_eq!(
         sim.fog_at(HouseId(1), CellCoord { x: 59, y: 45 }),

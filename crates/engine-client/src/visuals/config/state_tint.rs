@@ -14,6 +14,7 @@ pub(crate) struct StateStyle {
     pub tint: [f32; 3],
     pub brightness: f32,
     pub brightness_offset: f32,
+    pub pause_opacity: Option<f32>,
     pub envelope: Option<std::sync::Arc<Envelope>>,
     pub pulse: Option<(u16, u16)>,
 }
@@ -135,6 +136,20 @@ pub(super) fn compile(
                 "wildcard StateTint requires When.Status",
             ));
         }
+        let paused = super::effects::flag(fields, source, section, "PauseAnimations")?;
+        if paused && (status.is_none() || pulse.is_some()) {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "PauseAnimations requires When.Status without Pulse",
+            ));
+        }
+        let pause_opacity = paused
+            .then(|| {
+                super::effects::bounded(fields, source, section, "PauseOpacity", 1., 0.0..=1.0)
+            })
+            .transpose()?;
         let mut curve = |key| read_curve(fields, source, section, key);
         let envelope = match (
             curve("Brightness.Start")?,
@@ -181,6 +196,7 @@ pub(super) fn compile(
                 tint,
                 brightness,
                 brightness_offset,
+                pause_opacity,
                 envelope: envelope.clone(),
                 pulse,
             });
@@ -264,12 +280,16 @@ pub(crate) struct Envelope {
 #[cfg(any(test, feature = "window"))]
 impl Envelope {
     pub fn sample(&self, left: u64, total: u64) -> f32 {
+        self.sample_at_age(left, total.saturating_sub(left))
+    }
+
+    pub fn sample_at_age(&self, left: u64, age: u64) -> f32 {
         if let Some(end) = &self.end
             && left <= end.duration()
         {
             return end.sample(end.duration() - left);
         }
-        self.at_age(total.saturating_sub(left))
+        self.at_age(age)
     }
 
     pub fn at_age(&self, mut age: u64) -> f32 {

@@ -5,18 +5,20 @@
 use super::*;
 use crate::{sidebar::TacticalAbility, visuals::CursorState as State};
 
-fn edge(direction: [f32; 2]) -> Option<State> {
-    Some(match direction {
-        [0., -1.] => State::ScrollN,
-        [1., -1.] => State::ScrollNE,
-        [1., 0.] => State::ScrollE,
-        [1., 1.] => State::ScrollSE,
-        [0., 1.] => State::ScrollS,
-        [-1., 1.] => State::ScrollSW,
-        [-1., 0.] => State::ScrollW,
-        [-1., -1.] => State::ScrollNW,
-        _ => return None,
-    })
+// Bits are blocked directions in N,E,S,W order. These sprites show the
+// remaining scroll directions, not the location of an idle pointer.
+fn coast(blocked: u8) -> State {
+    match blocked {
+        1 => State::CoastESW,
+        2 => State::CoastNSW,
+        3 => State::CoastSW,
+        4 => State::CoastNEW,
+        6 => State::CoastNW,
+        8 => State::CoastNES,
+        9 => State::CoastES,
+        12 => State::CoastNE,
+        _ => State::Coast,
+    }
 }
 
 fn resolve(
@@ -53,31 +55,26 @@ impl crate::window::App {
         picked: Option<EntityId>,
         over_world: bool,
     ) -> State {
-        if self.canvas.modal() {
+        if self.canvas.modal() || self.input_dialog() {
             return State::Default;
         }
-        let dir = self.edge_scroll_direction();
-        if let Some(state) = edge(dir) {
+        if self.controls.pointer.is_some_and(|p| p.scrolling()) {
+            let mut blocked = 0;
             if let (Some(bounds), Some(layout)) = (self.camera_bounds, self.hud_layout()) {
-                let mut next = *camera;
-                next.center[0] += dir[0];
-                next.center[1] += dir[1];
-                bounds.clamp(&mut next, layout.tactical);
-                if next.center == camera.center {
-                    return match state {
-                        State::ScrollN => State::BlockedN,
-                        State::ScrollNE => State::BlockedNE,
-                        State::ScrollE => State::BlockedE,
-                        State::ScrollSE => State::BlockedSE,
-                        State::ScrollS => State::BlockedS,
-                        State::ScrollSW => State::BlockedSW,
-                        State::ScrollW => State::BlockedW,
-                        State::ScrollNW => State::BlockedNW,
-                        _ => state,
-                    };
+                for (i, offset) in [[0., -1.], [1., 0.], [0., 1.], [-1., 0.]]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mut next = *camera;
+                    next.center[0] += offset[0];
+                    next.center[1] += offset[1];
+                    bounds.clamp(&mut next, layout.tactical);
+                    if next.center == camera.center {
+                        blocked |= 1 << i;
+                    }
                 }
             }
-            return state;
+            return coast(blocked);
         }
         let radar;
         let (camera, picked) = if over_world {
@@ -130,7 +127,7 @@ impl crate::window::App {
                     self.sidebar.as_ref()?.available_tactical_ability(
                         &self.session.host,
                         id,
-                        TacticalAbility::Deploy,
+                        self.self_click_role(id),
                     )
                 })
                 .and_then(|id| config.ability_cursor(id)),
@@ -199,26 +196,14 @@ impl crate::window::App {
 mod tests {
     use super::*;
     #[test]
-    fn cursor_tracks_edge_scroll_in_all_octants() {
+    fn coast_cursor_reports_available_map_directions() {
         use State::*;
-        for (point, state) in [
-            ([50., 0.], ScrollN),
-            ([99., 0.], ScrollNE),
-            ([99., 50.], ScrollE),
-            ([99., 99.], ScrollSE),
-            ([50., 99.], ScrollS),
-            ([0., 99.], ScrollSW),
-            ([0., 50.], ScrollW),
-            ([0., 0.], ScrollNW),
-        ] {
-            assert_eq!(
-                edge(crate::presentation::timing::edge_direction(
-                    point, [100.; 2]
-                )),
-                Some(state)
-            );
-        }
-        assert_eq!(edge([0., 0.]), None);
+        assert_eq!(coast(0), Coast);
+        assert_eq!(coast(1), CoastESW);
+        assert_eq!(coast(3), CoastSW);
+        assert_eq!(coast(6), CoastNW);
+        assert_eq!(coast(9), CoastES);
+        assert_eq!(coast(12), CoastNE);
     }
     #[test]
     fn active_target_precedes_tools_and_empty_ground_is_not_selection() {

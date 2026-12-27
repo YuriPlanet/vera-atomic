@@ -335,6 +335,7 @@ fn retail_naval_waterline_and_wake_pixels() {
                     frame: w.frame.frame,
                     sequence,
                     kind: CueKind::EntityDestroyed {
+                        contact_source: None,
                         entity: if sequence == 0 { id } else { Handle(100_003) },
                         template: boat.template_id,
                         ability: None,

@@ -11,6 +11,23 @@ fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::
 }
 
 #[test]
+fn slant_distance_has_two_entity_selectors_and_a_distinct_opcode() {
+    let c = compile("[ValueExpr:Slant]\nExpr=Distance3D(Source,Target)\n").unwrap();
+    assert_eq!(
+        c.rules.value_exprs[0].ops,
+        [ValueOp::Distance3D(A::Source, A::Target)]
+    );
+    for bad in [
+        "TargetGroup,Target",
+        "Self,OwnerHouse",
+        "AreaCenter,Target",
+        "Target",
+    ] {
+        assert!(compile(&format!("[ValueExpr:Slant]\nExpr=Distance3D({bad})\n")).is_err());
+    }
+}
+
+#[test]
 fn compiles_typed_postfix_values_and_damage_operations() {
     let c = compile("[Counter:Shield]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n[Armor:ShieldArmor]\n[Warhead:Hit]\n[ValueExpr:Damage]\nExpr=Clamp(Add(HP(Self),Mul(DamageContext.Raw,-0.5)),Counter(CasterHouse,Shield),Distance(Source,Target))\n[Event:Incoming]\nEvent=OnPreArmorDamage()\nOrder=-3\nCondition=Cond_ValueGTE(Damage,0)\nEffect=Eff_SetDamage(Floor(Mul(DamageContext.Final,ArmorFactor(ShieldArmor)))),Eff_AddCounter(Self,Shield,-1)\n").unwrap();
     assert_eq!(

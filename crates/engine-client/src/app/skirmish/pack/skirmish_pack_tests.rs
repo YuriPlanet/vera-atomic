@@ -172,6 +172,7 @@ fn skirmish_pack_audio_binds_mobile_unit_commands_and_weapons() {
             frame: 1,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                burst_index: 0,
                 port: None,
                 source: Handle(1),
                 source_template: compiled.symbols.template(name).unwrap().0,
@@ -215,6 +216,7 @@ fn skirmish_pack_schp_and_hind_bind_deploy_and_weapon_audio() {
             frame: 1,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                burst_index: 0,
                 port: None,
                 source: Handle(1),
                 source_template: compiled.symbols.template(template).unwrap().0,
@@ -440,7 +442,11 @@ fn skirmish_pack_damage_speed_and_nonflammable_trees() {
         let id = named_id(symbols, RuleKind::Locomotor, name) as usize;
         let loco = &compiled.rules.locomotors[id];
         assert_eq!(loco.uphill_speed_factor, 1_i64 << 32, "{name} uphill");
-        assert_eq!(loco.downhill_speed_factor, 1_i64 << 32, "{name} downhill");
+        assert_eq!(
+            loco.downhill_speed_factor,
+            (6_i64 << 32) / 5,
+            "{name} downhill"
+        );
     }
 
     let mut sim = flat_skirmish_sim(&compiled, 2);

@@ -173,14 +173,14 @@ fn real_paid_pad_removes_a_drone_only_after_the_first_paid_increment() {
             delta: 100,
         }])
         .unwrap();
-        let mut hp = sim.health(host).unwrap().0;
-        for _ in 0..22 {
-            if !sim.is_alive(enemy) {
-                break;
-            }
-            hp = sim.health(host).unwrap().0;
-            tick(&mut sim, 1);
-        }
+        // The unpaid pulse was at arrival + 4. Restoring credit on + 6
+        // cannot heal or evict the attached drone before the pulse on + 19.
+        tick(&mut sim, 12);
+        assert_eq!(funds(&sim, &s), 100);
+        assert!(sim.is_alive(enemy));
+        assert_eq!(sim.spatial_pose(enemy), sim.spatial_pose(host));
+        let hp = sim.health(host).unwrap().0;
+        tick(&mut sim, 1);
         assert!(
             !sim.is_alive(enemy),
             "{:?} {:?} {:?}",

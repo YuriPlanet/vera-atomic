@@ -110,7 +110,7 @@ impl Sprites {
         let Some(material) = self.overlay_cache.entries.get(&key) else {
             return;
         };
-        pass.set_pipeline(&self.overlay);
+        pass.set_pipeline(self.overlay.get(false));
         pass.set_bind_group(0, camera, &[]);
         pass.set_bind_group(1, &material.bind_group, &[]);
         pass.set_vertex_buffer(0, self.overlay_buffer.slice(..));

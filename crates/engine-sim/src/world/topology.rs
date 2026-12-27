@@ -221,20 +221,19 @@ impl Sim {
         let Parent::Container(host) = self.entities.topology.get(entity.slot)?.parent? else {
             return None;
         };
-        // A loaded platform's own gunner, crew or passenger-swapped weapons do
-        // not become passenger weapons merely because the platform is riding in
-        // a carrier. This also covers an empty IFV/transport whose children are
-        // not mounted yet.
+        let template = self.template_slot(host)?;
+        let direct = self.rules.templates()[template.0 as usize].fire_from_host?;
+        // A platform's own weapon may depend on its seat. Its passengers
+        // still need explicit NestedFire on every outer relationship.
         let entity_def =
             &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
-        if self.has_children(entity)
-            || entity_def.container_capacity.is_some()
-            || entity_def.sling.is_some()
+        if !direct.platform_fire
+            && (self.has_children(entity)
+                || entity_def.container_capacity.is_some()
+                || entity_def.sling.is_some())
         {
             return None;
         }
-        let template = self.template_slot(host)?;
-        let direct = self.rules.templates()[template.0 as usize].fire_from_host?;
         if self.owner_slot(entity) != self.owner_slot(host)
             || self.topology_blueprint_pending(host)
             || self.topology_blueprint_pending(entity)

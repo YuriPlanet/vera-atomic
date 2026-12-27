@@ -86,7 +86,8 @@ fn owner_change_event_and_house_selectors_have_explicit_codes() {
     EventOp::OwnerChanged.encode(&mut bytes);
     ActorSelector::PreviousOwner.encode(&mut bytes);
     ActorSelector::NewOwner.encode(&mut bytes);
-    assert_eq!(bytes, [49, 12, 13]);
+    ActorSelector::SourceHouse.encode(&mut bytes);
+    assert_eq!(bytes, [49, 12, 13, 17]);
 }
 
 #[test]
@@ -248,6 +249,8 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
     bytes.clear();
     AbilityDef {
         activation: Activation {
+            elevation: None,
+            charge_condition: None,
             public_activation: false,
             sustain: None,
             subject: AbilitySubject::Entity,
@@ -379,11 +382,13 @@ fn topology_operations_have_explicit_encodings() {
         fire_from_host: Some(crate::FirePorts {
             range_bonus: 2,
             alternate: true,
+            platform_fire: false,
             damage_multiplier: 6_i64 << 32,
             blocked_by: None,
         }),
         cargo_size: 3,
         container_size_limit: Some(6),
+        container_max_depth: None,
         exit_surfaces: Some(SurfaceMask(2)),
         attachment_offset: Some((1, -2, 3)),
         footprint: vec![(0, 0)],
@@ -439,6 +444,16 @@ fn area_effects_have_explicit_stable_encodings() {
     bytes.clear();
     EffectOp::RemoveStatus(ActorSelector::Self_, StatusId(0)).encode(&mut bytes);
     assert_eq!(bytes, [42, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn owned_counts_distinguish_the_current_house_from_an_entity_owner() {
+    let mut bytes = Vec::new();
+    ValueOp::OwnedCount(ActorSelector::OwnerHouse, TagId(258)).encode(&mut bytes);
+    assert_eq!(bytes, [27, 2, 1, 0, 0]);
+    bytes.clear();
+    ValueOp::OwnedCount(ActorSelector::Target, TagId(258)).encode(&mut bytes);
+    assert_eq!(bytes, [36, 1, 2, 1, 0, 0]);
 }
 
 #[test]

@@ -18,11 +18,13 @@ struct State {
     displayed: [i16; 2],
     previous: [i16; 2],
     last_shot: Option<(u64, u32)>,
+    last_contact: Option<u64>,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct VehicleMotion {
     entries: HashMap<Handle, State>,
+    contacts: std::collections::HashSet<Handle>,
     pub grid: super::reaction::Grid,
 }
 
@@ -32,6 +34,12 @@ pub(super) struct Sample {
 }
 
 impl VehicleMotion {
+    pub fn contact(&mut self, source: Handle) {
+        if self.contacts.len() < engine_sim::MAX_ENTITIES {
+            self.contacts.insert(source);
+        }
+    }
+
     pub fn sample(
         &mut self,
         entity: &Entity,
@@ -42,7 +50,10 @@ impl VehicleMotion {
     ) -> Sample {
         let Some(config) = config.filter(|c| {
             entity.layer == Layer::Ground
-                && (c.rock_scale != 0.0 || c.fire_kick != 0 || c.weight.is_some())
+                && (c.rock_scale != 0.0
+                    || c.fire_kick != 0
+                    || c.contact_kick != 0
+                    || c.weight.is_some())
         }) else {
             return Sample::default();
         };
@@ -56,11 +67,16 @@ impl VehicleMotion {
             old.entity.template_id == entity.template_id && can_interpolate(&old.entity, entity)
         });
         let old = old.filter(|old| old.frame == now || old.frame.checked_add(1) == Some(now));
+        let last_contact = old.and_then(|state| state.last_contact);
+        let contact = config.contact_kick != 0
+            && last_contact != Some(now)
+            && self.contacts.remove(&entity.handle);
         let [ix, iy] = config
             .weight
             .map_or([0.; 2], |w| self.grid.impulse(entity, w));
         if config.rock_scale == 0.
             && config.fire_kick == 0
+            && !contact
             && ix == 0.
             && iy == 0.
             && old.is_none_or(|s| s.displayed == [0; 2] && s.previous == [0; 2])
@@ -102,9 +118,12 @@ impl VehicleMotion {
         // has the opposite sign from a clockwise world bearing. The end
         // facing the shot rises as the gun travels back along that axis.
         let rock = [
-            prior[0] * damping
-                + forward * 32768.0 * config.rock_scale
-                + kick * shot_forward
+            prior[0] * damping + forward * 32768.0 * config.rock_scale + kick * shot_forward
+                - if contact {
+                    f32::from(config.contact_kick)
+                } else {
+                    0.0
+                }
                 + cos * ix
                 + sin * iy,
             prior[1] * damping + lateral * 32768.0 * config.rock_scale
@@ -131,6 +150,7 @@ impl VehicleMotion {
                 displayed,
                 previous,
                 last_shot: shot.or_else(|| old.and_then(|old| old.last_shot)),
+                last_contact: contact.then_some(now).or(last_contact),
             },
         );
         Sample {
@@ -139,6 +159,7 @@ impl VehicleMotion {
     }
 
     pub fn finish(&mut self, now: u64) {
+        self.contacts.clear();
         self.entries.retain(|_, state| state.frame == now);
     }
 }
@@ -172,8 +193,33 @@ mod tests {
             weight: None,
             rock_scale: 1.0,
             fire_kick: 1024,
+            contact_kick: 0,
             rock_damping: 0.0,
         }
+    }
+
+    #[test]
+    fn contact_pitch_is_applied_once_and_cannot_follow_a_reused_slot() {
+        let mut motion = VehicleMotion::default();
+        let config = Some(VehicleMotionConfig {
+            contact_kick: 512,
+            ..config()
+        });
+        let mut actor = unit();
+        for _ in 0..2 {
+            motion.contact(actor.handle);
+            assert_eq!(
+                motion.sample(&actor, 1, config, None, None).rock.unwrap().1,
+                [-512, 0]
+            );
+        }
+        motion.finish(1);
+        motion.contact(actor.handle);
+        actor.handle = Handle((1u64 << 32) | 1);
+        assert_eq!(
+            motion.sample(&actor, 2, config, None, None).rock.unwrap().1,
+            [0, 0]
+        );
     }
 
     #[test]

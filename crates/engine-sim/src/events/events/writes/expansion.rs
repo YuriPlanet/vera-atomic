@@ -211,7 +211,19 @@ impl Sim {
                                 let Some(SlotTarget::Entity(parent)) = subject else {
                                     continue;
                                 };
-                                let Some(center) = self.position_slot(parent) else {
+                                // A nested cargo host temporarily has no pose of its own.
+                                // Its members are still present and inherit the carrier's
+                                // actual location, never the stale cell from before boarding.
+                                let origin = if matches!(
+                                    effect,
+                                    Effect::VisitContents(..) | Effect::VisitAttachments(..)
+                                ) {
+                                    self.topology_spatial_handle(parent)
+                                } else {
+                                    Some(parent)
+                                };
+                                let Some(center) = origin.and_then(|id| self.position_slot(id))
+                                else {
                                     continue;
                                 };
                                 let targets = if let Effect::VisitLinks(_, id, _) = effect {
@@ -335,10 +347,15 @@ impl Sim {
                                 };
                                 pose
                             } else {
-                                let Some(pose) = origin
-                                    .entity()
-                                    .and_then(|entity| self.spatial_pose_slot(entity))
-                                else {
+                                let Some(pose) = origin.entity().and_then(|entity| {
+                                    if actor == ActorSelector::Self_
+                                        && matches!(rule, EffectOrigin::Ability(..))
+                                    {
+                                        self.weapon_pose(entity)
+                                    } else {
+                                        self.spatial_pose_slot(entity)
+                                    }
+                                }) else {
                                     continue;
                                 };
                                 pose

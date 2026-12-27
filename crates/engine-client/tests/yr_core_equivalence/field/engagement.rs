@@ -345,14 +345,16 @@ fn tanya_pursues_a_vehicle_and_commits_one_shared_weapon_clock() {
     m.step(&[spawn(&s, OPPONENT, "ENGINEER", 15, 12)]);
     let infantry = contact(&m, &s, "ENGINEER");
     m.step(&[attack(infantry)]);
-    while m.sims[0].frame() < due {
+    // The shared lock ends before the pistol's three-stage firing action.
+    let shot = due + 3;
+    while m.sims[0].frame() < shot {
         assert!(m.sims[0].is_alive(infantry));
         m.step(&[]);
     }
     assert!(!m.sims[0].is_alive(infantry));
     assert_eq!(
         m.sims[0].ability_cooldown_until(shooter, sapper),
-        Some(due + 5)
+        Some(shot + 5)
     );
 }
 

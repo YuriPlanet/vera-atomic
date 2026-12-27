@@ -11,6 +11,13 @@ use crate::{
 use engine_render_proto::{Entity, Handle, RenderFramePacket};
 use std::collections::HashSet;
 
+pub(super) struct AirShadow {
+    pub index: usize,
+    pub entity_index: usize,
+    pub cell: (i32, i32),
+    pub projectile: bool,
+}
+
 pub(super) struct Sample {
     pub index: usize,
     pub entity: Entity,
@@ -33,14 +40,30 @@ impl SceneVisuals {
         &mut self,
         sprites: &mut SpriteScene,
         terrain: &crate::terrain::TerrainIndex,
+        observation: Option<(&crate::session::SessionHost, &RenderFramePacket)>,
     ) {
-        for &(index, current) in &self.air_shadow_samples {
-            let Some(sprite) = sprites.instances.get_mut(index) else {
+        for sample in &self.air_shadow_samples {
+            let Some(sprite) = sprites.instances.get_mut(sample.index) else {
                 continue;
             };
             let x = sprite.position[0].floor() as i32;
             let y = sprite.position[1].floor() as i32;
-            if (current != (x, y) || terrain.ramp(x, y).unwrap_or(0) != 0)
+            if !sample.projectile
+                && let Some((host, frame)) = observation
+                && let Some(actor) = frame.entities.get(sample.entity_index)
+                && actor.handle == sprite.entity
+            {
+                let Some(ground) =
+                    super::shadow::receiver(actor, terrain, Some(host), frame.fog.as_ref())
+                else {
+                    sprite.opacity = 0.;
+                    continue;
+                };
+                if (actor.z as f64 / crate::Q32) < f64::from(ground) {
+                    sprite.opacity = 0.;
+                }
+                sprite.position[2] = ground;
+            } else if (sample.cell != (x, y) || terrain.ramp(x, y).unwrap_or(0) != 0)
                 && let Some(ground) =
                     terrain.ground_height([sprite.position[0], sprite.position[1]])
             {
@@ -109,7 +132,13 @@ impl SceneVisuals {
                         .overrides(def, &entity, facing, Some(sample.previous), alpha)
                 })
                 .unwrap_or_default();
-            overrides.height_above_ground = sample.height_above_ground;
+            overrides.height_above_ground = sample.height_above_ground.map(|height| {
+                sample.shadow_index.map_or(height, |shadow| {
+                    let body = sprites.instances[sample.index].position[2];
+                    let receiver = sprites.instances[shadow].position[2];
+                    ((body - receiver) * 256.).round() as u32
+                })
+            });
             overrides.ground_gradient = sample.ground_pose.map(|(previous, current)| {
                 super::ground_pose::interpolate(previous, current, alpha)
             });
@@ -209,13 +238,18 @@ mod tests {
             }],
         };
         let mut visuals = super::SceneVisuals {
-            air_shadow_samples: vec![(0, (1, 0))],
+            air_shadow_samples: vec![super::AirShadow {
+                index: 0,
+                entity_index: 0,
+                cell: (1, 0),
+                projectile: false,
+            }],
             ..Default::default()
         };
-        visuals.reanchor_air_shadows(&mut scene, &terrain);
+        visuals.reanchor_air_shadows(&mut scene, &terrain, None);
         assert_eq!(scene.instances[0].position[2], 0.0);
         scene.instances[0].position = [1.5, 0.5, 0.7];
-        visuals.reanchor_air_shadows(&mut scene, &terrain);
+        visuals.reanchor_air_shadows(&mut scene, &terrain, None);
         assert_eq!(
             scene.instances[0].position[2], 0.7,
             "same-cell receiver height is preserved"

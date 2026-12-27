@@ -36,6 +36,7 @@ impl Focus<'_> {
         sprites: &SpriteScene,
     ) {
         let mut hud = Hud {
+            producer: None,
             health_numbers: self.health_numbers,
             style: scene.config().unwrap().tactical.as_ref().unwrap(),
             frame,

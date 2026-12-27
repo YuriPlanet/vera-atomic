@@ -144,6 +144,28 @@ impl AudioConfig {
                 config.sample_cache_mib =
                     reader.number("SampleCacheMiB", Some(config.sample_cache_mib), 1..=128)?;
                 config.eva_queue = reader.number("EVAQueue", Some(config.eva_queue), 0..=64)?;
+                if let Some((line, name)) = reader.section.fields.remove("PowerAlertCondition") {
+                    config.power_alert_condition =
+                        Some(reader.house_condition(line, Some(&name), symbols)?.0);
+                }
+                let [off, on] = &mut config.manual_power_notices;
+                for (field, target) in [
+                    ("TrainingTag", &mut config.training_tag),
+                    ("IgnoreUnitLossTag", &mut config.ignore_unit_loss_tag),
+                    ("PowerOffNotice", off),
+                    ("PowerOnNotice", on),
+                ] {
+                    if let Some((line, name)) = reader.section.fields.remove(field) {
+                        *target = Some(
+                            symbols
+                                .tag(&name)
+                                .ok_or_else(|| {
+                                    reader.error(line, format!("{field}: unknown tag {name}"))
+                                })?
+                                .0,
+                        );
+                    }
+                }
                 for (field, target) in [
                     ("PowerCounter", &mut config.power_counter),
                     ("PowerDemandCounter", &mut config.power_demand_counter),
@@ -374,6 +396,7 @@ fn cue_key(name: &str, symbols: &Symbols) -> Option<AudioKey> {
         "ProjectileLaunch" => AudioKey::ProjectileLaunch(id),
         "ProjectileArrival" => AudioKey::ProjectileArrival(id),
         "EntityDestroyed" => AudioKey::EntityDestroyed(id),
+        "ContactDestroyed" => AudioKey::ContactDestroyed(id),
         "DamageApplied" => AudioKey::DamageApplied(id),
         "Emitted" => AudioKey::Emitted(id),
         "UnitProduced" => AudioKey::UnitProduced(id),
@@ -572,6 +595,7 @@ mod tests {
             frame: 4,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                burst_index: 0,
                 port: None,
                 source: Handle(1),
                 source_template: symbols.template("Infantry").unwrap().0,
@@ -623,6 +647,7 @@ mod tests {
             frame: 1,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                burst_index: 0,
                 port: None,
                 source: Handle(1),
                 source_template: 0,

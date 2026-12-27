@@ -33,22 +33,6 @@ pub(super) fn check(config: &VisualConfig, symbols: &Symbols, theater: &str) {
         NoSell,
         Gather,
         Rally,
-        ScrollN,
-        ScrollNE,
-        ScrollE,
-        ScrollSE,
-        ScrollS,
-        ScrollSW,
-        ScrollW,
-        ScrollNW,
-        BlockedN,
-        BlockedNE,
-        BlockedE,
-        BlockedSE,
-        BlockedS,
-        BlockedSW,
-        BlockedW,
-        BlockedNW,
         Beacon,
         MiniDefault,
         MiniMove,
@@ -57,6 +41,17 @@ pub(super) fn check(config: &VisualConfig, symbols: &Symbols, theater: &str) {
         MiniGuard,
         MiniBlocked,
     ]);
+    for (i, state) in [
+        Coast, CoastESW, CoastSW, CoastNSW, CoastNW, CoastNEW, CoastNE, CoastNES, CoastES,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(expected.insert(state));
+        let clip = &cursors.clips[&state];
+        assert_eq!((clip.start, clip.frames), (385 + i as u16, 1));
+        assert_eq!(clip.hotspot([41, 33]), Some([20., 16.]));
+    }
     for (state, start, frames, radar) in [
         (allowed("AmericanParaDropSpecial"), 259, 10, 516),
         (allowed("LightningStormSpecial"), 279, 20, 514),

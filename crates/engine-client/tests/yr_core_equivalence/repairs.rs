@@ -188,6 +188,66 @@ fn three_yards_and_allied_pads_bill_the_guest_only_after_arrival() {
 }
 
 #[test]
+fn pad_rechecks_the_alliance_and_cancels_without_a_completion_notice() {
+    for interrupt in [true, false] {
+        let (mut game, s) = coast_with(
+            &[
+                ("GAPOWR", PARTNER, 2, 4, None),
+                ("GADEPT", PARTNER, 8, 5, None),
+                ("HTNK", PLAYER, 14, 6, Some(391)),
+            ],
+            &[0, 0, 2],
+        );
+        let guest = unit(&game.sims[0], &s, "HTNK");
+        let pad = game.sims[0]
+            .entities()
+            .find(|&id| game.sims[0].template(id) == s.template("GADEPT"))
+            .unwrap();
+        game.sims[2].set_presentation_enabled(true);
+        enter(&mut game, &s, guest, pad);
+        let initial = funds(&game.sims[0], &s);
+        let mut started = 0;
+        let mut finished = 0;
+        let mut revoked = false;
+        while game.frame < 330 {
+            let observed = &game.sims[2];
+            for n in observed.notices(PARTNER).filter(|n| n.anchor == pad) {
+                if Some(n.tag) == s.tag("ServiceStarted") {
+                    started += 1;
+                }
+                if Some(n.tag) == s.tag("ServicePaidInFull") {
+                    finished += 1;
+                }
+            }
+            for h in [PLAYER, HouseId(2)] {
+                assert!(!observed.notices(h).any(|n| {
+                    n.anchor == pad
+                        && [s.tag("ServiceStarted"), s.tag("ServicePaidInFull")]
+                            .contains(&Some(n.tag))
+                }));
+            }
+            if interrupt && !revoked && observed.health(guest).unwrap().0 == 399 {
+                revoked = true;
+                game.step(&[Command::SetAlliance {
+                    house: PARTNER,
+                    alliance: 1,
+                }]);
+            } else {
+                game.step(&[]);
+            }
+        }
+        assert_eq!(revoked, interrupt);
+        assert_eq!((started, finished), (1, usize::from(!interrupt)));
+        let sim = &game.sims[0];
+        assert_eq!(
+            sim.health(guest).unwrap().0,
+            if interrupt { 399 } else { 400 }
+        );
+        assert_eq!(initial - funds(sim, &s), if interrupt { 2 } else { 4 });
+    }
+}
+
+#[test]
 fn a_working_berth_does_not_take_the_shipyard_launch_lease() {
     let (mut game, s) = coast(&[
         ("GACNST", PLAYER, 11, 10, None),

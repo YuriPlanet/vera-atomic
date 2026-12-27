@@ -10,6 +10,8 @@ use engine_sim::{AbilityTarget, Command, HouseId, HouseSetup, Position, ScopeTar
 
 #[path = "ability_weapon_unified/burst.rs"]
 mod burst;
+#[path = "ability_weapon_unified/charge_condition.rs"]
+mod charge_condition;
 #[path = "ability_weapon_unified/queue.rs"]
 mod queue;
 #[path = "ability_weapon_unified/selection.rs"]

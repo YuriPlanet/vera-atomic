@@ -151,6 +151,7 @@ fn retail_support_rail_real_capture() {
     let style = visuals.config().unwrap().fog_visual();
     let fog = geometry::FogRender {
         view: fog_view.clone(),
+        smooth_edges: style.smooth_edges,
         shroud_color: style.shroud_color,
         fog_opacity: style.fog_opacity,
         shroud_mask: visuals.shroud_mask().cloned(),
@@ -177,7 +178,7 @@ fn retail_support_rail_real_capture() {
                 minimap: Some(&mut minimap),
                 visuals: Some(&visuals),
                 cursor,
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: actual_side,
                 target: None,
                 tactical: None,
@@ -222,6 +223,7 @@ fn retail_support_rail_real_capture() {
         }
         let config = visuals.config().unwrap();
         let mut feedback = crate::window::controls::tactical::Hud {
+            producer: None,
             health_numbers: false,
             style: config.tactical.as_ref().unwrap(),
             frame: &frame,
@@ -230,7 +232,7 @@ fn retail_support_rail_real_capture() {
             clip: state.layout.as_ref().unwrap().tactical,
             draws: Vec::new(),
         };
-        feedback.append_clocks(host.sim(), config);
+        feedback.append_clocks(host.sim(), config, 1.);
         // Two public timers. The three other support actions stay private.
         let labels = feedback
             .draws

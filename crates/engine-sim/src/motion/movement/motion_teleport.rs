@@ -35,6 +35,24 @@ impl Sim {
             .as_ref()
             .and_then(|anchor| anchor.cell())
             .expect("active ground anchor");
+        // A terminal Enter cast retains its last free lease. The movement
+        // consumes one update even for a teleporter. Cancellation before the
+        // cast commits returns to that lease without displacing the host.
+        if from == to && self.entry_in_progress(entity) {
+            let entry = self.cast_entry_cell(entity);
+            let home = slot_center(placement, access.slots).expect("valid ground lease");
+            if entry.is_some() || self.entities.positions[i].cell_floor() != from {
+                self.movement.deltas.push(MotionDelta {
+                    entity,
+                    action: MotionAction::AnchoredTravel {
+                        position: entry.map_or(home, straight::center),
+                        facing: self.movement.anchors[i].as_ref().unwrap().facing,
+                        arrived: true,
+                    },
+                });
+                return;
+            }
+        }
         let map = self.map.as_ref().expect("moving entity has map");
         let to_node = engine_map::SurfaceNode {
             surface: placement.surface,

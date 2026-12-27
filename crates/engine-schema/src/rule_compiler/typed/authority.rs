@@ -60,11 +60,12 @@ impl ValueInput {
                     | ValueOp::ContentsCount(actor)
                     | ValueOp::Hp(actor)
                     | ValueOp::MaxHp(actor)
+                    | ValueOp::OwnedCount(actor, _)
                     | ValueOp::Counter(actor, _) => available(actor),
-                    ValueOp::Distance(a, b) => available(a) && available(b),
-                    ValueOp::OwnedCount(_) | ValueOp::AllianceCount(_) => {
-                        available(ActorSelector::OwnerHouse)
+                    ValueOp::Distance(a, b) | ValueOp::Distance3D(a, b) => {
+                        available(a) && available(b)
                     }
+                    ValueOp::AllianceCount(_) => available(ActorSelector::OwnerHouse),
                     _ => true,
                 })
             }),
@@ -74,6 +75,19 @@ impl ValueInput {
 
 impl AbilityDef {
     pub(crate) fn validate_subject(&self, t: &TypedTables) -> Result<(), &'static str> {
+        if let Some(profile) = self.activation.elevation {
+            profile.validate()?;
+            if self.activation.subject != AbilitySubject::Entity
+                || self
+                    .search_area
+                    .and_then(|id| t.search_areas.get(id.0 as usize))
+                    .is_none_or(|area| {
+                        !matches!(area.shape, AreaShape::Cylinder | AreaShape::Sphere)
+                    })
+            {
+                return Err("RangeElevation requires an entity ability with a radial SearchArea");
+            }
+        }
         if self.activation.public_activation
             && !self
                 .activation
@@ -165,6 +179,7 @@ impl AbilityDef {
             self.start_conditions
                 .iter()
                 .chain(&self.select_conditions)
+                .chain(self.activation.charge_condition.iter())
                 .chain(self.abandon_when.iter())
                 .map(|&c| (role, c)),
         );
@@ -289,7 +304,7 @@ impl Inputs {
             OwnerHouse | CasterHouse | OwnerAlliance | OwnerSide => self.root != Root::Global,
             Target => self.target,
             TargetCell => self.cell,
-            Source => matches!(self.root, Root::Receipt | Root::Sustain),
+            Source | SourceHouse => matches!(self.root, Root::Receipt | Root::Sustain),
             Self_ | FootprintCenter => matches!(self.root, Root::Entity | Root::Sustain),
             Child => false,
             Actor | PreviousCell | TargetGroup | PreviousOwner | NewOwner => {
@@ -408,6 +423,7 @@ impl Bindings {
                 }
                 SetAppearance(a, source) => bound(a) && source.selector().is_none_or(bound),
                 SetTag { actor: a, .. }
+                | Notify(_, a, _)
                 | ExploreMap(a, _)
                 | SetMapSight(a, _)
                 | SetMapShroud(a, ..)
@@ -450,7 +466,7 @@ impl Bindings {
                         && bound(b)
                         && terms.valid(src, dst, &t.counters)
                         && terms.scale.is_none_or(|(id, _)| {
-                            b == ActorSelector::OwnerHouse && value(ValueInput::Expr(id))
+                            b.accepts_scaled_credit() && value(ValueInput::Expr(id))
                         })
                 }
                 DealDamage(a, v, _, source) => bound(a) && value(v) && source.is_none_or(bound),
@@ -468,6 +484,9 @@ impl Bindings {
                 | TransferOwner(a, b) => bound(a) && bound(b),
                 ReleaseOwners(a) => bound(a),
                 MoveTo(a, dest) | Relocate(a, dest, _) => {
+                    if let Relocate(_, _, RelocationMode::AvailableOnMismatch(id)) = effect {
+                        self.effects.push((inputs.bind_target(), Ref(id)));
+                    }
                     bound(a)
                         && match dest {
                             DestinationSelector::Target => inputs.target,

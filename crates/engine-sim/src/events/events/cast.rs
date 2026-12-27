@@ -128,7 +128,7 @@ pub(super) fn cast_effect_problem_for(
                     }
                 }
                 if let Effect::Relocate(actor, destination, mode) = effect {
-                    let missing_group = matches!(mode, engine_schema::RelocationMode::Available)
+                    let missing_group = mode != engine_schema::RelocationMode::Atomic
                         && !matches!(site,AbilityEffectSite::CastStep(id) if rules.cast_steps[id.0 as usize].capture.area().is_some());
                     if actor != ActorSelector::TargetGroup
                         || destination != DestinationSelector::TargetCell
@@ -163,11 +163,14 @@ pub(super) fn cast_effect_problem_for(
         };
         let timer_ok =
             |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
-        let supports = |effect, staged: bool, in_area: bool| {
+        let supports = |effect, staged: bool, in_area: bool, mismatch: bool| {
             let group = group_leaf(effect);
+            if mismatch && (staged || group.is_some()) {
+                return false;
+            }
             let effect = group.unwrap_or(effect);
             let context = EffectContext {
-                target_entity: context.target_entity || in_area,
+                target_entity: context.target_entity || in_area || mismatch,
                 bound_target: group.is_some(),
                 in_area,
                 ..context
@@ -202,6 +205,20 @@ pub(super) fn cast_effect_problem_for(
         };
         let mut ordinary = Vec::new();
         for (site, list) in lists {
+            for &op in list {
+                if let Effect::Relocate(
+                    _,
+                    _,
+                    engine_schema::RelocationMode::AvailableOnMismatch(id),
+                ) = op
+                    && let Some(problem) =
+                        validation.event_problem(rules, &[Effect::Ref(id)], &|op, staged, area| {
+                            supports(op, staged, area, true)
+                        })
+                {
+                    return Some((site, problem));
+                }
+            }
             let list = if relocates || previous {
                 ordinary.clear();
                 ordinary.extend(
@@ -219,7 +236,9 @@ pub(super) fn cast_effect_problem_for(
             } else {
                 list
             };
-            if let Some(problem) = validation.event_problem(rules, list, &supports) {
+            if let Some(problem) = validation.event_problem(rules, list, &|op, staged, area| {
+                supports(op, staged, area, false)
+            }) {
                 return Some((site, problem));
             }
         }

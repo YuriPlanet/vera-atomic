@@ -5,7 +5,8 @@
 
 mod font;
 mod glyph;
-use crate::sidebar::bitmap::with_glyph;
+use crate::ui_canvas::FontRole;
+pub use font::{install as install_fonts, measure as measure_role, measure_height};
 #[cfg(test)]
 mod tests;
 
@@ -121,16 +122,7 @@ pub fn measure_text(text: &str, scale: u32) -> f32 {
 
 /// Width using the same fractional scale as canvas text rendering.
 pub fn measure_scaled_text(text: &str, scale: f32) -> f32 {
-    text.chars()
-        .map(|ch| {
-            with_glyph(ch, |g, _, s| g.width as f32 * s).unwrap_or(if ch.is_ascii() {
-                6.0
-            } else {
-                12.0
-            })
-        })
-        .sum::<f32>()
-        * scale
+    measure_role(FontRole::Body, text, scale)
 }
 
 /// Draw the ordered sidebar DTO as one final overlay. Glyphs use a 6×8 cell;
@@ -155,6 +147,9 @@ fn append_sidebar_impl(
     use_font: bool,
     font_path: Option<&std::path::Path>,
 ) {
+    if use_font {
+        font::ensure(font_path);
+    }
     let mut vertices = Vec::new();
     for draw in draws {
         match draw {
@@ -184,44 +179,14 @@ fn append_sidebar_impl(
                 clip,
                 image,
             } => {
-                geometry.append_overlay(&vertices);
-                vertices.clear();
-                let width = bounds[2] - bounds[0];
-                let height = bounds[3] - bounds[1];
-                let area = [
-                    bounds[0].max(clip[0]),
-                    bounds[1].max(clip[1]),
-                    bounds[2].min(clip[2]),
-                    bounds[3].min(clip[3]),
-                ];
-                if width <= 0.0
-                    || height <= 0.0
-                    || area[0] >= area[2]
-                    || area[1] >= area[3]
-                    || bounds.iter().chain(clip).any(|v| !v.is_finite())
-                {
-                    continue;
-                }
-                let uv = [
-                    (area[0] - bounds[0]) / width,
-                    (area[1] - bounds[1]) / height,
-                    (area[2] - bounds[0]) / width,
-                    (area[3] - bounds[1]) / height,
-                ];
-                let top_left = camera.world([area[0], area[1]]);
-                let bottom_right = camera.world([area[2], area[3]]);
-                geometry.append_texture(crate::geometry::OverlayTexture {
-                    frame: std::sync::Arc::clone(image),
-                    rect: [top_left[0], top_left[1], bottom_right[0], bottom_right[1]],
-                    uv,
-                });
+                image_run(geometry, camera, &mut vertices, bounds, clip, image);
             }
             SidebarDraw::Rect {
                 rect: bounds,
                 color,
             } => rect(&mut vertices, camera, *bounds, *color),
             SidebarDraw::Text { .. } | SidebarDraw::ClippedText { .. } => {
-                let (origin, text, color, scale, clip) = match draw {
+                let (origin, text, color, scale, clip, role) = match draw {
                     SidebarDraw::Text {
                         origin,
                         text,
@@ -233,6 +198,7 @@ fn append_sidebar_impl(
                         color,
                         *scale as f32,
                         [0.0, 0.0, camera.size[0], camera.size[1]],
+                        FontRole::Body,
                     ),
                     SidebarDraw::ClippedText {
                         origin,
@@ -240,70 +206,28 @@ fn append_sidebar_impl(
                         color,
                         scale,
                         clip,
-                    } => (origin, text, color, *scale, *clip),
+                        role,
+                    } => (origin, text, color, *scale, *clip, *role),
                     _ => unreachable!(),
                 };
                 if !scale.is_finite() || scale <= 0.0 {
                     continue;
                 }
-                let scale_value = if scale == 2.0 { 2 } else { 1 };
-                let glyph_scale = scale / scale_value as f32;
+                if use_font && let Some(image) = font::texture(role, text, scale, *color) {
+                    let [left, top] = origin.map(f32::round);
+                    let bounds = [
+                        left,
+                        top,
+                        left + image.width as f32,
+                        top + image.height as f32,
+                    ];
+                    image_run(geometry, camera, &mut vertices, &bounds, &clip, &image);
+                    continue;
+                }
                 let mut x = origin[0];
                 for ch in text.chars() {
-                    if x >= camera.size[0] {
+                    if x >= clip[2] {
                         break;
-                    }
-                    if let Some(advance) = with_glyph(ch, |glyph, rows, s| {
-                        let unit = scale * s;
-                        for row in 0..rows {
-                            let mut col = 0;
-                            while col < glyph.width {
-                                if !glyph.set(col, row) {
-                                    col += 1;
-                                    continue;
-                                }
-                                let left = col;
-                                while glyph.set(col, row) {
-                                    col += 1
-                                }
-                                let y = origin[1] + row as f32 * unit;
-                                clipped_rect(
-                                    &mut vertices,
-                                    camera,
-                                    [x + left as f32 * unit, y, x + col as f32 * unit, y + unit],
-                                    clip,
-                                    *color,
-                                );
-                            }
-                        }
-                        glyph.width as f32 * unit
-                    }) {
-                        x += advance;
-                        continue;
-                    }
-                    if let Some(pixels) = (use_font
-                        && (matches!(draw, SidebarDraw::ClippedText { .. }) || scale <= 2.0))
-                        .then(|| font::pixels(ch, scale_value, font_path))
-                        .flatten()
-                    {
-                        for (dx, dy, alpha) in pixels {
-                            let mut color = *color;
-                            color[3] *= f32::from(alpha) / 255.0;
-                            clipped_rect(
-                                &mut vertices,
-                                camera,
-                                [
-                                    x + dx as f32 * glyph_scale,
-                                    origin[1] + dy as f32 * glyph_scale,
-                                    x + (dx as f32 + 1.0) * glyph_scale,
-                                    origin[1] + (dy as f32 + 1.0) * glyph_scale,
-                                ],
-                                clip,
-                                color,
-                            );
-                        }
-                        x += 12.0 * scale;
-                        continue;
                     }
                     for (y, row) in glyph::rows(ch).into_iter().enumerate() {
                         // Adjacent pixels on the same row share one quad.
@@ -342,4 +266,45 @@ fn append_sidebar_impl(
         }
     }
     geometry.append_overlay(&vertices);
+}
+
+fn image_run(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    vertices: &mut Vec<Vertex>,
+    bounds: &[f32; 4],
+    clip: &[f32; 4],
+    image: &std::sync::Arc<crate::sprite::SpriteFrame>,
+) {
+    geometry.append_overlay(vertices);
+    vertices.clear();
+    let width = bounds[2] - bounds[0];
+    let height = bounds[3] - bounds[1];
+    let area = [
+        bounds[0].max(clip[0]),
+        bounds[1].max(clip[1]),
+        bounds[2].min(clip[2]),
+        bounds[3].min(clip[3]),
+    ];
+    if width <= 0.0
+        || height <= 0.0
+        || area[0] >= area[2]
+        || area[1] >= area[3]
+        || bounds.iter().chain(clip).any(|v| !v.is_finite())
+    {
+        return;
+    }
+    let uv = [
+        (area[0] - bounds[0]) / width,
+        (area[1] - bounds[1]) / height,
+        (area[2] - bounds[0]) / width,
+        (area[3] - bounds[1]) / height,
+    ];
+    let top_left = camera.world([area[0], area[1]]);
+    let bottom_right = camera.world([area[2], area[3]]);
+    geometry.append_texture(crate::geometry::OverlayTexture {
+        frame: std::sync::Arc::clone(image),
+        rect: [top_left[0], top_left[1], bottom_right[0], bottom_right[1]],
+        uv,
+    });
 }

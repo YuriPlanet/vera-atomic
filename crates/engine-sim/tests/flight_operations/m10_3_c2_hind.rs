@@ -19,6 +19,13 @@ fn center(at: CellCoord) -> Position {
 }
 
 fn scenario_with_blocked(blocked: &[CellCoord]) -> (Sim, engine_schema::Symbols) {
+    scenario_with_fog(blocked, None)
+}
+
+fn scenario_with_fog(
+    blocked: &[CellCoord],
+    fog_mode: Option<engine_schema::FogMode>,
+) -> (Sim, engine_schema::Symbols) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../engine-client/scenarios/skirmish-pack/rules.ini");
     let sources = RuleSources::read(&path).unwrap();
@@ -58,7 +65,10 @@ fn scenario_with_blocked(blocked: &[CellCoord]) -> (Sim, engine_schema::Symbols)
             },
         ],
         map,
-        &InitialScene::default(),
+        &InitialScene {
+            fog_mode,
+            ..InitialScene::default()
+        },
         &[],
     )
     .unwrap();
@@ -194,7 +204,7 @@ fn ring(center: CellCoord, skip: &[CellCoord]) -> Vec<CellCoord> {
 
 #[test]
 fn hind_full_hold_slings_vehicle_and_carries_it_through_takeoff_and_landing() {
-    let (mut sim, symbols) = scenario_with_blocked(&[]);
+    let (mut sim, symbols) = scenario_with_fog(&[], Some(engine_schema::FogMode::ShroudAndFog));
     let house = HouseId(0);
     let hind_t = symbols.template("HIND").unwrap();
     let gi_t = symbols.template("GI").unwrap();

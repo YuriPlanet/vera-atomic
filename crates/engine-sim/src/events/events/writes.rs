@@ -45,6 +45,7 @@ enum Field {
     Heal,
     TileEffect(TileEffectId, CellCoord),
     Fog(bool, bool, u32, CellCoord, u16, u32),
+    Notice(TagId, Option<HouseId>),
     MapSight,
     MapShroud(u16),
     PreventDeath,
@@ -85,6 +86,7 @@ enum Write {
     Heal(i128),
     TileEffect(TileEffectId, CellCoord),
     Fog(crate::FogOp),
+    Notice(TagId, Option<HouseId>),
     MapSight(bool),
     MapShroud(u16, bool),
     PreventDeath,
@@ -181,6 +183,7 @@ impl Write {
                 op.radius,
                 op.duration,
             ),
+            Self::Notice(tag, receiver) => Field::Notice(tag, receiver),
             Self::MapSight(_) => Field::MapSight,
             Self::MapShroud(radius, _) => Field::MapShroud(radius),
             Self::PreventDeath => Field::PreventDeath,
@@ -275,6 +278,7 @@ impl Write {
             (
                 Self::TileEffect(..)
                 | Self::Fog(_)
+                | Self::Notice(..)
                 | Self::MapSight(_)
                 | Self::MapShroud(..)
                 | Self::PreventDeath

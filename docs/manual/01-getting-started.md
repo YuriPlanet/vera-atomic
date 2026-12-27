@@ -122,7 +122,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 | 规则和 AI | `--rules PATH`、`--presets PATH`（可重复）、`--ai PATH` |
 | 美术和声音 | `--visuals PATH`、`--audio PATH`、`--mute` |
 | 侧栏和文本 | `--sidebar PATH`、`--ui-layout PATH`、`--strings PATH`、`--csf PATH` |
-| 操作 | `--hotkeys PATH`、`--right-click-orders` |
+| 操作 | `--hotkeys PATH` |
 | 录制 | `--record PATH`、`--frames N` |
 | 速度 | `--tps` 可选 10、12、15、20、30、60。`--subframe-interpolation` 在两帧之间插值，默认关闭，不改变重绘频率。 |
 

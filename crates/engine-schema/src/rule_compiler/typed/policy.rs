@@ -264,6 +264,8 @@ impl Tracking {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LaunchPolicy {
+    /// Keep the named impact amount independent from the launcher's modifiers.
+    pub independent_firepower: bool,
     pub mirror: bool,
     /// Absolute aim-relative offsets for shots two onward. Missing entries
     /// use the ordinary muzzle and its optional lateral mirror.
@@ -301,6 +303,7 @@ impl VectorMotionDef {
             self.launch_offset == (0, 0, 0)
                 && self.launch_pivot == 0
                 && !self.launch.mirror
+                && !self.launch.independent_firepower
                 && self.launch.followup_offsets.is_empty()
         }
     }

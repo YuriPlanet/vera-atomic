@@ -100,7 +100,7 @@
 | `FogOfWar`、`RadarCondition`、`Vision.Radius` | [战争迷雾和雷达条件](02-entities-and-world.md#战争迷雾和雷达条件) |
 | `GroundContact`、`Lifetime`、`TerrainStep` | [飞行与弹道设置](03-movement-and-pathfinding.md#飞行与弹道设置) |
 | `HealthBar`、`GroupOffset`、`Amount.*`、`Range.*` | [分格血条和战术反馈](06-battlefield-visuals.md#m7-feedback) |
-| `Hotkeys`、`EdgeScroll` | [热键](08-interface-and-controls.md#热键) |
+| `Hotkeys`、`Camera` | [热键](08-interface-and-controls.md#热键) |
 | `House`、`Spawn` | [初始单位](02-entities-and-world.md#初始单位) |
 
 ### I–R

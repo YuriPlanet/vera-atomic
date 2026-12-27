@@ -122,6 +122,8 @@ impl Sim {
                     mount.ability,
                     candidate.payer,
                     trigger,
+                    // Queue-free service vacancies are instantaneous by contract.
+                    0,
                 );
                 if let Some(cost) = candidate.cost {
                     self.debit_installments(*self.operation_store.record(op), 0, cost.amount);

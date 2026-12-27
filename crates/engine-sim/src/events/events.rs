@@ -174,6 +174,10 @@ impl Sim {
                 .filter(|&id| self.is_alive_slot(id))
                 .map(SlotTarget::Entity),
             ActorSelector::CasterHouse => event.caster_house.map(SlotTarget::House),
+            ActorSelector::SourceHouse => event
+                .source
+                .and_then(|id| self.owner_slot(id))
+                .map(SlotTarget::House),
             ActorSelector::PreviousOwner => match event.bucket {
                 Some(Bucket::OwnerChanged(Some((previous, _)))) => {
                     Some(SlotTarget::House(previous))

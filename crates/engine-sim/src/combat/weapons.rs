@@ -6,6 +6,7 @@ mod network;
 pub(crate) use axis::AxisState;
 pub(crate) use network::Network;
 mod collector;
+mod elevation;
 mod fire;
 mod gate;
 mod ground;
@@ -145,6 +146,7 @@ pub(crate) struct Weapons {
     // Snapshot-only engagement during the current tick; excluded from the hash.
     engaged: DenseSparseSet<u32>,
     maximum_elevation_range: i64,
+    lowest_ground: i16,
 }
 impl Weapons {
     pub(crate) fn template_has_weapon(&self, template: TemplateId) -> bool {
@@ -165,7 +167,7 @@ impl Weapons {
             .copied()
             .flatten()
     }
-    pub(crate) fn new(rules: &Rules) -> Self {
+    pub(crate) fn new(rules: &Rules, map: Option<&engine_map::StaticMap>) -> Self {
         let mut graph = ground::GroundGraph::default();
         let mut ground_possible = vec![true; rules.abilities.len()];
         let mut hit_warheads = vec![None; rules.abilities.len()];
@@ -259,6 +261,7 @@ impl Weapons {
             interrupted: DenseSparseSet::default(),
             suppressed_slots: DenseSparseSet::default(),
             engaged: DenseSparseSet::default(),
+            lowest_ground: elevation::lowest_ground(rules, map),
             maximum_elevation_range: rules
                 .elevation_model
                 .range_by_delta

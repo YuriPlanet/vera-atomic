@@ -11,6 +11,8 @@ use engine_map::retail::OverlayRecord;
 use engine_render_proto::Handle;
 
 pub(super) struct Cached {
+    #[cfg(test)]
+    name: String,
     body: SpriteInstance,
     shadow: Option<SpriteInstance>,
     node: Option<engine_map::SurfaceNode>,
@@ -110,6 +112,8 @@ pub(super) fn build(
                 .push(cache.items.len());
         }
         cache.items.push(Cached {
+            #[cfg(test)]
+            name: name.to_owned(),
             body,
             shadow,
             node,
@@ -124,6 +128,7 @@ pub(super) fn append(
     fog: Option<&engine_render_proto::fog::FogView>,
     scene: &mut SpriteScene,
     host: Option<&crate::session::SessionHost>,
+    #[cfg(test)] mut audit: Option<(&VisualConfig, &mut crate::visuals::audit::Recorder)>,
 ) {
     use engine_render_proto::fog::FogCell;
     for item in cached.into_iter().flat_map(|cache| &mut cache.items) {
@@ -142,6 +147,12 @@ pub(super) fn append(
         if item.visible {
             scene.instances.extend(item.shadow.iter().cloned());
             scene.instances.push(item.body.clone());
+            #[cfg(test)]
+            if state == FogCell::Visible
+                && let Some((config, audit)) = &mut audit
+            {
+                audit.overlay(config, &item.name, &item.body);
+            }
         }
     }
 }

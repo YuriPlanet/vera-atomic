@@ -263,7 +263,7 @@ fn ground_vehicle_suspension_smooths_on_normal_tick_updates() {
     };
     let tile = |ramp| TileImage {
         indices: None,
-        ramp: Some(ramp),
+        ramp: Some(crate::app::retail::tile_ramp(ramp)),
         width: 1,
         height: 1,
         offset_x: 0,
@@ -381,7 +381,7 @@ fn effective_map_ramp_overrides_visual_art_ramp_for_ground_vehicle() {
         cells: vec![0],
         tiles: vec![TileImage {
             indices: None,
-            ramp: Some(2),
+            ramp: Some(crate::app::retail::tile_ramp(2)),
             width: 1,
             height: 1,
             offset_x: 0,
@@ -546,6 +546,7 @@ fn configured_tumbling_debris_settles_and_expires() {
         frame: 1,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability: None,
             entity: Handle(11),
             template: c.symbols.template("Tree").unwrap().0,

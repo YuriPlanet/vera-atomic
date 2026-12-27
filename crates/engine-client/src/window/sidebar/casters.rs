@@ -66,13 +66,14 @@ pub(super) fn house_casters_bounded(
     abilities: &[AbilityId],
     budget: usize,
 ) -> Vec<(Handle, u32)> {
-    collect_casters(host, frame, abilities, budget, &mut BTreeMap::new())
+    collect_casters(host, frame, abilities, budget, None, &mut BTreeMap::new())
 }
 
 pub(super) fn panel_casters(
     host: &SessionHost,
     frame: &RenderFramePacket,
     house: &[AbilityId],
+    preferred: Option<engine_schema::ConditionId>,
     focus: Option<EntityId>,
     production: &[AbilityId],
     denied: &mut BTreeMap<AbilityId, engine_sim::ProductionDiagnosticKind>,
@@ -96,7 +97,7 @@ pub(super) fn panel_casters(
             denied.insert(ability, reason);
         }
     }
-    collect_casters(host, frame, house, budget, denied)
+    collect_casters(host, frame, house, budget, preferred, denied)
 }
 
 fn collect_casters(
@@ -104,12 +105,14 @@ fn collect_casters(
     frame: &RenderFramePacket,
     abilities: &[AbilityId],
     mut production_budget: usize,
+    preferred: Option<engine_schema::ConditionId>,
     denied: &mut BTreeMap<AbilityId, engine_sim::ProductionDiagnosticKind>,
 ) -> Vec<(Handle, u32)> {
     if abilities.is_empty() {
         return Vec::new();
     }
     let rules = host.rules();
+    let mut preference_budget = MAX_TACTICAL_CONDITION_WORK;
     let mut casters: BTreeMap<_, Option<(u8, Handle)>> =
         abilities.iter().map(|id| (*id, None)).collect();
     for entity in &frame.entities {
@@ -124,6 +127,9 @@ fn collect_casters(
             .template(id)
             .and_then(|id| rules.templates().get(id.0 as usize))
         {
+            // Admission can vary by product. The producer condition is the
+            // same for every option on this entity, including a disabled line.
+            let mut preferred_here = None;
             for ability in &template.abilities {
                 let Some(caster) = casters.get_mut(ability) else {
                     continue;
@@ -131,9 +137,24 @@ fn collect_casters(
                 let Some(def) = rules.abilities.get(ability.0 as usize) else {
                     continue;
                 };
-                if caster.is_some_and(|(rank, current)| {
-                    current <= entity.handle && rank == u8::from(def.queue_manager.is_some())
-                }) {
+                let best_rank = if def.queue_manager.is_some() {
+                    let chosen = preferred_here.get_or_insert_with(|| {
+                        preferred.is_some_and(|condition| {
+                            host.sim()
+                                .observe_entity_condition(
+                                    LOCAL_HOUSE,
+                                    id,
+                                    condition,
+                                    &mut preference_budget,
+                                )
+                                .unwrap_or(false)
+                        })
+                    });
+                    u8::from(!*chosen)
+                } else {
+                    0
+                };
+                if caster.is_some_and(|current| current <= (best_rank, entity.handle)) {
                     continue;
                 }
                 let rank = if def.queue_manager.is_some() {
@@ -145,7 +166,7 @@ fn collect_casters(
                     ) {
                         Ok(None) => {
                             denied.remove(ability);
-                            1
+                            best_rank
                         }
                         Ok(Some(reason)) => {
                             if caster.is_none() {

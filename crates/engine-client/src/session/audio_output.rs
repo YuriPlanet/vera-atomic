@@ -25,12 +25,15 @@ use std::{
 
 const VOICES: usize = 256;
 
+// Movement, rotation and ambient sounds of a single handle have independent tails.
+type FollowKey = (u64, crate::presentation::audio::AudioEvent);
+
 #[derive(Clone)]
 struct Request {
     spatial: crate::presentation::audio::Policy,
     grant: Option<Arc<AtomicBool>>,
     volume: u16,
-    follow: Option<u64>,
+    follow: Option<FollowKey>,
     sustain: Option<usize>,
     decay: Option<usize>,
     speaker: Option<u64>,
@@ -51,7 +54,7 @@ impl Request {
 
 enum Message {
     Follow(Request),
-    End(u64),
+    End(FollowKey),
     Clear,
     Start(Request),
     View(Listener),
@@ -159,7 +162,7 @@ impl Mixer {
             self.start(r)
         }
     }
-    fn end(&mut self, id: u64) {
+    fn end(&mut self, id: FollowKey) {
         self.voices.retain_mut(|v| {
             if v.request.follow != Some(id) {
                 return true;

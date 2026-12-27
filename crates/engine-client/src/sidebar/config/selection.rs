@@ -33,6 +33,8 @@ pub(crate) const MAX_SELECTORS: usize = 16;
 #[derive(Clone, Debug, Default)]
 pub struct SelectionRules {
     selectors: BTreeMap<ToolName, ScreenSelector>,
+    /// Rank admitted producers only. The same condition labels the owned selection.
+    pub(crate) preferred_producer: Option<(ConditionId, String)>,
     // Groups use their first template as representative. Never compare names
     // or read a render layer to infer whether the weapon mode has changed.
     groups: BTreeMap<TemplateId, TemplateId>,
@@ -94,6 +96,24 @@ impl SelectionRules {
             let list: Vec<_> = value.split(',').map(str::trim).collect();
             if list.len() > MAX_ITEMS || list.contains(&"") {
                 return Err(error("expected 1..256 non-empty names"));
+            }
+            if key == "PreferredProducer" {
+                let [condition, label_key, fallback] = list.as_slice() else {
+                    return Err(error("expected condition, label key and fallback"));
+                };
+                if !valid_key(label_key) || fallback.chars().count() > 64 {
+                    return Err(error("invalid preferred producer label"));
+                }
+                let id = ConditionId(resolve(
+                    symbols,
+                    RuleKind::Condition,
+                    condition,
+                    source,
+                    section,
+                    line,
+                )?);
+                out.preferred_producer = Some((id, strings.text(label_key, fallback).to_owned()));
+                continue;
             }
             if let Some(name) = key.strip_prefix("Select.") {
                 let name = ToolName::new(name).ok_or_else(|| error("invalid selector name"))?;

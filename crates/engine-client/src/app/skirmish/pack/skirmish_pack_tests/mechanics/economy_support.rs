@@ -194,9 +194,14 @@ fn skirmish_pack_spy_satellite_needs_power_to_explore_and_radar_reopens() {
     );
 }
 
+// These tests distinguish loss of live sight from loss of explored terrain.
+fn dynamic_fog_pack() -> engine_schema::Compilation {
+    compile_extra(&[("dynamic-fog.ini", "[FogOfWar]\nMode=ShroudAndFog\n")])
+}
+
 #[test]
 fn skirmish_pack_spy_sat_full_sight_is_overridden_by_power_and_gap_generator() {
-    let (compiled, _) = compile_skirmish_pack();
+    let compiled = dynamic_fog_pack();
     let s = &compiled.symbols;
     let mut sim = flat_skirmish_sim(&compiled, 2);
     spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
@@ -251,16 +256,16 @@ fn skirmish_pack_spy_sat_full_sight_is_overridden_by_power_and_gap_generator() {
     for _ in 0..20 {
         sim.step(&[]).unwrap();
     }
-    assert_ne!(
+    assert_eq!(
         sim.fog_at(PLAYER, far),
-        Some(engine_sim::FogCell::Visible),
+        Some(engine_sim::FogCell::Fog),
         "power loss ends live full-map sight without erasing exploration"
     );
 }
 
 #[test]
 fn skirmish_pack_psychic_sensor_requires_both_power_and_actual_sight() {
-    let (compiled, _) = compile_skirmish_pack();
+    let compiled = dynamic_fog_pack();
     let s = &compiled.symbols;
     let mut sim = flat_skirmish_sim(&compiled, 2);
     spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
@@ -271,21 +276,21 @@ fn skirmish_pack_psychic_sensor_requires_both_power_and_actual_sight() {
     let inspect = |sim: &engine_sim::Sim, subject| {
         sim.visibility_access(PLAYER, subject, &mut 65_536).unwrap()
     };
-    let unseen = |sim: &engine_sim::Sim| {
+    let unseen = |sim: &engine_sim::Sim, expected| {
         for subject in [inside, outside] {
             let cell = sim.position(subject).unwrap().cell_floor();
-            assert_ne!(sim.fog_at(PLAYER, cell), Some(engine_sim::FogCell::Visible));
+            assert_eq!(sim.fog_at(PLAYER, cell), Some(expected));
             let view = inspect(sim, subject);
             assert!(!view.visible);
             assert!(view.appearance.is_none());
         }
     };
-    unseen(&sim);
+    unseen(&sim, engine_sim::FogCell::Unexplored);
     place_building(&mut sim, s, "GAPOWR", PLAYER, 14, 14);
     for _ in 0..40 {
         sim.step(&[]).unwrap();
     }
-    unseen(&sim);
+    unseen(&sim, engine_sim::FogCell::Unexplored);
 
     let scout = spawn_template(&mut sim, s, "SMCV", PLAYER, 28, 12);
     let verify = |sim: &engine_sim::Sim, powered: bool| {
@@ -310,12 +315,38 @@ fn skirmish_pack_psychic_sensor_requires_both_power_and_actual_sight() {
     for _ in 0..30 {
         sim.step(&[]).unwrap();
     }
-    unseen(&sim);
+    unseen(&sim, engine_sim::FogCell::Fog);
     spawn_template(&mut sim, s, "SMCV", PLAYER, 28, 12);
     verify(&sim, true);
     sim.step(&[request(s, sensor, "SellBuilding")]).unwrap();
     assert!(!sim.is_alive(sensor));
     verify(&sim, false);
+}
+
+fn recycle_tank(sim: &mut engine_sim::Sim, s: &engine_schema::Symbols, grinder: EntityId) -> i64 {
+    let tank = spawn_template(sim, s, "HTNK", PLAYER, 15, 13);
+    let before = funds(sim, s);
+    let ability = s.ability("RecycleUnit").unwrap();
+    assert_eq!(sim.context_cast(PLAYER, tank, grinder), Some(ability));
+    sim.step(&[request(s, tank, "RecycleUnit")]).unwrap();
+    sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
+        house: PLAYER,
+        caster: tank.into(),
+        cast: sim.cast_sessions(tank)[0].id,
+        target: AbilityTarget::Entity(grinder),
+    }])
+    .unwrap();
+    assert!(sim.is_alive(tank), "target selection only starts entry");
+    for _ in 0..120 {
+        assert_eq!(funds(sim, s), before, "no payout outside the grinder");
+        sim.step(&[]).unwrap();
+        if !sim.is_alive(tank) {
+            return funds(sim, s) - before;
+        }
+    }
+    panic!("grinder did not consume the tank: {:?}", sim.diagnostics());
 }
 
 #[test]
@@ -331,47 +362,32 @@ fn skirmish_pack_grinder_consumes_own_unit_and_pays_standard_price_once() {
         "YAGRND placement"
     );
     place_building(&mut sim, s, "GAPOWR", PLAYER, 14, 14);
-    let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 15, 13);
     let before = funds(&sim, s);
-    let _ = sim.step(&[request(s, tank, "EmbarkCarrier")]);
-    if let Some(cast) = sim.cast_sessions(tank).first().map(|v| v.id) {
-        let _ = sim.step(&[Command::SelectAbilityTarget {
-            stage: 0,
-            attempt: 0,
-            house: PLAYER,
-            caster: tank.into(),
-            cast,
-            target: AbilityTarget::Entity(grinder),
-        }]);
-    }
-    for _ in 0..120 {
-        sim.step(&[]).unwrap();
-        if sim.position(tank).is_none() {
-            break;
-        }
-    }
-    assert!(sim.position(tank).is_none(), "grinder consumes the unit");
-    assert_eq!(funds(&sim, s) - before, 900);
+    assert_eq!(recycle_tank(&mut sim, s, grinder), 900);
     for _ in 0..20 {
         sim.step(&[]).unwrap();
     }
     assert_eq!(funds(&sim, s) - before, 900, "no duplicate payout");
 
     let rival = spawn_template(&mut sim, s, "HTNK", HouseId(1), 15, 13);
-    let _ = sim.step(&[Command::RequestAbility {
+    let ability = s.ability("RecycleUnit").unwrap();
+    assert_ne!(sim.context_cast(HouseId(1), rival, grinder), Some(ability));
+    sim.step(&[Command::RequestAbility {
         house: HouseId(1),
         caster: rival.into(),
-        ability: s.ability("EmbarkCarrier").unwrap(),
-    }]);
+        ability,
+    }])
+    .unwrap();
     if let Some(cast) = sim.cast_sessions(rival).first().map(|v| v.id) {
-        let _ = sim.step(&[Command::SelectAbilityTarget {
+        sim.step(&[Command::SelectAbilityTarget {
             stage: 0,
             attempt: 0,
             house: HouseId(1),
             caster: rival.into(),
             cast,
             target: AbilityTarget::Entity(grinder),
-        }]);
+        }])
+        .unwrap();
     }
     for _ in 0..30 {
         sim.step(&[]).unwrap();
@@ -402,34 +418,10 @@ fn skirmish_pack_grinder_follows_industrial_discount_and_restores_on_sale() {
         Some(false),
         "NAINDP placement"
     );
-    let sunk = |tank: EntityId, sim: &mut engine_sim::Sim| {
-        let before = funds(sim, s);
-        let _ = sim.step(&[request(s, tank, "EmbarkCarrier")]);
-        if let Some(cast) = sim.cast_sessions(tank).first().map(|v| v.id) {
-            let _ = sim.step(&[Command::SelectAbilityTarget {
-                stage: 0,
-                attempt: 0,
-                house: PLAYER,
-                caster: tank.into(),
-                cast,
-                target: AbilityTarget::Entity(grinder),
-            }]);
-        }
-        for _ in 0..120 {
-            sim.step(&[]).unwrap();
-            if sim.position(tank).is_none() {
-                break;
-            }
-        }
-        assert!(sim.position(tank).is_none());
-        funds(sim, s) - before
-    };
-    let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 15, 13);
-    assert_eq!(sunk(tank, &mut sim), 675);
+    assert_eq!(recycle_tank(&mut sim, s, grinder), 675);
     sim.step(&[request(s, plant, "SellBuilding")]).unwrap();
     sim.step(&[]).unwrap();
-    let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 15, 13);
-    assert_eq!(sunk(tank, &mut sim), 900);
+    assert_eq!(recycle_tank(&mut sim, s, grinder), 900);
 }
 
 #[test]

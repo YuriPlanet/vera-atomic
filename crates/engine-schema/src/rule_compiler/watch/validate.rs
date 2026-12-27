@@ -186,7 +186,7 @@ impl Dependencies<'_> {
                     .ok_or("invalid watch expression")?;
                 for &op in &exp.ops {
                     match op {
-                        ValueOp::OwnedCount(tag) => self.owned(tag)?,
+                        ValueOp::OwnedCount(ActorSelector::OwnerHouse, tag) => self.owned(tag)?,
                         ValueOp::Counter(a, c) => self.counter(a, c)?,
                         ValueOp::Constant(_)
                         | ValueOp::Integer(_)

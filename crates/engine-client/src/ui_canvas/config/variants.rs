@@ -3,7 +3,10 @@
 
 //! Bounded, one-level layout instancing. Only names owned by the source
 //! layout prefix are rebound. Shared roots, commands and rule IDs stay shared.
-use super::{IniError, MAX_BYTES, MAX_SECTIONS, Section, fail, finish, name, needed, node_section};
+use super::{
+    IniError, MAX_BYTES, MAX_IMAGES, MAX_SECTIONS, Section, fail, finish, name, needed,
+    node_section,
+};
 use std::collections::BTreeSet;
 
 fn reference(value: &str, old: &str, new: &str, owned: &BTreeSet<&str>) -> String {
@@ -27,9 +30,8 @@ fn rebind(
     let node = |t: &str| reference(t, old, new, nodes);
     Some(match key {
         "Roots" | "Children" => v.split(',').map(node).collect::<Vec<_>>().join(","),
-        "ImageRef" | "Mask" | "RowChrome" | "ClockOverlay" | "DisabledOverlay" => {
-            reference(v, old, new, images)
-        }
+        "DialogPanel" | "DialogButton" | "ImageRef" | "ProgressImageRef" | "Mask" | "RowChrome"
+        | "ClockOverlay" | "DisabledOverlay" => reference(v, old, new, images),
         "EndAtGrid" | "AfterGrid" => node(v),
         "Action" => {
             let (verb, rest) = v.split_once('(')?;
@@ -79,8 +81,41 @@ pub(super) fn expand(
         let archive = variant.fields.remove("Archive");
         let error = |reason: &str| fail(source, &variant.name, variant.line, reason);
         let root = format!("UiLayout:{base}");
-        if !plain.iter().any(|s| s.name == root) {
+        let Some(layout) = plain.iter().find(|s| s.name == root) else {
             return Err(error("Source must be an explicitly declared UiLayout"));
+        };
+        // Apply a shared theme only to explicitly listed pictures. Each image still
+        // passes through the usual Accent/AccentFrom parser after expansion.
+        let mut accents = BTreeSet::new();
+        if let Some((line, raw)) = variant.fields.remove("AccentImages") {
+            for suffix in raw.split(',').map(str::trim) {
+                if suffix.is_empty()
+                    || !accents.insert(suffix.to_owned())
+                    || accents.len() > MAX_IMAGES
+                {
+                    return Err(fail(
+                        source,
+                        &variant.name,
+                        line,
+                        "invalid or duplicate AccentImages suffix",
+                    ));
+                }
+            }
+        }
+        let accent = variant
+            .fields
+            .get("DialogAccent")
+            .or_else(|| layout.fields.get("DialogAccent"))
+            .cloned();
+        let from = variant.fields.remove("AccentFrom");
+        if !accents.is_empty() && accent.is_none() {
+            return Err(error("AccentImages requires DialogAccent"));
+        }
+        if let Some((line, value)) = &from {
+            if accents.is_empty() {
+                return Err(error("default AccentFrom requires AccentImages"));
+            }
+            super::images::accent_source(source, &variant.name, *line, value, accent.is_some())?;
         }
         for template in &plain {
             let Some((prefix, local)) = template.name.split_once(':') else {
@@ -107,12 +142,27 @@ pub(super) fn expand(
                 {
                     fields.insert("Archive".to_string(), value.clone());
                 }
-                for key in ["Image", "Palette"] {
+                if accents.remove(suffix) {
+                    if let Some(value) = &accent {
+                        fields.insert("Accent".into(), value.clone());
+                    }
+                    if let Some(value) = &from {
+                        fields.insert("AccentFrom".into(), value.clone());
+                    }
+                }
+                for key in ["Image", "Palette", "Accent", "AccentFrom", "FallbackColor"] {
                     if let Some(value) = variant.fields.remove(&format!("{key}.{suffix}")) {
                         fields.insert(key.to_string(), value);
                     }
                 }
             } else {
+                if template.name == root {
+                    for key in ["DialogAccent", "DialogHighlight"] {
+                        if let Some(value) = variant.fields.remove(key) {
+                            fields.insert(key.into(), value);
+                        }
+                    }
+                }
                 for (key, (_, v)) in &mut fields {
                     if let Some(value) = rebind(key, v, &base, &dest, &nodes, &images) {
                         *v = value;
@@ -132,6 +182,9 @@ pub(super) fn expand(
                 line: variant.line,
                 fields,
             });
+        }
+        if let Some(first) = accents.first() {
+            return Err(error(&format!("unknown AccentImages suffix {first}")));
         }
         finish(variant.fields, source, &variant.name)?;
     }

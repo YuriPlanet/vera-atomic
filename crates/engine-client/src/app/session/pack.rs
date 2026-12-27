@@ -56,12 +56,9 @@ impl ScenarioSession {
                 plan.damage_stages(&pack.compiled.symbols)?;
                 plan.resolve(retail, &pack.compiled)?
             }
-            _ => InitialScene {
-                replace_resource_cells: Vec::new(),
-                resources: Vec::new(),
-                spawns: Vec::new(),
-            },
+            _ => InitialScene::default(),
         };
+        initial.fog_mode = room.fog_mode;
         if let Some(r) = retail
             && let Some(name) = &r.section_template
             && room.destroy_bridges

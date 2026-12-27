@@ -32,6 +32,11 @@ impl TypedTables {
             );
         for (kind, index, op) in operations {
             let error = match *op {
+                EffectOp::Relocate(_, _, RelocationMode::AvailableOnMismatch(id))
+                    if id.0 as usize >= self.effects.len() =>
+                {
+                    "unknown relocation terrain mismatch effect"
+                }
                 EffectOp::Distribute(_, id, contact, _, _)
                     if self
                         .search_areas
@@ -47,11 +52,10 @@ impl TypedTables {
                 EffectOp::TransferCounterScaled(_, src, to, dst, _, terms)
                     if !terms.valid(src, dst, &self.counters)
                         || terms.scale.is_some_and(|(id, _)| {
-                            to != ActorSelector::OwnerHouse
-                                || id.0 as usize >= self.value_exprs.len()
+                            !to.accepts_scaled_credit() || id.0 as usize >= self.value_exprs.len()
                         }) =>
                 {
-                    "transfer requires a positive Limit, Share in (0,1] and for scaled transfers OwnerHouse, a known Scale and a distinct House Remainder with range 0..4294967295 and initial zero"
+                    "transfer requires a positive Limit, Share in (0,1] and for scaled transfers OwnerHouse or SourceHouse, a known Scale and a distinct House Remainder with range 0..4294967295 and initial zero"
                 }
                 EffectOp::SetModifier(_, _, _, ModifierFactor::Expr(id))
                     if id.0 as usize >= self.value_exprs.len() =>

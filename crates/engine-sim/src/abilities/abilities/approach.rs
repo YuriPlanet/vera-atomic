@@ -65,6 +65,7 @@ impl Sim {
                 entity,
                 event,
                 [def.target_filter, step.target_filter],
+                step.require_visible_status,
                 &mut budget,
             ) == Ok(true)
                 && self.acquisition_conditions(caster.into(), ability, event, &mut budget)

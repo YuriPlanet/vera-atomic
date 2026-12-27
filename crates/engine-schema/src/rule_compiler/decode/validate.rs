@@ -119,6 +119,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if matches!(step.admission, StepAdmission::KnownTerrain(..))
             && (step.input != Some(CastInput::Cell) || step.auto_search_area.is_some())
             || (step.context && step.auto_search_area.is_some())
+            || (step.require_visible_status.is_some() && step.input != Some(CastInput::Entity))
             || ((step.admission.requires_approach() || step.context)
                 && (step.input != Some(CastInput::Entity) || step.target_filter.is_none()))
             || ((step.auto_search_area.is_some() || step.capture.area().is_some())
@@ -180,6 +181,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for status in &t.statuses {
+        if status.policy.visibility.is_some_and(|v| v.radius == 0) {
+            return Err("invalid status detector radius");
+        }
         if status.policy.follow_transform && status.override_locomotor.is_some() {
             return Err("status cannot carry a locomotor override across replacement");
         }
@@ -206,6 +210,10 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 .container_capacity
                 .is_some_and(|n| !(1..=256).contains(&n))
             || entity.count_members && entity.container_capacity.is_none()
+            || entity.container_max_depth.is_some_and(|n| {
+                entity.container_capacity.is_none()
+                    || !(1..=crate::EntityDef::MAX_CONTAINER_DEPTH).contains(&n)
+            })
             || !(1..=256).contains(&entity.cargo_size)
             || entity.fire_from_host.is_some_and(|x| {
                 x.range_bonus > 64

@@ -135,9 +135,16 @@ impl Camera {
         ]
     }
 
-    pub fn zoom_at(&mut self, position: [f32; 2], factor: f32) {
+    pub(crate) fn relative_zoom(zoom: f32) -> f32 {
+        zoom.clamp(0.05, 8.0)
+    }
+
+    pub fn zoom_at(&mut self, position: [f32; 2], factor: f32, base: f32) {
+        if !factor.is_finite() || !base.is_finite() || base <= 0.0 || factor <= 0.0 {
+            return;
+        }
         let before = self.world(position);
-        self.zoom = (self.zoom * factor).clamp(0.05, 8.0);
+        self.zoom = Self::relative_zoom(self.zoom / base * factor) * base;
         let after = self.world(position);
         self.center[0] += before[0] - after[0];
         self.center[1] += before[1] - after[1];
@@ -351,7 +358,7 @@ mod tests {
         let mut camera = Camera::fit(&terrain(), [800.0, 600.0]);
         let p = [100.0, 150.0];
         let before = camera.world(p);
-        camera.zoom_at(p, 2.0);
+        camera.zoom_at(p, 2.0, 1.0);
         let after = camera.world(p);
         assert!((before[0] - after[0]).abs() < 0.001 && (before[1] - after[1]).abs() < 0.001);
         let center = camera.screen(project(2.0, 3.0, 0.0));

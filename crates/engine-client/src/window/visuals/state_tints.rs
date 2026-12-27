@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Read-only, opt-in state effects for observed entity sprites.
+mod playback;
 use super::observe;
 use crate::{session::SessionHost, sprite::SpriteScene, visuals::VisualConfig};
 use engine_render_proto::{Handle, RenderFramePacket};
 use engine_sim::EntityId;
+use playback::Clock;
 use std::collections::HashMap;
 
 /// Last visible material correction. The live scene and its fog snapshot
@@ -40,11 +42,28 @@ impl ObservedTint {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct StateTints(HashMap<Handle, ObservedTint>);
+pub(super) struct StateTints {
+    #[cfg(test)]
+    pub(super) audit: Option<Vec<(engine_render_proto::Entity, usize)>>,
+    values: HashMap<Handle, ObservedTint>,
+    clocks: HashMap<Handle, Clock>,
+    observation: u64,
+}
 
 impl StateTints {
+    pub(super) fn playback(
+        &mut self,
+        sprite: &mut super::animation::Animated,
+        now: u64,
+    ) -> playback::Playback {
+        self.clocks.get_mut(&sprite.entity.handle).map_or_else(
+            || playback::Playback::running(now),
+            |clock| clock.apply(sprite),
+        )
+    }
+
     pub(super) fn snapshot(&self, handle: Handle) -> ObservedTint {
-        self.0.get(&handle).copied().unwrap_or_default()
+        self.values.get(&handle).copied().unwrap_or_default()
     }
 
     pub(super) fn observe(
@@ -53,8 +72,14 @@ impl StateTints {
         config: Option<&VisualConfig>,
         host: &SessionHost,
     ) {
-        self.0.clear();
+        self.observation = self.observation.wrapping_add(1);
+        self.values.clear();
+        #[cfg(test)]
+        if let Some(audit) = self.audit.as_mut() {
+            audit.clear();
+        }
         let Some(config) = config.filter(|config| config.has_state_tints()) else {
+            self.clocks.clear();
             return;
         };
         for entity in frame.entities.iter().filter(|e| e.identity.identified()) {
@@ -73,6 +98,7 @@ impl StateTints {
             let mut brightness = 1.0_f64;
             let mut offset = 0.0_f64;
             let mut matched = legacy.is_some();
+            let mut paused = false;
             for style in styles {
                 if style
                     .pulse
@@ -86,24 +112,15 @@ impl StateTints {
                 {
                     continue;
                 }
-                let level = match (style.status, &style.envelope) {
-                    (Some(status), Some(env)) => {
-                        let Some((left, total)) = host.sim().observe_status_remaining(id, status)
-                        else {
-                            continue;
-                        };
-                        env.sample(left, total)
-                    }
-                    (Some(status), None)
-                        if !host
-                            .sim()
-                            .active_statuses(id)
-                            .any(|current| current == status) =>
-                    {
-                        continue;
-                    }
-                    _ => 1.,
-                };
+                if let Some(status) = style.status
+                    && !host.sim().status_visible_to(
+                        frame.observer.map(engine_sim::HouseId),
+                        id,
+                        status,
+                    )
+                {
+                    continue;
+                }
                 if style.owner_compare.is_some_and(|(a, b, below)| {
                     !observe::owner_counter(Some(host), entity, a)
                         .zip(observe::owner_counter(Some(host), entity, b))
@@ -111,15 +128,48 @@ impl StateTints {
                 }) {
                     continue;
                 }
+                let age = style.pause_opacity.map(|opacity| {
+                    let age = self
+                        .clocks
+                        .entry(entity.handle)
+                        .or_insert_with(|| Clock::new(entity, frame.frame))
+                        .advance(entity, self.observation, frame.frame, Some(opacity));
+                    paused = true;
+                    age
+                });
+                let level = match (style.status, &style.envelope) {
+                    (Some(status), Some(env)) => {
+                        let Some((left, total)) = host.sim().observe_status_remaining(id, status)
+                        else {
+                            continue;
+                        };
+                        age.map_or_else(
+                            || env.sample(left, total),
+                            |age| env.sample_at_age(left, age),
+                        )
+                    }
+                    _ => 1.,
+                };
                 for (value, factor) in tint.iter_mut().zip(style.tint) {
                     *value *= f64::from(factor);
                 }
                 brightness *= f64::from(style.brightness * level);
                 offset += f64::from(style.brightness_offset);
+                #[cfg(test)]
+                if let Some(audit) = self.audit.as_mut() {
+                    let index = styles
+                        .iter()
+                        .position(|item| std::ptr::eq(item, style))
+                        .unwrap();
+                    audit.push((*entity, index));
+                }
                 matched = true;
             }
+            if !paused && let Some(clock) = self.clocks.get_mut(&entity.handle) {
+                clock.advance(entity, self.observation, frame.frame, None);
+            }
             if matched {
-                self.0.insert(
+                self.values.insert(
                     entity.handle,
                     ObservedTint {
                         color: tint.map(|c| c.clamp(0.0, 1.0) as f32),
@@ -129,14 +179,16 @@ impl StateTints {
                 );
             }
         }
+        self.clocks
+            .retain(|_, clock| clock.observation == self.observation);
     }
 
     pub(super) fn apply(&self, scene: &mut SpriteScene) {
-        if self.0.is_empty() {
+        if self.values.is_empty() {
             return;
         }
         for sprite in &mut scene.instances {
-            if let Some(style) = self.0.get(&sprite.entity) {
+            if let Some(style) = self.values.get(&sprite.entity) {
                 style.apply(sprite);
             }
         }

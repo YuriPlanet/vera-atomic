@@ -26,6 +26,21 @@ impl VisualConfig {
         Self::compile_for_theater(source, text, rules, symbols, None)
     }
 
+    // The map compiler and the test inventory share the same case-insensitive names.
+    pub(crate) fn declared_profiles(
+        source: &str,
+        text: &str,
+    ) -> Result<std::collections::BTreeSet<String>, IniError> {
+        Ok(ini::sections(source, text, usize::MAX)?
+            .into_iter()
+            .filter_map(|s| {
+                s.name
+                    .strip_prefix("AssetProfile:")
+                    .map(str::to_ascii_uppercase)
+            })
+            .collect::<std::collections::BTreeSet<_>>())
+    }
+
     /// A region changes asset resolution only. Parse each referenced profile
     /// once. All templates and layers retain the same indices and semantics.
     pub fn compile_for_map(
@@ -41,14 +56,7 @@ impl VisualConfig {
             return Ok(root);
         }
         let mut known = BTreeMap::new();
-        let declared = ini::sections(source, text, usize::MAX)?
-            .into_iter()
-            .filter_map(|s| {
-                s.name
-                    .strip_prefix("AssetProfile:")
-                    .map(str::to_ascii_uppercase)
-            })
-            .collect::<std::collections::BTreeSet<_>>();
+        let declared = Self::declared_profiles(source, text)?;
         for (&c, name) in biomes {
             if !known.contains_key(name) {
                 if known.len() >= 32 || !declared.contains(&name.to_ascii_uppercase()) {
@@ -76,14 +84,11 @@ impl VisualConfig {
         Ok(root)
     }
 
-    /// Compile presentation assets using the selected map's theater.
-    pub fn compile_for_theater(
+    pub(crate) fn expanded_entries(
         source: &str,
         text: &str,
-        rules: &Rules,
-        symbols: &Symbols,
         theater: Option<&str>,
-    ) -> Result<Self, IniError> {
+    ) -> Result<(Option<super::discovery::AssetProfile>, Vec<ini::Section>), IniError> {
         if text.len() > MAX_CONFIG_BYTES {
             return Err(error(source, "", 0, "visual INI exceeds size limit"));
         }
@@ -129,6 +134,18 @@ impl VisualConfig {
                 }
             }
         }
+        Ok((asset_profile, sections))
+    }
+
+    /// Compile presentation assets using the selected map's theater.
+    pub fn compile_for_theater(
+        source: &str,
+        text: &str,
+        rules: &Rules,
+        symbols: &Symbols,
+        theater: Option<&str>,
+    ) -> Result<Self, IniError> {
+        let (asset_profile, mut sections) = Self::expanded_entries(source, text, theater)?;
         let light_detail = super::alpha::quality(source, &mut sections)?;
         let deaths = super::animations::death_clips(source, &mut sections)?;
         let (beam_sections, sections): (Vec<_>, Vec<_>) = sections
@@ -205,7 +222,7 @@ impl VisualConfig {
             terrain_animation: None,
             environment: Default::default(),
             fog_visual: super::fog::FogVisual::default(),
-            damage_flash: true,
+            fallbacks: Default::default(),
             light_detail,
             pulse_sizes: BTreeMap::new(),
             alpha_images: BTreeMap::new(),
@@ -263,8 +280,7 @@ impl VisualConfig {
                 result.rally = Some(super::rally::parse(source, entry.fields)?);
                 continue;
             } else if section == "EffectFallbacks" {
-                result.damage_flash = !fields.contains_key("DamageFlash")
-                    || super::effects::flag(fields, source, section, "DamageFlash")?;
+                result.fallbacks.read(source, fields)?;
             } else if section == "FogOfWar" {
                 result.fog_visual = super::fog::compile(fields, source, section)?;
             } else if section == "WaterGlint" || section.starts_with("ResourceGlint:") {
@@ -552,6 +568,7 @@ impl VisualConfig {
                 ));
             }
         }
+        super::smudge::require_clip_art(source, &mut result)?;
         for (template, binding) in result.smudge_bindings.iter().enumerate() {
             if let Some(name) = binding
                 && !result.smudge_catalog.contains_key(name)

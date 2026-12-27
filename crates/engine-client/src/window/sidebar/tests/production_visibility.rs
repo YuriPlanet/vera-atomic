@@ -138,7 +138,7 @@ fn assert_tabs(host: &SessionHost, sidebar: &mut WindowSidebar, expected: [bool;
             minimap: None,
             visuals: None,
             cursor: [-1.0, -1.0],
-            volumes: [100; 3],
+            settings: Default::default(),
             side: host.houses()[0].side,
             target: None,
             tactical: None,
@@ -619,3 +619,5 @@ fn industrial_price_tracks_real_sites_without_touching_the_bill_or_world() {
     host.step(&[Command::Despawn { entity: plant }]).unwrap();
     check(&host, 900);
 }
+
+mod primary;

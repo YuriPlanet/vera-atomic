@@ -186,7 +186,7 @@ fn retail_anytown_art_and_anchors() {
         .expect("a visible real ramp with a matching raised or lowered flat neighbor");
     let anchor = project_cell(ramp.x, ramp.y, ramp.height);
     let pixel = camera.screen(anchor);
-    camera.zoom_at(pixel, 2.0);
+    camera.zoom_at(pixel, 2.0, 1.0);
     camera.center[0] += 40.0;
     camera.center[1] -= 22.0;
     assert_eq!(

@@ -7,6 +7,7 @@ use crate::{
     terrain::TerrainIndex,
     visuals::ResolvedVisual,
 };
+use engine_render_proto::fog::{FogCell, FogView};
 use engine_render_proto::{Entity, Layer};
 use std::sync::Arc;
 
@@ -28,6 +29,38 @@ impl TerrainIndex {
     }
 }
 
+/// Resolve once per observed actor, before choosing the mask's scale. Terrain
+/// art is public here. A live span may only be sampled in a visible cell,
+/// including the cell under an interpolated frame, not just the endpoint.
+pub(super) fn receiver(
+    entity: &Entity,
+    terrain: &TerrainIndex,
+    host: Option<&crate::session::SessionHost>,
+    fog: Option<&FogView>,
+) -> Option<f32> {
+    let position = engine_sim::Position {
+        x: engine_math::SimFixed::from_bits(entity.x),
+        y: engine_math::SimFixed::from_bits(entity.y),
+    };
+    let cell = position.cell_floor();
+    if !terrain.contains_cell(cell.x, cell.y) {
+        return None;
+    }
+    if let Some(host) = host.filter(|_| entity.identity.identified())
+        && fog.is_none_or(|view| view.get(cell.x, cell.y) == FogCell::Visible)
+        && let Some((node, z)) = host
+            .sim()
+            .surface_below(position, engine_math::SimFixed::from_bits(entity.z))
+        && node.surface.0 != 0
+    {
+        return Some((z.to_bits() as f64 / crate::Q32) as f32);
+    }
+    terrain.ground_height([
+        (entity.x as f64 / crate::Q32) as f32,
+        (entity.y as f64 / crate::Q32) as f32,
+    ])
+}
+
 pub(super) fn append(
     scene: &mut SpriteScene,
     entity: &Entity,
@@ -36,18 +69,35 @@ pub(super) fn append(
     terrain: Option<&TerrainIndex>,
     projectile_altitude: Option<i64>,
 ) -> Option<usize> {
+    let receiver = terrain.and_then(|t| t.ground_height([position[0], position[1]]));
+    append_on_receiver(
+        scene,
+        entity,
+        position,
+        visual,
+        receiver,
+        projectile_altitude,
+    )
+}
+
+pub(super) fn append_on_receiver(
+    scene: &mut SpriteScene,
+    entity: &Entity,
+    position: [f32; 3],
+    visual: &ResolvedVisual,
+    receiver: Option<f32>,
+    projectile_altitude: Option<i64>,
+) -> Option<usize> {
     if projectile_altitude.is_some_and(|height| height <= 0) {
         return None;
     }
-    if entity.layer == Layer::Subterranean || (entity.layer == Layer::Air && terrain.is_none()) {
+    if entity.layer == Layer::Subterranean {
         return None;
     }
     let frame = visual.shadow.as_ref()?;
     let mut position = position;
-    if entity.layer == Layer::Air
-        && let Some(terrain) = terrain
-    {
-        let ground = terrain.ground_height([position[0], position[1]])?;
+    if entity.layer == Layer::Air {
+        let ground = receiver?;
         if position[2] < ground {
             return None;
         }

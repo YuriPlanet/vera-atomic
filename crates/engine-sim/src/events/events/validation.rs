@@ -239,6 +239,12 @@ pub(crate) fn compute_unsupported(
                 "Modifiers (expected nonnegative factors)",
             ),
             (
+                status.policy.visibility.is_none_or(|v| {
+                    has_map && v.radius > 0 && (v.detector_tag.0 as usize) < rules.tag_count()
+                }),
+                "Visibility (requires a map, detector tag and positive radius)",
+            ),
+            (
                 status.period.is_none_or(|period| period > 0)
                     && status.period.is_some() == status.pulse.is_some(),
                 "Period (requires a positive period and Pulse together)",

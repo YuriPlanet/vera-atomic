@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Optional map-bounded visibility, updated only by sight changes and expiries.
-use crate::{CellCoord, HouseId, Sim, hash::Fnv};
+use crate::{CellCoord, HouseId, Sim};
 use engine_map::CellBounds;
 use engine_schema::FogMode;
 use std::{cmp::Reverse, collections::BinaryHeap};
+mod hash;
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +50,7 @@ struct Edge {
 }
 
 pub(crate) struct FogState {
+    mode: FogMode,
     bounds: CellBounds,
     pub(crate) watch_dirty: Option<crate::storage::ScopedTags>,
     pub(crate) watch_all: bool,
@@ -108,6 +110,7 @@ impl FogState {
         map_shroud_mask.resize(len, 0);
         Some(Self {
             bounds,
+            mode,
             houses,
             explored,
             visible,
@@ -170,6 +173,13 @@ impl FogState {
         };
         let bit = 1_u32 << house;
         if explore {
+            if delta == 0
+                && self.mode == FogMode::ShroudOnly
+                && self.explored[index] & bit == 0
+                && let Some(dirty) = &mut self.watch_dirty
+            {
+                crate::watch::dirty_page(dirty, self.bounds, index);
+            }
             self.explored[index] |= bit;
         }
         if delta == 0 {
@@ -255,7 +265,14 @@ impl FogState {
                 continue;
             };
             if let Some(index) = self.bounds.index(CellCoord { x, y }) {
-                self.explored[index.as_usize()] &= !mask;
+                let index = index.as_usize();
+                if self.mode == FogMode::ShroudOnly
+                    && self.explored[index] & mask != 0
+                    && let Some(dirty) = &mut self.watch_dirty
+                {
+                    crate::watch::dirty_page(dirty, self.bounds, index);
+                }
+                self.explored[index] &= !mask;
             }
         }
     }
@@ -463,61 +480,11 @@ impl FogState {
             self.map_shroud_sources[slot] = Some(next);
         }
     }
-
-    pub(crate) fn hash(&self, h: &mut Fnv) {
-        h.u64(self.explored.len() as u64);
-        for &mask in &self.explored {
-            h.u32(mask);
-        }
-        for &mask in &self.visible {
-            h.u32(mask);
-        }
-        h.u64(self.counts.len() as u64);
-        for &count in &self.counts {
-            h.u16(count);
-        }
-        h.u32(self.map_sight_mask);
-        for &count in &self.map_sight_counts {
-            h.u16(count);
-        }
-        for &source in &self.map_sight_sources {
-            h.u16(source);
-        }
-        for &mask in &self.map_shroud_mask {
-            h.u32(mask);
-        }
-        for &count in &self.map_shroud_counts {
-            h.u16(count);
-        }
-        for source in &self.map_shroud_sources {
-            match source {
-                Some(source) => {
-                    h.u8(1);
-                    h.u16(source.house);
-                    h.u32(source.mask);
-                    h.u16(source.radius);
-                    h.u32(source.center.x as u32);
-                    h.u32(source.center.y as u32);
-                }
-                None => h.u8(0),
-            }
-        }
-        let timers = self.timers.clone().into_sorted_vec();
-        h.u64(self.expiry_work as u64);
-        h.u64(timers.len() as u64);
-        for Reverse((end, house, x, y, radius)) in timers {
-            h.u64(end);
-            h.u32(house);
-            h.u32(x as u32);
-            h.u32(y as u32);
-            h.u32(u32::from(radius));
-        }
-    }
 }
 
 impl Sim {
     pub fn fog_mode(&self) -> Option<FogMode> {
-        self.fog.as_ref().map(|_| self.rules.fog_of_war().mode)
+        self.fog.as_ref().map(|fog| fog.mode)
     }
     pub fn fog_allied_mask(&self, observer: HouseId) -> Option<u32> {
         self.house_setup.get(observer.0 as usize)?;
@@ -559,11 +526,13 @@ impl Sim {
         let Some(index) = fog.bounds.index(cell).map(|i| i.as_usize()) else {
             return FogCell::Unexplored;
         };
+        let uncovered = mask & !fog.map_shroud_mask[index];
         if fog.visible[index] & mask != 0
-            || (fog.map_sight_mask & mask & !fog.map_shroud_mask[index]) != 0
+            || fog.map_sight_mask & uncovered != 0
+            || (fog.mode == FogMode::ShroudOnly && fog.explored[index] & uncovered != 0)
         {
             FogCell::Visible
-        } else if fog.explored[index] & mask != 0 {
+        } else if fog.mode != FogMode::ShroudOnly && fog.explored[index] & mask != 0 {
             FogCell::Fog
         } else {
             FogCell::Unexplored
@@ -712,6 +681,12 @@ impl Sim {
         let Some(fog) = &mut self.fog else {
             return;
         };
+        if fog.mode == FogMode::ShroudOnly
+            && fog.watch_dirty.is_some()
+            && prepared.0.iter().any(|op| op.full_map)
+        {
+            fog.watch_all = true;
+        }
         let probe = fog.probe.filter(|_| !prepared.0.is_empty());
         if let Some(probe) = probe {
             probe(crate::FogOperation::Commit, true);

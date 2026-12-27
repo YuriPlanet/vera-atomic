@@ -181,6 +181,7 @@ impl Sim {
         &self,
         operation: OperationHandle,
         event: Event,
+        burst_index: u16,
     ) -> Option<WeaponCommit> {
         let record = self.operation_store.get(operation)?;
         let shooter = self.operation_store.casts.get(operation)?.caster.entity()?;
@@ -193,12 +194,13 @@ impl Sim {
             target_owner: event.target.and_then(|id| self.owner_slot(id)),
             rate: self.combined_modifier(shooter, ModifierKind::AttackSpeed),
             observation: if let Some(target) = target {
-                self.capture_weapon_observation(shooter, record.ability, target, None)
+                self.capture_weapon_observation(shooter, record.ability, burst_index, target, None)
             } else {
                 self.presentation.as_ref().and_then(|_| {
                     let pose = self.weapon_muzzle_pose(shooter)?;
                     let (shooter, port) = self.weapon_origin_and_port(shooter);
                     Some(PresentationEvent::WeaponFired {
+                        burst_index,
                         port,
                         source: self.registry.id(shooter)?,
                         source_template: self.template_slot(shooter)?,
@@ -225,6 +227,7 @@ impl Sim {
             observation: self.capture_weapon_observation(
                 shot.source,
                 shot.ability,
+                0,
                 shot.target,
                 Some((source_pose, aim)),
             ),
@@ -317,6 +320,7 @@ impl Sim {
         &self,
         source: SlotHandle,
         ability: AbilityId,
+        burst_index: u16,
         target: ForceTarget,
         poses: Option<(SpatialPose, SpatialPose)>,
     ) -> Option<PresentationEvent> {
@@ -343,6 +347,7 @@ impl Sim {
             ),
         };
         Some(PresentationEvent::WeaponFired {
+            burst_index,
             port,
             source: self.registry.id(origin)?,
             source_template,

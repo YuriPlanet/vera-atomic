@@ -212,7 +212,7 @@ fn retail_voxel_is_occluded_by_high_cliff_and_building() {
     let ramp_tile = artwork
         .tiles
         .iter()
-        .position(|tile| tile.ramp.is_some_and(|r| r != 0))
+        .position(|tile| tile.ramp_id().is_some_and(|r| r != 0))
         .unwrap() as u32;
     let p = [x as f32 + 0.5, y as f32 + 0.5];
     let mut chosen = None;

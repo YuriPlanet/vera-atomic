@@ -261,6 +261,12 @@ impl RetailPlan {
         Ok(cells.into_iter().collect())
     }
 
+    /// Initial map objects, independent of the local player's discovered cells.
+    #[cfg(feature = "window")]
+    pub(crate) fn object_templates(&self) -> impl Iterator<Item = (&str, CellCoord)> {
+        self.objects.iter().map(|o| (o.template.as_str(), o.cell))
+    }
+
     pub(crate) fn damage_stages(
         &self,
         symbols: &engine_schema::Symbols,
@@ -299,6 +305,7 @@ impl RetailPlan {
         let ore = resource(&config.ore_resource)?;
         let gems = resource(&config.gem_resource)?;
         let mut initial = InitialScene {
+            fog_mode: None,
             replace_resource_cells: vec![ore, gems],
             resources: Vec::new(),
             spawns: Vec::new(),

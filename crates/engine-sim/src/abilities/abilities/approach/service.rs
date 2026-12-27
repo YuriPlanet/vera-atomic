@@ -296,6 +296,7 @@ impl Sim {
                         ..event
                     },
                     [ability.target_filter, step.target_filter],
+                    step.require_visible_status,
                     &mut budget,
                 )?
                 .then_some(ServicePhase::Parked))

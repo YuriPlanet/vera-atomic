@@ -53,6 +53,42 @@ fn money(s: &ScenarioSession, house: u32) -> i64 {
 }
 
 #[test]
+fn room_fog_is_authoritative_and_absent_means_classic_shroud() {
+    use engine_schema::FogMode;
+    let pack = stock(1);
+    assert_eq!(pack.compiled.rules.fog_of_war().mode, FogMode::ShroudOnly);
+    assert!(cncnet::parse("[Settings]\nFogOfWar=maybe", "").is_err());
+    for game in ["Battle", "FreeForAll"] {
+        let mut hashes = Vec::new();
+        for (flag, expected) in [
+            ("", FogMode::ShroudOnly),
+            ("FogOfWar=no", FogMode::ShroudOnly),
+            ("FogOfWar=yes", FogMode::ShroudAndFog),
+        ] {
+            let settings = format!("GameMode={game}\nUnitCount=0\nCrates=no\n{flag}");
+            let mut session = launch(&pack, &settings, "0=5005", 25);
+            assert_eq!(session.host.sim().fog_mode(), Some(expected));
+            hashes.push(session.host.sim().state_hash());
+            session.host.start_persistent_recording().unwrap();
+            session.host.step(&[]).unwrap();
+            let saved = session.host.snapshot_recording().unwrap();
+            assert_eq!(
+                session.host.verify(&saved).unwrap(),
+                vec![session.host.sim().state_hash()]
+            );
+            session.host.step(&[]).unwrap();
+            let replay = session.host.finish_recording().unwrap();
+            assert_eq!(
+                session.host.verify(&replay).unwrap().last().copied(),
+                Some(session.host.sim().state_hash())
+            );
+        }
+        assert_eq!(hashes[0], hashes[1]);
+        assert_ne!(hashes[1], hashes[2]);
+    }
+}
+
+#[test]
 fn both_modes_grant_only_eligible_products_in_all_ten_countries() {
     let pack = stock(1);
     for mode in ["Battle", "FreeForAll"] {

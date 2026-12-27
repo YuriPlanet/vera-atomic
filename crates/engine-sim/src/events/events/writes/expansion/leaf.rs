@@ -23,6 +23,32 @@ impl Sim {
         ) {
             return self.collect_fog(event, rule, effect, bound_target, writes);
         }
+        if let Effect::Notify(audience, anchor, tag) = effect {
+            use engine_schema::NoticeAudience;
+            let Some(SlotTarget::Entity(entity)) = (anchor == ActorSelector::Target)
+                .then_some(bound_target)
+                .flatten()
+                .map(SlotTarget::Entity)
+                .or_else(|| self.actor_target(event, anchor))
+            else {
+                return Ok(());
+            };
+            let receiver = match audience {
+                NoticeAudience::Observed => None,
+                NoticeAudience::AnchorOwner => self.owner_slot(entity),
+                NoticeAudience::CasterHouse => event.caster_house,
+            };
+            if receiver.is_some() || audience == NoticeAudience::Observed {
+                writes.push(PendingWrite {
+                    target: SlotTarget::Entity(entity),
+                    op: Write::Notice(tag, receiver),
+                    rule,
+                    event,
+                    damage_origin: None,
+                });
+            }
+            return Ok(());
+        }
         if let Effect::ApplyTileEffect(selector, id) = effect {
             let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
                 return Ok(());
@@ -289,7 +315,7 @@ impl Sim {
                 .queue_manager
                 .is_none()
             {
-                let payer =
+                let (payer, duration) =
                     match self.direct_ability_check(house, caster, ability, &mut budget.effects) {
                         Ok(payer) => payer,
                         Err(AbilityDiagnosticKind::AdmissionWorkLimit) => {
@@ -299,7 +325,7 @@ impl Sim {
                     };
                 writes.push(PendingWrite {
                     target: caster.target(),
-                    op: Write::Enqueue(ability, enqueue::Request::Direct(house, payer)),
+                    op: Write::Enqueue(ability, enqueue::Request::Direct(house, payer, duration)),
                     rule,
                     event,
                     damage_origin: None,

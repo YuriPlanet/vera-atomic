@@ -237,44 +237,27 @@ impl App {
             self.comms_ime(false);
             return !matches!(event, WindowEvent::Focused(false));
         }
-        let WindowEvent::KeyboardInput {
-            event,
-            is_synthetic: false,
-            ..
-        } = event
-        else {
-            return false;
-        };
-        if event.state != ElementState::Pressed
-            || event.repeat
-            || !self.focused
-            || self.control
-            || self.alt
-            || self.canvas.modal()
-            || self.input_dialog()
-            || self.active_tool()
+        false
+    }
+
+    pub(super) fn delete_beacon(&mut self) {
+        if !self.active_tool() && self.comms_allowed() {
+            self.controls.comms.delete();
+        }
+    }
+
+    pub(super) fn begin_comms(&mut self, annotate: bool) {
+        if self.active_tool()
             || !self.comms_allowed()
+            || !self
+                .controls
+                .comms
+                .begin(self.canvas.config.comms.chat, annotate)
         {
-            return false;
-        }
-        match event.physical_key {
-            PhysicalKey::Code(KeyCode::Delete) => return self.controls.comms.delete(),
-            PhysicalKey::Code(
-                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Backslash | KeyCode::Backspace,
-            ) => {}
-            _ => return false,
-        }
-        if !self.controls.comms.begin(
-            self.canvas.config.comms.chat,
-            event.physical_key != PhysicalKey::Code(KeyCode::Backslash),
-        ) {
-            return false;
+            return;
         }
         self.clear_pointer_capture();
-        self.controls.type_key = Default::default();
-        self.formation_key = None;
         self.comms_ime(true);
-        true
     }
 }
 

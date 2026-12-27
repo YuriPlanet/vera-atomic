@@ -173,6 +173,10 @@ fn resource(symbols: &Symbols, name: &str) -> TileResourceId {
 }
 
 fn new_match(input: Compilation) -> Sim {
+    new_match_with_fog(input, None)
+}
+
+fn new_match_with_fog(input: Compilation, fog_mode: Option<engine_schema::FogMode>) -> Sim {
     let ground = TerrainCell {
         ramp: 0,
         land_type: 0,
@@ -190,7 +194,10 @@ fn new_match(input: Compilation) -> Sim {
             alliance: side,
         })
         .to_vec();
-    let mut scene = InitialScene::default();
+    let mut scene = InitialScene {
+        fog_mode,
+        ..InitialScene::default()
+    };
     for (name, x) in [("OreField", 4), ("GemField", 24)] {
         let id = resource(&input.symbols, name);
         for y in 15..19 {
@@ -660,6 +667,7 @@ fn yr_core_sugar_and_explicit_presets_have_the_same_typed_expansion() {
     let native = r#"
 [Locomotor:Scout]
 Mode=Ground
+DownhillSpeedFactor=1.2
 SpeedPerTick=0.0546875
 TurnSpeed=0.025390625
 CornerArc=CellArc

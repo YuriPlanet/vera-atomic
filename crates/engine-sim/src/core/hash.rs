@@ -202,7 +202,6 @@ impl Sim {
         self.abilities.hash(&mut h);
         self.operation_store.hash(&mut h, &self.rules.abilities);
         if let Some(fog) = &self.fog {
-            h.u8(1);
             fog.hash(&mut h);
         } else {
             h.u8(0);

@@ -53,6 +53,7 @@ impl SceneVisuals {
         camera: &Camera,
         position: [f32; 2],
         state: Option<CursorState>,
+        scale: f32,
         now: Instant,
     ) -> bool {
         let Some(state) = state else {
@@ -77,10 +78,11 @@ impl SceneVisuals {
         let Some([dx, dy]) = clip.hotspot([image.width, image.height]) else {
             return false;
         };
-        let x = position[0].round() - dx;
-        let y = position[1].round() - dy;
+        let extent = [image.width, image.height].map(|n| (n as f32 * scale).round().max(1.));
+        let x = position[0].round() - (dx * extent[0] / image.width as f32).round();
+        let y = position[1].round() - (dy * extent[1] / image.height as f32).round();
         let [l, t] = camera.world([x, y]);
-        let [r, b] = camera.world([x + image.width as f32, y + image.height as f32]);
+        let [r, b] = camera.world([x + extent[0], y + extent[1]]);
         geometry.append_texture(OverlayTexture {
             frame: image.clone(),
             rect: [l, t, r, b],
@@ -115,6 +117,7 @@ mod tests {
                 &camera,
                 [32., 21.],
                 state,
+                1.,
                 now + Duration::from_millis(t),
             )
         };
@@ -124,6 +127,17 @@ mod tests {
         assert!(add(Some(CursorState::Select), 66));
         assert!(!add(None, 67));
         assert_eq!(draws.textures.len(), 3);
+        assert!(scene.append_pointer(
+            &mut draws,
+            &camera,
+            [32., 21.],
+            Some(CursorState::Select),
+            2.,
+            now
+        ));
+        let [x, y, r, b] = draws.textures[3].rect;
+        assert_eq!(camera.screen([x, y]), [22., -1.]);
+        assert_eq!(camera.screen([r, b]), [44., 21.]);
         let [x, y, r, b] = draws.textures[0].rect;
         assert_eq!(camera.screen([x, y]), [27., 10.]);
         assert_eq!(camera.screen([r, b]), [38., 21.]);

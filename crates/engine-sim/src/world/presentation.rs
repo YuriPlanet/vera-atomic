@@ -3,9 +3,11 @@
 
 //! Optional presentation observations; never authoritative simulation state.
 mod feedback;
+mod notices;
 use super::{EntityId, Position, Sim, SimFixed, SlotHandle, SpatialPose};
 use engine_schema::{AbilityId, TemplateId, WarheadId};
 pub use feedback::{OperationFeedback, OperationPhase};
+pub use notices::Notice;
 
 /// Minimal location notice for a newly placed source of shared sight.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,6 +88,8 @@ pub enum PresentationEvent {
         aim: SpatialPose,
     },
     WeaponFired {
+        /// Zero-based index of this committed shot in its operation.
+        burst_index: u16,
         port: Option<u8>,
         source: EntityId,
         source_template: TemplateId,
@@ -115,6 +119,8 @@ pub enum PresentationEvent {
         target: Option<EntityId>,
     },
     EntityDestroyed {
+        /// The generation that committed a direct contact removal, if any.
+        contact_source: Option<EntityId>,
         ability: Option<AbilityId>,
         entity: EntityId,
         template: TemplateId,
@@ -176,6 +182,7 @@ pub struct CounterReceipt {
 pub(crate) struct PresentationCapture {
     signals: [Option<engine_schema::UiSlotId>; crate::MAX_PLAYERS as usize],
     receipts: Vec<CounterReceipt>,
+    notices: Vec<(Option<crate::HouseId>, Notice)>,
     releases: Vec<(EntityId, EntityId)>,
     operations: feedback::Observations,
     events: Vec<PresentationEvent>,
@@ -192,6 +199,7 @@ impl PresentationCapture {
     pub(crate) fn begin_frame(&mut self) {
         self.events.clear();
         self.receipts.clear();
+        self.notices.clear();
         self.releases.clear();
         self.operations.begin_frame();
         self.signals.fill(None);
@@ -469,18 +477,48 @@ impl Sim {
         }
     }
 
+    /// A callback can end a member at the attempted landing without giving
+    /// that member a ground lease. Only relabel lethal observations emitted
+    /// by this cast. Survivors and previous events keep their source poses.
+    pub(crate) fn present_terminal_landings(
+        &mut self,
+        start: usize,
+        landings: &mut [(EntityId, SpatialPose)],
+    ) {
+        let Some(capture) = self.presentation.as_mut() else {
+            return;
+        };
+        landings.sort_unstable_by_key(|item| item.0);
+        for event in &mut capture.events[start..] {
+            let (id, place) = match event {
+                PresentationEvent::EntityDestroyed { entity, pose, .. }
+                | PresentationEvent::DamageApplied {
+                    entity,
+                    pose,
+                    current: 0,
+                    ..
+                } => (*entity, pose),
+                _ => continue,
+            };
+            if let Ok(i) = landings.binary_search_by_key(&id, |entry| entry.0) {
+                *place = Some(landings[i].1);
+            }
+        }
+    }
+
     /// Capture before topology teardown; emission can follow recursive cleanup.
     pub(crate) fn capture_presentation_destruction(
         &self,
         entity: SlotHandle,
-
         ability: Option<AbilityId>,
+        contact_source: Option<SlotHandle>,
     ) -> Option<PresentationEvent> {
         let capture = self.presentation.as_ref()?;
         let entity_id = self.registry.id(entity).expect("live observed entity");
         let template = self.entities.templates[entity.slot as usize];
         let pose = self.spatial_pose_slot(entity);
         Some(PresentationEvent::EntityDestroyed {
+            contact_source: contact_source.and_then(|source| self.registry.id(source)),
             ability,
             entity: entity_id,
             template,

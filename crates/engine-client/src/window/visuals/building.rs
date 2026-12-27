@@ -7,6 +7,7 @@ use super::observe;
 mod delivery;
 #[path = "factory_exit.rs"]
 mod factory_exit;
+mod notice;
 #[path = "building_replacements.rs"]
 mod replacements;
 use crate::{
@@ -81,6 +82,7 @@ pub(super) struct Slots {
     replacements: replacements::Observations,
     event_frame: Option<(u64, Option<u32>)>,
     event_starts: BTreeSet<(Handle, Placement, Option<u32>)>,
+    notices: BTreeMap<Handle, notice::Action>,
     deliveries: delivery::Services,
     exits: factory_exit::Exits,
     pub rate: Option<usize>,
@@ -234,6 +236,12 @@ impl Slots {
             ..Self::default()
         };
         if let (Some(old), Some(new)) = (old, new) {
+            result
+                .notices
+                .extend(previous.notices.iter().filter_map(|(&handle, &action)| {
+                    let id = action.template;
+                    (old.definition(id) == new.definition(id)).then_some((handle, action))
+                }));
             let active: BTreeSet<_> = new
                 .layers
                 .iter()
@@ -322,6 +330,7 @@ impl Slots {
     }
     pub fn finish(&mut self) {
         self.clocks.retain(|_, clock| clock.epoch == self.epoch);
+        self.notices.retain(|_, action| action.epoch == self.epoch);
     }
 
     pub fn observe_cues(
@@ -329,7 +338,7 @@ impl Slots {
         config: Option<&VisualConfig>,
         frame: &RenderFramePacket,
         cues: &[Cue],
-    ) {
+    ) -> bool {
         self.event_starts.clear();
         let current = (frame.frame, frame.observer);
         let valid = frame
@@ -345,6 +354,7 @@ impl Slots {
                 .is_some_and(|(last, observer)| observer != frame.observer || frame.frame < last);
         if reset || config.is_none() {
             self.loops.clear();
+            self.notices.clear();
             self.exits = Default::default();
         }
         if valid && let Some(config) = config {
@@ -363,7 +373,7 @@ impl Slots {
         // cannot replay a cue that was already observed with invalid visibility.
         self.event_frame = Some(current);
         if !valid || !fresh {
-            return;
+            return false;
         }
         let targets: BTreeSet<_> = if cues
             .iter()
@@ -409,6 +419,25 @@ impl Slots {
                     _ => {}
                 }
             }
+        }
+        true
+    }
+
+    // Called once per accepted frame. A notice carries the observed template
+    // and generation, so a later replacement cannot reuse this trigger.
+    pub fn observe_notices(&mut self, frame: &RenderFramePacket, host: Option<&SessionHost>) {
+        let (Some(observer), Some(host)) = (frame.observer, host) else {
+            return;
+        };
+        if frame.frame != host.sim().frame() {
+            return;
+        }
+        for notice in host.sim().notices(engine_sim::HouseId(observer)) {
+            self.event_starts.insert((
+                Handle(notice.anchor.to_wire()),
+                Placement::Notice(notice.tag),
+                Some(notice.template.0),
+            ));
         }
     }
 
@@ -525,7 +554,8 @@ impl Slots {
                     self.event_starts.contains(&(
                         entity.handle,
                         event,
-                        (event == Placement::Blueprint).then_some(entity.template_id),
+                        matches!(event, Placement::Blueprint | Placement::Notice(_))
+                            .then_some(entity.template_id),
                     ))
                 });
                 if triggered {

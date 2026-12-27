@@ -39,7 +39,7 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
     let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
     let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
     let files = paths.read().unwrap();
-    assert!(files.hotkeys().unwrap().edge_scroll());
+    assert!(files.hotkeys().unwrap().camera.smooth_zoom);
     let mut sidebar = files
         .sidebar(&compiled.rules, &compiled.symbols, None)
         .unwrap()

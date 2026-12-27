@@ -187,6 +187,7 @@ fn mirage_both_public_weapons_resolve_retail_muzzles_and_reports_after_strip() {
             frame: 1,
             sequence: 0,
             kind: CueKind::WeaponFired {
+                burst_index: 0,
                 port: None,
                 source: Handle(1),
                 source_template: s.template("MGTK").unwrap().0,

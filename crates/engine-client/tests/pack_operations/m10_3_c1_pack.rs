@@ -39,7 +39,20 @@ fn schp_pack_keeps_authored_muzzles_and_shared_identity_fields() {
     assert_eq!(air.vision_radius, 7);
     assert_eq!(deployed.vision_radius, 7);
     assert_eq!(air.armor, deployed.armor);
-    assert_eq!(air.counters, deployed.counters);
+    // The trainable product receives the salvage ledger. Its stationary
+    // form shares the authored price and rank fields, not the cargo quote.
+    let price = compiled.symbols.counter("StandardPrice").unwrap();
+    let rank = compiled.symbols.counter("CombatXP").unwrap();
+    assert_eq!(deployed.counters, [price, rank]);
+    assert_eq!(
+        air.counters,
+        [
+            price,
+            compiled.symbols.counter("CargoValue").unwrap(),
+            compiled.symbols.counter("IndustrialCargo").unwrap(),
+            rank,
+        ]
+    );
     assert!(air.locomotor.is_some());
     assert!(deployed.locomotor.is_none());
     assert_ne!(air.locomotor, deployed.locomotor);

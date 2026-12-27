@@ -33,6 +33,14 @@ impl AbilityDef {
         if self.charge_time.is_some_and(|x| x < 0) {
             return Some(("ChargeTime", "ChargeTime cannot be negative"));
         }
+        if self.activation.charge_condition.is_some()
+            && (self.charge_time.unwrap_or(0) == 0 || self.queue_manager.is_some())
+        {
+            return Some((
+                "ChargeCondition",
+                "ChargeCondition requires positive ChargeTime and a direct ability without QueueManager",
+            ));
+        }
         None
     }
 
@@ -52,14 +60,21 @@ impl AbilityDef {
                 .windows(2)
                 .all(|p| PaymentPlan::key(&p[0], counters) < PaymentPlan::key(&p[1], counters))
     }
-    /// A multi-step weapon with an immediate first shot retains its operation.
-    pub fn instant_operation(&self) -> bool {
-        (self.burst > 1 || self.activation.sustain.is_some()) && self.immediate_effect()
+    /// Retained weapon operations use the sampled clock, including a skipped wind-up.
+    pub fn instant_operation(&self, duration: u64) -> bool {
+        (self.burst > 1
+            || self.activation.sustain.is_some()
+            || self.activation.charge_condition.is_some())
+            && self.immediate_effect_at(duration)
     }
 
     pub fn immediate_effect(&self) -> bool {
+        self.immediate_effect_at(self.charge_time.unwrap_or(0) as u64)
+    }
+
+    fn immediate_effect_at(&self, duration: u64) -> bool {
         self.queue_manager.is_none()
-            && self.charge_time.unwrap_or(0) == 0
+            && duration == 0
             && self.cast_steps.is_empty()
             && self.produce_entity.is_none()
     }

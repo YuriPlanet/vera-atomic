@@ -169,11 +169,7 @@ impl Sim {
             if self.accepts_weapon_order(shooter) {
                 self.note_orders(&[shooter]);
                 self.cancel_gather(&[shooter]);
-                self.cancel_weapon_operations(shooter);
-                self.entities
-                    .force_attack
-                    .insert(shooter.slot, ForceTarget::HostileEntity(target));
-                self.force_movement_start(shooter);
+                self.assign_weapon_target(shooter, ForceTarget::HostileEntity(target));
             }
         }
     }
@@ -305,10 +301,20 @@ impl Sim {
         self.note_orders(shooters);
         self.cancel_gather(shooters);
         for &shooter in shooters {
-            self.cancel_weapon_operations(shooter);
-            self.entities.force_attack.insert(shooter.slot, target);
-            self.force_movement_start(shooter);
+            self.assign_weapon_target(shooter, target);
         }
+    }
+
+    fn assign_weapon_target(&mut self, shooter: SlotHandle, target: ForceTarget) {
+        // Reaffirming a validated order still emits OrderAccepted, but must not
+        // restart its pursuit, prepaid windup or burst. The order kind and the
+        // target generation are part of ForceTarget equality.
+        if self.force_attack_target(shooter) == Some(target) {
+            return;
+        }
+        self.cancel_weapon_operations(shooter);
+        self.entities.force_attack.insert(shooter.slot, target);
+        self.force_movement_start(shooter);
     }
 
     pub(crate) fn hash_force_attacks(&self, h: &mut Fnv) {

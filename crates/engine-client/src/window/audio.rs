@@ -28,6 +28,7 @@ use engine_sim::{
 
 use super::sidebar::LOCAL_HOUSE;
 
+mod operations;
 mod sources;
 
 const UI_SEQUENCE: u32 = spatial::UNIT_PROMPT;
@@ -125,6 +126,7 @@ pub(super) struct AudioFeedback {
     low_power: bool,
     result: Option<engine_sim::HouseOutcome>,
     tag_edges: TagEdges,
+    notice_frame: Option<u64>,
     sources: sources::SourceEdges,
     movement: MovementAudio,
 }
@@ -137,6 +139,8 @@ impl AudioFeedback {
         host: &SessionHost,
     ) {
         self.movement.prime(config, frame);
+        self.low_power = low_power(config, host) && operations::power_alert_allowed(config, host);
+        self.notice_frame = Some(frame.frame);
         self.result = host.sim().house_outcome(LOCAL_HOUSE);
         self.watch_tags(config, host, frame);
         self.sources.observe(config, host, frame, &mut Vec::new());
@@ -181,6 +185,21 @@ impl AudioFeedback {
     ) {
         let rejected = rejection.is_some();
         match command {
+            Command::SetRallyPoint {
+                house,
+                factories,
+                target,
+            } if *house == LOCAL_HOUSE && !rejected => {
+                if let Some(actor) = factories.iter().find_map(|&id| {
+                    (host.sim().factory_rally_point(id) == Some(*target)
+                        && super::controls::rally::rally_offsets(host, id)
+                            .next()
+                            .is_some())
+                    .then(|| owned(frame, Handle(id.to_wire())))?
+                }) {
+                    self.eva = Some(Prompt::for_entity(AudioEvent::RallyPoint, actor));
+                }
+            }
             Command::Gather {
                 entities, target, ..
             } if !rejected => {
@@ -230,13 +249,9 @@ impl AudioFeedback {
             }
             Command::RequestAbility {
                 caster: engine_sim::AbilityCaster::Entity(caster),
-                ability,
                 ..
             } => {
                 let Some(caster) = owned(frame, Handle(caster.to_wire())) else {
-                    return;
-                };
-                let Some(definition) = host.rules().abilities.get(ability.0 as usize) else {
                     return;
                 };
                 if matches!(
@@ -247,8 +262,6 @@ impl AudioFeedback {
                     )
                 ) {
                     self.eva = Some(Prompt::for_entity(AudioEvent::Funds, caster));
-                } else if !rejected && definition.queue_manager.is_some() {
-                    self.eva = Some(Prompt::for_entity(AudioEvent::Building, caster));
                 }
             }
             _ => {}
@@ -272,22 +285,36 @@ impl AudioFeedback {
             .houses()
             .get(LOCAL_HOUSE.0 as usize)
             .map(|house| house.side);
-        let selected = self
-            .selection
-            .take()
-            .and_then(|handle| owned(current, handle));
+        let selected = self.selection.take().and_then(|handle| {
+            current.entities.iter().find(|entity| {
+                entity.handle == handle && entity.identity.known_house() == Some(LOCAL_HOUSE.0)
+            })
+        });
         let voice = self
             .order
             .take()
             .map(|p| p.order_response(config, host, cues))
             .filter(|p| config.event_binding(p.event, p.template).is_some())
             .or_else(|| self.sources.admitted_voice(config, host, previous, current))
-            .or_else(|| selected.map(|entity| Prompt::for_entity(AudioEvent::Select, entity)));
+            .or_else(|| {
+                selected.map(|entity| {
+                    let event = if entity.identity.controlled_by(LOCAL_HOUSE.0) {
+                        AudioEvent::Select
+                    } else {
+                        AudioEvent::SelectDisabled
+                    };
+                    Prompt::for_entity(event, entity)
+                })
+            });
         self.speaker = voice.and_then(|v| v.actor);
         let voice = voice.and_then(|prompt| prompt.trigger(config, side, current.frame, 0));
-        let low_power = std::mem::replace(&mut self.low_power, low_power(config, host));
+        // An interrupted warning stays acknowledged until the grid recovers.
+        let warned = self.low_power;
+        self.low_power =
+            low_power(config, host) && (warned || operations::power_alert_allowed(config, host));
         let low_power =
-            (!low_power && self.low_power).then_some(Prompt::global(AudioEvent::LowPower));
+            (!warned && self.low_power && !operations::manual_switch(config, host, current))
+                .then_some(Prompt::global(AudioEvent::LowPower));
         let ready = cues.iter().find_map(|cue| match cue.kind {
             CueKind::UnitProduced { entity, .. } => owned(current, entity).and_then(|entity| {
                 Prompt::for_entity(AudioEvent::Ready, entity).trigger(
@@ -300,6 +327,7 @@ impl AudioFeedback {
             _ => None,
         });
         let mut alarm = false;
+        let mut removed = operations::LocalRemovals::default();
         let alerts = cues.iter().filter_map(|cue| {
             let (t, event) = match cue.kind {
                 CueKind::DamageApplied { template, hit, .. }
@@ -323,7 +351,7 @@ impl AudioFeedback {
                                 alarm = true;
                                 AudioEvent::AlliedBaseUnderAttack
                             }
-                            Alert::Detected => return None,
+                            Alert::Detected | Alert::Notice(_) => return None,
                             Alert::Combat => {
                                 let event = if config.alert_use_attack
                                     && !config
@@ -350,8 +378,15 @@ impl AudioFeedback {
                     )
                 }
                 CueKind::EntityDestroyed {
-                    template, ability, ..
+                    entity,
+                    template,
+                    ability,
+                    pose,
+                    ..
                 } => {
+                    if !removed.owned(previous, entity) {
+                        return None;
+                    }
                     if let Some(t) = ability.and_then(|id| {
                         config.trigger_for_side(
                             AudioEvent::RemovedBy(id),
@@ -364,7 +399,10 @@ impl AudioFeedback {
                     }) {
                         return Some(t);
                     }
-                    if !config.removals.accepts(&cue.kind) {
+                    if pose.is_none()
+                        || !config.removals.accepts(&cue.kind)
+                        || !operations::reports_loss(config, host, template)
+                    {
                         return None;
                     }
                     (template, AudioEvent::UnitLost)
@@ -415,6 +453,22 @@ impl AudioFeedback {
             config,
             side,
         ));
+        if current.frame == host.sim().frame()
+            && self.notice_frame.replace(current.frame) != Some(current.frame)
+        {
+            for (index, (tag, template, point)) in
+                super::display::notices(host, current).enumerate()
+            {
+                triggers.extend(config.trigger_for_side(
+                    AudioEvent::Notice(tag),
+                    Some(template),
+                    side,
+                    current.frame,
+                    index as u32,
+                    point,
+                ));
+            }
+        }
         triggers.extend(self.movement.observe(config, previous, current));
         triggers
     }
@@ -505,6 +559,8 @@ mod alerts_tests;
 #[cfg(test)]
 mod observed_tests;
 #[cfg(test)]
+mod operations_tests;
+#[cfg(test)]
 mod pack_tests;
 
 #[cfg(test)]
@@ -559,16 +615,24 @@ mod tests {
 
     #[test]
     fn pack_routes_each_eva_prompt_and_template_for_all_sides() {
-        let (_, config, _) = pack_audio();
+        let (_, config, compiled) = pack_audio();
+        let acquired = AudioEvent::Notice(compiled.symbols.tag("SiteAcquired").unwrap().0);
         let mut unique = std::collections::BTreeSet::new();
         let mut templates = 0;
         let mut service = Vec::new();
         for (&(event, template), &default) in &config.events {
+            if matches!(event, AudioEvent::Notice(_)) && (event != acquired || template.is_none()) {
+                continue; // Intelligence, orders and service notices have dedicated tests.
+            }
             if config.sounds[default as usize].channel
                 != crate::presentation::audio::AudioChannel::Eva
                 || !matches!(
                     event,
                     AudioEvent::Building
+                        | AudioEvent::Training
+                        | AudioEvent::OnHold
+                        | AudioEvent::Canceled
+                        | AudioEvent::UnableToComply
                         | AudioEvent::Ready
                         | AudioEvent::Funds
                         | AudioEvent::LowPower
@@ -577,6 +641,7 @@ mod tests {
                         | AudioEvent::RemovedBy(_)
                         | AudioEvent::TagEntered(_)
                         | AudioEvent::OwnershipGained
+                        | AudioEvent::Notice(_)
                         | AudioEvent::Activated(_)
                         | AudioEvent::AlliedBaseUnderAttack
                         | AudioEvent::Broadcast(_)
@@ -617,10 +682,14 @@ mod tests {
             if matches!(
                 event,
                 AudioEvent::OwnershipGained
+                    | AudioEvent::Notice(_)
                     | AudioEvent::Activated(_)
                     | AudioEvent::CounterPositive(_)
             ) {
-                assert_eq!(template.is_some(), event == AudioEvent::OwnershipGained);
+                assert_eq!(
+                    template.is_some(),
+                    matches!(event, AudioEvent::OwnershipGained | AudioEvent::Notice(_))
+                );
                 service.push(
                     [default, other, third].map(|id| config.sounds[id as usize].asset.as_str()),
                 );
@@ -654,7 +723,7 @@ mod tests {
             ]
         );
         service.dedup();
-        assert_eq!(unique.len(), 96 + service.len() * 3);
+        assert_eq!(unique.len(), 108 + service.len() * 3);
     }
 
     #[test]

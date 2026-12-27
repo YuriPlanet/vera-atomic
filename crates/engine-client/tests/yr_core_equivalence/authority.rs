@@ -205,7 +205,7 @@ fn public_site_alert_is_one_frame_and_visibility_follows_real_source() {
         m.step(&[]);
         assert!(m.sims[0].site_announcements(RIVAL).next().is_none());
         m.step(&[Command::Despawn { entity: site }]);
-        assert_eq!(m.sims[0].fog_at(RIVAL, here), Some(FogCell::Fog));
+        assert_eq!(m.sims[0].fog_at(RIVAL, here), Some(FogCell::Visible));
     }
 }
 

@@ -13,6 +13,8 @@ use engine_render_proto::{
 };
 use std::collections::{BTreeMap, HashMap};
 
+mod attachments;
+mod capture;
 mod deaths;
 mod gestures;
 mod links;
@@ -26,6 +28,7 @@ struct Shot {
     sequence: u32,
     expires: u64,
     action_start: u64,
+    secondary: bool,
     target: Option<Handle>,
     aim: [i64; 2],
     facing: u16,
@@ -60,6 +63,7 @@ struct Death {
 pub(super) struct Animation {
     gestures: gestures::Broadcasts,
     shots: BTreeMap<Handle, Shot>,
+    charge_ready: HashMap<Handle, (u32, u64)>,
     observed: BTreeMap<Handle, Observation>,
     deaths: Vec<Death>,
     targets: HashMap<Handle, Option<usize>>,
@@ -78,30 +82,6 @@ pub(super) struct Animated {
     pub moving_since: Option<u64>,
     pub reaction: Option<crate::visuals::VisualPose>,
     pub rock: Option<([i16; 2], [i16; 2])>,
-}
-
-impl Animated {
-    pub fn layer_anchor(&self, layer: &VisualLayer, now: u64, mut position: [f32; 3]) -> [f32; 3] {
-        if let Some(recoil) = layer.recoil
-            && let Some(elapsed) = self.firing_since.and_then(|start| now.checked_sub(start))
-            && elapsed < u64::from(recoil.ticks)
-        {
-            let facing = if layer.turret_facing {
-                self.entity.turret_facing.unwrap_or(self.entity.facing)
-            } else {
-                self.entity.facing
-            };
-            let angle = f32::from(facing) * std::f32::consts::TAU / 65_536.0;
-            let (sin, cos) = angle.sin_cos();
-            // Fast compression, then ease into the rest position.
-            let rest = 1.0 - elapsed as f32 / f32::from(recoil.ticks);
-            let fraction = rest * rest;
-            let offset = f32::from(recoil.distance_leptons) * fraction / 256.0;
-            position[0] -= cos * offset;
-            position[1] -= sin * offset;
-        }
-        position
-    }
 }
 
 /// The shortest signed arc, including a stable half-turn tie.
@@ -153,6 +133,7 @@ impl Animation {
     }
 
     pub fn begin(&mut self, now: u64, config: Option<&VisualConfig>) {
+        self.charge_ready.clear();
         if let Some(config) = config {
             self.shots.retain(|_, shot| {
                 shot.frame <= now
@@ -187,184 +168,6 @@ impl Animation {
             self.observed.clear();
             self.deaths.clear();
         }
-    }
-
-    pub fn capture(
-        &mut self,
-        config: &VisualConfig,
-        cue: &Cue,
-        now: u64,
-        on_map: bool,
-        host: Option<&crate::session::SessionHost>,
-        water: Option<&super::infantry::WaterIndex>,
-    ) -> usize {
-        let Some(elapsed) = now.checked_sub(cue.frame) else {
-            return 0;
-        };
-        let action = match cue.kind {
-            CueKind::WeaponFired {
-                source,
-                source_template,
-                source_pose,
-                target,
-                aim,
-                facing,
-                ..
-            } => Some((source, source_template, source_pose, target, aim, facing)),
-            CueKind::Assisted {
-                source,
-                source_template,
-                source_pose,
-                ability,
-                receiver,
-                destination,
-                facing,
-            } if config
-                .definition(source_template)
-                .is_some_and(|d| d.assist_fire.contains(&ability)) =>
-            {
-                Some((
-                    source,
-                    source_template,
-                    source_pose,
-                    Some(receiver),
-                    destination,
-                    facing,
-                ))
-            }
-            _ => None,
-        };
-        if let Some((source, source_template, source_pose, target, aim, facing)) = action {
-            let layers = config.layers(source_template);
-            let recoil = layers
-                .iter()
-                .filter_map(|layer| layer.recoil.map(|kick| u64::from(kick.ticks)))
-                .max()
-                .unwrap_or(0);
-            let mount = layers.iter().any(|layer| layer.turret_facing);
-            let lead = match cue.kind {
-                CueKind::WeaponFired { ability, .. } => config
-                    .definition(source_template)
-                    .and_then(|d| {
-                        d.charge_actions
-                            .iter()
-                            .copied()
-                            .find(|(id, _)| id.0 == ability)
-                    })
-                    .map_or(0, |(_, lead)| lead),
-                _ => 0,
-            };
-            let duration = config
-                .fire_duration(source_template)
-                .unwrap_or(0)
-                .saturating_sub(lead)
-                .max(recoil)
-                .max(u64::from(mount))
-                .max(u64::from(config.definition(source_template).is_some_and(
-                    |def| {
-                        def.vehicle_motion
-                            .is_some_and(|motion| motion.fire_kick != 0)
-                    },
-                )));
-            if elapsed < duration {
-                if self.shots.len() >= engine_sim::MAX_ENTITIES && !self.shots.contains_key(&source)
-                {
-                    return 1;
-                }
-                let Point { x, y, .. } = aim.position;
-                self.shots.insert(
-                    source,
-                    Shot {
-                        template: source_template,
-                        action_start: cue.frame.saturating_sub(lead),
-                        frame: cue.frame,
-                        sequence: cue.sequence,
-                        expires: cue.frame.saturating_add(duration),
-                        target,
-                        aim: [x, y],
-                        facing,
-                        origin: [source_pose.position.x, source_pose.position.y],
-                        offset_launch: None,
-                        last_seen: None,
-                    },
-                );
-            }
-            return 0;
-        }
-        if let CueKind::EntityDestroyed {
-            entity: handle,
-            template,
-            pose,
-            warhead,
-            ..
-        } = cue.kind
-        {
-            self.shots.remove(&handle);
-            let previous = self.observed.remove(&handle);
-            let Some((def, pose)) = config.definition(template).zip(pose) else {
-                return 0;
-            };
-            let exit = config.exit_layer(&cue.kind);
-            if !on_map
-                || (exit.is_none() && !config.death_effects.accepts(&cue.kind))
-                || (exit.is_none()
-                    && config
-                        .animations
-                        .death_replacement(template, warhead)
-                        .is_some())
-            {
-                return 0;
-            }
-            let previous = previous.filter(|sample| sample.entity.template_id == template);
-            if previous.is_none() && def.remap == Remap::House {
-                // A cue for a unit created and removed between observations
-                // does not identify its faction. Its optional flare still plays.
-                return 0;
-            }
-            let entity = Entity {
-                handle,
-                x: pose.position.x,
-                y: pose.position.y,
-                z: pose.position.z,
-                layer: pose.layer,
-                surface_id: pose.surface_id,
-                facing: previous.map_or(0, |sample| sample.entity.facing),
-                identity: previous.map_or(engine_render_proto::Identity::trusted(0), |sample| {
-                    sample.entity.identity
-                }),
-                template_id: template,
-                blueprint_pending: false,
-                health: None,
-                turret_facing: None,
-                teleport_seq: None,
-            };
-            let Some((action, duration)) = (if let Some(i) = exit {
-                let strip = config.layers(template)[i].visual.idle;
-                Some((
-                    None,
-                    u64::from(strip.frames) * u64::from(strip.ticks_per_frame),
-                ))
-            } else {
-                super::infantry::death_selection(host, water, def, &entity, warhead)
-            }) else {
-                return 0;
-            };
-            if elapsed >= duration {
-                return 0;
-            }
-            if self.deaths.len() == MAX_DEATH_CLIPS {
-                return 1;
-            }
-            self.deaths.push(Death {
-                exit,
-                entity,
-                frame: cue.frame,
-                warhead,
-                action,
-                duration,
-            });
-        }
-        0
     }
 
     pub fn index_targets(
@@ -504,12 +307,23 @@ impl Animation {
         let fired = fire.map(|shot| (shot.frame, shot.sequence));
         // A charged strip includes the wind-up. The cue keeps the true
         // discharge time for the flash, motion impulse and impact consumers.
-        let charging = def.charge_actions.iter().find_map(|&(id, lead)| {
-            let (elapsed, bearing) = host?
-                .sim()
-                .charge_action(engine_sim::EntityId::from_wire(handle.0)?, id)?;
-            Some((now.checked_sub(elapsed.min(lead - 1))?, bearing))
-        });
+        let charging = def
+            .firing_actions
+            .iter()
+            .filter(|a| a.lead != 0)
+            .find_map(|action| {
+                let (elapsed, bearing) = host?
+                    .sim()
+                    .charge_action(engine_sim::EntityId::from_wire(handle.0)?, action.ability)?;
+                Some((
+                    now.checked_sub(elapsed.min(action.lead - 1))?,
+                    bearing,
+                    action.secondary,
+                ))
+            });
+        let secondary = charging
+            .map(|c| c.2)
+            .unwrap_or_else(|| shot.is_some_and(|s| s.secondary));
         let firing_since = charging
             .map(|c| c.0)
             .or_else(|| shot.map(|s| s.action_start));
@@ -542,7 +356,7 @@ impl Animation {
                     .linked_poses
                     .get(&handle)
                     .and_then(|_| self.aims.get(&handle).and_then(|&pt| heading(xy, pt)))
-                    .or_else(|| charging.and_then(|(_, dir)| dir.or(aim)))
+                    .or_else(|| charging.and_then(|(_, dir, _)| dir.or(aim)))
                     .or_else(|| shot.and_then(|s| heading(s.origin, s.aim)))
                     .or_else(|| continuous.map(|last| last.entity.facing))
                     .unwrap_or(logical_facing);
@@ -592,6 +406,10 @@ impl Animation {
                     idle_since,
                     moving_since,
                     firing_since,
+                    super::infantry::Attack {
+                        airborne: entity.layer == engine_render_proto::Layer::Air,
+                        secondary,
+                    },
                 );
                 if moving_since.is_none()
                     && let Some(action) = self

@@ -134,10 +134,6 @@ impl App {
         if self.canvas.presented_budget_exceeded() {
             if state == ElementState::Released {
                 self.clear_pointer_capture();
-                self.world_pressed = None;
-                self.right_pressed = None;
-                self.pan = None;
-                self.dragging_minimap = false;
             }
             return true;
         }
@@ -177,38 +173,21 @@ impl App {
         if state == ElementState::Released {
             if blocked {
                 if button == MouseButton::Left && self.world_pressed.is_some() {
-                    if matches!(
-                        self.world_pressed.as_ref(),
-                        Some(crate::window::WorldPress::Formation { .. })
-                    ) {
-                        self.world_pressed = None;
-                        return true;
-                    }
                     let dragged = self
                         .world_pressed
                         .as_ref()
-                        .and_then(crate::window::WorldPress::selection_origin)
-                        .is_some_and(|start| {
-                            (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) >= 5.0
-                        });
+                        .and_then(|press| press.drag_origin(self.cursor))
+                        .is_some();
                     if dragged {
                         return false;
                     }
                     self.world_pressed = None;
                 }
-                if button == MouseButton::Right && self.right_pressed.is_some() {
-                    if self.right_dragged {
-                        return false;
-                    }
-                    self.right_pressed = None;
-                    self.pan = None;
-                    self.right_dragged = false;
-                }
                 return true;
             }
             return self.canvas.presented_modal();
         }
-        if self.world_pressed.is_some() || self.right_pressed.is_some() || self.pan.is_some() {
+        if self.world_pressed.is_some() {
             return blocked || self.canvas.presented_modal();
         }
         let Some(id) = hit else {
@@ -489,9 +468,7 @@ impl App {
         let closing = self.canvas.open.contains(&id);
         self.canvas.toggle(id);
         if closing && !self.canvas.modal() {
-            self.overlay.paused = false;
-            self.apply_audio_levels();
-            self.overlay.help = false;
+            self.local_overlay_action(OverlayAction::Continue);
         }
         self.clear_pointer_capture();
         self.next_tick = std::time::Instant::now() + self.tick_period;
@@ -530,12 +507,12 @@ impl App {
                         }
                     }
                 }
+                LocalAction::Setting(setting) => self.adjust_setting(setting),
                 LocalAction::EditKeys => self.hotkeys.edit(),
-                LocalAction::Diplomacy => self.controls.diplomacy = !self.controls.diplomacy,
+                LocalAction::Diplomacy => self.toggle_diplomacy(),
                 LocalAction::Exit => self.controls.confirm_exit = true,
                 LocalAction::Continue => {
                     if let Some(id) = self.canvas.escape_overlay() {
-                        self.overlay.paused = false;
                         self.canvas_toggle(id);
                     }
                 }

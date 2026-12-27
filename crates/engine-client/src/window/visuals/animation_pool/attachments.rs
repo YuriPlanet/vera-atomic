@@ -81,7 +81,16 @@ impl Pool {
                         && !entity.blueprint_pending
                 })
                 .into_iter()
-                .flat_map(|(s, id)| s.active_statuses(id))
+                .flat_map(|(s, id)| {
+                    s.active_statuses(id).filter(move |&status| {
+                        defs.attached_status.contains_key(&status)
+                            && s.status_visible_to(
+                                frame.observer.map(engine_sim::HouseId),
+                                id,
+                                status,
+                            )
+                    })
+                })
                 .filter_map(|status| defs.attached_status.get(&status))
                 .flatten()
                 .copied();
@@ -98,6 +107,10 @@ impl Pool {
                             % binding.clips.len() as u64)
                             as usize];
                         self.instances.push(Instance {
+                            #[cfg(test)]
+                            observed_binding: Some((key, entity.template_id)),
+                            #[cfg(test)]
+                            drawn: None,
                             phase: Default::default(),
                             clip,
                             start: now,
@@ -111,6 +124,7 @@ impl Pool {
                             }),
                             until_healed: 0,
                             started: false,
+                            marked: false,
                             sequence: sequence as u32,
                         });
                     };

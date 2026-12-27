@@ -45,6 +45,18 @@ fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
     let base = test_yard(&mut sim, &s);
     sim.step(&[spawn(&s, PLAYER, "ROBO", 30, 30)]).unwrap();
     let robot = unit(&sim, &s, "ROBO");
+    let controlled = |sim: &Sim| {
+        sim.visibility_access(PLAYER, robot, &mut 2048)
+            .unwrap()
+            .controllable
+    };
+    // Power tags change during event resolution. Admission uses the last
+    // refreshed status, so an order made before reconnection must not resume.
+    let reconnect = |sim: &mut Sim| {
+        assert!(!controlled(sim));
+        tick(sim, 1);
+        assert!(controlled(sim));
+    };
     let start = sim.position(robot);
     let ground = sim.spatial_pose(robot).unwrap().z;
     let plant = build(&mut sim, &s, base, "GAPOWR", 15, 10);
@@ -52,6 +64,7 @@ fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
     go(&mut sim, robot, 36, 30);
     assert_eq!(sim.position(robot), start);
     place(&mut sim, &s, control, 11, 15);
+    reconnect(&mut sim);
     go(&mut sim, robot, 36, 30);
     assert_ne!(sim.position(robot), start);
     let raised = sim.spatial_pose(robot).unwrap().z;
@@ -66,6 +79,7 @@ fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
     );
     tick(&mut sim, 4);
     let powerless = sim.position(robot);
+    assert!(!controlled(&sim));
     let falling = sim.spatial_pose(robot).unwrap().z;
     assert!(falling < raised && falling > ground);
     go(&mut sim, robot, 40, 30);
@@ -73,6 +87,7 @@ fn control_requires_a_placed_powered_owned_site_and_recovers_after_blackout() {
     tick(&mut sim, 10);
     assert_eq!(sim.spatial_pose(robot).unwrap().z, ground);
     build(&mut sim, &s, base, "GAPOWR", 15, 10);
+    reconnect(&mut sim);
     go(&mut sim, robot, 41, 30);
     assert_ne!(sim.position(robot), powerless);
     assert!(sim.spatial_pose(robot).unwrap().z > ground);
@@ -413,4 +428,127 @@ fn work_rates_count_only_installed_active_peers_of_the_same_line() {
         }
         assert_eq!(sim.modifier_factor(first, BuildSpeed), Some(1 << 32));
     }
+}
+
+/// The UI has already named an exact executor. Replay that decision without
+/// a client, including a simultaneous targeted weapon and control outage.
+#[test]
+fn field_orders_and_producer_choice_match_all_three_inputs_each_frame() {
+    let paths = inputs();
+    let s = paths[0].symbols.clone();
+    let mut m = Match {
+        sims: paths.map(new_match),
+        frame: 0,
+    };
+    m.sims[0].set_presentation_enabled(true);
+    let issue = |caster: EntityId, name: &str| Command::RequestAbility {
+        house: PLAYER,
+        caster: caster.into(),
+        ability: s.ability(name).unwrap(),
+    };
+    m.step(&[
+        Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("Money").unwrap(),
+            delta: 1000,
+        },
+        spawn(&s, PLAYER, "AMCV", 12, 10),
+        spawn(&s, HouseId(1), "PCV", 28, 28),
+    ]);
+    m.step(&[issue(unit(&m.sims[0], &s, "AMCV"), "Deploy")]);
+    let install = |m: &mut Match, name: &str, x| {
+        m.step(&[spawn(&s, PLAYER, name, x, 9)]);
+        let site = find(&m.sims[0], &s, name)
+            .into_iter()
+            .find(|&id| m.sims[0].is_blueprint_pending(id) == Some(true))
+            .unwrap();
+        m.step(&[issue(site, "PlaceBuilding")]);
+        m.place(site);
+        assert_eq!(m.sims[0].is_blueprint_pending(site), Some(false), "{name}");
+        site
+    };
+    install(&mut m, "GAPOWR", 16);
+    let first = install(&mut m, "GAPILE", 19);
+    let second = install(&mut m, "GAPILE", 22);
+    let center = install(&mut m, "GAROBO", 8);
+    m.step(&[
+        spawn(&s, PLAYER, "ROBO", 11, 16),
+        spawn(&s, PLAYER, "CAOS", 22, 25),
+        spawn(&s, HouseId(1), "ENGINEER", 24, 25),
+    ]);
+    let drone = unit(&m.sims[0], &s, "CAOS");
+    let tank = unit(&m.sims[0], &s, "ROBO");
+    let enemy = m.sims[0]
+        .entities()
+        .find(|&id| m.sims[0].template(id) == s.template("ENGINEER"))
+        .unwrap();
+    let move_to = |x| Command::Move {
+        house: PLAYER,
+        entities: vec![tank],
+        target: CellCoord { x, y: 16 },
+        append: false,
+    };
+    let rally = |factory, x| Command::SetRallyPoint {
+        house: PLAYER,
+        factories: vec![factory],
+        target: CellCoord { x, y: 15 },
+    };
+    m.step(&[
+        issue(second, "ChooseProducer"),
+        rally(first, 20),
+        rally(second, 23),
+        move_to(17),
+    ]);
+    let condition = engine_schema::ConditionId(
+        s.iter()
+            .find(|binding| binding.kind == RuleKind::Condition && binding.name == "ChosenProducer")
+            .unwrap()
+            .id,
+    );
+    for sim in &m.sims {
+        assert!(
+            !sim.observe_entity_condition(PLAYER, first, condition, &mut 1024)
+                .unwrap()
+        );
+        assert!(
+            sim.observe_entity_condition(PLAYER, second, condition, &mut 1024)
+                .unwrap()
+        );
+    }
+    m.step(&[
+        issue(second, "TrainGI"),
+        issue(center, "TogglePower"),
+        Command::Attack {
+            house: PLAYER,
+            entities: vec![drone],
+            target: enemy,
+        },
+    ]);
+    m.until(m.frame + 5);
+    let controlled = |m: &Match, id, owner| {
+        m.sims[0]
+            .visibility_access(owner, id, &mut 2048)
+            .unwrap()
+            .controllable
+    };
+    assert!(!controlled(&m, tank, PLAYER));
+    assert!(!controlled(&m, enemy, HouseId(1)));
+    assert!(
+        m.sims[0]
+            .ability_cooldown_until(drone, s.ability("ChaosAttack").unwrap())
+            .is_some()
+    );
+    m.step(&[move_to(18)]);
+    m.step(&[issue(center, "TogglePower")]);
+    m.until(m.frame + 25);
+    assert!(controlled(&m, tank, PLAYER));
+    let parked = m.sims[0].position(tank).unwrap().cell_floor();
+    assert!(parked.x < 14);
+    m.until(m.frame + 180);
+    assert_eq!(m.sims[0].position(tank).unwrap().cell_floor(), parked);
+    let gi = unit(&m.sims[0], &s, "GI");
+    assert_eq!(
+        m.sims[0].position(gi).unwrap().cell_floor(),
+        CellCoord { x: 23, y: 15 }
+    );
 }

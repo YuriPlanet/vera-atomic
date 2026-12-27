@@ -4,6 +4,7 @@
 //! Click, drag and type-key use the same visible actor set. A keyboard
 //! extension keeps the union of all source classes, including offscreen picks.
 use super::*;
+use crate::window::controls::Trigger;
 use crate::{
     sidebar::{SelectionPredicate, SelectionPreferences, SelectionRules, ToolName},
     window::sidebar::LOCAL_HOUSE,
@@ -11,16 +12,15 @@ use crate::{
 use engine_schema::{ConditionId, TemplateId};
 use engine_sim::{EntityId, Sim};
 use std::time::{Duration, Instant};
-use winit::keyboard::KeyCode;
 
 #[derive(Default)]
-pub(in crate::window) struct TypeKey(Option<(KeyCode, Option<Instant>)>);
+pub(in crate::window) struct TypeKey(Option<(Trigger, Option<Instant>)>);
 
 impl TypeKey {
-    pub(in crate::window) fn press(&mut self, key: KeyCode, now: Instant) {
+    pub(in crate::window) fn press(&mut self, key: Trigger, now: Instant) {
         self.0 = Some((key, Some(now)));
     }
-    pub(in crate::window) fn release(&mut self, key: KeyCode, now: Instant) -> bool {
+    pub(in crate::window) fn release(&mut self, key: Trigger, now: Instant) -> bool {
         if self.0.is_none_or(|(code, _)| code != key) {
             return false;
         }
@@ -60,7 +60,10 @@ impl Selection<'_> {
     fn class(&self, entity: &Entity) -> Option<Class> {
         let id = EntityId::from_wire(entity.handle.0)?;
         let template = self.template(id)?;
-        if template.0 != entity.template_id || entity.blueprint_pending {
+        if !entity.identity.controlled_by(LOCAL_HOUSE.0)
+            || template.0 != entity.template_id
+            || entity.blueprint_pending
+        {
             return None;
         }
         let Some(rules) = self.rules else {
@@ -292,14 +295,20 @@ mod tests {
     fn type_hold_and_drag_never_repeat_on_release() {
         let mut state = TypeKey::default();
         let now = Instant::now();
-        state.press(KeyCode::KeyT, now);
-        assert!(!state.release(KeyCode::KeyV, now));
-        assert!(state.release(KeyCode::KeyT, now + Duration::from_millis(500)));
-        state.press(KeyCode::KeyT, now);
-        assert!(!state.release(KeyCode::KeyT, now + Duration::from_millis(501)));
-        state.press(KeyCode::KeyT, now);
+        state.press(Trigger::Code(winit::keyboard::KeyCode::KeyT), now);
+        assert!(!state.release(Trigger::Code(winit::keyboard::KeyCode::KeyV), now));
+        assert!(state.release(
+            Trigger::Code(winit::keyboard::KeyCode::KeyT),
+            now + Duration::from_millis(500)
+        ));
+        state.press(Trigger::Code(winit::keyboard::KeyCode::KeyT), now);
+        assert!(!state.release(
+            Trigger::Code(winit::keyboard::KeyCode::KeyT),
+            now + Duration::from_millis(501)
+        ));
+        state.press(Trigger::Code(winit::keyboard::KeyCode::KeyT), now);
         assert!(state.begin_pick());
-        assert!(!state.release(KeyCode::KeyT, now));
+        assert!(!state.release(Trigger::Code(winit::keyboard::KeyCode::KeyT), now));
         assert!(!state.active());
     }
 }

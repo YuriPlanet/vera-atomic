@@ -4,6 +4,7 @@
 //! Assemble observed entities and visual effects into a scene.
 use super::*;
 mod observation;
+mod resources;
 
 impl SceneVisuals {
     pub fn update_with_terrain(
@@ -14,22 +15,14 @@ impl SceneVisuals {
         terrain: Option<&TerrainIndex>,
         host: Option<&crate::session::SessionHost>,
     ) -> Result<usize, VisualError> {
-        self.begin_observation(frame, cues, host);
+        let fresh = self.unseen_cues(frame, cues);
+        let original = fresh.as_ref();
+        self.begin_observation(frame, original, host);
         let now = frame.frame;
-        let original = cues;
-        let filtered;
-        let cues = if let Some(config) = self.config()
-            && cues.iter().any(|c| !config.death_effects.accepts(&c.kind))
-        {
-            filtered = cues
-                .iter()
-                .copied()
-                .filter(|c| config.death_effects.accepts(&c.kind))
-                .collect::<Vec<_>>();
-            &filtered[..]
-        } else {
-            cues
-        };
+        let visible = self.effect_cues(original);
+        let cues = visible.as_ref();
+        #[cfg(test)]
+        self.begin_audit(frame, host, cues);
         self.impact.update(
             frame,
             cues,
@@ -43,8 +36,12 @@ impl SceneVisuals {
         self.building.begin();
         self.building
             .observe(self.assets.as_ref().map(|(config, _)| config), frame);
-        self.building
-            .observe_cues(self.assets.as_ref().map(|(config, _)| config), frame, cues);
+        if self
+            .building
+            .observe_cues(self.assets.as_ref().map(|(config, _)| config), frame, cues)
+        {
+            self.building.observe_notices(frame, host);
+        }
         self.building
             .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
         let mut dropped = self.animation.accept_reactions(&self.impact.feedback);
@@ -93,6 +90,11 @@ impl SceneVisuals {
             frame.fog.as_ref(),
             &mut self.sprites,
             host,
+            #[cfg(test)]
+            self.assets
+                .as_ref()
+                .map(|(config, _)| config)
+                .zip(self.audit.as_mut()),
         );
         self.body_samples.clear();
         self.air_shadow_samples.clear();
@@ -103,106 +105,7 @@ impl SceneVisuals {
         let surface_styles = self.assets.as_ref().map(|(cfg, _)| &cfg.environment);
         self.environment.begin(host, surface_styles);
 
-        for resource in frame
-            .resources
-            .iter()
-            .filter(|resource| {
-                frame.fog.as_ref().is_none_or(|fog| {
-                    fog.get(resource.x, resource.y) == engine_render_proto::fog::FogCell::Visible
-                })
-            })
-            .chain(self.fog_memory.resources())
-        {
-            if resource.amount <= 0 || resource.capacity <= 0 {
-                continue;
-            }
-            let stage = ((i128::from(resource.amount.min(resource.capacity)) * 12 - 1)
-                / i128::from(resource.capacity)
-                + 1) as u8;
-            let visual = if let Some((config, assets)) = &mut self.assets {
-                let (config, mut assets) = assets.at(config, resource.x, resource.y);
-                assets.resolve_resource_at(
-                    config,
-                    resource.resource,
-                    resource.amount,
-                    resource.capacity,
-                    [resource.x, resource.y],
-                    terrain
-                        .and_then(|t| t.ramp(resource.x, resource.y))
-                        .unwrap_or(0),
-                )?
-            } else {
-                None
-            };
-            let position = [
-                resource.x as f32 + 0.5,
-                resource.y as f32 + 0.5,
-                f32::from(resource.height) * (13.0 / 32.0),
-            ];
-            if let Some(shadow) = visual.as_ref().and_then(|visual| visual.shadow.as_ref()) {
-                self.sprites.instances.push(SpriteInstance {
-                    entity: Handle(u64::MAX),
-                    frame: std::sync::Arc::clone(shadow),
-                    position,
-                    opacity: 1.0,
-                    tint: [1.0; 3],
-                    lighting: [1.0; 4],
-                    primary: false,
-                    pickable: false,
-                    pick_through: true,
-                    band: Default::default(),
-                    depth_offset: 0.0,
-                    color_mask: [0; 3],
-                    ignore_fog: false,
-                });
-            }
-            let mut sprite = SpriteInstance {
-                entity: Handle(u64::MAX),
-                frame: visual.map_or_else(
-                    || self.markers.resource(resource.resource, stage),
-                    |value| value.frame,
-                ),
-                position,
-                opacity: 1.0,
-                tint: [1.0; 3],
-                lighting: [1.0; 4],
-                primary: false,
-                pickable: false,
-                pick_through: true,
-                band: Default::default(),
-                depth_offset: 0.0,
-                color_mask: [0; 3],
-                ignore_fog: false,
-            };
-            if let Some(index) = terrain {
-                self.depth_support.support_surface(&mut sprite, index);
-            }
-            self.sprites.instances.push(sprite);
-            if let Some((config, assets)) = &mut self.assets
-                && let Some((initial, elapsed)) = self.environment.resource(resource, config, now)
-            {
-                let v = assets.resolve_animation(config, initial.clip, elapsed)?;
-                let mut point = position;
-                point[2] = terrain
-                    .and_then(|t| t.ground_height([point[0], point[1]]))
-                    .unwrap_or(position[2]);
-                self.sprites.instances.push(SpriteInstance {
-                    entity: Handle(u64::MAX),
-                    frame: v.frame,
-                    position: point,
-                    opacity: v.opacity,
-                    tint: [1.; 3],
-                    lighting: [1.; 4],
-                    primary: false,
-                    pickable: false,
-                    pick_through: true,
-                    band: Default::default(),
-                    depth_offset: 0.,
-                    color_mask: [0; 3],
-                    ignore_fog: false,
-                });
-            }
-        }
+        self.append_resources(frame, terrain)?;
         dropped +=
             self.animation
                 .index_targets(frame, host, self.assets.as_ref().map(|(cfg, _)| cfg));
@@ -236,18 +139,16 @@ impl SceneVisuals {
                 y: entity.y,
                 z: entity.z,
             });
-            if let Some(beam) = self.config().and_then(|cfg| {
-                cfg.static_beams
-                    .get(entity.template_id as usize)
-                    .copied()
-                    .flatten()
-            }) {
+            let id = entity.template_id as usize;
+            if let Some(&Some(beam)) = self.config().and_then(|cfg| cfg.static_beams.get(id)) {
                 if self.frame_beams.len() < MAX_ACTIVE_EFFECTS && !entity.blueprint_pending {
-                    let ends = beam.ends.map(|offset| {
+                    let [from, to] = beam.ends.map(|offset| {
                         std::array::from_fn(|i| position[i] + f32::from(offset[i]) / 256.)
                     });
                     self.frame_beams
-                        .push(((ends[0], ends[1]).into(), beam.style, entity.handle.0));
+                        .push(((from, to).into(), beam.style, entity.handle.0));
+                } else if !entity.blueprint_pending {
+                    dropped += 1;
                 }
                 self.hidden_entities.insert(entity.handle);
                 continue;
@@ -290,7 +191,9 @@ impl SceneVisuals {
                         .animation_pool
                         .emit(clip, now, origin, entity.handle.0 as u32);
                 }
-                let sprite = self.animation.sample(config, *entity, now, host);
+                let mut sprite = self.animation.sample(config, *entity, now, host);
+                let playback = self.state_tints.playback(&mut sprite, now);
+                let draw_frame = playback.frame;
                 let entity = &sprite.entity;
                 if sprite.entered_tags != 0 {
                     let (lost, flash) = self.animation_pool.enter_tags(
@@ -324,13 +227,22 @@ impl SceneVisuals {
                     })
                     .flatten();
                 let ground_slope = ground_pose.map(|(_, current)| current);
-                let height_above_ground = if entity.layer == engine_render_proto::Layer::Air {
-                    terrain
-                        .and_then(|t| t.ground_height([position[0], position[1]]))
-                        .map(|z| ((position[2] - z) * 256.).round() as u32)
+                let projectile_altitude =
+                    host.and_then(|host| host.projectile_altitude(entity.handle));
+                let receiver = if entity.layer == engine_render_proto::Layer::Air {
+                    terrain.and_then(|t| {
+                        shadow::receiver(
+                            entity,
+                            t,
+                            host.filter(|_| projectile_altitude.is_none()),
+                            frame.fog.as_ref(),
+                        )
+                    })
                 } else {
                     None
                 };
+                let height_above_ground =
+                    receiver.map(|z| ((position[2] - z) * 256.).round() as u32);
                 let body_rock = sprite.rock.map(|(_, current)| current);
                 if !config.periodic_emitters(entity.template_id).is_empty() {
                     self.emitters.record_pose(entity);
@@ -340,11 +252,20 @@ impl SceneVisuals {
                 let layers = config.layers(entity.template_id);
                 let selection = config.has_stateful_layers(entity.template_id).then(|| {
                     self.building
-                        .select(layers, entity, host, now, started, moving)
+                        .select(layers, entity, host, draw_frame, started, moving)
                 });
                 let pose = self
                     .connections
                     .pose(config, entity)
+                    .or_else(|| {
+                        self.building.notice_pose(
+                            def,
+                            entity,
+                            selection.as_ref().and_then(|s| s.replacement),
+                            layers,
+                            draw_frame,
+                        )
+                    })
                     .or(sprite.reaction)
                     .unwrap_or_else(|| {
                         infantry::pose(
@@ -352,7 +273,7 @@ impl SceneVisuals {
                             self.infantry_water.as_ref(),
                             def,
                             entity,
-                            now,
+                            draw_frame,
                             started,
                             if def.airborne_motion && height_above_ground.is_some_and(|h| h > 0) {
                                 // One phase for climb, forward flight and hover. Movement
@@ -437,7 +358,7 @@ impl SceneVisuals {
                         }
                     } else {
                         selection.as_ref().map_or_else(
-                            || layer.pose_with_motion(now, started, moving),
+                            || layer.pose_with_motion(draw_frame, started, moving),
                             |selection| selection.poses[index].expect("selected layer pose"),
                         )
                     };
@@ -457,20 +378,23 @@ impl SceneVisuals {
                     let position = selection
                         .as_ref()
                         .map_or(position, |s| s.origin(layers, index, position));
-                    let shadow_index = shadow::append(
+                    let shadow_index = shadow::append_on_receiver(
                         &mut self.sprites,
                         entity,
-                        sprite.layer_anchor(layer, now, position),
+                        sprite.layer_anchor(layer, draw_frame, position),
                         &resolved,
-                        terrain,
-                        host.and_then(|host| host.projectile_altitude(entity.handle)),
+                        receiver,
+                        projectile_altitude,
                     );
                     if entity.layer == engine_render_proto::Layer::Air
                         && let Some(index) = shadow_index
                     {
-                        let p = self.sprites.instances[index].position;
-                        self.air_shadow_samples
-                            .push((index, (p[0].floor() as i32, p[1].floor() as i32)));
+                        self.air_shadow_samples.push(subframe::AirShadow {
+                            index,
+                            entity_index,
+                            cell: (x, y),
+                            projectile: projectile_altitude.is_some(),
+                        });
                     }
                     if let Some(previous) = if layer.turret_facing {
                         sprite
@@ -507,6 +431,16 @@ impl SceneVisuals {
                                     entity.facing
                                 }
                             })
+                    })
+                    .or_else(|| {
+                        (shadow_index.is_some()
+                            && receiver.is_some()
+                            && layer.visual.shadow_scale.is_some())
+                        .then_some(if layer.turret_facing {
+                            entity.turret_facing.unwrap_or(entity.facing)
+                        } else {
+                            entity.facing
+                        })
                     }) {
                         self.body_samples.push(subframe::Sample {
                             index: self.sprites.instances.len(),
@@ -527,8 +461,8 @@ impl SceneVisuals {
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position: lifted(sprite.layer_anchor(layer, now, position)),
-                        opacity: resolved.opacity,
+                        position: lifted(sprite.layer_anchor(layer, draw_frame, position)),
+                        opacity: resolved.opacity * playback.opacity(&layer.visual),
                         tint: [1.0; 3],
                         lighting: [1.0; 4],
                         primary: false,
@@ -539,21 +473,35 @@ impl SceneVisuals {
                         color_mask: [0; 3],
                         ignore_fog,
                     });
+                    #[cfg(test)]
+                    if let (Some(audit), Some(host)) = (&mut self.audit, host) {
+                        audit.sprite(
+                            config,
+                            host.sim(),
+                            entity,
+                            Some(layer),
+                            layer_pose,
+                            self.sprites.instances.last().unwrap(),
+                        );
+                    }
                 }
-                let shadow_index = shadow::append(
+                let shadow_index = shadow::append_on_receiver(
                     &mut self.sprites,
                     entity,
                     position,
                     &resolved,
-                    terrain,
-                    host.and_then(|host| host.projectile_altitude(entity.handle)),
+                    receiver,
+                    projectile_altitude,
                 );
                 if entity.layer == engine_render_proto::Layer::Air
                     && let Some(index) = shadow_index
                 {
-                    let p = self.sprites.instances[index].position;
-                    self.air_shadow_samples
-                        .push((index, (p[0].floor() as i32, p[1].floor() as i32)));
+                    self.air_shadow_samples.push(subframe::AirShadow {
+                        index,
+                        entity_index,
+                        cell: (x, y),
+                        projectile: projectile_altitude.is_some(),
+                    });
                 }
                 if let Some(previous) = sprite
                     .previous_body_facing
@@ -574,6 +522,10 @@ impl SceneVisuals {
                                     .filter(|(previous, current)| previous != current)
                             })
                             .map(|_| entity.facing)
+                    })
+                    .or_else(|| {
+                        (shadow_index.is_some() && receiver.is_some() && def.shadow_scale.is_some())
+                            .then_some(entity.facing)
                     })
                 {
                     self.body_samples.push(subframe::Sample {
@@ -596,7 +548,8 @@ impl SceneVisuals {
                     entity: entity.handle,
                     frame: resolved.frame,
                     position: lifted(position),
-                    opacity: resolved.opacity,
+                    opacity: resolved.opacity
+                        * playback.opacity(body_layer.map_or(def, |i| &layers[i].visual)),
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
                     primary: true,
@@ -607,6 +560,17 @@ impl SceneVisuals {
                     color_mask: [0; 3],
                     ignore_fog,
                 });
+                #[cfg(test)]
+                if let (Some(audit), Some(host)) = (&mut self.audit, host) {
+                    audit.sprite(
+                        config,
+                        host.sim(),
+                        entity,
+                        body_layer.map(|i| &layers[i]),
+                        pose,
+                        self.sprites.instances.last().unwrap(),
+                    );
+                }
                 if let (Some(seat), Some(host)) = (def.seat, host) {
                     observation::occupied_seat(
                         host,
@@ -615,7 +579,7 @@ impl SceneVisuals {
                         &mut self.sprites.instances,
                         entity,
                         seat,
-                        now,
+                        draw_frame,
                     )?;
                 }
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
@@ -643,7 +607,7 @@ impl SceneVisuals {
                         }
                     } else {
                         selection.as_ref().map_or_else(
-                            || layer.pose_with_motion(now, started, moving),
+                            || layer.pose_with_motion(draw_frame, started, moving),
                             |selection| selection.poses[index].expect("selected layer pose"),
                         )
                     };
@@ -663,20 +627,23 @@ impl SceneVisuals {
                     let position = selection
                         .as_ref()
                         .map_or(position, |s| s.origin(layers, index, position));
-                    let shadow_index = shadow::append(
+                    let shadow_index = shadow::append_on_receiver(
                         &mut self.sprites,
                         entity,
-                        sprite.layer_anchor(layer, now, position),
+                        sprite.layer_anchor(layer, draw_frame, position),
                         &resolved,
-                        terrain,
-                        host.and_then(|host| host.projectile_altitude(entity.handle)),
+                        receiver,
+                        projectile_altitude,
                     );
                     if entity.layer == engine_render_proto::Layer::Air
                         && let Some(index) = shadow_index
                     {
-                        let p = self.sprites.instances[index].position;
-                        self.air_shadow_samples
-                            .push((index, (p[0].floor() as i32, p[1].floor() as i32)));
+                        self.air_shadow_samples.push(subframe::AirShadow {
+                            index,
+                            entity_index,
+                            cell: (x, y),
+                            projectile: projectile_altitude.is_some(),
+                        });
                     }
                     if let Some(previous) = if layer.turret_facing {
                         sprite
@@ -713,6 +680,16 @@ impl SceneVisuals {
                                     entity.facing
                                 }
                             })
+                    })
+                    .or_else(|| {
+                        (shadow_index.is_some()
+                            && receiver.is_some()
+                            && layer.visual.shadow_scale.is_some())
+                        .then_some(if layer.turret_facing {
+                            entity.turret_facing.unwrap_or(entity.facing)
+                        } else {
+                            entity.facing
+                        })
                     }) {
                         self.body_samples.push(subframe::Sample {
                             index: self.sprites.instances.len(),
@@ -733,8 +710,8 @@ impl SceneVisuals {
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position: lifted(sprite.layer_anchor(layer, now, position)),
-                        opacity: resolved.opacity,
+                        position: lifted(sprite.layer_anchor(layer, draw_frame, position)),
+                        opacity: resolved.opacity * playback.opacity(&layer.visual),
                         tint: [1.0; 3],
                         lighting: [1.0; 4],
                         primary: false,
@@ -745,6 +722,17 @@ impl SceneVisuals {
                         color_mask: [0; 3],
                         ignore_fog,
                     });
+                    #[cfg(test)]
+                    if let (Some(audit), Some(host)) = (&mut self.audit, host) {
+                        audit.sprite(
+                            config,
+                            host.sim(),
+                            entity,
+                            Some(layer),
+                            layer_pose,
+                            self.sprites.instances.last().unwrap(),
+                        );
+                    }
                 }
                 if def.is_fog_memory_building() {
                     self.fog_memory
@@ -752,6 +740,18 @@ impl SceneVisuals {
                 }
                 self.authored_sprites += 1;
                 continue;
+            } else if let Some((config, _)) = &self.assets
+                && !config.fallbacks.markers
+            {
+                let image = config
+                    .definition(entity.template_id)
+                    .map_or("entity", |def| def.image.as_str());
+                return Err(crate::ini::diagnostic(
+                    image,
+                    "visual asset",
+                    0,
+                    format!("missing body for entity template {}", entity.template_id),
+                ));
             } else {
                 self.fallback_marker(
                     entity,
@@ -786,6 +786,11 @@ impl SceneVisuals {
                 terrain,
                 None,
             );
+        }
+        #[cfg(test)]
+        if let (Some(audit), Some((config, _))) = (&mut self.audit, &self.assets) {
+            self.animation_pool.audit(audit, config, now);
+            audit.refused(dropped);
         }
         Ok(dropped)
     }

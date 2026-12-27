@@ -64,7 +64,7 @@ impl AbilityDef {
             && self.cost_mode() == Some(CostMode::DuringCharge)
             && expressions.get(id.0 as usize).is_some_and(|expr| {
                 expr.ops.iter().all(|op| match *op {
-                    ValueOp::OwnedCount(_)
+                    ValueOp::OwnedCount(ActorSelector::OwnerHouse, _)
                     | ValueOp::AllianceCount(_)
                     | ValueOp::Side(ActorSelector::OwnerHouse)
                     | ValueOp::Constant(_)

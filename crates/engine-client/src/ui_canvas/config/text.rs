@@ -199,7 +199,15 @@ pub(super) fn parse(
         "Bottom" => TextVAlign::Bottom,
         _ => return Err(fail(source, section, at, "invalid VAlign")),
     };
+    let font = match value(fields, "FontRole", "Body").as_str() {
+        "Body" => FontRole::Body,
+        "Funds" => FontRole::Funds,
+        "Countdown" => FontRole::Countdown,
+        "Shortcut" => FontRole::Shortcut,
+        _ => return Err(fail(source, section, at, "invalid FontRole")),
+    };
     Ok(Widget::CounterText(CounterText {
+        font,
         fit_width: boolean(fields, source, section, "FitWidth", false)?,
         preference,
         bands,

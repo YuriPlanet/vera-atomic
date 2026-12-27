@@ -6,6 +6,9 @@
 use super::*;
 use engine_map::{SurfaceCell, SurfaceId, SurfaceNode, SurfaceSection};
 
+#[path = "ordnance/visibility.rs"]
+mod visibility;
+
 const OTHER: HouseId = HouseId(1);
 
 fn scenario() -> (Match, Symbols) {

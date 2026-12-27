@@ -326,6 +326,7 @@ Lifetime=15               ; 正整数，逻辑帧
 | `ExpireOnTargetLoss` | yes / no | no | 追踪实体代际失效后走一次 OnMotionTimeout，固定地格没有代际目标。Lifetime 仍限制总飞行帧数 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
 | `FlightTime` | `1..65535` | 省略 | 仅 `InitialAim=Ballistic` 可指定帧数。省略时按距离和正重力求解 |
+| `InheritFirepower` | `yes` 或 `no`，仅 `Ballistic` | `yes` | 设为 `no` 时弹体按自身参数计算伤害，发射平台的火力修正不传给弹体。默认包用它分开普通和精英火箭的威力 |
 | `ArcTimeScale` | 定点数，(0,4] | 1 | 自动弧线的飞行时间倍率，在向上取整前生效。与下项均要求 `InitialAim=Ballistic` 且省略固定帧数 |
 | `LeadFactor` | 定点数，0–1 | 0 | 地面目标在途时按预计飞行时间和当前航向、速度前推一次。非零值不得与追踪并用 |
 | `LaunchPivot` | 定点数，−64 至 64 格 | 0 | 转轴沿发射者车身前向的偏移，独立于 `LaunchOffset` 的瞄准方向 |
