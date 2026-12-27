@@ -25,8 +25,8 @@ fn has(draws: &[SidebarDraw], key: &str) -> bool {
 }
 
 impl Review<'_> {
-    fn node(&self, suffix: &str) -> NodeId {
-        let name = format!("{}{suffix}", self.name);
+    fn node(&self, role: &str) -> NodeId {
+        let name = hud_id(self.side, role);
         self.state
             .config
             .nodes
@@ -60,7 +60,7 @@ impl Review<'_> {
         self.sidebar.commit_canvas_presented(&selection);
         assert!(!self.state.presented_budget_exceeded());
         assert!(
-            !has(&draws, "Diplomacy"),
+            !has(&draws, "diplomacy"),
             "image and fallback must be exclusive"
         );
         draws
@@ -91,7 +91,7 @@ impl Review<'_> {
     fn icon(&self) -> GridVisual {
         self.sidebar
             .canvas_grid_visuals(
-                self.node("Slots"),
+                self.node("slots"),
                 self.host.sim().frame(),
                 &BTreeSet::new(),
             )
@@ -100,7 +100,7 @@ impl Review<'_> {
     }
     fn click(&mut self, point: [f32; 2], right: bool) -> Command {
         let selection = BTreeSet::new();
-        let grid = self.node("Slots");
+        let grid = self.node("slots");
         let hit = self
             .sidebar
             .presented_grid_hit(grid, point, right, &selection)
@@ -120,7 +120,7 @@ impl Review<'_> {
             let layout = self.state.layout.as_ref().unwrap();
             let scale = h as f32 / 1080.;
             assert_eq!(layout.scale, scale);
-            let id = self.node("Slots");
+            let id = self.node("slots");
             let grid = layout.node(id).unwrap();
             let slots = &grid.slots;
             let n = ((h as f32 / scale - 227. - tail) / 50.).floor() as usize;
@@ -144,12 +144,12 @@ impl Review<'_> {
                 assert_ne!(layout.hit_slot(id, [right, top]), Some(i as u16));
             }
             for key in [
-                "Diplomacy",
-                "Options",
-                "RepairBtn",
-                "SellBtn",
-                "Prev",
-                "Next",
+                "diplomacy",
+                "options",
+                "repair_btn",
+                "sell_btn",
+                "prev",
+                "next",
             ] {
                 let node = self.node(key);
                 let [x, y, r, b] = layout.node(node).unwrap().clip;
@@ -171,10 +171,10 @@ impl Review<'_> {
         let normal = self.pixels(gpu, &idle, "idle");
         for (tool, suffix) in [
             (
-                TacticalAbility::pick("RepairBuilding").unwrap(),
-                "RepairBtn",
+                TacticalAbility::pick("Structure_Repair").unwrap(),
+                "repair_btn",
             ),
-            (TacticalAbility::pick("SellBuilding").unwrap(), "SellBtn"),
+            (TacticalAbility::pick("Structure_Sell").unwrap(), "sell_btn"),
         ] {
             let drawn = self.draw(OFF, Some(tool));
             let active = self.pixels(gpu, &drawn, suffix);
@@ -241,9 +241,9 @@ impl Review<'_> {
         let point = [SMALL[0] as f32 - 116. * scale, 252. * scale];
         let tip = self.draw(point, None);
         let (product, price, duration) = match self.side {
-            0 => ("BuildGAPOWR", 800, 486),
-            8 => ("BuildNAPOWR", 600, 378),
-            9 => ("BuildYAPOWR", 600, 378),
+            0 => ("GAPOWR_Build", 800, 486),
+            8 => ("NAPOWR_Build", 600, 378),
+            9 => ("YAPOWR_Build", 600, 378),
             _ => unreachable!(),
         };
         assert!(has(&tip, &format!("${price}")));

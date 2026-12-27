@@ -9,7 +9,8 @@ fn pair(overlay: &str) -> (SessionHost, WindowSidebar, EntityId, EntityId) {
     let mut host = pack::fixture("service-orders.scene.ini", overlay).host;
     host.start_recording().unwrap();
     let base = pack::entity(&host, "AMCV");
-    host.step(&[pack::request(&host, base, "Deploy")]).unwrap();
+    host.step(&[pack::request(&host, base, "AMCV_Deploy")])
+        .unwrap();
     pack::place_at(&mut host, "GAPOWR", 8, 1);
     let first = pack::place_at(&mut host, "GAPILE", 11, 1);
     let second = pack::place_at(&mut host, "GAPILE", 14, 1);
@@ -35,12 +36,12 @@ fn click(host: &SessionHost, sidebar: &mut WindowSidebar, name: &str, tab: Tacti
 }
 
 fn infantry(host: &SessionHost, sidebar: &mut WindowSidebar, expected: EntityId) -> Command {
-    let command = click(host, sidebar, "TrainGI", TacticalTab::Infantry);
-    assert_eq!(command, pack::request(host, expected, "TrainGI"));
+    let command = click(host, sidebar, "E1_Train", TacticalTab::Infantry);
+    assert_eq!(command, pack::request(host, expected, "E1_Train"));
     command
 }
 fn choose(host: &mut SessionHost, id: EntityId) {
-    let command = pack::request(host, id, "ChooseProducer");
+    let command = pack::request(host, id, "Factory_SetPrimary");
     let receipt = host.step_with_ability_receipts(&[command]).unwrap();
     assert!(receipt.rejection(0).is_none());
     assert!(chosen(host, id, LOCAL_HOUSE));
@@ -49,7 +50,7 @@ fn chosen(host: &SessionHost, id: EntityId, observer: HouseId) -> bool {
     let cond = host
         .symbols()
         .iter()
-        .find(|e| e.kind == RuleKind::Condition && e.name == "ChosenProducer")
+        .find(|e| e.kind == RuleKind::Condition && e.name == "Factory_ChosenProducer")
         .unwrap()
         .id;
     host.sim()
@@ -72,7 +73,7 @@ fn chosen_barracks_survives_deselection_delivers_to_its_own_rally_and_replays() 
         assert_eq!(host.sim().factory_rally_point(factory), Some(target));
     }
     let mut hashes = Vec::new();
-    let set = pack::request(&host, second, "ChooseProducer");
+    let set = pack::request(&host, second, "Factory_SetPrimary");
     host.step(&[set]).unwrap();
     hashes.push(host.sim().state_hash());
     let order = infantry(&host, &mut sidebar, second);
@@ -86,7 +87,7 @@ fn chosen_barracks_survives_deselection_delivers_to_its_own_rally_and_replays() 
         if let Some(gi) = host
             .sim()
             .entities()
-            .find(|&e| host.sim().template(e) == host.symbols().template("GI"))
+            .find(|&e| host.sim().template(e) == host.symbols().template("E1"))
         {
             let pos = host.sim().position(gi).unwrap().cell_floor();
             birth.get_or_insert(pos);
@@ -114,14 +115,14 @@ fn selected_barracks_does_not_override_an_independent_class_or_survive_loss_of_o
     choose(&mut host, yard);
     assert!(chosen(&host, second, LOCAL_HOUSE));
     let _ = infantry(&host, &mut sidebar, second);
-    let duplicate = pack::request(&host, second, "ChooseProducer");
+    let duplicate = pack::request(&host, second, "Factory_SetPrimary");
     assert!(
         host.step_with_ability_receipts(&[duplicate])
             .unwrap()
             .rejection(0)
             .is_some()
     );
-    let off = pack::request(&host, second, "TogglePower");
+    let off = pack::request(&host, second, "Structure_TogglePower");
     assert!(
         host.step_with_ability_receipts(&[off])
             .unwrap()
@@ -130,7 +131,7 @@ fn selected_barracks_does_not_override_an_independent_class_or_survive_loss_of_o
     );
     for house in [HouseId(1), LOCAL_HOUSE] {
         let engineer = pack::spawn_at(&mut host, "ENGINEER", house, pack::map_cell(15, 3));
-        let ability = host.symbols().ability("CaptureBuilding").unwrap();
+        let ability = host.symbols().ability("Engineer_Capture").unwrap();
         host.step(&[Command::RequestAbility {
             house,
             caster: engineer.into(),
@@ -175,7 +176,7 @@ fn switchable_pack_variant_falls_back_and_restores_the_chosen_factory() {
     let (mut host, mut sidebar, first, second) = pair(&overlay);
     choose(&mut host, second);
     for expected in [first, second] {
-        host.step(&[pack::request(&host, second, "TogglePower")])
+        host.step(&[pack::request(&host, second, "Structure_TogglePower")])
             .unwrap();
         assert!(chosen(&host, second, LOCAL_HOUSE));
         let _ = infantry(&host, &mut sidebar, expected);

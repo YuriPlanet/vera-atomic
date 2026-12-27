@@ -247,7 +247,7 @@ fn held_beam_has_one_live_link_no_repeated_shot_and_no_hidden_tail() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let input = RuleSources::read(&dir.join("rules.ini")).unwrap();
     let rules = compile_layers(&input.layers().collect::<Vec<_>>()).unwrap();
-    let text = "[Visual:CLEG]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFireFLH.NeutronRifle=64,0,128\nFireEffect.NeutronRifle=Held\n[BeamVisual:Held]\nKind=Radiation\nColor=80C8FF\nCoreColor=FFFFFF\nTicks=8\nAmplitude=10\nSegments=24\n[Visual:ENGINEER]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nIdle.Frames=5\nIdle.Ticks=1\n[Layer:ENGINEER:Activity]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=7\nIdle.Frames=8\nIdle.Ticks=1\nWhen.HealthAbove=50\nPauseOpacity=0.25\n[StateTint:*:Displacement]\nWhen.Status=TimeLock\nPauseAnimations=yes\nPauseOpacity=0.5\nBrightness.Loop=0:1.6,6:1.2,12:1.6\n";
+    let text = "[Visual:CLEG]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFireFLH.NeutronRifle=64,0,128\nFireEffect.NeutronRifle=Held\n[BeamVisual:Held]\nKind=Radiation\nColor=80C8FF\nCoreColor=FFFFFF\nTicks=8\nAmplitude=10\nSegments=24\n[Visual:ENGINEER]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nIdle.Frames=5\nIdle.Ticks=1\n[Layer:ENGINEER:Activity]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=7\nIdle.Frames=8\nIdle.Ticks=1\nWhen.HealthAbove=50\nPauseOpacity=0.25\n[StateTint:*:Displacement]\nWhen.Status=State_TimeLock\nPauseAnimations=yes\nPauseOpacity=0.5\nBrightness.Loop=0:1.6,6:1.2,12:1.6\n";
     let config = VisualConfig::compile("visuals.ini", text, &rules.rules, &rules.symbols).unwrap();
     let ground = TerrainCell {
         ramp: 0,

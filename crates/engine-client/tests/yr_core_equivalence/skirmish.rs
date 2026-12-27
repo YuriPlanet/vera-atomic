@@ -152,7 +152,7 @@ fn roster_with_fog(
     .unwrap();
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
-        counter: input.symbols.counter("Money").unwrap(),
+        counter: input.symbols.counter("Economy_Credits").unwrap(),
         delta: cash,
     }])
     .unwrap();
@@ -180,8 +180,11 @@ fn request(sim: &mut Sim, s: &Symbols, caster: EntityId, name: &str) {
     .unwrap();
 }
 fn funds(sim: &Sim, s: &Symbols) -> i64 {
-    sim.counter(ScopeTarget::House(PLAYER), s.counter("Money").unwrap())
-        .unwrap()
+    sim.counter(
+        ScopeTarget::House(PLAYER),
+        s.counter("Economy_Credits").unwrap(),
+    )
+    .unwrap()
 }
 /// The command only starts travel. Even an adjacent visitor must spend a
 /// movement leg entering the footprint before the effect can commit.
@@ -205,7 +208,7 @@ fn tick(sim: &mut Sim, n: u64) {
     }
 }
 fn place(sim: &mut Sim, s: &Symbols, id: EntityId, x: i32, y: i32) {
-    request(sim, s, id, "PlaceBuilding");
+    request(sim, s, id, "Ability_PlaceBuilding");
     sim.step(&[Command::SelectAbilityTarget {
         stage: 0,
         attempt: 0,
@@ -243,7 +246,7 @@ fn order(sim: &mut Sim, s: &Symbols, factory: EntityId, name: &str, product: &st
     panic!("timeout {name} ({}) {:?}", funds(sim, s), sim.diagnostics())
 }
 fn build(sim: &mut Sim, s: &Symbols, yard: EntityId, b: &str, x: i32, y: i32) -> EntityId {
-    let plan = order(sim, s, yard, &format!("Build{b}"), b);
+    let plan = order(sim, s, yard, &format!("{b}_Build"), b);
     assert_eq!(sim.is_blueprint_pending(plan), Some(true));
     place(sim, s, plan, x, y);
     plan
@@ -253,13 +256,23 @@ fn build(sim: &mut Sim, s: &Symbols, yard: EntityId, b: &str, x: i32, y: i32) ->
 fn third_house_grows_from_one_vehicle_without_grants() {
     let stock = (19..24)
         .flat_map(|x| {
-            (9..14).map(move |y| (x, y, if y % 2 == 0 { "OreField" } else { "GemField" }))
+            (9..14).map(move |y| {
+                (
+                    x,
+                    y,
+                    if y % 2 == 0 {
+                        "TileResource_OreField"
+                    } else {
+                        "TileResource_GemField"
+                    },
+                )
+            })
         })
         .collect::<Vec<_>>();
     let (mut sim, s) = economy(9, 5200, &stock);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let pcv = unit(&sim, &s, "PCV");
-    request(&mut sim, &s, pcv, "DeployYard");
+    request(&mut sim, &s, pcv, "PCV_Deploy");
     let yard = unit(&sim, &s, "YACNST");
     build(&mut sim, &s, yard, "YAPOWR", 15, 10);
     let mine = build(&mut sim, &s, yard, "YAREFN", 17, 13);
@@ -293,9 +306,12 @@ fn third_house_grows_from_one_vehicle_without_grants() {
     let casualty = crew[0];
     sim.step(&[Command::Despawn { entity: casualty }]).unwrap();
     let lost = sim.frame();
-    request(&mut sim, &s, mine, "PackHub");
+    request(&mut sim, &s, mine, "Ability_PackHub");
     let mobile = unit(&sim, &s, "SMIN");
-    assert!(sim.has_tag(ScopeTarget::Entity(mobile), s.tag("ResourceHub").unwrap()));
+    assert!(sim.has_tag(
+        ScopeTarget::Entity(mobile),
+        s.tag("Mining_ResourceHub").unwrap()
+    ));
     tick(&mut sim, 200);
     assert_eq!(
         sim.container_templates(mobile).count(),
@@ -303,12 +319,12 @@ fn third_house_grows_from_one_vehicle_without_grants() {
         "{:?}",
         sim.diagnostics()
     );
-    request(&mut sim, &s, mobile, "UnpackHub");
+    request(&mut sim, &s, mobile, "Ability_UnpackHub");
     let replacement = unit(&sim, &s, "YAREFN");
     assert_eq!(sim.is_blueprint_pending(replacement), Some(false));
     assert!(sim.has_tag(
         ScopeTarget::Entity(replacement),
-        s.tag("DispatchReady").unwrap()
+        s.tag("Mining_DispatchReady").unwrap()
     ));
     while sim.frame() < lost + 499 {
         sim.step(&[]).unwrap();
@@ -317,14 +333,14 @@ fn third_house_grows_from_one_vehicle_without_grants() {
     tick(&mut sim, 1);
     assert_eq!(find(&sim, &s, "SLAV").len(), 5);
     let barracks = build(&mut sim, &s, yard, "YABRCK", 10, 15);
-    order(&mut sim, &s, barracks, "TrainINIT", "INIT");
+    order(&mut sim, &s, barracks, "INIT_Train", "INIT");
     let factory = build(&mut sim, &s, yard, "YAWEAP", 14, 6);
-    order(&mut sim, &s, factory, "TrainLTNK", "LTNK");
+    order(&mut sim, &s, factory, "LTNK_Train", "LTNK");
     build(&mut sim, &s, yard, "NAPSIS", 13, 15);
     assert_eq!(
         sim.counter(
             ScopeTarget::House(PLAYER),
-            s.counter("PowerDemand").unwrap()
+            s.counter("Power_Demand").unwrap()
         ),
         Some(85)
     );
@@ -337,31 +353,38 @@ fn all_tech_releases_designs_but_requires_the_actual_factory() {
         let (mut sim, s) = economy(side, 10000, &[]);
         sim.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]).unwrap();
         let base = unit(&sim, &s, "AMCV");
-        request(&mut sim, &s, base, "Deploy");
+        request(&mut sim, &s, base, "AMCV_Deploy");
         let yard = unit(&sim, &s, "GACNST");
-        request(&mut sim, &s, yard, "TrainBEAG");
+        request(&mut sim, &s, yard, "BEAG_Train");
         assert!(sim.production_queue(yard).is_empty());
         assert_eq!(funds(&sim, &s), 10000);
         if side != 10 {
-            request(&mut sim, &s, yard, "BuildGAAIRC");
+            request(&mut sim, &s, yard, "GAAIRC_Build");
             assert!(sim.production_queue(yard).is_empty());
             assert_eq!(funds(&sim, &s), 10000);
             continue;
         }
         build(&mut sim, &s, yard, "GAPOWR", 15, 10);
         let deck = build(&mut sim, &s, yard, "GAAIRC", 10, 15);
-        order(&mut sim, &s, deck, "TrainBEAG", "BEAG");
-        order(&mut sim, &s, deck, "TrainORCA", "ORCA");
+        order(&mut sim, &s, deck, "BEAG_Train", "BEAG");
+        order(&mut sim, &s, deck, "ORCA_Train", "ORCA");
         assert_eq!(funds(&sim, &s), 5800);
     }
 }
 
 #[test]
 fn third_house_migrates_to_a_distant_patch_without_duplicating_members() {
-    let (mut sim, s) = economy(9, 5200, &[(38, 14, "OreField"), (39, 14, "GemField")]);
+    let (mut sim, s) = economy(
+        9,
+        5200,
+        &[
+            (38, 14, "TileResource_OreField"),
+            (39, 14, "TileResource_GemField"),
+        ],
+    );
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let pcv = unit(&sim, &s, "PCV");
-    request(&mut sim, &s, pcv, "DeployYard");
+    request(&mut sim, &s, pcv, "PCV_Deploy");
     let yard = unit(&sim, &s, "YACNST");
     build(&mut sim, &s, yard, "YAPOWR", 15, 10);
     let first = build(&mut sim, &s, yard, "YAREFN", 17, 13);
@@ -397,12 +420,12 @@ fn third_house_migrates_to_a_distant_patch_without_duplicating_members() {
 #[test]
 fn two_refineries_keep_members_and_remaining_waits_through_pack_unpack() {
     let stock = (19..26)
-        .flat_map(|x| (9..14).map(move |y| (x, y, "OreField")))
+        .flat_map(|x| (9..14).map(move |y| (x, y, "TileResource_OreField")))
         .collect::<Vec<_>>();
     let (mut sim, s) = economy(9, 9000, &stock);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let pcv = unit(&sim, &s, "PCV");
-    request(&mut sim, &s, pcv, "DeployYard");
+    request(&mut sim, &s, pcv, "PCV_Deploy");
     let yard = unit(&sim, &s, "YACNST");
     build(&mut sim, &s, yard, "YAPOWR", 15, 10);
     build(&mut sim, &s, yard, "YAREFN", 17, 13);
@@ -423,8 +446,8 @@ fn two_refineries_keep_members_and_remaining_waits_through_pack_unpack() {
     sim.step(&[Command::Despawn { entity: crew[5] }]).unwrap();
     let second_loss = sim.frame();
     assert_eq!(find(&sim, &s, "SLAV").len(), 8);
-    let pack = s.ability("PackHub").unwrap();
-    let unpack = s.ability("UnpackHub").unwrap();
+    let pack = s.ability("Ability_PackHub").unwrap();
+    let unpack = s.ability("Ability_UnpackHub").unwrap();
     sim.step(&[
         Command::RequestAbility {
             house: PLAYER,
@@ -441,7 +464,10 @@ fn two_refineries_keep_members_and_remaining_waits_through_pack_unpack() {
     let mobiles = find(&sim, &s, "SMIN");
     assert_eq!(mobiles.len(), 2, "{:?}", sim.diagnostics());
     for &mobile in &mobiles {
-        assert!(sim.has_tag(ScopeTarget::Entity(mobile), s.tag("ResourceHub").unwrap()));
+        assert!(sim.has_tag(
+            ScopeTarget::Entity(mobile),
+            s.tag("Mining_ResourceHub").unwrap()
+        ));
     }
     tick(&mut sim, 150);
     assert_eq!(find(&sim, &s, "SLAV").len(), 8);
@@ -544,10 +570,10 @@ Op=Eff_TransferOwner(Target,OwnerHouse)
 ",
     };
     static INPUT: LazyLock<Compilation> = LazyLock::new(|| compile_plain(Some(CAPTURE)));
-    let (mut sim, s) = match_with(INPUT.clone(), 9, 5200, &[(38, 14, "GemField")]);
+    let (mut sim, s) = match_with(INPUT.clone(), 9, 5200, &[(38, 14, "TileResource_GemField")]);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let pcv = unit(&sim, &s, "PCV");
-    request(&mut sim, &s, pcv, "DeployYard");
+    request(&mut sim, &s, pcv, "PCV_Deploy");
     let yard = unit(&sim, &s, "YACNST");
     build(&mut sim, &s, yard, "YAPOWR", 15, 10);
     build(&mut sim, &s, yard, "YAREFN", 17, 13);
@@ -645,7 +671,10 @@ fn survey_manual_destination_and_owner_transfer_cannot_reuse_the_auto_retry() {
         }
         sim.step(&[Command::Despawn { entity: blocker }]).unwrap();
         tick(&mut sim, 60);
-        assert!(!sim.has_tag(ScopeTarget::Entity(mobile), s.tag("AutoSurvey").unwrap()));
+        assert!(!sim.has_tag(
+            ScopeTarget::Entity(mobile),
+            s.tag("Mining_AutoSurvey").unwrap()
+        ));
         assert_eq!(sim.position(mobile).unwrap().cell_floor(), site);
         assert_eq!(sim.template(mobile), s.template("SMIN"));
         assert!(sim.movement_status(mobile).unwrap().ready);

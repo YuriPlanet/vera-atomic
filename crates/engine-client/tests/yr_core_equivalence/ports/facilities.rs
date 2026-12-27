@@ -35,7 +35,7 @@ fn engineers_recheck_the_alliance_and_repair_vacant_civilian_buildings() {
         let other = HouseId(1);
         let site = if civilian { "CAARMY01" } else { "GACNST" };
         if civilian {
-            sim.step(&[spawn(&s, other, "NeutralMarker", 2, 2)])
+            sim.step(&[spawn(&s, other, "Terrain_NeutralMarker", 2, 2)])
                 .unwrap();
         }
         sim.step(&[
@@ -57,13 +57,13 @@ fn engineers_recheck_the_alliance_and_repair_vacant_civilian_buildings() {
             .find(|&id| sim.template(id) == s.template(site))
             .unwrap();
         let tech = unit(&sim, &s, "ENGINEER");
-        let repair = s.ability("EngineerRepair");
+        let repair = s.ability("Engineer_Repair");
         assert_ne!(sim.context_cast(PLAYER, tech, building), repair);
         damage_once(&mut sim, &s, building);
         if !civilian && !allied {
             assert_eq!(
                 sim.context_cast(PLAYER, tech, building),
-                s.ability("CaptureBuilding")
+                s.ability("Engineer_Capture")
             );
             continue;
         }
@@ -73,7 +73,7 @@ fn engineers_recheck_the_alliance_and_repair_vacant_civilian_buildings() {
             "{site} allied={allied}"
         );
         sim.set_presentation_enabled(true);
-        request(&mut sim, &s, tech, "EngineerRepair");
+        request(&mut sim, &s, tech, "Engineer_Repair");
         sim.step(&[Command::SelectAbilityTarget {
             house: PLAYER,
             caster: tech.into(),
@@ -95,7 +95,9 @@ fn engineers_recheck_the_alliance_and_repair_vacant_civilian_buildings() {
             tick(&mut sim, 1);
             heard += sim
                 .notices(PLAYER)
-                .filter(|n| n.anchor == building && Some(n.tag) == s.tag("BuildingRenovated"))
+                .filter(|n| {
+                    n.anchor == building && Some(n.tag) == s.tag("Economy_BuildingRenovated")
+                })
                 .count();
         }
         let (hp, max) = sim.health(building).unwrap();
@@ -115,7 +117,7 @@ fn facility(input: Compilation, name: &str) -> (Sim, Symbols, EntityId) {
     let (mut sim, s) = match_with(input, 9, 5000, &[]);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let yard = unit(&sim, &s, "PCV");
-    request(&mut sim, &s, yard, "DeployYard");
+    request(&mut sim, &s, yard, "PCV_Deploy");
     sim.step(&[spawn(&s, PLAYER, name, 2, 2)]).unwrap();
     let host = unit(&sim, &s, name);
     place(&mut sim, &s, host, 15, 11);
@@ -152,7 +154,7 @@ fn only_the_first_engineer_to_reach_a_damaged_ally_is_consumed() {
         let team = ["ENGINEER", "SENGINEER"].map(|name| unit(&sim, &s, name));
         damage_once(&mut sim, &s, building);
         sim.set_presentation_enabled(true);
-        let ability = s.ability("EngineerRepair").unwrap();
+        let ability = s.ability("Engineer_Repair").unwrap();
         for engineer in team {
             assert_eq!(sim.context_cast(PLAYER, engineer, building), Some(ability));
         }
@@ -175,7 +177,9 @@ fn only_the_first_engineer_to_reach_a_damaged_ally_is_consumed() {
         for _ in 0..180 {
             repairs += sim
                 .notices(PLAYER)
-                .filter(|n| n.anchor == building && Some(n.tag) == s.tag("BuildingRenovated"))
+                .filter(|n| {
+                    n.anchor == building && Some(n.tag) == s.tag("Economy_BuildingRenovated")
+                })
                 .count();
             tick(&mut sim, 1);
         }
@@ -219,7 +223,7 @@ fn reactor_counts_heads_and_rejects_a_vehicle_or_sixth_guest() {
         let supply = |sim: &Sim| {
             sim.counter(
                 ScopeTarget::House(PLAYER),
-                s.counter("PowerSupply").unwrap(),
+                s.counter("Power_Supply").unwrap(),
             )
             .unwrap()
         };
@@ -228,26 +232,26 @@ fn reactor_counts_heads_and_rejects_a_vehicle_or_sixth_guest() {
             let visitor = fresh(&mut sim, &s, name, 13);
             assert_ne!(
                 sim.context_cast(PLAYER, visitor, plant),
-                s.ability("EmbarkCarrier"),
+                s.ability("Ability_EmbarkCarrier"),
                 "{name}"
             );
             sim.step(&[Command::Despawn { entity: visitor }]).unwrap();
         }
-        for (i, name) in ["BRUTE", "GI", "INIT", "E2", "GGI"].into_iter().enumerate() {
+        for (i, name) in ["BRUTE", "E1", "INIT", "E2", "GGI"].into_iter().enumerate() {
             let visitor = fresh(&mut sim, &s, name, 13);
             assert_eq!(
                 sim.context_cast(PLAYER, visitor, plant),
-                s.ability("EmbarkCarrier"),
+                s.ability("Ability_EmbarkCarrier"),
                 "{name}"
             );
             embark(&mut sim, &s, visitor, plant);
             assert_eq!(sim.container_slots(plant).count(), i + 1);
             assert_eq!(supply(&sim), 150 + 100 * (i as i64 + 1));
         }
-        let extra = fresh(&mut sim, &s, "GI", 13);
+        let extra = fresh(&mut sim, &s, "E1", 13);
         assert_eq!(sim.context_cast(PLAYER, extra, plant), None);
         assert_eq!(supply(&sim), 650);
-        request(&mut sim, &s, plant, "ExitCarrier");
+        request(&mut sim, &s, plant, "Ability_ExitCarrier");
         tick(&mut sim, 12);
         assert_eq!(sim.container_slots(plant).count(), 0);
         assert_eq!(supply(&sim), 150);
@@ -259,9 +263,9 @@ fn bunker_checks_real_turret_and_uses_the_platform_weapon_only() {
     for (vehicle, passenger, weapon) in [
         ("CAOS", None, None),
         ("MIND", None, None),
-        ("FV", None, Some("FVPrimary")),
-        ("FV", Some("GI"), Some("FVRifle")),
-        ("HTK", Some("GI"), Some("HTKPrimary")),
+        ("FV", None, Some("HoverMissile")),
+        ("FV", Some("E1"), Some("CRM60")),
+        ("HTK", Some("E1"), Some("HTK_Primary")),
     ] {
         let (mut sim, s, host) = facility(PLAIN.clone(), "NATBNK");
         let car = fresh(&mut sim, &s, vehicle, 13);
@@ -295,19 +299,19 @@ fn bunker_checks_real_turret_and_uses_the_platform_weapon_only() {
 #[test]
 fn mobile_ports_replace_foot_weapons_and_forbid_melee() {
     for (name, distance, elite, victim, weapon) in [
-        ("GI", 7, false, "AMCV", Some("GIDeployedPrimary")),
-        ("GI", 8, false, "AMCV", None),
-        ("GI", 8, true, "AMCV", Some("GIDeployedPrimaryElite")),
-        ("GI", 9, true, "AMCV", None),
-        ("GGI", 10, false, "AMCV", Some("GGISecondary")),
-        ("GGI", 10, true, "AMCV", Some("GGISecondaryElite")),
-        ("GGI", 10, false, "JUMPJET", Some("GGISecondary")),
+        ("E1", 7, false, "AMCV", Some("Para")),
+        ("E1", 8, false, "AMCV", None),
+        ("E1", 8, true, "AMCV", Some("ParaE")),
+        ("E1", 9, true, "AMCV", None),
+        ("GGI", 10, false, "AMCV", Some("MissileLauncher")),
+        ("GGI", 10, true, "AMCV", Some("MissileLauncherE")),
+        ("GGI", 10, false, "JUMPJET", Some("MissileLauncher")),
         ("GGI", 11, false, "AMCV", None),
         ("BRUTE", 2, false, "AMCV", None),
         ("BRUTE", 2, true, "AMCV", None),
-        ("BRUTE", 2, false, "GI", None),
-        ("BRUTE", 2, true, "GI", None),
-        ("YURIPR", 2, false, "AMCV", Some("OpenMindPulse")),
+        ("BRUTE", 2, false, "E1", None),
+        ("BRUTE", 2, true, "E1", None),
+        ("YURIPR", 2, false, "AMCV", Some("Ability_OpenMindPulse")),
     ] {
         let (mut sim, s) = economy(0, 5000, &[]);
         let host = fresh(&mut sim, &s, "BFRT", 11);
@@ -315,11 +319,11 @@ fn mobile_ports_replace_foot_weapons_and_forbid_melee() {
         if elite {
             sim.step(&[Command::AddCounter {
                 target: ScopeTarget::Entity(rider),
-                counter: s.counter("CombatXP").unwrap(),
+                counter: s.counter("Rank_Experience").unwrap(),
                 delta: 10_000,
             }])
             .unwrap();
-            assert!(sim.has_tag(ScopeTarget::Entity(rider), s.tag("Elite").unwrap()));
+            assert!(sim.has_tag(ScopeTarget::Entity(rider), s.tag("Rank_Elite").unwrap()));
         }
         embark(&mut sim, &s, rider, host);
         assert!(sim.position(rider).is_none(), "{name}");
@@ -351,12 +355,21 @@ fn mobile_ports_replace_foot_weapons_and_forbid_melee() {
                 "pulse did not apply at the host center: {hp}/{max}"
             );
         }
-        request(&mut sim, &s, host, "ExitCarrier");
+        request(&mut sim, &s, host, "Ability_ExitCarrier");
         tick(&mut sim, 5);
         assert!(sim.position(rider).is_some());
-        assert!(!sim.has_tag(ScopeTarget::Entity(rider), s.tag("OnDeck").unwrap()));
-        if matches!(name, "GI" | "GGI") && victim == "AMCV" && weapon.is_some() {
-            let expected = format!("{name}Primary{}", if elite { "Elite" } else { "" });
+        assert!(!sim.has_tag(
+            ScopeTarget::Entity(rider),
+            s.tag("Garrison_OnDeck").unwrap()
+        ));
+        if matches!(name, "E1" | "GGI") && victim == "AMCV" && weapon.is_some() {
+            let expected = match (name, elite) {
+                ("E1", false) => "E1_Primary",
+                ("E1", true) => "E1_PrimaryElite",
+                ("GGI", false) => "GGI_Primary",
+                ("GGI", true) => "GGI_PrimaryElite",
+                _ => unreachable!(),
+            };
             sim.step(&[spawn(&s, HouseId(1), "SMCV", 15, 10)]).unwrap();
             let mut actual = None;
             for _ in 0..110 {
@@ -374,7 +387,7 @@ fn mobile_ports_replace_foot_weapons_and_forbid_melee() {
                 }
                 tick(&mut sim, 1);
             }
-            assert_eq!(actual, s.ability(&expected), "dismounted {expected}");
+            assert_eq!(actual, s.ability(expected), "dismounted {expected}");
         }
     }
 }

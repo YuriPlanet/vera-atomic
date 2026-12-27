@@ -76,24 +76,24 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
         assert_eq!(
             cfg.definition(i).is_some(),
             ![
-                "SupplySeed",
-                "SporeSeed",
-                "ASWBombLoss",
-                "HornetBombLoss",
-                "MaverickLoss",
-                "Maverick2Loss",
-                "ParaDropLoss",
-                "AirshipLoss",
-                "PlaneLoss",
-                "RotorLoss",
-                "DiscLoss",
-                "NeutralMarker",
-                "SectionAnchor",
-                "StormOrigin",
-                "NukeBurst",
-                "NuclearFlash",
-                "SurveySnapshot",
-                "NukeTargetSiren"
+                "Crate_SupplySeed",
+                "Gas_SporeSeed",
+                "ASWBomb_Wreck",
+                "HornetBomb_Wreck",
+                "Maverick_Wreck",
+                "Maverick2_Wreck",
+                "ParaDrop_Wreck",
+                "Airship_Wreck",
+                "Plane_Wreck",
+                "Rotor_Wreck",
+                "Disc_Wreck",
+                "Terrain_NeutralMarker",
+                "Terrain_SectionAnchor",
+                "Superweapon_StormOrigin",
+                "Superweapon_NukeBurst",
+                "Superweapon_NuclearFlash",
+                "Support_SurveySnapshot",
+                "Superweapon_NukeTargetSiren"
             ]
             .map(id)
             .contains(&i),
@@ -103,14 +103,14 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     // A team link is live across ranks. Its ability selects the muzzle,
     // not a rank predicate. Two bindings would draw both rays every frame.
     let source = id("BORIS");
-    let primary = c.symbols.ability("BORISPrimary").unwrap().0;
-    let elite = c.symbols.ability("BORISPrimaryElite").unwrap().0;
+    let primary = c.symbols.ability("AKM").unwrap().0;
+    let elite = c.symbols.ability("AKME").unwrap().0;
     let mounts = &cfg.definition(source).unwrap().fire_flh;
     assert_eq!(mounts[&primary], mounts[&elite]);
     let team = c
         .symbols
         .iter()
-        .find(|s| s.kind == engine_schema::RuleKind::DataLink && s.name == "FlightGroupLink")
+        .find(|s| s.kind == engine_schema::RuleKind::DataLink && s.name == "Link_FlightGroupLink")
         .unwrap();
     let mut links = cfg.beam_bindings[source as usize]
         .keys()
@@ -120,7 +120,7 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     assert_eq!(links.next(), Some(primary));
     assert_eq!(links.next(), None, "duplicate designation for one team");
 
-    for name in ["ATESLA", "TESLA", "MapGAWALL", "MapNAWALL"] {
+    for name in ["ATESLA", "TESLA", "GAWALL_OnMap", "NAWALL_OnMap"] {
         assert!(
             cfg.tactical.as_ref().unwrap().names.contains_key(&id(name)),
             "{name}"
@@ -134,8 +134,8 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
             "BEAG",
             "GAWALL",
             "NAWALL",
-            "MapGAWALL",
-            "MapNAWALL",
+            "GAWALL_OnMap",
+            "NAWALL_OnMap",
             "GAPOWR",
             "NAPOWR",
             "CAOILD",
@@ -155,30 +155,30 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
             );
         }
         for name in [
-            "MaverickRound",
-            "Maverick2Round",
-            "MigRound",
-            "ASWBombLoss",
-            "HornetBombLoss",
-            "MaverickLoss",
-            "Maverick2Loss",
-            "ParaDropLoss",
-            "AirshipLoss",
-            "PlaneLoss",
-            "RotorLoss",
-            "DiscLoss",
+            "Maverick_Projectile",
+            "Maverick2_Projectile",
+            "Mig_Projectile",
+            "ASWBomb_Wreck",
+            "HornetBomb_Wreck",
+            "Maverick_Wreck",
+            "Maverick2_Wreck",
+            "ParaDrop_Wreck",
+            "Airship_Wreck",
+            "Plane_Wreck",
+            "Rotor_Wreck",
+            "Disc_Wreck",
         ] {
             let key = (Trigger::ProjectileArrived, id(name));
             assert_eq!(cfg.animations.by_key[&key].len(), 1);
         }
         for name in [
-            "GIPrimary",
-            "GIDeployedPrimary",
-            "PillboxPrimary",
-            "SentryPrimary",
-            "E2Primary",
-            "HARVPrimary",
-            "TeslaDefenseFire",
+            "E1_Primary",
+            "Para",
+            "Vulcan2",
+            "Vulcan",
+            "M1Carbine",
+            "HARV_Primary",
+            "Ability_TeslaDefenseFire",
         ] {
             let key = (Trigger::WeaponFired, c.symbols.ability(name).unwrap().0);
             assert_eq!(

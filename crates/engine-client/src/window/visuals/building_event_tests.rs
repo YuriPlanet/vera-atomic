@@ -314,7 +314,7 @@ pub(super) fn placed_building(
     let config = VisualConfig::compile("pack", &text, &compiled.rules, &compiled.symbols).unwrap();
     let yard = compiled.symbols.template(yard).unwrap();
     let building = compiled.symbols.template(name).unwrap();
-    let ability = compiled.symbols.ability("PlaceBuilding").unwrap();
+    let ability = compiled.symbols.ability("Ability_PlaceBuilding").unwrap();
     let cell = TerrainCell {
         height: 0,
         ramp: 0,
@@ -380,8 +380,8 @@ pub(super) fn placed_building(
 fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
     use engine_sim::{Command, ScopeTarget};
     for (name, yard, side, truck, counter, amount) in [
-        ("GAREFN", "GACNST", 0, "CMIN", "ChronoOre", 20),
-        ("NAREFN", "NACNST", 1, "HARV", "WarOre", 40),
+        ("GAREFN", "GACNST", 0, "CMIN", "Counter_ChronoOre", 20),
+        ("NAREFN", "NACNST", 1, "HARV", "Counter_WarOre", 40),
     ] {
         let (mut host, config, depot) = placed_building(name, yard, side);
         for _ in 0..80 {
@@ -429,9 +429,9 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
                     let pose = |name: &str| {
                         view.poses[layers.iter().position(|l| l.name == name).unwrap()]
                     };
-                    assert!(pose("Lights").is_some());
-                    assert_eq!(pose("Unload").is_some(), unloading);
-                    if let Some(VisualPose::Idle { elapsed_frames }) = pose("Unload") {
+                    assert!(pose("Layer_Lights").is_some());
+                    assert_eq!(pose("Layer_Unload").is_some(), unloading);
+                    if let Some(VisualPose::Idle { elapsed_frames }) = pose("Layer_Unload") {
                         elapsed.push(elapsed_frames);
                     }
                 }
@@ -504,9 +504,9 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
         size: [160.; 2],
     };
     for (building, yard, side, train, product) in [
-        ("GAPILE", "GACNST", 0, "TrainGI", "GI"),
-        ("NAHAND", "NACNST", 5, "TrainE2", "E2"),
-        ("YABRCK", "YACNST", 9, "TrainINIT", "INIT"),
+        ("GAPILE", "GACNST", 0, "E1_Train", "E1"),
+        ("NAHAND", "NACNST", 5, "E2_Train", "E2"),
+        ("YABRCK", "YACNST", 9, "INIT_Train", "INIT"),
     ] {
         let (mut host, config, factory) = placed_building(building, yard, side);
         let mut visuals = super::SceneVisuals::load(config, &source, host.map().bounds()).unwrap();
@@ -516,7 +516,7 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
             counter: host.symbols().counter(name).unwrap(),
             delta: 10000,
         };
-        host.step(&[credit("Money"), credit("PowerSupply")])
+        host.step(&[credit("Economy_Credits"), credit("Power_Supply")])
             .unwrap();
         host.step(&[Command::RequestAbility {
             house,

@@ -33,7 +33,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
     let ready_unit = audio
         .trigger_ui(
             AudioEvent::Ready,
-            Some(symbols.template("GTNK").unwrap().0),
+            Some(symbols.template("MTNK").unwrap().0),
             1,
             1,
             point,
@@ -60,8 +60,8 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
     for template in [
         "ATESLA",
         "TESLA",
-        "MapGAWALL",
-        "MapNAWALL",
+        "GAWALL_OnMap",
+        "NAWALL_OnMap",
         "CAOILD",
         "GAPOWR",
     ] {
@@ -88,7 +88,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
             "destroyed {template}"
         );
     }
-    for (template, asset) in [("GI", "igensqua"), ("HTNK", "vcrusha")] {
+    for (template, asset) in [("E1", "igensqua"), ("HTNK", "vcrusha")] {
         let cue = Cue {
             frame: 5,
             sequence: 0,
@@ -111,7 +111,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
     }
     for (event, assets) in [
         (
-            AudioEvent::TagEntered(symbols.tag("NAMISLReady").unwrap().0),
+            AudioEvent::TagEntered(symbols.tag("Superweapon_NAMISLReady").unwrap().0),
             ["ceva003", "csof003", "cyur003"],
         ),
         (
@@ -126,7 +126,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
             assert_eq!(audio.sound(trigger.sound).unwrap().asset, asset);
         }
     }
-    let siren = symbols.template("NukeTargetSiren").unwrap().0;
+    let siren = symbols.template("Superweapon_NukeTargetSiren").unwrap().0;
     let cue = Cue {
         frame: 1,
         sequence: 0,
@@ -148,7 +148,10 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
         sound.spatial.mode,
         crate::presentation::audio::SourceMode::Global
     );
-    for (template, asset) in [("NukeBall", "snukintr"), ("NuclearMushroom", "snukexpl")] {
+    for (template, asset) in [
+        ("Superweapon_NukeBall", "snukintr"),
+        ("Superweapon_NuclearMushroom", "snukexpl"),
+    ] {
         let template = symbols.template(template).unwrap().0;
         let cue = Cue {
             frame: 1,
@@ -171,13 +174,13 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
 
     #[cfg(feature = "window")]
     for (clip, asset) in [
-        ("twlt070", "gexpifva"),
-        ("s_bang48", "gexp11a"),
-        ("s_brnl58", "gexp14a"),
-        ("RetailDeathExplosion", "gexp14a"),
-        ("s_tumu60", "gexp15a"),
-        ("InfBlast", "gexpshaa"),
-        ("InfShock", "igenzapa"),
+        ("Anim_twlt070", "gexpifva"),
+        ("Anim_s_bang48", "gexp11a"),
+        ("Anim_s_brnl58", "gexp14a"),
+        ("Anim_RetailDeathExplosion", "gexp14a"),
+        ("Anim_s_tumu60", "gexp15a"),
+        ("Anim_InfBlast", "gexpshaa"),
+        ("Anim_InfShock", "igenzapa"),
         ("TWLT026", "gexpshaa"),
         ("TWLT036", "gexp06a"),
     ] {
@@ -197,12 +200,16 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
         let id = symbols.template(defense).unwrap().0;
         assert_eq!(visuals.definition(id).unwrap().remap, Remap::House);
         let layers = visuals.layers(id);
-        assert!(layers.iter().any(|l| l.name == "DamagedBody"));
-        assert!(layers.iter().any(|l| l.name == "Active" && l.pickable));
+        assert!(layers.iter().any(|l| l.name == "Layer_DamagedBody"));
         assert!(
             layers
                 .iter()
-                .any(|l| l.name == "ActiveDamaged" && l.pickable)
+                .any(|l| l.name == "Layer_Active" && l.pickable)
+        );
+        assert!(
+            layers
+                .iter()
+                .any(|l| l.name == "Layer_ActiveDamaged" && l.pickable)
         );
         assert_eq!(
             visuals.periodic_emitters(id).len(),
@@ -216,15 +223,20 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
                 .filter_map(|style| style.beam())
                 .collect::<Vec<_>>(),
             if defense == "TESLA" {
-                vec!["tesladefense"]
+                vec!["beam_tesladefense"]
             } else {
                 vec![]
             }
         );
     }
     let nacnst = symbols.template("NACNST").unwrap().0;
-    assert!(!visuals.layers(nacnst).iter().any(|l| l.name == "Activity"));
-    for beacon in ["Beacon", "BeaconDamaged"] {
+    assert!(
+        !visuals
+            .layers(nacnst)
+            .iter()
+            .any(|l| l.name == "Layer_Activity")
+    );
+    for beacon in ["Layer_Beacon", "Layer_BeaconDamaged"] {
         assert!(
             visuals
                 .layers(nacnst)
@@ -233,7 +245,7 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
         );
     }
     let he_warhead = named_id(symbols, RuleKind::Warhead, "HE");
-    for inf in ["GI", "E2", "ENGINEER"] {
+    for inf in ["E1", "E2", "ENGINEER"] {
         let def = visuals
             .definition(symbols.template(inf).unwrap().0)
             .unwrap();
@@ -243,10 +255,10 @@ fn skirmish_pack_audio_visual_and_hotkey_parity() {
         visuals
             .layers(nacnst)
             .iter()
-            .any(|l| l.name == "RepairIcon")
+            .any(|l| l.name == "Layer_RepairIcon")
     );
     assert_eq!(
-        visuals.emitters(symbols.template("GTNK").unwrap().0).len(),
+        visuals.emitters(symbols.template("MTNK").unwrap().0).len(),
         1
     );
 }

@@ -198,7 +198,7 @@ fn new_match_with_fog(input: Compilation, fog_mode: Option<engine_schema::FogMod
         fog_mode,
         ..InitialScene::default()
     };
-    for (name, x) in [("OreField", 4), ("GemField", 24)] {
+    for (name, x) in [("TileResource_OreField", 4), ("TileResource_GemField", 24)] {
         let id = resource(&input.symbols, name);
         for y in 15..19 {
             scene.resources.push(InitialTileResource {
@@ -274,7 +274,7 @@ fn yr_core_ecology_matches_on_all_three_paths() {
     let inputs = inputs();
     let symbols = inputs[0].symbols.clone();
     for input in &inputs {
-        for name in ["TIBTRE03", "MapCAFNCP", "MapCRATE", "MapWCRATE", "TREE36"] {
+        for name in ["TIBTRE03", "CAFNCP", "CRATE", "WCRATE", "TREE36"] {
             assert_eq!(
                 input.symbols.template(name),
                 symbols.template(name),
@@ -290,21 +290,21 @@ fn yr_core_ecology_matches_on_all_three_paths() {
     let player = HouseId(0);
     let neutral = HouseId(2);
     m.step(&[
-        spawn(&symbols, neutral, "NeutralMarker", 31, 31),
-        spawn(&symbols, neutral, "MapCRATE", 6, 4),
-        spawn(&symbols, neutral, "MapCAFNCP", 6, 6),
+        spawn(&symbols, neutral, "Terrain_NeutralMarker", 31, 31),
+        spawn(&symbols, neutral, "CRATE", 6, 4),
+        spawn(&symbols, neutral, "CAFNCP", 6, 6),
         spawn(&symbols, neutral, "TIBTRE03", 20, 25),
-        spawn(&symbols, player, "GTNK", 5, 6),
-        spawn(&symbols, player, "GI", 5, 4),
+        spawn(&symbols, player, "MTNK", 5, 6),
+        spawn(&symbols, player, "E1", 5, 4),
     ]);
     let find = |s: &Sim, name: &str| {
         s.entities()
             .find(|&id| s.template(id) == symbols.template(name))
     };
-    for name in ["MapCRATE", "MapCAFNCP", "TIBTRE03"] {
+    for name in ["CRATE", "CAFNCP", "TIBTRE03"] {
         assert!(find(&m.sims[0], name).is_some(), "{name}");
     }
-    let orders = [("GI", 4), ("GTNK", 6)].map(|(name, y)| Command::Move {
+    let orders = [("E1", 4), ("MTNK", 6)].map(|(name, y)| Command::Move {
         house: player,
         entities: vec![find(&m.sims[0], name).unwrap()],
         target: CellCoord { x: 6, y },
@@ -313,15 +313,15 @@ fn yr_core_ecology_matches_on_all_three_paths() {
     m.step(&orders);
     m.until(80);
     let sim = &m.sims[0];
-    assert!(find(sim, "MapCRATE").is_none());
+    assert!(find(sim, "CRATE").is_none());
     assert_eq!(
         sim.counter(
             ScopeTarget::House(player),
-            symbols.counter("Money").unwrap()
+            symbols.counter("Economy_Credits").unwrap()
         ),
         Some(2000)
     );
-    assert!(find(sim, "MapCAFNCP").is_none());
+    assert!(find(sim, "CAFNCP").is_none());
     let mut seeded = false;
     for _ in 0..5000 {
         m.sims[0].visit_tile_resources(|v| {
@@ -362,7 +362,7 @@ fn exercise(inputs: [Compilation; 3]) {
     let a = HouseId(0);
     let b = HouseId(1);
     let neutral = HouseId(2);
-    let money = symbols.counter("Money").unwrap();
+    let money = symbols.counter("Economy_Credits").unwrap();
     let funds = |h| Command::AddCounter {
         target: ScopeTarget::House(h),
         counter: money,
@@ -383,15 +383,15 @@ fn exercise(inputs: [Compilation; 3]) {
     m.step(&[
         funds(a),
         funds(b),
-        spawn(&symbols, neutral, "NeutralMarker", 31, 31),
+        spawn(&symbols, neutral, "Terrain_NeutralMarker", 31, 31),
         spawn(&symbols, a, "AMCV", 4, 5),
         spawn(&symbols, b, "SMCV", 25, 5),
         spawn(&symbols, neutral, "CAOILD", 13, 18),
         spawn(&symbols, a, "ENGINEER", 12, 18),
     ]);
     m.step(&[
-        cast(a, find(&m, "AMCV"), "Deploy"),
-        cast(b, find(&m, "SMCV"), "DeploySoviet"),
+        cast(a, find(&m, "AMCV"), "AMCV_Deploy"),
+        cast(b, find(&m, "SMCV"), "SMCV_Deploy"),
     ]);
     let yard = find(&m, "GACNST");
     let soviet = find(&m, "NACNST");
@@ -401,7 +401,7 @@ fn exercise(inputs: [Compilation; 3]) {
     );
     let engineer = find(&m, "ENGINEER");
     let oil = find(&m, "CAOILD");
-    m.step(&[cast(a, engineer, "CaptureBuilding")]);
+    m.step(&[cast(a, engineer, "Engineer_Capture")]);
     m.step(&[Command::SelectAbilityTarget {
         stage: 0,
         attempt: 0,
@@ -435,21 +435,21 @@ fn exercise(inputs: [Compilation; 3]) {
     ] {
         m.step(&[spawn(&symbols, h, name, x, y)]);
         let building = find(&m, name);
-        m.step(&[cast(h, building, "PlaceBuilding")]);
+        m.step(&[cast(h, building, "Ability_PlaceBuilding")]);
         m.place(building);
     }
     m.step(&[
-        cast(a, yard, "BuildGAWALL"),
-        cast(b, soviet, "BuildNAWALL"),
-        cast(a, yard, "BuildGAPOWR"),
-        cast(b, soviet, "BuildNAPOWR"),
-        cast(a, find(&m, "GAPILE"), "TrainGI"),
-        cast(b, find(&m, "NAHAND"), "TrainE2"),
+        cast(a, yard, "GAWALL_Build"),
+        cast(b, soviet, "NAWALL_Build"),
+        cast(a, yard, "GAPOWR_Build"),
+        cast(b, soviet, "NAPOWR_Build"),
+        cast(a, find(&m, "GAPILE"), "E1_Train"),
+        cast(b, find(&m, "NAHAND"), "E2_Train"),
     ]);
     m.until(24 + transit);
     let war = find(&m, "HARV");
     // Pin the Soviet worker to the first gem cell.
-    let gems = resource(&symbols, "GemField");
+    let gems = resource(&symbols, "TileResource_GemField");
     m.step(&[Command::Gather {
         house: b,
         entities: vec![war],
@@ -463,30 +463,30 @@ fn exercise(inputs: [Compilation; 3]) {
             .unwrap()
     };
     for (h, name, x, power) in [(a, "GAPOWR", 9, 200), (b, "NAPOWR", 19, 150)] {
-        assert_eq!(balance(&m, h, "PowerSupply"), 0);
-        assert_eq!(balance(&m, h, "PowerDemand"), 60);
+        assert_eq!(balance(&m, h, "Power_Supply"), 0);
+        assert_eq!(balance(&m, h, "Power_Demand"), 60);
         m.step(&[spawn(&symbols, h, name, x, 10)]);
         let plant = find(&m, name);
-        m.step(&[cast(h, plant, "PlaceBuilding")]);
+        m.step(&[cast(h, plant, "Ability_PlaceBuilding")]);
         m.place(plant);
-        assert_eq!(balance(&m, h, "PowerSupply"), power);
+        assert_eq!(balance(&m, h, "Power_Supply"), power);
     }
     let chrono = find(&m, "CMIN");
     m.until(260);
     for (h, name) in [(a, "GAWALL"), (b, "NAWALL")] {
         let wall = find(&m, name);
-        m.step(&[cast(h, wall, "PlaceBuilding")]);
+        m.step(&[cast(h, wall, "Ability_PlaceBuilding")]);
         m.place(wall);
     }
     find(&m, "E2");
-    m.step(&[cast(a, find(&m, "GI"), "GIDeploy")]);
-    m.step(&[cast(a, find(&m, "GI_Deployed"), "GIUndeploy")]);
-    find(&m, "GI");
+    m.step(&[cast(a, find(&m, "E1"), "E1_Deploy")]);
+    m.step(&[cast(a, find(&m, "E1_FormDeployed"), "E1_Undeploy")]);
+    find(&m, "E1");
 
-    m.step(&[spawn(&symbols, a, "GTNK", 12, 26)]);
-    let tank = find(&m, "GTNK");
-    let xp = symbols.counter("CombatXP").unwrap();
-    for (delta, badge) in [(2100, "Veteran"), (2100, "Elite")] {
+    m.step(&[spawn(&symbols, a, "MTNK", 12, 26)]);
+    let tank = find(&m, "MTNK");
+    let xp = symbols.counter("Rank_Experience").unwrap();
+    for (delta, badge) in [(2100, "Rank_Veteran"), (2100, "Rank_Elite")] {
         m.step(&[Command::AddCounter {
             target: ScopeTarget::Entity(tank),
             counter: xp,
@@ -501,7 +501,7 @@ fn exercise(inputs: [Compilation; 3]) {
             && m.sims[0].route_service_ticks(chrono).is_some()
             && m.sims[0].counter(
                 ScopeTarget::Entity(chrono),
-                symbols.counter("ChronoOre").unwrap(),
+                symbols.counter("Counter_ChronoOre").unwrap(),
             ) == Some(20)
         {
             docked.get_or_insert(m.frame);
@@ -519,7 +519,7 @@ fn exercise(inputs: [Compilation; 3]) {
             2,
             "{name} production"
         );
-        assert!(balance(&m, h, "PowerSupply") > 0);
+        assert!(balance(&m, h, "Power_Supply") > 0);
     }
     assert_eq!(m.sims[0].owner(chrono), Some(a));
     assert_eq!(m.sims[0].owner(war), Some(b));
@@ -529,57 +529,60 @@ fn exercise(inputs: [Compilation; 3]) {
             .counter(ScopeTarget::Entity(id), symbols.counter(key).unwrap())
             .unwrap()
     };
-    assert!(cargo(&m, chrono, "ChronoOre") < 20);
-    assert!(cargo(&m, war, "WarGem") > 12);
+    assert!(cargo(&m, chrono, "Counter_ChronoOre") < 20);
+    assert!(cargo(&m, war, "Counter_WarGem") > 12);
     assert_eq!(
-        balance(&m, a, "Money"),
+        balance(&m, a, "Economy_Credits"),
         11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
     );
-    assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100);
+    assert_eq!(balance(&m, b, "Economy_Credits"), 10000 - 600 - 100 - 100);
     m.step(&[
-        cast(a, yard, "RepackAllied"),
-        cast(b, soviet, "RepackSoviet"),
+        cast(a, yard, "GACNST_Repack"),
+        cast(b, soviet, "NACNST_Repack"),
     ]);
     find(&m, "AMCV");
     find(&m, "SMCV");
     m.until(750 + transit);
     assert_eq!(
-        balance(&m, a, "Money"),
+        balance(&m, a, "Economy_Credits"),
         11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
     );
     m.until(780 + transit);
     assert_eq!(
-        balance(&m, a, "Money"),
+        balance(&m, a, "Economy_Credits"),
         11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
     );
     m.until(1150 + transit);
-    assert_eq!(cargo(&m, war, "WarGem"), 40);
-    assert!(cargo(&m, chrono, "ChronoOre") > 0);
+    assert_eq!(cargo(&m, war, "Counter_WarGem"), 40);
+    assert!(cargo(&m, chrono, "Counter_ChronoOre") > 0);
     m.until(1520 + transit);
-    assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100 + 40 * 50);
-    assert_eq!(cargo(&m, war, "WarGem"), 0);
+    assert_eq!(
+        balance(&m, b, "Economy_Credits"),
+        10000 - 600 - 100 - 100 + 40 * 50
+    );
+    assert_eq!(cargo(&m, war, "Counter_WarGem"), 0);
     // Keep the calibrated economic sequence intact. Only the direct
     // runtime input previews the command before all three submit it.
     let barracks = find(&m, "GAPILE");
-    let toggle = symbols.ability("TogglePower").unwrap();
+    let toggle = symbols.ability("Structure_TogglePower").unwrap();
     assert_eq!(
         m.sims[2].observe_ability_admission(a, barracks, toggle, &mut 4096),
         Ok(false)
     );
     m.check();
-    m.step(&[spawn(&symbols, a, "MapNAPSIS", 17, 26)]);
-    let radar = find(&m, "MapNAPSIS");
-    let load = cargo(&m, radar, "PowerUse");
+    m.step(&[spawn(&symbols, a, "NAPSIS_OnMap", 17, 26)]);
+    let radar = find(&m, "NAPSIS_OnMap");
+    let load = cargo(&m, radar, "Power_Consumption");
     assert!(load > 0);
-    let demand = balance(&m, a, "PowerDemand");
+    let demand = balance(&m, a, "Power_Demand");
     for expected in [demand - load, demand] {
         assert_eq!(
             m.sims[2].observe_ability_admission(a, radar, toggle, &mut 4096),
             Ok(true)
         );
         m.check();
-        m.step(&[cast(a, radar, "TogglePower")]);
-        assert_eq!(balance(&m, a, "PowerDemand"), expected);
+        m.step(&[cast(a, radar, "Structure_TogglePower")]);
+        assert_eq!(balance(&m, a, "Power_Demand"), expected);
     }
     println!(
         "yr-core: {} matching frames, final={:016x}",
@@ -644,17 +647,17 @@ RouteCycle.AutoStart=yes
         "RouteCycle.DepotLink=Origin\n[Ability:Dispatch]\nTriggerMode=Active\nQueueManager=Work\nChargeTime=5\nProductPlacement=Exit\nProduceEntity=Carrier\nDataLink=Origin",
     );
     for entry in [
-        "Dispatch.Product=Carrier\nDispatch.Link=Origin\nDispatch.Queue=Work\nDispatch.Frames=5",
-        "@Preset=YRDispatch(Product=Carrier,Link=Origin,Queue=Work,Frames=5)",
+        "LaunchAircraft.Product=Carrier\nLaunchAircraft.Link=Origin\nLaunchAircraft.Queue=Work\nLaunchAircraft.Frames=5",
+        "@Preset=YRLaunchAircraft(Product=Carrier,Link=Origin,Queue=Work,Frames=5)",
     ] {
         assert_eq!(expand(&format!("[Ability:Dispatch]\n{entry}")), native);
     }
     let native = expand(
-        "RouteCycle.DepotLink=HomeOfCarrier\n[DataLink:HomeOfCarrier]\nOnSourceLost=FollowTransform\nRetainQueue=Work\nReuseDelay=9\n[Ability:Dispatch]\nTriggerMode=Auto\nQueueManager=Work\nChargeTime=1\nProductPlacement=Exit\nProduceEntity=Carrier\nDataLink=HomeOfCarrier",
+        "RouteCycle.DepotLink=Carrier_Home\n[DataLink:Carrier_Home]\nOnSourceLost=FollowTransform\nRetainQueue=Work\nReuseDelay=9\n[Ability:Dispatch]\nTriggerMode=Auto\nQueueManager=Work\nChargeTime=1\nProductPlacement=Exit\nProduceEntity=Carrier\nDataLink=Carrier_Home",
     );
     for call in [
-        "Workforce.Product=Carrier\nWorkforce.Queue=Work\nWorkforce.Delay=9",
-        "@Preset=YRWorkforce(Product=Carrier,Queue=Work,Delay=9)",
+        "WorkerPool.Product=Carrier\nWorkerPool.Queue=Work\nWorkerPool.Delay=9",
+        "@Preset=YRWorkerPool(Product=Carrier,Queue=Work,Delay=9)",
     ] {
         assert_eq!(expand(&format!("[Ability:Dispatch]\n{call}")), native);
     }
@@ -700,14 +703,14 @@ Aim.ReturnRate=0
 "#;
     let sugar = r#"
 [Locomotor:Scout]
-Drive.Speed=5.5
-Drive.TurnRate=6.5
+GroundTravel.Speed=5.5
+GroundTravel.TurnRate=6.5
 [Locomotor:Arc]
-Cannon.Forward=128
-Cannon.Left=-32
-Cannon.Height=64
-Cannon.Gravity=8
-Cannon.Pivot=-80
+BallisticShell.Forward=128
+BallisticShell.Left=-32
+BallisticShell.Height=64
+BallisticShell.Gravity=8
+BallisticShell.Pivot=-80
 [SearchArea:Near]
 Radius=3
 [Ability:Respond]
@@ -717,13 +720,13 @@ SearchArea=Near
 Effects=Eff_DealDamage(Target,10)
 [Entity:Post]
 Abilities=Respond
-Emplacement.ROT=8
+FixedTurret.ROT=8
 "#;
     let explicit = r#"
 [Locomotor:Scout]
-@Preset=YRDrive(Speed=5.5,TurnRate=6.5)
+@Preset=YRGroundTravel(Speed=5.5,TurnRate=6.5)
 [Locomotor:Arc]
-@Preset=YRCannon(Forward=128,Left=-32,Height=64,Gravity=8,Pivot=-80)
+@Preset=YRBallisticShell(Forward=128,Left=-32,Height=64,Gravity=8,Pivot=-80)
 [SearchArea:Near]
 Radius=3
 [Ability:Respond]
@@ -733,7 +736,7 @@ SearchArea=Near
 Effects=Eff_DealDamage(Target,10)
 [Entity:Post]
 Abilities=Respond
-@Preset=YREmplacement(Rate=8)
+@Preset=YRFixedTurret(Rate=8)
 "#;
     let compile = |text: &str| {
         let mut all = layers.clone();
@@ -748,12 +751,12 @@ Abilities=Respond
         assert_eq!(compile(text).unwrap().rules.to_bytes(), reference);
     }
     for bad in [
-        "[Entity:Post]\nEmplacement.ROT=129",
-        "[Locomotor:A]\nCannon.Forward=12\nCannon.Height=7\nCannon.Gravity=0",
-        "[Ability:Order]\nTrain.Frames=1\nTrain.Queue=Line\nTrain.Cost=1",
-        "[Entity:Station]\nPlant.Refund=200\nPlant.Supply=2001",
-        "[Entity:Truck]\nMiner.Capacity=0",
-        "[Locomotor:A]\nDrive.Speed=6\n@Preset=YRDrive(Speed=6,TurnRate=5)",
+        "[Entity:Post]\nFixedTurret.ROT=129",
+        "[Locomotor:A]\nBallisticShell.Forward=12\nBallisticShell.Height=7\nBallisticShell.Gravity=0",
+        "[Ability:Order]\nTrainUnit.Frames=1\nTrainUnit.Queue=Line\nTrainUnit.Cost=1",
+        "[Entity:Station]\nPowerGenerator.Refund=200\nPowerGenerator.Supply=2001",
+        "[Entity:Truck]\nHarvestOre.Capacity=0",
+        "[Locomotor:A]\nGroundTravel.Speed=6\n@Preset=YRGroundTravel(Speed=6,TurnRate=5)",
     ] {
         let diagnostics = compile(bad).expect_err("invalid preset must fail");
         assert!(
@@ -771,14 +774,14 @@ fn yr_core_shared_factory_lines_reject_conflicting_exit_geometry() {
     let mut layers = input.layers().collect::<Vec<_>>();
     layers.push(IniLayer {
         name: "patch.ini",
-        text: "[Entity:NAHAND]\nFactory.ExitX=4\n",
+        text: "[Entity:NAHAND]\nProductionFacility.ExitX=4\n",
     });
     let failure = compile_layers(&layers).expect_err("inconsistent shared queue");
     assert!(
-        failure
-            .iter()
-            .any(|d| d.message.contains("QueueManager:InfantryQueue")
-                && d.message.contains("incompatible")),
+        failure.iter().any(|d| d
+            .message
+            .contains("QueueManager:QueueManager_InfantryQueue")
+            && d.message.contains("incompatible")),
         "{failure:?}"
     );
 }

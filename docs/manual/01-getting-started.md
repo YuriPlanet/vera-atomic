@@ -34,7 +34,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 ./scripts/play.ps1
 ```
 
-- 关闭窗口。在 `scene.ini` 的 `[House:0]` 下，将 `Counter.Money=10000` 改成 `Counter.Money=15000`。这是该玩家的初值，允许范围由阵营计数器定义。
+- 关闭窗口。在 `scene.ini` 的 `[House:0]` 下，将 `Counter.Economy_Credits=10000` 改成 `Counter.Economy_Credits=15000`。这是该玩家的初值，允许范围由阵营计数器定义。
 - 重新运行 `./scripts/play.ps1`，确认资金为 15,000，其他玩家仍从 10,000 起步。练习结束后恢复原值。CnCNet 开局仍使用房间配置。
 - 要让某个单位拥有独立的计数器，请参阅[计数器](02-entities-and-world.md#计数器)。
 

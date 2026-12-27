@@ -9,11 +9,11 @@ fn retail_directional_flashes_and_translucency() {
     let (host, mut view) = setup();
     let mut cues = Vec::new();
     for (row, (unit, skill)) in [
-        ("GI", "GIPrimary"),
-        ("GI_Deployed", "GIDeployedPrimary"),
-        ("GAPILL", "PillboxPrimary"),
-        ("NALASR", "SentryPrimary"),
-        ("HTK", "HTKSecondary"),
+        ("E1", "E1_Primary"),
+        ("E1_FormDeployed", "Para"),
+        ("GAPILL", "Vulcan2"),
+        ("NALASR", "Vulcan"),
+        ("HTK", "FlakTrackAAGun"),
     ]
     .into_iter()
     .enumerate()
@@ -52,7 +52,7 @@ fn retail_directional_flashes_and_translucency() {
             .animations
             .clips
             .iter()
-            .position(|c| c.name == "piffpiff")
+            .position(|c| c.name == "Anim_piffpiff")
             .unwrap();
         let expected = assets.animation_frame(cfg, hit, tick - 1).unwrap();
         let mut muzzles = view.sprites.clone();
@@ -99,7 +99,16 @@ fn retail_directional_flashes_and_translucency() {
         if tick <= 6 {
             let (cfg, assets) = view.assets.as_mut().unwrap();
             for (i, (x, y)) in RING.into_iter().enumerate() {
-                let dir = ["MGN", "MGNE", "MGE", "MGSE", "MGS", "MGSW", "MGW", "MGNW"][i];
+                let dir = [
+                    "Anim_MGN",
+                    "Anim_MGNE",
+                    "Anim_MGE",
+                    "Anim_MGSE",
+                    "Anim_MGS",
+                    "Anim_MGSW",
+                    "Anim_MGW",
+                    "Anim_MGNW",
+                ][i];
                 let index = cfg
                     .animations
                     .clips

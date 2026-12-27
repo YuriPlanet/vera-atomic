@@ -377,7 +377,9 @@ impl App {
         if self.popups.result.finished() {
             return out;
         }
-        let lines = self.hotkeys.instructions();
+        let lines = self
+            .hotkeys
+            .instructions(self.sidebar.as_ref().map(|s| s.model()), &config.nodes);
         let confirmation = self.display.seconds_left(std::time::Instant::now());
         if confirmation.is_none()
             && lines.is_none()

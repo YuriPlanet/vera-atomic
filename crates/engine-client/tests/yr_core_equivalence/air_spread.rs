@@ -20,7 +20,7 @@ fn scenario() -> (Match, Symbols) {
 fn burst(s: &Symbols, center: EntityId) -> Command {
     Command::AddCounter {
         target: ScopeTarget::Entity(center),
-        counter: s.counter("TestBurst").unwrap(),
+        counter: s.counter("Test_Burst").unwrap(),
         delta: 1,
     }
 }
@@ -29,11 +29,11 @@ fn burst(s: &Symbols, center: EntityId) -> Command {
 fn half_cell_splash_falls_off_above_and_below_its_center() {
     let (mut game, s) = scenario();
     game.step(&[
-        spawn(&s, PLAYER, "TestBurstCenter", 5, 5),
-        spawn(&s, PLAYER, "TestAscending", 5, 5),
+        spawn(&s, PLAYER, "Test_BurstCenter", 5, 5),
+        spawn(&s, PLAYER, "Test_Ascending", 5, 5),
     ]);
-    let center = unit(&game.sims[0], &s, "TestBurstCenter");
-    let witness = unit(&game.sims[0], &s, "TestAscending");
+    let center = unit(&game.sims[0], &s, "Test_BurstCenter");
+    let witness = unit(&game.sims[0], &s, "Test_Ascending");
     let mut samples = Vec::new();
     for _ in 0..7 {
         let sim = &game.sims[0];
@@ -70,7 +70,7 @@ fn half_cell_splash_excludes_held_v3_and_hits_the_released_round() {
         entities: vec![launcher],
         target: AbilityTarget::Cell(CellCoord { x: 15, y: 12 }),
     }]);
-    let round = unit(&game.sims[0], &s, "RoundV3Primary");
+    let round = unit(&game.sims[0], &s, "V3Launcher_Projectile");
     assert!(game.sims[0].held_direction(round).is_some());
     game.step(&[burst(&s, round)]);
     assert_eq!(game.sims[0].health(round), Some((50, 50)));

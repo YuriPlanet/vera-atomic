@@ -21,9 +21,9 @@ fn pack_threat_real_scene_distinguishes_routes() {
     .unwrap();
     let hot = |&cell: &CellCoord| threat.weighted(PLAYER, cell, 1).unwrap() > 0;
     let host = &mut session.host;
-    let direct = entity(host, "GTNK");
+    let direct = entity(host, "MTNK");
     let avoid = entity(host, "HTNK");
-    let source = entity(host, "ThreatSource");
+    let source = entity(host, "Test_ThreatSource");
     let targets = [
         (direct, CellCoord { x: 94, y: 54 }),
         (avoid, CellCoord { x: 94, y: 55 }),

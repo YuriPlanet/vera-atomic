@@ -30,12 +30,12 @@ fn skirmish_pack_sidebar_uses_resolved_rules_and_explicit_tactical_bindings() {
     }
     let deploy = sidebar.tactical_bindings(TacticalAbility::Deploy);
     for name in [
-        "Deploy",
-        "DeploySoviet",
-        "RepackAllied",
-        "RepackSoviet",
-        "GIDeploy",
-        "GIUndeploy",
+        "AMCV_Deploy",
+        "SMCV_Deploy",
+        "GACNST_Repack",
+        "NACNST_Repack",
+        "E1_Deploy",
+        "E1_Undeploy",
     ] {
         let ability = compiled.symbols.ability(name).unwrap();
         assert!(
@@ -44,12 +44,12 @@ fn skirmish_pack_sidebar_uses_resolved_rules_and_explicit_tactical_bindings() {
         );
     }
     for (name, panel) in [
-        ("BuildGAPOWR", "Construction"),
-        ("BuildNAPOWR", "Construction"),
-        ("TrainGI", "Infantry"),
-        ("TrainE2", "Infantry"),
-        ("TrainGTNK", "Vehicles"),
-        ("TrainHTNK", "Vehicles"),
+        ("GAPOWR_Build", "Panel_Construction"),
+        ("NAPOWR_Build", "Panel_Construction"),
+        ("E1_Train", "Panel_Infantry"),
+        ("E2_Train", "Panel_Infantry"),
+        ("MTNK_Train", "Panel_Vehicles"),
+        ("HTNK_Train", "Panel_Vehicles"),
     ] {
         let button = UiButtonId(named_id(&compiled.symbols, RuleKind::UiButton, name));
         assert_eq!(
@@ -57,20 +57,20 @@ fn skirmish_pack_sidebar_uses_resolved_rules_and_explicit_tactical_bindings() {
             compiled.symbols.ability(name)
         );
     }
-    let defense = sidebar.panel_id("Defense").unwrap();
+    let defense = sidebar.panel_id("Panel_Defense").unwrap();
     for (button, ability) in [
-        ("CallAmericanParaDropSpecial", "AmericanParaDropSpecial"),
-        ("CallParaDropSpecial", "ParaDropSpecial"),
-        ("CallParaDropSoviet", "ParaDropSoviet"),
-        ("CallParaDropYuri", "ParaDropYuri"),
-        ("CallSpyPlaneSpecial", "SpyPlaneSpecial"),
-        ("CallPsychicReveal", "PsychicRevealSpecial"),
-        ("CallIronCurtain", "IronCurtainSpecial"),
-        ("CallGeneticConverter", "GeneticConverterSpecial"),
-        ("CallChronoSphere", "ChronoSphereSpecial"),
-        ("CallPsychicDominator", "PsychicDominatorSpecial"),
-        ("CallLightningStorm", "LightningStormSpecial"),
-        ("CallNuke", "NukeSpecial"),
+        ("AmericanParaDropSpecial_Button", "AmericanParaDropSpecial"),
+        ("ParaDropSpecial_Button", "ParaDropSpecial"),
+        ("ParaDropSoviet_Button", "Ability_ParaDropSoviet"),
+        ("ParaDropYuri_Button", "Ability_ParaDropYuri"),
+        ("SpyPlaneSpecial_Button", "SpyPlaneSpecial"),
+        ("PsychicReveal_Button", "PsychicRevealSpecial"),
+        ("IronCurtain_Button", "IronCurtainSpecial"),
+        ("GeneticConverter_Button", "GeneticConverterSpecial"),
+        ("ChronoSphere_Button", "ChronoSphereSpecial"),
+        ("PsychicDominator_Button", "PsychicDominatorSpecial"),
+        ("LightningStorm_Button", "LightningStormSpecial"),
+        ("Nuke_Button", "NukeSpecial"),
     ] {
         let button = UiButtonId(named_id(&compiled.symbols, RuleKind::UiButton, button));
         assert_eq!(
@@ -132,11 +132,11 @@ fn skirmish_pack_audio_binds_mobile_unit_commands_and_weapons() {
         "SMCV",
         "CMIN",
         "HARV",
-        "GI",
-        "GI_Deployed",
+        "E1",
+        "E1_FormDeployed",
         "E2",
         "ENGINEER",
-        "GTNK",
+        "MTNK",
         "HTNK",
         "FV",
         "HTK",
@@ -157,16 +157,16 @@ fn skirmish_pack_audio_binds_mobile_unit_commands_and_weapons() {
         surface_id: 0,
     };
     for (name, ability) in [
-        ("GI", "GIPrimary"),
-        ("GI_Deployed", "GIDeployedPrimary"),
-        ("E2", "E2Primary"),
-        ("GTNK", "GTNKPrimary"),
-        ("HTNK", "HTNKPrimary"),
-        ("FV", "FVPrimary"),
-        ("HTK", "HTKPrimary"),
-        ("HARV", "HARVPrimary"),
-        ("GAPILL", "PillboxPrimary"),
-        ("NALASR", "SentryPrimary"),
+        ("E1", "E1_Primary"),
+        ("E1_FormDeployed", "Para"),
+        ("E2", "M1Carbine"),
+        ("MTNK", "105mm"),
+        ("HTNK", "120mm"),
+        ("FV", "HoverMissile"),
+        ("HTK", "HTK_Primary"),
+        ("HARV", "HARV_Primary"),
+        ("GAPILL", "Vulcan2"),
+        ("NALASR", "Vulcan"),
     ] {
         let cue = Cue {
             frame: 1,
@@ -206,11 +206,11 @@ fn skirmish_pack_schp_and_hind_bind_deploy_and_weapon_audio() {
         surface_id: 0,
     };
     for (template, ability, asset) in [
-        ("SCHP", "SCHPPrimary", "vchoa1a"),
-        ("SCHP", "SCHPPrimaryElite", "vchoa1a"),
-        ("SCHPDEPL", "160mm", "vchoat2a"),
-        ("SCHPDEPL", "160mmE", "vchoat2a"),
-        ("HIND", "HINDPrimary", "vchoa1a"),
+        ("SCHP", "SCHP_Primary", "vchoa1a"),
+        ("SCHP", "SCHP_PrimaryElite", "vchoa1a"),
+        ("SCHP_FormDeployed", "160mm", "vchoat2a"),
+        ("SCHP_FormDeployed", "160mmE", "vchoat2a"),
+        ("HIND", "HIND_Primary", "vchoa1a"),
     ] {
         let cue = Cue {
             frame: 1,
@@ -242,7 +242,7 @@ fn skirmish_pack_schp_and_hind_bind_deploy_and_weapon_audio() {
             old_template: compiled.symbols.template("SCHP").unwrap().0,
             old_pose: Some(pose),
             new_entity: Handle(2),
-            new_template: compiled.symbols.template("SCHPDEPL").unwrap().0,
+            new_template: compiled.symbols.template("SCHP_FormDeployed").unwrap().0,
             new_pose: pose,
         },
     };
@@ -329,7 +329,7 @@ fn place_building(
     y: i32,
 ) -> EntityId {
     let id = spawn_template(sim, symbols, name, house, x, y);
-    let place = symbols.ability("PlaceBuilding").unwrap();
+    let place = symbols.ability("Ability_PlaceBuilding").unwrap();
     sim.step(&[Command::RequestAbility {
         house,
         caster: id.into(),
@@ -359,15 +359,15 @@ fn skirmish_pack_parallel_defense_queue_rally_and_sort_weights() {
         let id = named_id(symbols, RuleKind::UiButton, name) as usize;
         compiled.rules.ui_buttons[id].sort_weight.unwrap()
     };
-    assert!(button_weight("BuildGAPOWR") < button_weight("BuildGAWEAP"));
-    assert!(button_weight("BuildGAWEAP") < button_weight("BuildGAAIRC"));
-    assert!(button_weight("BuildGAPILL") < button_weight("BuildATESLA"));
-    assert!(button_weight("TrainGI") < button_weight("TrainENGINEER"));
-    assert!(button_weight("TrainCMIN") <= button_weight("TrainGTNK"));
-    assert!(button_weight("TrainGTNK") < button_weight("TrainAMCV"));
+    assert!(button_weight("GAPOWR_Build") < button_weight("GAWEAP_Build"));
+    assert!(button_weight("GAWEAP_Build") < button_weight("GAAIRC_Build"));
+    assert!(button_weight("GAPILL_Build") < button_weight("ATESLA_Build"));
+    assert!(button_weight("E1_Train") < button_weight("ENGINEER_Train"));
+    assert!(button_weight("CMIN_Train") <= button_weight("MTNK_Train"));
+    assert!(button_weight("MTNK_Train") < button_weight("AMCV_Train"));
 
     let mut sim = flat_skirmish_sim(&compiled, 2);
-    let money = symbols.counter("Money").unwrap();
+    let money = symbols.counter("Economy_Credits").unwrap();
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
         counter: money,
@@ -382,27 +382,35 @@ fn skirmish_pack_parallel_defense_queue_rally_and_sort_weights() {
         Command::RequestAbility {
             house: PLAYER,
             caster: yard.into(),
-            ability: symbols.ability("BuildGAPOWR").unwrap(),
+            ability: symbols.ability("GAPOWR_Build").unwrap(),
         },
         Command::RequestAbility {
             house: PLAYER,
             caster: yard.into(),
-            ability: symbols.ability("BuildGAPILL").unwrap(),
+            ability: symbols.ability("GAPILL_Build").unwrap(),
         },
         Command::RequestAbility {
             house: PLAYER,
             caster: barracks.into(),
-            ability: symbols.ability("TrainGI").unwrap(),
+            ability: symbols.ability("E1_Train").unwrap(),
         },
     ])
     .unwrap();
 
-    let building_q = QueueManagerId(named_id(symbols, RuleKind::QueueManager, "BuildingQueue"));
-    let defense_q = QueueManagerId(named_id(symbols, RuleKind::QueueManager, "DefenseQueue"));
+    let building_q = QueueManagerId(named_id(
+        symbols,
+        RuleKind::QueueManager,
+        "QueueManager_BuildingQueue",
+    ));
+    let defense_q = QueueManagerId(named_id(
+        symbols,
+        RuleKind::QueueManager,
+        "QueueManager_DefenseQueue",
+    ));
     assert_eq!(sim.house_production_queue(PLAYER, building_q).len(), 1);
     assert_eq!(sim.house_production_queue(PLAYER, defense_q).len(), 1);
 
-    let gi_template = symbols.template("GI").unwrap();
+    let gi_template = symbols.template("E1").unwrap();
     let mut spawned_gi = None;
     for _ in 0..200 {
         sim.step(&[]).unwrap();
@@ -414,7 +422,7 @@ fn skirmish_pack_parallel_defense_queue_rally_and_sort_weights() {
             break;
         }
     }
-    let gi = spawned_gi.expect("GI trained");
+    let gi = spawned_gi.expect("E1 trained");
     let start_pos = sim.position(gi).unwrap();
     for _ in 0..20 {
         sim.step(&[]).unwrap();
@@ -422,7 +430,7 @@ fn skirmish_pack_parallel_defense_queue_rally_and_sort_weights() {
     let moved_pos = sim.position(gi).unwrap();
     assert_ne!(
         moved_pos, start_pos,
-        "TrainGI should rally toward RallyOffset"
+        "E1_Train should rally toward RallyOffset"
     );
 }
 
@@ -433,11 +441,11 @@ fn skirmish_pack_damage_speed_and_nonflammable_trees() {
     assert!(compiled.rules.elevation_model.damage_by_delta.is_empty());
     assert!(compiled.rules.elevation_model.range_by_delta.is_empty());
     for name in [
-        "Track",
-        "GrizzlyTrack",
-        "RhinoTrack",
-        "FastWheels",
-        "FlakTrack",
+        "Motion_Track",
+        "Motion_GrizzlyTrack",
+        "Motion_RhinoTrack",
+        "Motion_FastWheels",
+        "Motion_FlakTrack",
     ] {
         let id = named_id(symbols, RuleKind::Locomotor, name) as usize;
         let loco = &compiled.rules.locomotors[id];
@@ -450,8 +458,8 @@ fn skirmish_pack_damage_speed_and_nonflammable_trees() {
     }
 
     let mut sim = flat_skirmish_sim(&compiled, 2);
-    let healthy = spawn_template(&mut sim, symbols, "GTNK", PLAYER, 2, 4);
-    let damaged = spawn_template(&mut sim, symbols, "GTNK", PLAYER, 2, 12);
+    let healthy = spawn_template(&mut sim, symbols, "MTNK", PLAYER, 2, 4);
+    let damaged = spawn_template(&mut sim, symbols, "MTNK", PLAYER, 2, 12);
     let enemy = spawn_template(&mut sim, symbols, "HTNK", HouseId(1), 6, 12);
     for _ in 0..200 {
         if sim.health(damaged).unwrap().0 <= 150 {
@@ -493,7 +501,7 @@ fn skirmish_pack_damage_speed_and_nonflammable_trees() {
     assert!(h_dist > d_dist && d_dist > 0, "{h_dist} vs {d_dist}");
 
     let tree = spawn_template(&mut sim, symbols, "TREE01", PLAYER, 15, 22);
-    let burner = spawn_template(&mut sim, symbols, "GTNK", HouseId(1), 13, 22);
+    let burner = spawn_template(&mut sim, symbols, "MTNK", HouseId(1), 13, 22);
     for _ in 0..70 {
         sim.step(&[]).unwrap();
     }
@@ -537,13 +545,13 @@ fn skirmish_pack_damage_speed_and_nonflammable_trees() {
 fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
     let (compiled, _) = compile_skirmish_pack();
     let symbols = &compiled.symbols;
-    let xp_counter = symbols.counter("CombatXP").unwrap();
-    let vet_tag = symbols.tag("Veteran").unwrap();
-    let elite_tag = symbols.tag("Elite").unwrap();
+    let xp_counter = symbols.counter("Rank_Experience").unwrap();
+    let vet_tag = symbols.tag("Rank_Veteran").unwrap();
+    let elite_tag = symbols.tag("Rank_Elite").unwrap();
 
-    // Projectile kill credit via GTNK.
+    // Projectile kill credit via MTNK.
     let mut proj_sim = flat_skirmish_sim(&compiled, 2);
-    let gtnk = spawn_template(&mut proj_sim, symbols, "GTNK", PLAYER, 10, 10);
+    let gtnk = spawn_template(&mut proj_sim, symbols, "MTNK", PLAYER, 10, 10);
     let victim = spawn_template(&mut proj_sim, symbols, "ENGINEER", HouseId(1), 13, 10);
     for _ in 0..400 {
         if !proj_sim.is_alive(victim) {
@@ -563,17 +571,24 @@ fn skirmish_pack_veterancy_tiers_and_projectile_kill_credit() {
         Some(500)
     );
 
-    // A neutral wall is a Combatant but not a MatchAsset; its destruction grants no XP.
+    // A neutral wall has Combat_Unit only. Without Match_Asset, destroying it grants no XP.
     let mut neutral_sim = flat_skirmish_sim(&compiled, 2);
     neutral_sim
         .step(&[Command::Spawn {
-            template: symbols.template("NeutralMarker").unwrap(),
+            template: symbols.template("Terrain_NeutralMarker").unwrap(),
             house: HouseId(1),
             position: cell_pos(2, 2),
         }])
         .unwrap();
-    let tank = spawn_template(&mut neutral_sim, symbols, "GTNK", PLAYER, 10, 10);
-    let wall = spawn_template(&mut neutral_sim, symbols, "MapGAWALL", HouseId(1), 13, 10);
+    let tank = spawn_template(&mut neutral_sim, symbols, "MTNK", PLAYER, 10, 10);
+    let wall = spawn_template(
+        &mut neutral_sim,
+        symbols,
+        "GAWALL_OnMap",
+        HouseId(1),
+        13,
+        10,
+    );
     for _ in 0..900 {
         if !neutral_sim.is_alive(wall) {
             break;
@@ -653,10 +668,10 @@ fn skirmish_pack_registers_base_and_unit_starts_once_per_house() {
     use engine_sim::HouseOutcome;
     let (compiled, _) = compile_skirmish_pack();
     let symbols = &compiled.symbols;
-    for (friendly, enemy) in [("AMCV", "SMCV"), ("GI", "E2")] {
+    for (friendly, enemy) in [("AMCV", "SMCV"), ("E1", "E2")] {
         let mut sim = flat_skirmish_sim(&compiled, 3);
         sim.step(&[Command::Spawn {
-            template: symbols.template("NeutralMarker").unwrap(),
+            template: symbols.template("Terrain_NeutralMarker").unwrap(),
             house: HouseId(2),
             position: cell_pos(2, 2),
         }])
@@ -668,7 +683,7 @@ fn skirmish_pack_registers_base_and_unit_starts_once_per_house() {
                 position: cell_pos(5, 5),
             },
             Command::Spawn {
-                template: symbols.template("GTNK").unwrap(),
+                template: symbols.template("MTNK").unwrap(),
                 house: HouseId(0),
                 position: cell_pos(8, 5),
             },
@@ -678,7 +693,7 @@ fn skirmish_pack_registers_base_and_unit_starts_once_per_house() {
                 position: cell_pos(20, 20),
             },
             Command::Spawn {
-                template: symbols.template("GI").unwrap(),
+                template: symbols.template("E1").unwrap(),
                 house: HouseId(2),
                 position: cell_pos(25, 25),
             },
@@ -715,7 +730,7 @@ fn skirmish_pack_ffa_victory_ignores_neutral_house() {
     let _p0_cnst = spawn_template(&mut sim, symbols, "GACNST", HouseId(0), 6, 6);
     let p1_cnst = spawn_template(&mut sim, symbols, "NACNST", HouseId(1), 20, 20);
     sim.step(&[Command::Spawn {
-        template: symbols.template("NeutralMarker").unwrap(),
+        template: symbols.template("Terrain_NeutralMarker").unwrap(),
         house: HouseId(2),
         position: cell_pos(2, 2),
     }])

@@ -19,14 +19,17 @@ fn scenario() -> (Match, Symbols) {
 fn train(s: &Symbols, id: EntityId, delta: i64) -> Command {
     Command::AddCounter {
         target: ScopeTarget::Entity(id),
-        counter: s.counter("CombatXP").unwrap(),
+        counter: s.counter("Rank_Experience").unwrap(),
         delta,
     }
 }
 
 fn experience(sim: &Sim, s: &Symbols, id: EntityId) -> i64 {
-    sim.counter(ScopeTarget::Entity(id), s.counter("CombatXP").unwrap())
-        .unwrap()
+    sim.counter(
+        ScopeTarget::Entity(id),
+        s.counter("Rank_Experience").unwrap(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -37,7 +40,7 @@ fn rank_change_keeps_the_firing_deadline_and_replaces_the_whole_burst() {
         spawn(&s, HouseId(1), "SMCV", 14, 10),
     ]);
     let id = unit(&m.sims[0], &s, "HTNK");
-    let weapon = s.ability("HTNKPrimary").unwrap();
+    let weapon = s.ability("120mm").unwrap();
     let mut fired = Vec::new();
     let mut due = None;
     for _ in 0..105 {
@@ -54,9 +57,9 @@ fn rank_change_keeps_the_firing_deadline_and_replaces_the_whole_burst() {
                 && source == id
             {
                 let round = if fired.is_empty() {
-                    "RhinoShell"
+                    "120mm_Projectile"
                 } else {
-                    "RhinoShellElite"
+                    "120mmE_Projectile"
                 };
                 assert_eq!(s.template(round), Some(template));
                 let d = |a: SimFixed, b: SimFixed| (a.to_bits() - b.to_bits()) >> 24;
@@ -127,11 +130,11 @@ fn fixed_mount_stays_on_the_map_axes_as_the_turret_swings() {
             ability: s.ability(name).unwrap(),
         };
         m.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]);
-        m.step(&[cast(unit(&m.sims[0], &s, "AMCV"), "Deploy")]);
+        m.step(&[cast(unit(&m.sims[0], &s, "AMCV"), "AMCV_Deploy")]);
         for (name, x, y) in [("GAPOWR", 15, 10), ("GTGCAN", 10, 15)] {
             m.step(&[spawn(&s, PLAYER, name, x, y)]);
             let id = unit(&m.sims[0], &s, name);
-            m.step(&[cast(id, "PlaceBuilding")]);
+            m.step(&[cast(id, "Ability_PlaceBuilding")]);
             m.place(id);
             assert_eq!(m.sims[0].is_blueprint_pending(id), Some(false));
         }

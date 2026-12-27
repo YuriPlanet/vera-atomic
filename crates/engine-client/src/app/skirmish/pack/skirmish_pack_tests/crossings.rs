@@ -67,7 +67,7 @@ fn exercise_section(blocked: bool) {
     let scene = engine_sim::InitialScene {
         spawns: vec![engine_sim::InitialEntitySpawn {
             cell: cell(10, 8),
-            template: s.template("SectionAnchor").unwrap(),
+            template: s.template("Terrain_SectionAnchor").unwrap(),
             house: HouseId(2),
             surface_id: 0,
             facing: 0,
@@ -87,18 +87,18 @@ fn exercise_section(blocked: bool) {
     .unwrap();
     let anchor = sim
         .entities()
-        .find(|&id| sim.template(id) == s.template("SectionAnchor"))
+        .find(|&id| sim.template(id) == s.template("Terrain_SectionAnchor"))
         .unwrap();
     let hut = spawn_template(&mut sim, s, "CABHUT", HouseId(2), 5, 6);
     sim.set_presentation_enabled(true);
     let engineer = spawn_template(&mut sim, s, "ENGINEER", PLAYER, 4, 6);
     let tank = spawn_template(&mut sim, s, "HTNK", PLAYER, 6, 8);
-    let under = spawn_template(&mut sim, s, "GTNK", PLAYER, 10, 9);
+    let under = spawn_template(&mut sim, s, "MTNK", PLAYER, 10, 9);
     assert_eq!(sim.context_cast(PLAYER, engineer, hut), None);
     for cycle in 0..2 {
         sim.step(&[Command::SpawnOnSurface {
             house: PLAYER,
-            template: s.template("GTNK").unwrap(),
+            template: s.template("MTNK").unwrap(),
             position: cell_pos(10, 7),
             surface_id: 1,
         }])
@@ -130,7 +130,7 @@ fn exercise_section(blocked: bool) {
             "cycle {cycle} blocked {blocked} damage {:?} hp {:?}, {:?}",
             sim.counter(
                 ScopeTarget::Entity(anchor),
-                s.counter("SectionDamage").unwrap()
+                s.counter("Terrain_SectionDamage").unwrap()
             ),
             sim.health(anchor),
             sim.diagnostics().first()
@@ -144,9 +144,9 @@ fn exercise_section(blocked: bool) {
         };
         assert_eq!(
             sim.context_cast(PLAYER, e, hut),
-            s.ability("RestorePassage")
+            s.ability("Engineer_RestoreBridge")
         );
-        sim.step(&[mechanics::request(s, e, "RestorePassage")])
+        sim.step(&[mechanics::request(s, e, "Engineer_RestoreBridge")])
             .unwrap();
         sim.step(&[Command::SelectAbilityTarget {
             stage: 0,
@@ -161,7 +161,7 @@ fn exercise_section(blocked: bool) {
         assert!(!sim.surface_enabled(node(10, 8)));
         let restored = |sim: &Sim, house| {
             sim.notices(house)
-                .filter(|n| n.anchor == hut && Some(n.tag) == s.tag("BridgeRestored"))
+                .filter(|n| n.anchor == hut && Some(n.tag) == s.tag("Economy_BridgeRestored"))
                 .count()
         };
         assert_eq!(restored(&sim, PLAYER), 0);
@@ -179,7 +179,7 @@ fn exercise_section(blocked: bool) {
         assert_eq!(restored(&sim, HouseId(2)), 0);
         assert!(
             sim.notices(PLAYER)
-                .any(|n| n.anchor == hut && Some(n.tag) == s.tag("BuildingRenovated"))
+                .any(|n| n.anchor == hut && Some(n.tag) == s.tag("Economy_BuildingRenovated"))
         );
     }
 }

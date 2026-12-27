@@ -18,56 +18,56 @@ struct Reward {
 const REWARDS: [Reward; 8] = [
     Reward {
         cost: 600,
-        ability: "TrainSNIPE",
+        ability: "SNIPE_Train",
         product: "SNIPE",
         cross_factory: "YABRCK",
     },
     Reward {
         cost: 200,
-        ability: "TrainTERROR",
+        ability: "TERROR_Train",
         product: "TERROR",
         cross_factory: "GAPILE",
     },
     Reward {
         cost: 600,
-        ability: "TrainDESO",
+        ability: "DESO_Train",
         product: "DESO",
         cross_factory: "GAPILE",
     },
     Reward {
         cost: 800,
-        ability: "TrainYURI",
+        ability: "YURI_Train",
         product: "YURI",
         cross_factory: "NAHAND",
     },
     Reward {
         cost: 900,
-        ability: "TrainTNKD",
+        ability: "TNKD_Train",
         product: "TNKD",
         cross_factory: "YAWEAP",
     },
     Reward {
         cost: 1200,
-        ability: "TrainTTNK",
+        ability: "TTNK_Train",
         product: "TTNK",
         cross_factory: "GAWEAP",
     },
     Reward {
         cost: 1500,
-        ability: "TrainDTRUCK",
+        ability: "DTRUCK_Train",
         product: "DTRUCK",
         cross_factory: "YAWEAP",
     },
     Reward {
         cost: 2000,
-        ability: "BuildGTGCAN",
+        ability: "GTGCAN_Build",
         product: "GTGCAN",
         cross_factory: "YACNST",
     },
 ];
 
 fn lab_tag_id(s: &Symbols, tag: &str) -> engine_schema::TagId {
-    s.tag(&format!("Lab{tag}")).unwrap()
+    s.tag(&format!("Support_Lab{tag}")).unwrap()
 }
 
 fn reward_count(sim: &Sim, s: &Symbols, tag: &str) -> i64 {
@@ -80,7 +80,7 @@ fn reward_count(sim: &Sim, s: &Symbols, tag: &str) -> i64 {
 fn fund(m: &mut Match, s: &Symbols) {
     m.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
-        counter: s.counter("Money").unwrap(),
+        counter: s.counter("Economy_Credits").unwrap(),
         delta: 500_000,
     }]);
 }
@@ -90,7 +90,7 @@ fn secret_lab_grant_cross_production_and_abandon_match_on_three_paths() {
     let inputs = inputs();
     let symbols = inputs[0].symbols.clone();
     let s = &symbols;
-    let inf_q = inputs[0].rules.abilities[s.ability("TrainSNIPE").unwrap().0 as usize]
+    let inf_q = inputs[0].rules.abilities[s.ability("SNIPE_Train").unwrap().0 as usize]
         .queue_manager
         .unwrap();
     let mut m = Match {
@@ -121,7 +121,7 @@ fn secret_lab_grant_cross_production_and_abandon_match_on_three_paths() {
         assert_eq!(
             sim.counter(
                 ScopeTarget::House(PLAYER),
-                s.counter("PowerSupply").unwrap()
+                s.counter("Power_Supply").unwrap()
             ),
             Some(600)
         );
@@ -170,7 +170,7 @@ fn secret_lab_grant_cross_production_and_abandon_match_on_three_paths() {
     // charging SNIPE order, and unrelated TNKD order unaffected afterwards.
     fund(&mut m, s);
     let before = cash(&m.sims[0], s);
-    let snipe_ab = s.ability("TrainSNIPE").unwrap();
+    let snipe_ab = s.ability("SNIPE_Train").unwrap();
     let yab = factory_ids["YABRCK"];
     m.step(&[Command::RequestAbility {
         house: PLAYER,
@@ -182,7 +182,7 @@ fn secret_lab_grant_cross_production_and_abandon_match_on_three_paths() {
     }
     assert!(
         before - cash(&m.sims[0], s) > 0,
-        "active lab charge debited Money"
+        "active lab charge debited Economy_Credits"
     );
     let snipe_tag = lab_tag_id(s, "SNIPE");
     let labs: Vec<EntityId> = m.sims[0]
@@ -217,7 +217,7 @@ fn secret_lab_grant_cross_production_and_abandon_match_on_three_paths() {
 
     // Issue exactly one new order. A duplicate would leave a second charge pending.
     let factory = factory_ids["YAWEAP"];
-    produce(&mut m, s, factory, "TrainTNKD", "TNKD", 900);
+    produce(&mut m, s, factory, "TNKD_Train", "TNKD", 900);
     for sim in &m.sims {
         assert!(sim.production_queue(factory).is_empty());
     }

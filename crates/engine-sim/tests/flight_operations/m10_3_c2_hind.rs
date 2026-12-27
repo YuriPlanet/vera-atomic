@@ -207,7 +207,7 @@ fn hind_full_hold_slings_vehicle_and_carries_it_through_takeoff_and_landing() {
     let (mut sim, symbols) = scenario_with_fog(&[], Some(engine_schema::FogMode::ShroudAndFog));
     let house = HouseId(0);
     let hind_t = symbols.template("HIND").unwrap();
-    let gi_t = symbols.template("GI").unwrap();
+    let gi_t = symbols.template("E1").unwrap();
     let fv_t = symbols.template("FV").unwrap();
     let hind_at = CellCoord { x: 4, y: 16 };
     let hind = spawn(&mut sim, hind_t, 0, hind_at);
@@ -328,12 +328,12 @@ fn hind_full_hold_slings_vehicle_and_carries_it_through_takeoff_and_landing() {
     sim.step(&[Command::RequestAbility {
         house,
         caster: hind.into(),
-        ability: symbols.ability("ExitCarrier").unwrap(),
+        ability: symbols.ability("Ability_ExitCarrier").unwrap(),
     }])
     .unwrap();
     assert!(
         !slung(&sim, hind, fv),
-        "ExitCarrier detaches the slung car first"
+        "Ability_ExitCarrier detaches the slung car first"
     );
     assert_eq!(sim.container_templates(hind).count(), 10);
     for _ in 0..8 {
@@ -360,7 +360,7 @@ fn hind_unload_entries_are_independent_and_combined_self_order_detaches_first() 
     let (mut sim, symbols) = scenario_with_blocked(&[]);
     let house = HouseId(0);
     let hind_t = symbols.template("HIND").unwrap();
-    let gi_t = symbols.template("GI").unwrap();
+    let gi_t = symbols.template("E1").unwrap();
     let fv_t = symbols.template("FV").unwrap();
     let hind = spawn(&mut sim, hind_t, 0, CellCoord { x: 10, y: 10 });
     let gi = spawn(&mut sim, gi_t, 0, CellCoord { x: 9, y: 10 });
@@ -371,9 +371,9 @@ fn hind_unload_entries_are_independent_and_combined_self_order_detaches_first() 
         load(&mut sim, house, hind, gi),
         "cabin boarding remains available after slinging a vehicle"
     );
-    let exit_carrier = symbols.ability("ExitCarrier").unwrap();
-    let exit_sling = symbols.ability("ExitSling").unwrap();
-    let exit_passengers = symbols.ability("ExitPassengers").unwrap();
+    let exit_carrier = symbols.ability("Ability_ExitCarrier").unwrap();
+    let exit_sling = symbols.ability("Ability_ExitSling").unwrap();
+    let exit_passengers = symbols.ability("Ability_ExitPassengers").unwrap();
 
     // Separate passenger exit keeps the slung vehicle.
     sim.step(&[Command::RequestAbility {
@@ -388,7 +388,7 @@ fn hind_unload_entries_are_independent_and_combined_self_order_detaches_first() 
     assert_eq!(sim.container_templates(hind).count(), 0);
     assert!(
         slung(&sim, hind, fv),
-        "ExitPassengers must not release sling"
+        "Ability_ExitPassengers must not release sling"
     );
 
     // Reload infantry, then use the separate sling release.
@@ -401,11 +401,14 @@ fn hind_unload_entries_are_independent_and_combined_self_order_detaches_first() 
     }])
     .unwrap();
     sim.step(&[]).unwrap();
-    assert!(!slung(&sim, hind, fv), "ExitSling must detach the car");
+    assert!(
+        !slung(&sim, hind, fv),
+        "Ability_ExitSling must detach the car"
+    );
     assert_eq!(
         sim.container_templates(hind).count(),
         1,
-        "ExitSling must keep cabin passengers"
+        "Ability_ExitSling must keep cabin passengers"
     );
 
     // Pick it up again, then the combined self order detaches the car before
@@ -450,7 +453,7 @@ fn hind_blocked_ground_preserves_both_loads_and_limited_space_keeps_excess_crew(
     let (mut sim, symbols) = scenario_with_blocked(&blocked);
     let house = HouseId(0);
     let hind_t = symbols.template("HIND").unwrap();
-    let gi_t = symbols.template("GI").unwrap();
+    let gi_t = symbols.template("E1").unwrap();
     let bfrt_t = symbols.template("BFRT").unwrap();
     let hind = spawn(&mut sim, hind_t, 0, hind_at);
     for _ in 0..4 {
@@ -480,7 +483,7 @@ fn hind_blocked_ground_preserves_both_loads_and_limited_space_keeps_excess_crew(
     sim.step(&[Command::RequestAbility {
         house,
         caster: hind.into(),
-        ability: symbols.ability("ExitCarrier").unwrap(),
+        ability: symbols.ability("Ability_ExitCarrier").unwrap(),
     }])
     .unwrap();
     assert!(!slung(&sim, hind, bfrt));
@@ -521,7 +524,7 @@ fn hind_blocked_ground_preserves_both_loads_and_limited_space_keeps_excess_crew(
     sim.step(&[Command::RequestAbility {
         house,
         caster: hind.into(),
-        ability: symbols.ability("ExitCarrier").unwrap(),
+        ability: symbols.ability("Ability_ExitCarrier").unwrap(),
     }])
     .unwrap();
     sim.step(&[]).unwrap();
@@ -557,7 +560,7 @@ fn hind_blocked_ground_preserves_both_loads_and_limited_space_keeps_excess_crew(
     sim.step(&[Command::RequestAbility {
         house,
         caster: hind.into(),
-        ability: symbols.ability("ExitCarrier").unwrap(),
+        ability: symbols.ability("Ability_ExitCarrier").unwrap(),
     }])
     .unwrap();
     for _ in 0..10 {
@@ -576,7 +579,7 @@ fn hind_sling_rejects_ineligible_target_and_blocks_slung_vehicle_control() {
     let (mut sim, symbols) = scenario_with_blocked(&[]);
     let house = HouseId(0);
     let h0 = symbols.template("HIND").unwrap();
-    let gi_t = symbols.template("GI").unwrap();
+    let gi_t = symbols.template("E1").unwrap();
     let fv_t = symbols.template("FV").unwrap();
     let bfrt_t = symbols.template("BFRT").unwrap();
     let hind = spawn(&mut sim, h0, 0, CellCoord { x: 10, y: 10 });
@@ -617,7 +620,7 @@ fn hind_sling_rejects_ineligible_target_and_blocks_slung_vehicle_control() {
         sim.context_cast(house, hind, bfrt).is_none(),
         "full sling must reject a second vehicle"
     );
-    let pickup = symbols.ability("PickUpSling").unwrap();
+    let pickup = symbols.ability("Ability_PickUpSling").unwrap();
     sim.step(&[Command::RequestAbility {
         house,
         caster: hind.into(),
@@ -640,7 +643,7 @@ fn hind_sling_rejects_ineligible_target_and_blocks_slung_vehicle_control() {
         sim.step(&[]).unwrap();
         assert!(slung(&sim, hind, fv));
     }
-    let exit_carrier = symbols.ability("ExitCarrier").unwrap();
+    let exit_carrier = symbols.ability("Ability_ExitCarrier").unwrap();
     sim.step(&[Command::RequestAbility {
         house,
         caster: fv.into(),

@@ -420,7 +420,12 @@ impl App {
                 &self.controls,
                 now,
             );
-            append_shortcuts(&mut draws, camera, &self.hotkeys);
+            append_shortcuts(
+                &mut draws,
+                camera,
+                &self.hotkeys,
+                self.sidebar.as_ref().map(|s| s.model()),
+            );
             if let Some(sidebar) = &self.sidebar {
                 if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                     append_target_indicator(&mut draws, &display_frame, entity);

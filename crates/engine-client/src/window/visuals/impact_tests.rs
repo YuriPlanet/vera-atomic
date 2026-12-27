@@ -479,7 +479,7 @@ fn skirmish_heat_ray_red_pulse_uses_aim_and_expires_under_fog() {
         kind: CueKind::WeaponFired {
             source: Handle(1),
             source_template: host.symbols().template("MGTK").unwrap().0,
-            ability: host.symbols().ability("MGTKPrimary").unwrap().0,
+            ability: host.symbols().ability("MirageGun").unwrap().0,
             source_pose: pose(0),
             facing: 0,
             burst_index: 0,
@@ -488,8 +488,11 @@ fn skirmish_heat_ray_red_pulse_uses_aim_and_expires_under_fog() {
             aim: pose(1 << 32),
         },
     };
-    for (name, color) in [("MGTK", [255, 0, 0]), ("SREF", [255; 3])] {
-        for (rank, peak) in [("Primary", 25), ("Elite", 37)] {
+    for (name, weapons, color) in [
+        ("MGTK", ["MirageGun", "MirageGunE"], [255, 0, 0]),
+        ("SREF", ["Comet", "SuperComet"], [255; 3]),
+    ] {
+        for (weapon, peak) in weapons.into_iter().zip([25, 37]) {
             let mut shot = fire.kind;
             let CueKind::WeaponFired {
                 source_template,
@@ -500,7 +503,7 @@ fn skirmish_heat_ray_red_pulse_uses_aim_and_expires_under_fog() {
                 unreachable!()
             };
             *source_template = host.symbols().template(name).unwrap().0;
-            *ability = host.symbols().ability(&format!("{name}{rank}")).unwrap().0;
+            *ability = host.symbols().ability(weapon).unwrap().0;
             let light = config.light(&shot).unwrap();
             let crate::visuals::LightShape::Mask {
                 curve,

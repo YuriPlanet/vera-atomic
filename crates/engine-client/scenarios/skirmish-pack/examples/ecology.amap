@@ -6,7 +6,7 @@ Default=Temperate.Clear
 Start.0=3,3
 Start.1=22,20
 
-[Fill:Lake]
+[Fill:Ground_Lake]
 Rect=16,7,4,4
 Tile=Temperate.Water
 Subtile=0

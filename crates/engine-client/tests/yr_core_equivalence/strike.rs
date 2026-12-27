@@ -84,7 +84,7 @@ fn fired(m: &Match, actor: EntityId, weapon: engine_schema::AbilityId) -> usize 
 
 #[test]
 fn strike_primary_and_secondary_do_not_land_before_their_stage() {
-    for (victim, weapon, stage) in [("E2", "BRUTEPrimary", 6), ("HTNK", "BRUTESecondary", 7)] {
+    for (victim, weapon, stage) in [("E2", "Punch", 6), ("HTNK", "Smash", 7)] {
         let (mut m, s, brute) = actor("BRUTE");
         let gun = s.ability(weapon).unwrap();
         let target = start(&mut m, &s, brute, victim);
@@ -132,7 +132,7 @@ fn strike_loss_of_target_and_stop_cancel_windup() {
     for case in 0..3 {
         let (mut m, s, brute) = actor("BRUTE");
         let target = start(&mut m, &s, brute, "HTNK");
-        let gun = s.ability("BRUTESecondary").unwrap();
+        let gun = s.ability("Smash").unwrap();
         assert!(m.sims[0].charge_elapsed(brute, gun).is_some());
         let command = match case {
             0 => Command::Stop {
@@ -158,24 +158,24 @@ fn strike_loss_of_target_and_stop_cancel_windup() {
 
 #[test]
 fn strike_stage_depends_on_stance_and_rank_keeps_the_same_window() {
-    for (name, weapon, stage) in [
-        ("E2", "E2Primary", 6),
-        ("GI", "GIPrimary", 2),
-        ("GGI", "GGIPrimary", 2),
-        ("GI_Deployed", "GIDeployedPrimary", 2),
-        ("SNIPE", "SNIPEPrimary", 5),
-        ("VIRUS", "VIRUSPrimary", 5),
+    for (name, weapons, stage) in [
+        ("E2", ["M1Carbine", "M1CarbineE"], 6),
+        ("E1", ["E1_Primary", "E1_PrimaryElite"], 2),
+        ("GGI", ["GGI_Primary", "GGI_PrimaryElite"], 2),
+        ("E1_FormDeployed", ["Para", "ParaE"], 2),
+        ("SNIPE", ["AWP", "AWPE"], 5),
+        ("VIRUS", ["Virusgun", "VirusgunE"], 5),
     ] {
         for (prone, elite) in [(false, false), (false, true), (true, false)] {
-            if prone && name.ends_with("_Deployed") {
+            if prone && name == "E1_FormDeployed" {
                 continue;
             }
             let (mut m, s, id) = actor(name);
             if prone || elite {
                 let (key, delta) = if prone {
-                    ("Fear", 100)
+                    ("Rank_Fear", 100)
                 } else {
-                    ("CombatXP", 10000)
+                    ("Rank_Experience", 10000)
                 };
                 m.step(&[Command::AddCounter {
                     target: ScopeTarget::Entity(id),
@@ -183,9 +183,7 @@ fn strike_stage_depends_on_stance_and_rank_keeps_the_same_window() {
                     delta,
                 }]);
             }
-            let gun = s
-                .ability(&format!("{weapon}{}", if elite { "Elite" } else { "" }))
-                .unwrap();
+            let gun = s.ability(weapons[usize::from(elite)]).unwrap();
             start(&mut m, &s, id, "SMCV");
             for age in 0..if prone { 0 } else { stage } {
                 assert_eq!(

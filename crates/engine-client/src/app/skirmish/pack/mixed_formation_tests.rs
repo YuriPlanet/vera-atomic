@@ -7,7 +7,7 @@ use super::*;
 fn pack_mixed_formation_scene_loads_and_moves() {
     let mut session = fixture("mixed-formation.scene.ini", "");
     let host = &mut session.host;
-    let foot_template = host.symbols().template("GI").unwrap();
+    let foot_template = host.symbols().template("E1").unwrap();
     let feet: Vec<_> = host
         .sim()
         .entities()

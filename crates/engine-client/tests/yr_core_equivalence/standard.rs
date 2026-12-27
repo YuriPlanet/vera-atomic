@@ -14,12 +14,12 @@ fn iron_protects_living_and_vehicle_with_one_deadline_across_deployment() {
         let (mut sim, s) = match_with(input, 5, 10000, &[]);
         sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
         let vehicle = unit(&sim, &s, "SMCV");
-        request(&mut sim, &s, vehicle, "DeploySoviet");
+        request(&mut sim, &s, vehicle, "SMCV_Deploy");
         sim.step(&[
             spawn(&s, PLAYER, "NAIRON", 2, 2),
             Command::AddCounter {
                 target: ScopeTarget::House(PLAYER),
-                counter: s.counter("PowerSupply").unwrap(),
+                counter: s.counter("Power_Supply").unwrap(),
                 delta: 200,
             },
         ])
@@ -28,18 +28,18 @@ fn iron_protects_living_and_vehicle_with_one_deadline_across_deployment() {
         place(&mut sim, &s, device, 15, 10);
         tick(&mut sim, 4500);
         sim.step(&[
-            spawn(&s, PLAYER, "GI", 28, 22),
+            spawn(&s, PLAYER, "E1", 28, 22),
             spawn(&s, PLAYER, "HTNK", 29, 22),
-            spawn(&s, PLAYER, "GTNK", 26, 22),
+            spawn(&s, PLAYER, "MTNK", 26, 22),
         ])
         .unwrap();
         let tank = unit(&sim, &s, "HTNK");
-        let attacker = unit(&sim, &s, "GTNK");
-        let gi = unit(&sim, &s, "GI");
+        let attacker = unit(&sim, &s, "MTNK");
+        let gi = unit(&sim, &s, "E1");
         let life = sim.health(gi);
         let status = engine_schema::StatusId(
             s.iter()
-                .find(|x| x.kind == RuleKind::Status && x.name == "IronCurtain")
+                .find(|x| x.kind == RuleKind::Status && x.name == "State_IronCurtain")
                 .unwrap()
                 .id,
         );
@@ -51,12 +51,12 @@ fn iron_protects_living_and_vehicle_with_one_deadline_across_deployment() {
         assert_eq!(remaining(&sim, attacker), None);
         assert_eq!(sim.health(gi), life);
         tick(&mut sim, 4);
-        request(&mut sim, &s, gi, "GIDeploy");
-        let deployed = unit(&sim, &s, "GI_Deployed");
+        request(&mut sim, &s, gi, "E1_Deploy");
+        let deployed = unit(&sim, &s, "E1_FormDeployed");
         assert_eq!(remaining(&sim, deployed), Some((745, 750)));
         tick(&mut sim, 10);
-        request(&mut sim, &s, deployed, "GIUndeploy");
-        let gi = unit(&sim, &s, "GI");
+        request(&mut sim, &s, deployed, "E1_Undeploy");
+        let gi = unit(&sim, &s, "E1");
         assert_eq!(remaining(&sim, gi), Some((734, 750)));
         let shoot = Command::ForceAttack {
             house: PLAYER,
@@ -93,13 +93,13 @@ fn installed_basic_plant_gates_new_construction_even_with_reactor_power() {
         let power = |sim: &Sim| {
             sim.counter(
                 ScopeTarget::House(PLAYER),
-                s.counter("PowerSupply").unwrap(),
+                s.counter("Power_Supply").unwrap(),
             )
             .unwrap()
         };
         assert_eq!(power(&sim), 2000);
         let cash = funds(&sim, &s);
-        let ability = "BuildGAPILE";
+        let ability = "GAPILE_Build";
         assert!(!admitted(&sim, &s, yard, ability));
         request(&mut sim, &s, yard, ability);
         assert!(sim.production_queue(yard).is_empty());
@@ -121,7 +121,7 @@ fn installed_basic_plant_gates_new_construction_even_with_reactor_power() {
             assert!(admitted(&sim, &s, yard, ability));
             // A trusted Despawn skips gameplay hooks. Sell through the real ability
             // to settle power before testing the next plant on the same footprint.
-            request(&mut sim, &s, id, "SellBuilding");
+            request(&mut sim, &s, id, "Structure_Sell");
             assert!(!sim.is_alive(id));
             assert_eq!(power(&sim), 2000, "{plant}");
             assert!(!admitted(&sim, &s, yard, ability));
@@ -132,21 +132,21 @@ fn installed_basic_plant_gates_new_construction_even_with_reactor_power() {
 #[test]
 fn refinery_requirement_survives_pack_unpack_and_is_lost_with_the_last_provider() {
     for input in inputs() {
-        let (mut sim, s) = match_with(input, 9, 15000, &[(20, 12, "OreField")]);
+        let (mut sim, s) = match_with(input, 9, 15000, &[(20, 12, "TileResource_OreField")]);
         sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
         let vehicle = unit(&sim, &s, "PCV");
-        request(&mut sim, &s, vehicle, "DeployYard");
+        request(&mut sim, &s, vehicle, "PCV_Deploy");
         let yard = unit(&sim, &s, "YACNST");
         build(&mut sim, &s, yard, "YAPOWR", 15, 10);
         build(&mut sim, &s, yard, "YABRCK", 10, 15);
-        let ready = |sim: &Sim| admitted(sim, &s, yard, "BuildYAWEAP");
+        let ready = |sim: &Sim| admitted(sim, &s, yard, "YAWEAP_Build");
         assert!(!ready(&sim));
         let hub = build(&mut sim, &s, yard, "YAREFN", 17, 13);
         assert!(ready(&sim));
-        request(&mut sim, &s, hub, "PackHub");
+        request(&mut sim, &s, hub, "Ability_PackHub");
         let car = unit(&sim, &s, "SMIN");
         assert!(ready(&sim));
-        request(&mut sim, &s, car, "UnpackHub");
+        request(&mut sim, &s, car, "Ability_UnpackHub");
         let restored = unit(&sim, &s, "YAREFN");
         assert!(ready(&sim));
         sim.step(&[Command::Despawn { entity: restored }]).unwrap();

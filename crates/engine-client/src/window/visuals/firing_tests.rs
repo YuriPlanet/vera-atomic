@@ -54,16 +54,16 @@ fn authored_muzzles_use_the_captured_axis_and_actual_burst_side_in_eight_directi
     )
     .unwrap();
     for (unit, weapon, [forward, left, height], pivot) in [
-        ("DESO", "DESOPrimary", [100, 25, 135], 0),
-        ("DESO", "DESOPrimaryElite", [100, 25, 135], 0),
-        ("YTNK", "YTNKPrimary", [140, 30, 150], 0),
-        ("YTNK", "YTNKSecondary3", [140, 30, 150], 0),
-        ("YAGGUN", "YAGGUNPrimary", [150, 60, 200], 0),
-        ("YAGGUN", "YAGGUNSecondary3Elite", [150, 60, 200], 0),
-        ("SREF", "SREFPrimary", [48, 0, 184], 0),
-        ("SREF", "SREFElite", [48, 0, 184], 0),
-        ("SHAD", "SHADPrimary", [175, 0, 10], 50),
-        ("SHAD", "SHADPrimaryElite", [175, 0, 10], 50),
+        ("DESO", "RadBeamWeapon", [100, 25, 135], 0),
+        ("DESO", "RadBeamWeaponE", [100, 25, 135], 0),
+        ("YTNK", "AGGattling", [140, 30, 150], 0),
+        ("YTNK", "AAGattling3", [140, 30, 150], 0),
+        ("YAGGUN", "YAGGUN_Primary", [150, 60, 200], 0),
+        ("YAGGUN", "AAGattling3E", [150, 60, 200], 0),
+        ("SREF", "Comet", [48, 0, 184], 0),
+        ("SREF", "SuperComet", [48, 0, 184], 0),
+        ("SHAD", "SHAD_Primary", [175, 0, 10], 50),
+        ("SHAD", "SHAD_PrimaryElite", [175, 0, 10], 50),
     ] {
         let actor = entity(1, pack.symbols.template(unit).unwrap().0, 0, 0);
         let gun = pack.symbols.ability(weapon).unwrap().0;
@@ -84,7 +84,7 @@ fn authored_muzzles_use_the_captured_axis_and_actual_burst_side_in_eight_directi
                 let point = config.muzzle_facing(&shot.kind, Some(heading)).unwrap();
                 let (sin, cos) = (f64::from(heading) * std::f64::consts::TAU / 65536.).sin_cos();
                 let lateral = f64::from(if index % 2 == 0 { left } else { -left });
-                // YRBuilding anchors its muzzle at the corner of the foundation.
+                // YRBuildingStyle anchors its muzzle at the corner of the foundation.
                 let origin = if unit == "YAGGUN" { -128. } else { 0. };
                 let x = origin + f64::from(pivot) + cos * f64::from(forward) + sin * lateral;
                 let y = origin + sin * f64::from(forward) - cos * lateral;
@@ -142,7 +142,7 @@ fn skirmish_grand_cannon_moves_only_the_barrel_and_recovers_before_next_shot() {
     let config =
         VisualConfig::compile("visuals.ini", &text, &compiled.rules, &compiled.symbols).unwrap();
     let template = compiled.symbols.template("GTGCAN").unwrap().0;
-    let weapon = compiled.symbols.ability("GTGCANPrimary").unwrap().0;
+    let weapon = compiled.symbols.ability("GrandCannonWeapon").unwrap().0;
     let turret = config
         .layers(template)
         .iter()
@@ -212,7 +212,7 @@ fn skirmish_flight_and_secondary_follow_the_actual_ability() {
         pose(observed_pose(&mut animation, &config, rocketeer, 18, None)),
         24
     );
-    for (frame, name) in [(19, "JUMPJETPrimary"), (30, "JUMPJETPrimaryElite")] {
+    for (frame, name) in [(19, "20mm"), (30, "20mmE")] {
         assert_eq!(
             pose(observed_pose(
                 &mut animation,
@@ -236,9 +236,9 @@ fn skirmish_flight_and_secondary_follow_the_actual_ability() {
     }
     for (frame, name, weapon, expected) in [
         (41, "TANY", "Sapper", 40),
-        (51, "TANY", "TANYPrimary", 4),
-        (61, "BRUTE", "BRUTESecondary", 40),
-        (71, "BRUTE", "BRUTEPrimary", 4),
+        (51, "TANY", "DoublePistols", 4),
+        (61, "BRUTE", "Smash", 40),
+        (71, "BRUTE", "Punch", 4),
     ] {
         assert_eq!(
             pose(observed_pose(

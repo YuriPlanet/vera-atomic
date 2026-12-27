@@ -144,7 +144,7 @@ fn air_shadow_uses_pack_aircraft_scale_over_the_switchable_water_span() {
     let center = |x: i64| (x << 32) + (1 << 31);
     let start = Command::Spawn {
         house: HouseId(0),
-        template: rules.symbols.template("TrialSurfaceClock").unwrap(),
+        template: rules.symbols.template("Test_TrialSurfaceClock").unwrap(),
         position: Position {
             x: SimFixed::from_bits(center(82)),
             y: SimFixed::from_bits(center(54)),

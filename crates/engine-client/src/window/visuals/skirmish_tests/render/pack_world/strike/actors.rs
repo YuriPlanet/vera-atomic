@@ -46,20 +46,13 @@ fn retail_animation_air_and_secondary_strips_follow_real_orders() {
     let mut w = World::match_view(
         "[Settings]\nGameMode=FreeForAll\nSide=0\nColor=1\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "AMCV",
-        "Deploy",
+        "AMCV_Deploy",
         "GACNST",
     );
     w.host.enable_presentation();
     for (unit, gun, victim, at, action, immediate) in [
-        (
-            "JUMPJET",
-            "JUMPJETPrimary",
-            "ENGINEER",
-            [6, 4],
-            "FireFly",
-            false,
-        ),
-        ("TANY", "TANYPrimary", "ENGINEER", [6, 4], "FireUp", false),
+        ("JUMPJET", "20mm", "ENGINEER", [6, 4], "FireFly", false),
+        ("TANY", "DoublePistols", "ENGINEER", [6, 4], "FireUp", false),
         ("TANY", "Sapper", "HTNK", [5, 5], "SecondaryFire", true),
         ("TANY", "Sapper", "SMCV", [10, 5], "SecondaryFire", false),
     ] {
@@ -162,7 +155,7 @@ fn retail_animation_grand_cannon_tracks_and_resets_between_actual_shots() {
     let mut w = World::match_view(
         "[Settings]\nSide=0\nColor=1\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "AMCV",
-        "Deploy",
+        "AMCV_Deploy",
         "GACNST",
     );
     w.host.enable_presentation();

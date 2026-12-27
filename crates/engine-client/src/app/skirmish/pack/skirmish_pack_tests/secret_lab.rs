@@ -17,7 +17,7 @@ const REWARDS: [&str; 8] = [
 ];
 
 fn fixed_lab_extra(effect: &str) -> String {
-    format!("[Entity:CASLAB]\n@Preset=YRLabFixed(Fixed={effect},Grant=FixedLabGrant)\n")
+    format!("[Entity:CASLAB]\n@Preset=YRFixedLabGrant(Fixed={effect},Grant=FixedLabGrant)\n")
 }
 
 fn wide_map() -> Arc<StaticMap> {
@@ -53,7 +53,7 @@ fn wide_sim(compiled: &engine_schema::Compilation, sides: &[u32]) -> Sim {
 }
 
 fn lab_tag(s: &engine_schema::Symbols, reward: &str) -> engine_schema::TagId {
-    s.tag(&format!("Lab{reward}")).unwrap()
+    s.tag(&format!("Support_Lab{reward}")).unwrap()
 }
 
 fn entity_has_reward(
@@ -99,21 +99,24 @@ fn house_labs(sim: &Sim, s: &engine_schema::Symbols, house: HouseId) -> Vec<Enti
 fn fund(sim: &mut Sim, s: &engine_schema::Symbols, house: HouseId, delta: i64) {
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::House(house),
-        counter: s.counter("Money").unwrap(),
+        counter: s.counter("Economy_Credits").unwrap(),
         delta,
     }])
     .unwrap();
 }
 
 fn cash(sim: &Sim, s: &engine_schema::Symbols, house: HouseId) -> i64 {
-    sim.counter(ScopeTarget::House(house), s.counter("Money").unwrap())
-        .unwrap()
+    sim.counter(
+        ScopeTarget::House(house),
+        s.counter("Economy_Credits").unwrap(),
+    )
+    .unwrap()
 }
 
 fn lower_room_tech(sim: &mut Sim, s: &engine_schema::Symbols, delta: i64) {
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Global,
-        counter: s.counter("RoomTechLevel").unwrap(),
+        counter: s.counter("Technology_RoomTechLevel").unwrap(),
         delta,
     }])
     .unwrap();
@@ -141,7 +144,7 @@ fn capture_script(
     let origin = sim.position(target).unwrap().cell_floor();
     let previous = sim.owner(target).unwrap();
     assert_ne!(previous, house);
-    let ability = s.ability("CaptureBuilding").unwrap();
+    let ability = s.ability("Engineer_Capture").unwrap();
     assert_eq!(sim.context_cast(house, engineer, target), Some(ability));
     let mut script = vec![vec![request_id(house, engineer, ability)]];
     sim.step(&script[0]).unwrap();
@@ -342,42 +345,42 @@ fn skirmish_pack_secret_lab_public_ini_rejects_invalid_refs_duplicates_and_confl
     let cases: Vec<(&str, &str, Option<&str>)> = vec![
         (
             "bad-fixed-effect.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabFixed(Fixed=NoSuchRewardEffect,Grant=G1)\n",
+            "[Entity:CASLAB]\n@Preset=YRFixedLabGrant(Fixed=NoSuchRewardEffect,Grant=G1)\n",
             Some("nosuchrewardeffect"),
         ),
         (
             "bad-pool-choice.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabPool(Grant=G2,Choices=(Choice(1,NoSuchChoiceEffect)))\n",
+            "[Entity:CASLAB]\n@Preset=YRRandomLabGrant(Grant=G2,Choices=(Choice(1,NoSuchChoiceEffect)))\n",
             Some("nosuchchoiceeffect"),
         ),
         (
             "missing-grant.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabPool(Choices=(Choice(1,LabRewardSNIPE)))\n",
+            "[Entity:CASLAB]\n@Preset=YRRandomLabGrant(Choices=(Choice(1,SNIPE_LabReward)))\n",
             None,
         ),
         (
             "missing-fixed.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabFixed(Grant=G3)\n",
+            "[Entity:CASLAB]\n@Preset=YRFixedLabGrant(Grant=G3)\n",
             None,
         ),
         (
             "unknown-param.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabPool(Grant=G4,Choices=(Choice(1,LabRewardSNIPE)),Unexpected=7)\n",
+            "[Entity:CASLAB]\n@Preset=YRRandomLabGrant(Grant=G4,Choices=(Choice(1,SNIPE_LabReward)),Unexpected=7)\n",
             None,
         ),
         (
             "duplicate-param.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabPool(Grant=GA,Grant=GB,Choices=(Choice(1,LabRewardSNIPE)))\n",
+            "[Entity:CASLAB]\n@Preset=YRRandomLabGrant(Grant=GA,Grant=GB,Choices=(Choice(1,SNIPE_LabReward)))\n",
             None,
         ),
         (
             "seed-range-conflict.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabPool(Grant=G5,Choices=(Choice(1,LabRewardSNIPE)),Seed=-1)\n",
+            "[Entity:CASLAB]\n@Preset=YRRandomLabGrant(Grant=G5,Choices=(Choice(1,SNIPE_LabReward)),Seed=-1)\n",
             None,
         ),
         (
             "mixed-fixed-pool-params.ini",
-            "[Entity:CASLAB]\n@Preset=YRLabFixed(Fixed=LabRewardSNIPE,Grant=G6,Choices=(Choice(1,LabRewardTNKD)))\n",
+            "[Entity:CASLAB]\n@Preset=YRFixedLabGrant(Fixed=SNIPE_LabReward,Grant=G6,Choices=(Choice(1,TNKD_LabReward)))\n",
             None,
         ),
     ];
@@ -427,8 +430,8 @@ fn skirmish_pack_secret_lab_multi_source_and_distinct_rewards_revoke_independent
     for _ in 0..30 {
         sim.step(&[]).unwrap();
     }
-    let snipe_ab = s.ability("TrainSNIPE").unwrap();
-    let tnk_ab = s.ability("TrainTNKD").unwrap();
+    let snipe_ab = s.ability("SNIPE_Train").unwrap();
+    let tnk_ab = s.ability("TNKD_Train").unwrap();
     assert_eq!(
         sim.observe_production_admission(PLAYER, barracks, snipe_ab, &mut 16_384),
         Ok(true),

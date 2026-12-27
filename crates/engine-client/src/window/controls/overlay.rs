@@ -143,8 +143,13 @@ pub fn append_formation_preview(geometry: &mut Geometry<'_>, camera: &Camera, po
 }
 
 /// Persistent original shortcut hints; this overlay does not capture input.
-pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &Hotkeys) {
-    use crate::{sidebar::SidebarDraw, sidebar_render::append_sidebar};
+pub fn append_shortcuts(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    hotkeys: &Hotkeys,
+    sidebar: Option<&crate::sidebar::Sidebar>,
+) {
+    use crate::{sidebar::SidebarDraw, sidebar_render::append_sidebar_with_font};
     let color = [0.88, 0.94, 0.88, 1.0];
     let draws = [
         SidebarDraw::Rect {
@@ -161,7 +166,11 @@ pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &
                 hotkeys.label(Action::Deploy),
                 hotkeys
                     .tools()
-                    .filter_map(|(tool, key)| key.map(|key| format!("  {key} {}", tool.as_str())))
+                    .filter_map(|(tool, key)| {
+                        let key = key?;
+                        let caption = Hotkeys::tool_label(sidebar, tool).unwrap_or(tool.as_str());
+                        Some(format!("  {key} {caption}"))
+                    })
                     .collect::<String>(),
                 hotkeys.label(Action::Route)
             ),
@@ -183,7 +192,12 @@ pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &
             scale: 1,
         },
     ];
-    append_sidebar(geometry, camera, &draws);
+    append_sidebar_with_font(
+        geometry,
+        camera,
+        &draws,
+        sidebar.and_then(|s| s.font_path()),
+    );
 }
 
 #[cfg(test)]

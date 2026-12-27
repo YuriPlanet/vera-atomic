@@ -94,7 +94,7 @@ fn skirmish_pack_naval_wake_and_sinking_follow_stock_weights() {
         assert_eq!(wake.interval, interval, "{name} wake interval");
         assert_eq!(wake.behind, 0, "{name} wake anchors at entity location");
     }
-    assert!(config.animations.clips.iter().any(|c| c.name == "ArtWAKE1"));
+    assert!(config.animations.clips.iter().any(|c| c.name == "WAKE1"));
     assert!(compiled.symbols.template("ROBO").is_some());
     let robo = config
         .definition(compiled.symbols.template("ROBO").unwrap().0)
@@ -127,7 +127,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             "DESERT" => "desert.pal",
             _ => "lunar.pal",
         };
-        for def in ["OreField", "GemField"] {
+        for def in ["TileResource_OreField", "TileResource_GemField"] {
             let id = compiled
                 .symbols
                 .iter()
@@ -156,7 +156,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         assert!(gun.visual.image.eq_ignore_ascii_case("ltnktur.vxl"));
         assert!(gun.visual.shadow && gun.pickable && !gun.visual.optional);
         assert!(gun.recoil.is_none());
-        for tank in ["GTNK", "HTNK"] {
+        for tank in ["MTNK", "HTNK"] {
             let id = compiled.symbols.template(tank).unwrap().0;
             assert!(
                 config
@@ -165,12 +165,12 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                     .any(|part| part.turret_facing && part.recoil.is_some())
             );
         }
-        let power = compiled.symbols.ability("TogglePower").unwrap();
+        let power = compiled.symbols.ability("Structure_TogglePower").unwrap();
         for (i, def) in compiled.rules.templates().iter().enumerate() {
             let marker = config
                 .layers(i as u32)
                 .iter()
-                .find(|l| l.name == "PowerIcon");
+                .find(|l| l.name == "Layer_PowerIcon");
             assert_eq!(
                 marker.is_some(),
                 def.abilities.contains(&power),
@@ -227,12 +227,12 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             let layers = config.layers(def.template_id);
             if expected != [0, 0] {
                 assert!(
-                    layers.iter().any(|l| l.name == "BuildUp"),
+                    layers.iter().any(|l| l.name == "Layer_BuildUp"),
                     "{theater} {name}"
                 );
             }
             for layer in layers {
-                let expected = if layer.name == "BuildUp" {
+                let expected = if layer.name == "Layer_BuildUp" {
                     [0, 0]
                 } else {
                     expected
@@ -251,13 +251,16 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                         layer.name
                     );
                 } else {
-                    assert!(!matches!(layer.name.as_str(), "BuildUp" | "DamagedBody"));
+                    assert!(!matches!(
+                        layer.name.as_str(),
+                        "Layer_BuildUp" | "Layer_DamagedBody"
+                    ));
                 }
             }
         }
         for yard in ["GAYARD", "NAYARD", "YAYARD"] {
             let layers = config.layers(compiled.symbols.template(yard).unwrap().0);
-            for name in ["Delivery", "DeliveryDamaged"] {
+            for name in ["Layer_Delivery", "Layer_DeliveryDamaged"] {
                 let layer = layers.iter().find(|l| l.name == name).unwrap();
                 assert_eq!(
                     layer.state.event,
@@ -267,15 +270,15 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             }
         }
         let airport = config.layers(compiled.symbols.template("CAAIRP").unwrap().0);
-        for name in ["Activity", "Flag"] {
+        for name in ["Layer_Activity", "Layer_Flag"] {
             assert!(
                 airport.iter().any(|l| l.name == name),
                 "{theater} airport {name}"
             );
         }
-        for name in ["GI", "E2", "INIT"] {
+        for name in ["E1", "E2", "INIT"] {
             let layers = config.layers(compiled.symbols.template(name).unwrap().0);
-            for part in ["OpenCanopy", "FallCanopy"] {
+            for part in ["Layer_OpenCanopy", "Layer_FallCanopy"] {
                 assert!(
                     layers.iter().any(|l| l.name == part),
                     "{theater} {name} {part}"
@@ -283,8 +286,8 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             }
         }
         let layers = config.layers(compiled.symbols.template("YAGRND").unwrap().0);
-        let notice = compiled.symbols.tag("GrinderStarted").unwrap();
-        for name in ["Grinding", "GrindingDamaged"] {
+        let notice = compiled.symbols.tag("Combat_GrinderStarted").unwrap();
+        for name in ["Layer_Grinding", "Layer_GrindingDamaged"] {
             let layer = layers.iter().find(|l| l.name == name).unwrap();
             assert_eq!(
                 layer.state.event,
@@ -307,7 +310,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         assert!(config.rally.is_some());
         // The pack deliberately uses the standalone PSIWARN, not a cursor clip.
         let feedback = config.tactical.as_ref().unwrap();
-        let impact = compiled.symbols.template("NukeBall").unwrap().0;
+        let impact = compiled.symbols.template("Superweapon_NukeBall").unwrap().0;
         assert!(feedback.locate_events.contains(&impact));
         assert!(!feedback.radar_events.contains(&impact));
         let warning = feedback.impact_warning.as_ref().unwrap();
@@ -317,7 +320,10 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
-            if !matches!(*name, "MaverickRound" | "Maverick2Round" | "MigRound") {
+            if !matches!(
+                *name,
+                "Maverick_Projectile" | "Maverick2_Projectile" | "Mig_Projectile"
+            ) {
                 assert!(style.names.contains_key(&template.0), "{theater} {name}");
             }
         }
@@ -331,12 +337,18 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             "TESLA",
         ] {
             let layers = config.layers(compiled.symbols.template(name).unwrap().0);
-            let icon = layers.iter().find(|l| l.name == "RepairIcon").unwrap();
+            let icon = layers
+                .iter()
+                .find(|l| l.name == "Layer_RepairIcon")
+                .unwrap();
             assert_eq!(icon.visual.idle.frames, 7);
             assert_eq!(icon.visual.anchor, [27, 36]);
             if name == "GACNST" {
                 // FIRE01 half-canvas plus the building lift minus ART point (-24, -1).
-                let first = layers.iter().find(|l| l.name == "Fires_0_0").unwrap();
+                let first = layers
+                    .iter()
+                    .find(|l| l.name == "LayerSet_Fires_0_0")
+                    .unwrap();
                 assert_eq!(first.visual.anchor, [45, 56]);
             }
             assert_eq!(
@@ -350,8 +362,8 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             );
         }
         for name in [
-            "GI",
-            "GI_Deployed",
+            "E1",
+            "E1_FormDeployed",
             "E2",
             "ENGINEER",
             "SENGINEER",
@@ -377,9 +389,9 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 .unwrap()
                 .id;
             for (name, expected) in [
-                ("GI", Some("InfVirus")),
-                ("SENGINEER", Some("InfVirus")),
-                ("JUMPJET", Some("InfBlast")),
+                ("E1", Some("Anim_InfVirus")),
+                ("SENGINEER", Some("Anim_InfVirus")),
+                ("JUMPJET", Some("Anim_InfBlast")),
                 ("DOG", None),
                 ("ADOG", None),
             ] {
@@ -401,7 +413,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         }
         for (names, expected) in [
             (
-                "HTNK GTNK FV HTK AMCV SMCV CMIN HARV ORCA BEAG TNKD ROBO SREF BFRT TTNK APOC ZEP SCHP SHAD LTNK YTNK DISK PCV SMIN DTRUCK YAGRND",
+                "HTNK MTNK FV HTK AMCV SMCV CMIN HARV ORCA BEAG TNKD ROBO SREF BFRT TTNK APOC ZEP SCHP SHAD LTNK YTNK DISK PCV SMIN DTRUCK YAGRND",
                 1,
             ),
             (
@@ -427,7 +439,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             }
         }
         for name in [
-            "GI", "E2", "GAPILL", "NALASR", "MGTK", "GAPOWR", "GACNST", "GAAIRC", "YAPOWR",
+            "E1", "E2", "GAPILL", "NALASR", "MGTK", "GAPOWR", "GACNST", "GAAIRC", "YAPOWR",
             "YACNST", "NAHAND", "NAREFN", "GAREFN", "YAREFN", "YATECH", "GAROBO",
         ] {
             assert!(
@@ -445,14 +457,14 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             );
         }
         for name in [
-            "GrizzlyShell",
-            "RhinoShell",
-            "FlakGroundShell",
-            "FlakAirShell",
-            "IFVMissile",
-            "MaverickRound",
-            "Maverick2Round",
-            "MigRound",
+            "105mm_Projectile",
+            "120mm_Projectile",
+            "Combat_FlakGroundShell",
+            "Combat_FlakAirShell",
+            "HoverMissile_Projectile",
+            "Maverick_Projectile",
+            "Maverick2_Projectile",
+            "Mig_Projectile",
         ] {
             let template = compiled.symbols.template(name).unwrap();
             let visual = config.definition(template.0).unwrap();
@@ -460,14 +472,14 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 visual.impact.and_then(|v| v.shake).is_none(),
                 "{theater} {name}"
             );
-            if matches!(name, "GrizzlyShell" | "RhinoShell") {
+            if matches!(name, "105mm_Projectile" | "120mm_Projectile") {
                 let light = visual.light.unwrap();
                 let super::super::LightShape::Mask { curve, color } = light.shape else {
                     panic!("expected contact mask")
                 };
                 assert_eq!(color, [255; 3]);
                 assert_eq!(light.ticks, 10);
-                assert_eq!(curve[2], if name == "RhinoShell" { 22 } else { 21 });
+                assert_eq!(curve[2], if name == "120mm_Projectile" { 22 } else { 21 });
             } else {
                 assert!(visual.light.is_none(), "{theater} {name}");
             }
@@ -476,7 +488,10 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 visual.trail.is_some(),
                 matches!(
                     name,
-                    "IFVMissile" | "MaverickRound" | "Maverick2Round" | "MigRound"
+                    "HoverMissile_Projectile"
+                        | "Maverick_Projectile"
+                        | "Maverick2_Projectile"
+                        | "Mig_Projectile"
                 ),
                 "{theater} {name}"
             );
@@ -676,7 +691,7 @@ fn skirmish_infantry_walk_uses_all_eight_authored_directions() {
     ))
     .unwrap();
     let config = VisualConfig::compile("v", text, &compiled.rules, &compiled.symbols).unwrap();
-    for name in ["GI", "E2", "ENGINEER"] {
+    for name in ["E1", "E2", "ENGINEER"] {
         let def = config
             .definition(compiled.symbols.template(name).unwrap().0)
             .unwrap();

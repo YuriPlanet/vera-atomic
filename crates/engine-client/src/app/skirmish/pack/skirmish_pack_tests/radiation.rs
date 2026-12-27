@@ -13,7 +13,7 @@ fn skirmish_pack_radiation_beam_uses_one_rank_profile_and_filters_forced_targets
         if xp > 0 {
             sim.step(&[Command::AddCounter {
                 target: ScopeTarget::Entity(deso),
-                counter: s.counter("CombatXP").unwrap(),
+                counter: s.counter("Rank_Experience").unwrap(),
                 delta: xp,
             }])
             .unwrap();

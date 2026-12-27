@@ -132,7 +132,8 @@ pub(crate) fn spawn_at(
 pub(crate) fn place_at(host: &mut SessionHost, name: &str, x: i32, y: i32) -> EntityId {
     let cell = map_cell(x, y);
     let id = spawn_at(host, name, PLAYER, cell);
-    host.step(&[request(host, id, "PlaceBuilding")]).unwrap();
+    host.step(&[request(host, id, "Ability_PlaceBuilding")])
+        .unwrap();
     let cast = host.sim().cast_sessions(id)[0].id;
     host.step(&[Command::SelectAbilityTarget {
         stage: 0,

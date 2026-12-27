@@ -10,7 +10,7 @@ fn local() -> World {
     let mut w = World::match_view(
         "[Settings]\nSide=9\nColor=1\nBases=Yes\nUnitCount=0\nAIPlayers=1\nSuperWeapons=Yes\n[HouseHandicaps]\nMulti2=1\n",
         "PCV",
-        "DeployYard",
+        "PCV_Deploy",
         "YACNST",
     );
     w.host.enable_presentation();
@@ -169,7 +169,7 @@ fn retail_strategic_control_links() {
                 let top = crate::project(x, y, z)[1] + item.frame.offset_y as f32;
                 top + item.frame.height as f32 / 2.
             };
-            let rise = parts("DominatorRing") - parts("DominatorOrigin");
+            let rise = parts("Superweapon_DominatorRing") - parts("Superweapon_DominatorOrigin");
             assert!(
                 (rise - 108.).abs() < 18.,
                 "projected head/ring separation {rise}"
@@ -378,7 +378,7 @@ fn power(w: &mut World) {
     w.host
         .step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: w.host.symbols().counter("PowerSupply").unwrap(),
+            counter: w.host.symbols().counter("Power_Supply").unwrap(),
             delta: 2000,
         }])
         .unwrap();
@@ -484,10 +484,10 @@ fn retail_strategic_bolt() {
     );
     let config = w.visuals.config().unwrap();
     for (name, expected) in [
-        ("StormBolt", "anim.pal"),
-        ("StormCloud", "uniturb.pal"),
-        ("DominatorOrigin", "anim.pal"),
-        ("DominatorRing", "anim.pal"),
+        ("Superweapon_StormBolt", "anim.pal"),
+        ("Superweapon_StormCloud", "uniturb.pal"),
+        ("Superweapon_DominatorOrigin", "anim.pal"),
+        ("Superweapon_DominatorRing", "anim.pal"),
     ] {
         let id = w.host.symbols().template(name).unwrap().0;
         assert_eq!(config.definition(id).unwrap().palette, expected, "{name}");

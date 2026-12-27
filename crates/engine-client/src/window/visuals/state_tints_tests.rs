@@ -29,18 +29,18 @@ fn skirmish_status_power_pulse_and_expiry_compose_without_affecting_pick_or_opac
     let mut session = feedback_session();
     let host = &mut session.host;
     let config = feedback_visuals(host);
-    let tank = entity(host, "GTNK");
+    let tank = entity(host, "MTNK");
     let handle = Handle(tank.to_wire());
     let mut state = StateTints::default();
     let mut packet = host.snapshot();
     state.observe(&packet, Some(&config), host);
     assert!(!state.values.contains_key(&handle));
     host.step(&[
-        request(host, tank, "TestProtection"),
-        request(host, tank, "TestHaste"),
+        request(host, tank, "Ability_TestProtection"),
+        request(host, tank, "Ability_TestHaste"),
         engine_sim::Command::AddCounter {
             target: engine_sim::ScopeTarget::House(engine_sim::HouseId(0)),
-            counter: host.symbols().counter("PowerDemand").unwrap(),
+            counter: host.symbols().counter("Power_Demand").unwrap(),
             delta: 1,
         },
     ])
@@ -93,12 +93,12 @@ fn stock_protection_curves_add_light_until_the_observed_status_expires() {
     let mut session = feedback_session();
     let host = &mut session.host;
     let config = feedback_visuals(host);
-    let tank = entity(host, "GTNK");
+    let tank = entity(host, "MTNK");
     let handle = Handle(tank.to_wire());
     let mut state = StateTints::default();
     for (ability, status, age, scale, offset) in [
-        ("TestCurtainTint", "IronCurtain", 30, 0.2, 0.5),
-        ("TestBarrierTint", "ForceShield", 10, 1.6, 0.3),
+        ("Ability_TestCurtainTint", "State_IronCurtain", 30, 0.2, 0.5),
+        ("Ability_TestBarrierTint", "State_ForceShield", 10, 1.6, 0.3),
     ] {
         let id = host
             .symbols()
@@ -167,8 +167,8 @@ fn legacy_tint_and_new_tag_style_share_the_same_composition() {
     use crate::app::skirmish::pack::{entity, session};
     let session = session();
     let host = &session.host;
-    let config = VisualConfig::compile("v", "[VisualEffects:GTNK]\nTint.Tag=GTNK\nTint.Color=FF8080\n[StateTint:GTNK:Extra]\nWhen.Tag=GTNK\nColor=80FFFF\nBrightness=1.5\n", host.rules(), host.symbols()).unwrap();
-    let handle = Handle(entity(host, "GTNK").to_wire());
+    let config = VisualConfig::compile("v", "[VisualEffects:MTNK]\nTint.Tag=MTNK\nTint.Color=FF8080\n[StateTint:MTNK:Extra]\nWhen.Tag=MTNK\nColor=80FFFF\nBrightness=1.5\n", host.rules(), host.symbols()).unwrap();
+    let handle = Handle(entity(host, "MTNK").to_wire());
     let mut state = StateTints::default();
     state.observe(&host.snapshot(), Some(&config), host);
     let ObservedTint {
@@ -187,13 +187,13 @@ fn static_and_pulsing_tints_share_one_bounded_additive_correction() {
     let config = VisualConfig::compile(
         "v",
         "\
-[StateTint:GTNK:Dark]\nWhen.Tag=GTNK\nBrightness=0.5\nBrightnessOffset=-0.1\n\
-[StateTint:GTNK:Light]\nWhen.Tag=GTNK\nBrightnessOffset=0.5\nPulse.Period=4\nPulse.On=2\n",
+[StateTint:MTNK:Dark]\nWhen.Tag=MTNK\nBrightness=0.5\nBrightnessOffset=-0.1\n\
+[StateTint:MTNK:Light]\nWhen.Tag=MTNK\nBrightnessOffset=0.5\nPulse.Period=4\nPulse.On=2\n",
         host.rules(),
         host.symbols(),
     )
     .unwrap();
-    let handle = Handle(entity(host, "GTNK").to_wire());
+    let handle = Handle(entity(host, "MTNK").to_wire());
     let mut state = StateTints::default();
     let mut packet = host.snapshot();
     for (tick, expected) in [(0, 0.65), (2, 0.15), (4, 0.65)] {
@@ -221,14 +221,14 @@ fn owner_at_least_uses_the_same_counter_condition_as_layers() {
     use crate::app::skirmish::pack::{entity, session};
     let mut session = session();
     let host = &mut session.host;
-    let config = VisualConfig::compile("v", "[StateTint:GTNK:Powered]\nWhen.OwnerCounter=PowerSupply\nWhen.OwnerAtLeast=PowerDemand\nColor=808080\n", host.rules(), host.symbols()).unwrap();
-    let tank = Handle(entity(host, "GTNK").to_wire());
+    let config = VisualConfig::compile("v", "[StateTint:MTNK:Powered]\nWhen.OwnerCounter=Power_Supply\nWhen.OwnerAtLeast=Power_Demand\nColor=808080\n", host.rules(), host.symbols()).unwrap();
+    let tank = Handle(entity(host, "MTNK").to_wire());
     let mut state = StateTints::default();
     state.observe(&host.snapshot(), Some(&config), host);
     assert!(state.values.contains_key(&tank));
     host.step(&[engine_sim::Command::AddCounter {
         target: engine_sim::ScopeTarget::House(engine_sim::HouseId(0)),
-        counter: host.symbols().counter("PowerDemand").unwrap(),
+        counter: host.symbols().counter("Power_Demand").unwrap(),
         delta: 1,
     }])
     .unwrap();
@@ -247,7 +247,7 @@ fn reobserving_same_frame_after_reload_replaces_old_style() {
     let compile = |color: &str| {
         VisualConfig::compile(
             "v",
-            &format!("[StateTint:GTNK:Tint]\nWhen.Tag=GTNK\nColor={color}\n"),
+            &format!("[StateTint:MTNK:Tint]\nWhen.Tag=MTNK\nColor={color}\n"),
             host.rules(),
             host.symbols(),
         )
@@ -255,7 +255,7 @@ fn reobserving_same_frame_after_reload_replaces_old_style() {
     };
     let packet = host.snapshot();
     let hash = host.sim().state_hash();
-    let handle = Handle(entity(host, "GTNK").to_wire());
+    let handle = Handle(entity(host, "MTNK").to_wire());
     let mut state = StateTints::default();
     state.observe(&packet, Some(&compile("FF0000")), host);
     assert_eq!(state.values[&handle].color, [1.0, 0.0, 0.0]);

@@ -18,10 +18,10 @@ fn bay() -> (Match, Symbols) {
 fn promote(game: &mut Match, s: &Symbols, actor: EntityId) {
     game.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(actor),
-        counter: s.counter("CombatXP").unwrap(),
+        counter: s.counter("Rank_Experience").unwrap(),
         delta: 10_000,
     }]);
-    assert!(game.sims[0].has_tag(ScopeTarget::Entity(actor), s.tag("Elite").unwrap()));
+    assert!(game.sims[0].has_tag(ScopeTarget::Entity(actor), s.tag("Rank_Elite").unwrap()));
 }
 
 fn fired(game: &Match, s: &Symbols, actor: EntityId, name: &str) -> bool {
@@ -153,14 +153,14 @@ fn elite_medusa_outreaches_regular_fire_and_launches_a_pair() {
         .find(|&id| game.sims[0].template(id) == s.template("ZEP"))
         .unwrap();
     for _ in 0..40 {
-        assert!(!fired(&game, &s, ship, "AEGISPrimary"));
+        assert!(!fired(&game, &s, ship, "Medusa"));
         game.step(&[]);
     }
     promote(&mut game, &s, ship);
     let mut launches = Vec::new();
     for _ in 0..80 {
-        assert!(!fired(&game, &s, ship, "AEGISPrimary"));
-        if fired(&game, &s, ship, "AEGISPrimaryElite") {
+        assert!(!fired(&game, &s, ship, "Medusa"));
+        if fired(&game, &s, ship, "MedusaE") {
             launches.push(game.frame);
         }
         if launches.len() >= 2 && game.sims[0].health(target).unwrap().0 < 2000 {

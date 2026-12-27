@@ -16,8 +16,8 @@ fn room_technology_and_repacking_apply_on_all_inputs() {
     for input in inputs() {
         let (mut sim, s) = match_roster(input, 0, 10000, &[], 2);
         sim.step(&[
-            setting(&s, "RoomTechLevel", -9),
-            setting(&s, "RepackEnabled", -1),
+            setting(&s, "Technology_RoomTechLevel", -9),
+            setting(&s, "Technology_RepackEnabled", -1),
             spawn(&s, PLAYER, "GACNST", 10, 10),
             spawn(&s, PLAYER, "GAWEAP", 2, 2),
         ])
@@ -26,19 +26,19 @@ fn room_technology_and_repacking_apply_on_all_inputs() {
         let factory = unit(&sim, &s, "GAWEAP");
         place(&mut sim, &s, factory, 15, 10);
         let initial = funds(&sim, &s);
-        request(&mut sim, &s, yard, "RepackAllied");
+        request(&mut sim, &s, yard, "GACNST_Repack");
         assert!(sim.is_alive(yard));
-        request(&mut sim, &s, factory, "TrainGTNK");
+        request(&mut sim, &s, factory, "MTNK_Train");
         assert!(sim.production_queue(factory).is_empty());
         assert_eq!(initial, funds(&sim, &s));
         sim.step(&[
-            setting(&s, "RoomTechLevel", 1),
-            setting(&s, "RepackEnabled", 1),
+            setting(&s, "Technology_RoomTechLevel", 1),
+            setting(&s, "Technology_RepackEnabled", 1),
         ])
         .unwrap();
-        request(&mut sim, &s, factory, "TrainGTNK");
+        request(&mut sim, &s, factory, "MTNK_Train");
         assert_eq!(sim.production_queue(factory).len(), 1);
-        request(&mut sim, &s, yard, "RepackAllied");
+        request(&mut sim, &s, yard, "GACNST_Repack");
         assert!(!sim.is_alive(yard));
         assert_eq!(find(&sim, &s, "AMCV").len(), 1);
     }
@@ -60,7 +60,7 @@ fn room_multi_engineer_uses_pre_hit_health_and_a_nonlethal_floor() {
         (2, 1, 1, true),
     ] {
         let text = format!(
-            "[Entity:TestSite]\nTags=Capturable\nVitality.MaxHP={max}\nEvents=SetInitial\n[Event:SetInitial]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,{},Warhead=Breach)\n",
+            "[Entity:TestSite]\nTags=Economy_Capturable\nVitality.MaxHP={max}\nEvents=SetInitial\n[Event:SetInitial]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,{},Warhead=Impact_Breach)\n",
             max - hp
         );
         let mut layers = src.layers().collect::<Vec<_>>();
@@ -70,7 +70,7 @@ fn room_multi_engineer_uses_pre_hit_health_and_a_nonlethal_floor() {
         });
         let (mut sim, s) = match_roster(compile_layers(&layers).unwrap(), 0, 10000, &[], 2);
         sim.step(&[
-            setting(&s, "RequireBreach", 1),
+            setting(&s, "Economy_RequireBreach", 1),
             spawn(&s, HouseId(1), "TestSite", 10, 10),
             spawn(&s, PLAYER, "ENGINEER", 9, 10),
         ])
@@ -83,7 +83,7 @@ fn room_multi_engineer_uses_pre_hit_health_and_a_nonlethal_floor() {
             .unwrap();
         let engineer = unit(&sim, &s, "ENGINEER");
         assert_eq!(sim.health(target), Some((hp, max)));
-        request(&mut sim, &s, engineer, "CaptureBuilding");
+        request(&mut sim, &s, engineer, "Engineer_Capture");
         sim.step(&[Command::SelectAbilityTarget {
             house: PLAYER,
             caster: engineer.into(),
@@ -123,7 +123,7 @@ pub(super) fn enter(
     sim.step(&[Command::RequestAbility {
         house,
         caster: engineer.into(),
-        ability: s.ability("CaptureBuilding").unwrap(),
+        ability: s.ability("Engineer_Capture").unwrap(),
     }])
     .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
@@ -145,8 +145,8 @@ fn breach_uses_original_ownership_and_the_actual_room_switch() {
         let enemy = HouseId(1);
         let passive = HouseId(2);
         sim.step(&[
-            setting(&s, "RequireBreach", 1),
-            spawn(&s, passive, "NeutralMarker", 2, 2),
+            setting(&s, "Economy_RequireBreach", 1),
+            spawn(&s, passive, "Terrain_NeutralMarker", 2, 2),
             spawn(&s, enemy, "CAOILD", 12, 12),
             spawn(&s, passive, "CAOILD", 24, 12),
         ])
@@ -174,7 +174,7 @@ fn breach_uses_original_ownership_and_the_actual_room_switch() {
             assert_eq!(sim.owner(tech), Some(h));
         }
         sim.step(&[
-            setting(&s, "RequireBreach", -1),
+            setting(&s, "Economy_RequireBreach", -1),
             spawn(&s, enemy, "CAOILD", 32, 12),
         ])
         .unwrap();
@@ -193,7 +193,7 @@ fn two_engineers_in_one_frame_use_successive_pre_hit_health() {
     for input in inputs() {
         let (mut sim, s) = match_roster(input, 0, 10000, &[], 2);
         sim.step(&[
-            setting(&s, "RequireBreach", 1),
+            setting(&s, "Economy_RequireBreach", 1),
             spawn(&s, HouseId(1), "CAOILD", 12, 12),
         ])
         .unwrap();
@@ -214,7 +214,7 @@ fn two_engineers_in_one_frame_use_successive_pre_hit_health() {
                 .map(|&caster| Command::RequestAbility {
                     house: PLAYER,
                     caster: caster.into(),
-                    ability: s.ability("CaptureBuilding").unwrap(),
+                    ability: s.ability("Engineer_Capture").unwrap(),
                 })
                 .collect::<Vec<_>>();
             sim.step(&requests).unwrap();

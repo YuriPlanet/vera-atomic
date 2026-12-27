@@ -27,20 +27,20 @@ fn retail_animation_inventory_both_modes_observe_deployment_and_release() {
                 "[Settings]\nGameMode={mode}\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n"
             ),
             "SMCV",
-            "DeploySoviet",
+            "SMCV_Deploy",
             "NACNST",
         );
         w.host.enable_presentation();
         let mobile = beams::spawn(&mut w, "DESO", PLAYER, [5, 4]);
         w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
         sample(&mut w);
-        let discharge = w.host.symbols().tag("RadEruptionWeapon").unwrap();
+        let discharge = w.host.symbols().tag("Radiation_RadEruptionWeapon").unwrap();
         let mut emitted = Vec::new();
         let mut deployed = None;
         for tick in 0u32..399 {
             let cast = match tick {
-                0 => Some((mobile, "DesoDeploy")),
-                380 => Some((deployed.expect("deployed form"), "DesoUndeploy")),
+                0 => Some((mobile, "DESO_Deploy")),
+                380 => Some((deployed.expect("deployed form"), "DESO_Undeploy")),
                 _ => None,
             }
             .map(|(caster, ability)| Command::RequestAbility {
@@ -58,7 +58,7 @@ fn retail_animation_inventory_both_modes_observe_deployment_and_release() {
             w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
             sample(&mut w);
             if tick == 0 {
-                deployed = Some(one(&w.host, PLAYER, "DESO_Deployed"));
+                deployed = Some(one(&w.host, PLAYER, "DESO_FormDeployed"));
             }
             if (15..380).contains(&tick) {
                 let id = Handle(deployed.unwrap().to_wire());
@@ -113,7 +113,7 @@ fn retail_battering_plays_one_ground_death_for_one_actual_kill() {
     let mut w = World::match_view(
         "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
     );
     w.host.enable_presentation();
@@ -123,7 +123,7 @@ fn retail_battering_plays_one_ground_death_for_one_actual_kill() {
         .animations
         .clips
         .iter()
-        .position(|c| c.name == "InfBattering")
+        .position(|c| c.name == "Anim_InfBattering")
         .unwrap();
     let mark = config.animations.clips[id].smudge.as_ref().unwrap();
     assert_eq!(
@@ -171,7 +171,7 @@ fn retail_battering_plays_one_ground_death_for_one_actual_kill() {
                 .animation_pool
                 .take_sounds()
                 .into_iter()
-                .filter(|ev| ev.name == "InfBattering")
+                .filter(|ev| ev.name == "Anim_InfBattering")
             {
                 starts += usize::from(event.start);
                 stops += usize::from(!event.start);

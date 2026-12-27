@@ -219,7 +219,7 @@ fn skirmish_pack_posture_and_cheer_use_authored_clips_in_eight_directions() {
     assert_eq!(style.interval, 300);
     assert_eq!(style.ticks_by_rate, Some([2, 2, 3, 3, 4, 5]));
     for (name, cheer, down, fire) in [
-        ("GI", 364, 260, 212),
+        ("E1", 364, 260, 212),
         ("E2", 293, 260, 212),
         ("SNIPE", 293, 260, 212),
         ("SHK", 293, 260, 212),
@@ -233,7 +233,7 @@ fn skirmish_pack_posture_and_cheer_use_authored_clips_in_eight_directions() {
         ("INIT", 201, 169, 257),
     ] {
         let def = visual(name);
-        assert_eq!(def.prone_tag, c.symbols.tag("Prone"), "{name}");
+        assert_eq!(def.prone_tag, c.symbols.tag("Rank_Prone"), "{name}");
         let seq = def.infantry.as_ref().unwrap();
         for (action, start, stride, frames) in [
             (5, down, 2, 2),

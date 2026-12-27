@@ -295,7 +295,7 @@ fn stock_flash_limits_filter_warhead_masks_but_preserve_particle_motion() {
     );
     for (group, coefficient) in [
         (
-            "ORCA BEAG HORNET ASW PDPLANE BPLN SPYP RoundV3Primary RoundV3PrimaryElite RoundDREDPrimary RoundDREDPrimaryElite RoundCMISL RoundCMISLElite",
+            "ORCA BEAG HORNET ASW PDPLANE BPLN SPYP V3Launcher_Projectile V3_PrimaryElite_Projectile DredLauncher_Projectile DRED_PrimaryElite_Projectile CMISL_Projectile CMISLElite_Projectile",
             0.8,
         ),
         ("ZEP SHAD HIND SCHP DISK JUMPJET", 0.6),
@@ -307,7 +307,7 @@ fn stock_flash_limits_filter_warhead_masks_but_preserve_particle_motion() {
             assert_eq!(style.extra_light, 200, "{name}");
         }
     }
-    let tank = host.symbols().template("GTNK").unwrap().0;
+    let tank = host.symbols().template("MTNK").unwrap().0;
     for (level, override_flash, expected) in [
         (0, "", false),
         (1, "", true),
@@ -317,7 +317,7 @@ fn stock_flash_limits_filter_warhead_masks_but_preserve_particle_motion() {
             "effects",
             &format!("\
 [LightDetail]\nLevel={level}\nWarheadParticles=yes\nFlashMinimum=1\n\
-[Emitter:GTNK:Burn]\nMode=Point\nOnDeathWarhead=AP\nCount=1\nLifetime=5\nAlphaImage=mask.shp\n{override_flash}\n"),
+[Emitter:MTNK:Burn]\nMode=Point\nOnDeathWarhead=AP\nCount=1\nLifetime=5\nAlphaImage=mask.shp\n{override_flash}\n"),
             host.rules(),
             host.symbols(),
         ).unwrap();

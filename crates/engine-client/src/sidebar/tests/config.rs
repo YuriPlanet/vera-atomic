@@ -200,7 +200,10 @@ fn extended_tips_resolve_queue_duration_and_match_all_rated_deltas() {
     let compile =
         |s: &str| SidebarConfig::compile("sidebar.ini", s, &compiled.rules, &compiled.symbols);
     let config = compile(&ui).unwrap();
-    assert_eq!(config.price_counter, compiled.symbols.counter("Money"));
+    assert_eq!(
+        config.price_counter,
+        compiled.symbols.counter("Economy_Credits")
+    );
     assert!(config.extended_tips);
     // Test-only consistency check reads the actual naked or preset arguments.
     // Runtime tooltips never execute or inspect gameplay expressions.
@@ -265,7 +268,7 @@ fn extended_tips_resolve_queue_duration_and_match_all_rated_deltas() {
         );
     }
     for (from, to) in [
-        ("PriceCounter=Money", "PriceCounter=Invalid"),
+        ("PriceCounter=Economy_Credits", "PriceCounter=Invalid"),
         ("ExtendedTips=yes", "ExtendedTips=maybe"),
         ("DeltaLabel=Power", ""),
     ] {

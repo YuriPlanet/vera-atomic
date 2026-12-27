@@ -68,7 +68,7 @@ fn drive(unit_name: &str, left: i16, right: i16, wounded: bool) -> i64 {
     let mover = unit(&game.sims[0], &s, unit_name);
     let (_, hp) = game.sims[0].health(mover).unwrap();
     if wounded {
-        game.step(&[adjust(&s, mover, "TestWound", hp / 2)]);
+        game.step(&[adjust(&s, mover, "Test_Wound", hp / 2)]);
         assert_eq!(game.sims[0].health(mover), Some((hp / 2, hp)));
     }
     game.step(&[Command::Move {
@@ -118,7 +118,7 @@ fn duel(height: i16, name: &str, range: i32) -> (Match, Symbols, EntityId, Entit
     let shooter = unit(&game.sims[0], &s, name);
     // Match subcell offsets. The first infantry slot is displaced from the
     // cell center, so using a full-cell victim would test a longer range.
-    let victim = if name == "GI" { "GI" } else { "AMCV" };
+    let victim = if name == "E1" { "E1" } else { "AMCV" };
     game.step(&[spawn(&s, ENEMY, victim, 4 + range, 6)]);
     let target = game.sims[0]
         .entities()
@@ -134,7 +134,7 @@ fn rhino_activation_and_automatic_fire_share_steps_and_cap() {
         let sim = &game.sims[0];
         assert_eq!(
             sim.preview_order_weapon(PLAYER, shooter, AbilityTarget::Entity(target), false),
-            Some((s.ability("HTNKPrimary").unwrap(), inside)),
+            Some((s.ability("120mm").unwrap(), inside)),
             "{height} levels, {range} cells"
         );
         let point = engine_sim::SurfaceTarget {
@@ -149,7 +149,7 @@ fn rhino_activation_and_automatic_fire_share_steps_and_cap() {
         };
         assert_eq!(
             sim.preview_order_weapon(PLAYER, shooter, AbilityTarget::Surface(point), true),
-            Some((s.ability("HTNKPrimary").unwrap(), height >= 4)),
+            Some((s.ability("120mm").unwrap(), height >= 4)),
             "{height} levels, 6.5 cells"
         );
         let mut shots = 0;
@@ -170,10 +170,10 @@ fn rhino_activation_and_automatic_fire_share_steps_and_cap() {
 #[test]
 fn direct_fire_uses_slant_geometry_and_guided_fire_keeps_its_range_gate() {
     for (name, height, range, inside) in [
-        ("GI", 0, 5, false),
-        ("GI", 2, 5, false),
-        ("GI", 3, 5, true),
-        ("GI", 4, 5, true),
+        ("E1", 0, 5, false),
+        ("E1", 2, 5, false),
+        ("E1", 3, 5, true),
+        ("E1", 4, 5, true),
         ("FV", 4, 6, true),
         ("FV", 4, 7, false),
         ("V3", 4, 4, false),
@@ -199,7 +199,7 @@ fn direct_fire_uses_slant_geometry_and_guided_fire_keeps_its_range_gate() {
             sim.spatial_pose(shooter),
             sim.spatial_pose(target)
         );
-        if name == "GI" {
+        if name == "E1" {
             for _ in 0..25 {
                 game.step(&[]);
             }
@@ -236,7 +236,7 @@ fn flak_track_ground_bonus_does_not_extend_its_air_weapon() {
             );
             assert_eq!(
                 sim.preview_order_weapon(PLAYER, shooter, AbilityTarget::Entity(target), false),
-                Some((s.ability("HTKSecondary").unwrap(), range == 10)),
+                Some((s.ability("FlakTrackAAGun").unwrap(), range == 10)),
                 "{height} levels, {range} cells"
             );
         }
@@ -290,12 +290,12 @@ fn rocket_damage_ignores_an_independent_platform_boost_and_clips_to_remaining_hp
             .entities()
             .find(|&e| game.sims[0].owner(e) == Some(ENEMY))
             .unwrap();
-        let mut prep = vec![adjust(&s, host, "TestBoost", 1)];
+        let mut prep = vec![adjust(&s, host, "Test_Boost", 1)];
         if elite {
-            prep.push(adjust(&s, host, "CombatXP", 20000));
+            prep.push(adjust(&s, host, "Rank_Experience", 20000));
         }
         if hurt > 0 {
-            prep.push(adjust(&s, victim, "TestWound", hurt));
+            prep.push(adjust(&s, victim, "Test_Wound", hurt));
         }
         game.step(&prep);
         game.step(&[Command::ForceAttack {

@@ -14,8 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PACK = ROOT / "crates/engine-client/scenarios/skirmish-pack"
 MATRIX = ROOT / "docs/reference/unit-registry.csv"
 KINDS = ("Building", "Infantry", "Vehicle", "Aircraft")
-# Atomic names already published by the pack.
-ALIASES = {("Infantry", "E1"): "GI", ("Vehicle", "MTNK"): "GTNK"}
 FIELDS = ("TechLevel", "Cost", "Strength", "Armor", "Sight", "Speed", "ROT", "Power",
           "BuildLimit", "RequiredHouses", "ForbiddenHouses", "Prerequisite")
 
@@ -73,7 +71,7 @@ def roster(rules, art):
 def registry_row(kind, name, obj, art):
     image = obj.get("image", name)
     sprite = art.get(image, {})
-    return [kind, name, ALIASES.get((kind, name), name),
+    return [kind, name, name,
            *(obj.get(key.lower(), "") for key in FIELDS),
            obj.get("primary") or obj.get("weapon1", ""),
            obj.get("secondary") or obj.get("weapon2", ""),
@@ -168,7 +166,7 @@ def check_training(definitions, rows, rules):
     for section, options in definitions.items():
         if not section.startswith("Ability:"):
             continue
-        for route in ("train.", "build.", "servicetrain."):
+        for route in ("trainunit.", "buildstructure.", "trainsupportunit."):
             template = options.get(route + "product")
             if not template or template not in originals:
                 continue
@@ -221,18 +219,18 @@ def check_layer_depths(visuals, buildings, rules, art):
         preset = fields.get("@preset", "")
         effective = visuals.get("VisualPreset:" + preset, {}) | fields
         for template in names.split(","):
-            name = template.strip().removeprefix("Map")
+            name = template.strip().removesuffix("_OnMap")
             if name not in buildings:
                 continue
             obj = rules[name]
             body = art[obj.get("image", name)]
             # Door bodies and floors use their draw paths, not animation slots.
-            if preset in ("YRBayDoor", "YRBayDamaged"):
+            if preset in ("YRBayDoorStyle", "YRBayDamagedStyle"):
                 group = "door"
-                expected = (40 if layer.startswith("Roof") else 20, 0, "Building", "yes")
-            elif preset == "YRBayFloor" or layer == "Bib":
+                expected = (40 if layer.startswith("Layer_Roof") else 20, 0, "Building", "yes")
+            elif preset == "YRBayFloorStyle" or layer == "Layer_Bib":
                 group = "floor"
-                expected = (3 if layer == "Bib" else 2, 0, "Ground", "yes")
+                expected = (3 if layer == "Layer_Bib" else 2, 0, "Ground", "yes")
             elif effective.get("kind") == "VXL":
                 if obj.get("turretanimisvoxel", "").lower() not in ("yes", "true", "1"):
                     raise SystemExit(f"[{section}] no voxel turret in rules")
@@ -242,8 +240,8 @@ def check_layer_depths(visuals, buildings, rules, art):
                     raise SystemExit(f"[{section}] expected Anchor={anchor} from turret draw point")
                 group = "voxel"
                 expected = (-int(obj["turretanimzadjust"]), -13, "Mounted", "no")
-            elif preset in ("YRBuildUp", "YRDeployStructure", "YRDamagedBody",
-                            "YRPowerIcon", "YRRepairIcon"):
+            elif preset in ("YRBuildUpStyle", "YRDeployStructureStyle", "YRDamagedBodyStyle",
+                            "YRPowerIconStyle", "YRRepairIconStyle"):
                 continue
             else:
                 group = "animation"
@@ -288,7 +286,7 @@ def check_building_offsets(rules, art):
                 continue
             fields = visuals.get("VisualPreset:" + fields.get("@preset", ""), {}) | fields
             for template in names.split(","):
-                name = template.strip().removeprefix("Map")
+                name = template.strip().removesuffix("_OnMap")
                 if name not in buildings:
                     continue
                 image = rules[name].get("image", name)

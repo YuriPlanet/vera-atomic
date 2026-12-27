@@ -63,19 +63,19 @@ Vitality.MaxHP=100
 Abilities=Branch
 [Ability:Branch]
 TriggerMode=Auto
-SearchArea=Field10GroundCombatants
+SearchArea=Area_Field10GroundCombatants
 Cooldown=100
-Effects=Eff_Distribute({trigger},Pair,DirectImpact,0,Optional),Eff_SearchArea(TargetCell,DirectImpact,Single),Single
+Effects=Eff_Distribute({trigger},Pair,Area_DirectImpact,0,Optional),Eff_SearchArea(TargetCell,Area_DirectImpact,Single),Single
 [Effect:Single]
 Op=Eff_DealDamage(Target,1,Warhead=CometWH)
 [SearchArea:Pair]
 SurfaceSource=Contact
 Layer=Ground
-TargetFilter=GroundCombatants
+TargetFilter=Filter_GroundCombatants
 Radius=1
 MaxTargets=2
 [Effect:Optional]
-Op=Eff_Distribute(TargetCell,Pair,DirectImpact,0,Single)
+Op=Eff_Distribute(TargetCell,Pair,Area_DirectImpact,0,Single)
 "#
         );
         let mut layers = src.layers().collect::<Vec<_>>();
@@ -144,10 +144,10 @@ fn engagement(unit: &str, elite: bool, count: usize) -> (Match, EntityId) {
     if elite {
         m.step(&[Command::AddCounter {
             target: ScopeTarget::Entity(shooter),
-            counter: s.counter("CombatXP").unwrap(),
+            counter: s.counter("Rank_Experience").unwrap(),
             delta: 20_000,
         }]);
-        assert!(m.sims[0].has_tag(ScopeTarget::Entity(shooter), s.tag("Elite").unwrap()));
+        assert!(m.sims[0].has_tag(ScopeTarget::Entity(shooter), s.tag("Rank_Elite").unwrap()));
     }
     let formation = [(10, 8), (11, 8), (11, 9), (12, 8), (12, 9), (12, 7)];
     m.step(

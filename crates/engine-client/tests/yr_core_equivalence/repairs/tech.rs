@@ -18,7 +18,7 @@ fn medical_pulses_read_live_alliances_and_each_staffed_provider_once() {
     // of its exclusion independently of the normal launcher assignment.
     let (mut game, s) = coast_with(
         &[
-            ("NeutralMarker", NEUTRAL, 1, 34, None),
+            ("Terrain_NeutralMarker", NEUTRAL, 1, 34, None),
             ("CAHOSP", NEUTRAL, 4, 26, None),
             ("CAMACH", NEUTRAL, 11, 26, None),
             ("ENGINEER", NEUTRAL, 4, 31, Some(20)),
@@ -28,7 +28,7 @@ fn medical_pulses_read_live_alliances_and_each_staffed_provider_once() {
             ("CAMACH", PARTNER, 1, 7, None),
             ("CAMACH", PLAYER, 8, 7, None),
             ("ENGINEER", PLAYER, 8, 12, Some(20)),
-            ("GI_Deployed", PLAYER, 10, 12, Some(20)),
+            ("E1_FormDeployed", PLAYER, 10, 12, Some(20)),
             ("HTNK", PLAYER, 14, 12, Some(300)),
             ("DLPH", PLAYER, 24, 12, Some(50)),
             ("DEST", PLAYER, 28, 12, Some(300)),
@@ -44,7 +44,7 @@ fn medical_pulses_read_live_alliances_and_each_staffed_provider_once() {
     assert_eq!(hp(&game, PLAYER, "ENGINEER"), 20);
     game.until(51);
     assert_eq!(hp(&game, PLAYER, "ENGINEER"), 60);
-    assert_eq!(hp(&game, PLAYER, "GI_Deployed"), 60);
+    assert_eq!(hp(&game, PLAYER, "E1_FormDeployed"), 60);
     assert_eq!(hp(&game, PLAYER, "DLPH"), 90);
     game.until(75);
     assert_eq!(hp(&game, PLAYER, "HTNK"), 300);
@@ -92,7 +92,10 @@ fn free_shop_healing_never_pays_for_a_boarder_purge() {
     );
     let wallet = |game: &Match| {
         game.sims[0]
-            .counter(ScopeTarget::House(PLAYER), s.counter("Money").unwrap())
+            .counter(
+                ScopeTarget::House(PLAYER),
+                s.counter("Economy_Credits").unwrap(),
+            )
             .unwrap()
     };
     let cash = wallet(&game);

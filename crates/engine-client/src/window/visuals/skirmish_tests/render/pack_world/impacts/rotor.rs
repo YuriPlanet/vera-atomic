@@ -11,7 +11,7 @@ fn retail_skirmish_sweeping_laser_rotates_through_acquisition_charge_and_dischar
     w.camera.center[1] -= 27.;
     w.camera.zoom = 2.25;
     let caster = EntityId::from_wire(body.0).unwrap();
-    let laser = w.host.symbols().ability("DISKPrimary").unwrap();
+    let laser = w.host.symbols().ability("DiskLaser").unwrap();
     let mut target = None;
     let mut shots = Vec::new();
     let mut windup = Vec::new();
@@ -91,7 +91,7 @@ fn retail_skirmish_sweeping_laser_rotates_through_acquisition_charge_and_dischar
                 .animation_pool
                 .take_sounds()
                 .iter()
-                .any(|e| e.start && e.name == "ArtXGRYMED1")
+                .any(|e| e.start && e.name == "XGRYMED1")
         );
         if (recording && i < 95) || i < 32 || fired || charging == Some(0) {
             let pixels = w.render_scene();

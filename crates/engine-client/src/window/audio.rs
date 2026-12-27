@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn pack_routes_each_eva_prompt_and_template_for_all_sides() {
         let (_, config, compiled) = pack_audio();
-        let acquired = AudioEvent::Notice(compiled.symbols.tag("SiteAcquired").unwrap().0);
+        let acquired = AudioEvent::Notice(compiled.symbols.tag("Economy_SiteAcquired").unwrap().0);
         let mut unique = std::collections::BTreeSet::new();
         let mut templates = 0;
         let mut service = Vec::new();

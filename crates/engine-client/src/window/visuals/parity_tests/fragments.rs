@@ -72,7 +72,7 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
     let c = compile_extra(&[("test", &overlay)]);
     let text = VisualConfig::read(scenario_file("visuals.ini")).unwrap();
     let text = format!(
-        "{text}\n[HiddenBody:DropWeight]\n[AnimationBinding:ProbeHit]\nTrigger=ProjectileArrived\nSubject=DropWeight\nContactLand=Clear\nAnimList=TWLT036\n"
+        "{text}\n[HiddenBody:Test_DropWeight]\n[AnimationBinding:ProbeHit]\nTrigger=ProjectileArrived\nSubject=Test_DropWeight\nContactLand=Clear\nAnimList=TWLT036\n"
     );
     let cfg = VisualConfig::compile("pack", &text, &c.rules, &c.symbols).unwrap();
     let mut view = SceneVisuals::load(cfg, &source, flat_map().bounds()).unwrap();
@@ -100,7 +100,7 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
         host.enable_presentation();
         let start = Command::Spawn {
             house: HouseId(0),
-            template: c.symbols.template("ScatterPanel").unwrap(),
+            template: c.symbols.template("Test_ScatterPanel").unwrap(),
             position: Position {
                 x: SimFixed::from_bits((11_i64 << 32) + (1_i64 << 31)),
                 y: SimFixed::from_bits((11_i64 << 32) + (1_i64 << 31)),
@@ -165,8 +165,8 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
             let count = |name| started.iter().filter(|n| n.as_str() == name).count();
             trails += count("SMOKEY2");
             let water = if terrain == LandType::Water { hits } else { 0 };
-            assert_eq!(count("ArtWAKE1"), water, "{step} {started:?}");
-            assert_eq!(count("SplashSmall"), water);
+            assert_eq!(count("WAKE1"), water, "{step} {started:?}");
+            assert_eq!(count("Anim_SplashSmall"), water);
             assert_eq!(count("TWLT026") + count("TWLT036"), hits - water);
             for (v, a) in visible.iter_mut().zip([0.25, 0.5, 0.75, 1.]) {
                 *v |= view.sprites.instances.iter().any(|s| s.opacity == a);
@@ -214,7 +214,7 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
                 y: SimFixed::from_bits((7_i64 << 32) + (1_i64 << 31)),
             },
         };
-        let commands = [spawn("Witness"), spawn("DropSample")];
+        let commands = [spawn("Test_Witness"), spawn("Test_DropSample")];
         let mut dropped = 0;
         let mut clips = 0;
         for step in 0..=40 {
@@ -222,7 +222,7 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
             let sim = host.sim();
             let id = sim
                 .entities()
-                .find(|&id| sim.template(id) == c.symbols.template("Witness"))
+                .find(|&id| sim.template(id) == c.symbols.template("Test_Witness"))
                 .unwrap();
             let state = (sim.state_hash(), sim.health(id));
             assert_eq!(state.1, Some((if step < 5 { 100 } else { 80 }, 100)));
@@ -239,7 +239,7 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
                 let drop_id = f
                     .entities
                     .iter()
-                    .find(|e| e.template_id == c.symbols.template("DropWeight").unwrap().0)
+                    .find(|e| e.template_id == c.symbols.template("Test_DropWeight").unwrap().0)
                     .unwrap()
                     .handle;
                 assert!(view.hidden_entities.contains(&drop_id));

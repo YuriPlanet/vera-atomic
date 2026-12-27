@@ -37,14 +37,14 @@ fn explicit_area_attack_pursues_a_visible_target_and_releases_around_the_shooter
     );
     let host = &mut app.session.host;
     host.step(&orders).unwrap();
-    assert!(!affected(host, victim, "ConfusedFoot"));
+    assert!(!affected(host, victim, "State_ConfusedFoot"));
     for _ in 0..180 {
-        if affected(host, victim, "ConfusedFoot") {
+        if affected(host, victim, "State_ConfusedFoot") {
             break;
         }
         host.step(&[]).unwrap();
     }
-    assert!(affected(host, victim, "ConfusedFoot"));
+    assert!(affected(host, victim, "State_ConfusedFoot"));
     assert_ne!(host.sim().position(drone).unwrap(), start);
     let due = host.sim().ability_cooldown_until(drone, weapon).unwrap();
     assert_eq!(due, host.sim().frame() + 45);
@@ -74,10 +74,10 @@ fn manual_area_attack_is_not_passive_and_losing_a_target_does_not_burn_cooldown(
         host.step(&[]).unwrap();
     }
     assert_eq!(host.sim().ability_cooldown_until(drone, weapon), None);
-    assert!(!affected(host, near, "ConfusedFoot"));
+    assert!(!affected(host, near, "State_ConfusedFoot"));
     host.step(&[pack::request(host, drone, "ChaosAttack")])
         .unwrap();
-    assert!(affected(host, near, "ConfusedFoot"));
+    assert!(affected(host, near, "State_ConfusedFoot"));
     let due = host.sim().ability_cooldown_until(drone, weapon).unwrap();
     host.step(&[order(near)]).unwrap();
     assert_eq!(host.sim().ability_cooldown_until(drone, weapon), Some(due));
@@ -100,22 +100,23 @@ fn near_attack_centers_on_the_shooter_and_never_confuses_friends() {
     }])
     .unwrap();
     for _ in 0..30 {
-        if affected(host, ahead, "ConfusedFoot") {
+        if affected(host, ahead, "State_ConfusedFoot") {
             break;
         }
         host.step(&[]).unwrap();
     }
     assert_eq!(host.sim().position(drone), Some(initial));
-    assert!(affected(host, ahead, "ConfusedFoot"));
-    assert!(affected(host, behind, "ConfusedFoot"));
-    assert!(!affected(host, friend, "ConfusedFoot"));
+    assert!(affected(host, ahead, "State_ConfusedFoot"));
+    assert!(affected(host, behind, "State_ConfusedFoot"));
+    assert!(!affected(host, friend, "State_ConfusedFoot"));
 }
 
 fn base() -> App {
     let mut app = battle_for("service-orders.scene.ini");
     let host = &mut app.session.host;
     let base = pack::entity(host, "AMCV");
-    host.step(&[pack::request(host, base, "Deploy")]).unwrap();
+    host.step(&[pack::request(host, base, "AMCV_Deploy")])
+        .unwrap();
     pack::place_at(host, "GAPOWR", 8, 1);
     app
 }
@@ -154,14 +155,14 @@ fn final_controller_disconnects_group_recall_and_clears_old_destinations() {
     for _ in 0..4 {
         host.step(&[]).unwrap();
     }
-    host.step(&[pack::request(host, first, "TogglePower")])
+    host.step(&[pack::request(host, first, "Structure_TogglePower")])
         .unwrap();
     assert!(linked(host));
-    host.step(&[pack::request(host, last, "TogglePower")])
+    host.step(&[pack::request(host, last, "Structure_TogglePower")])
         .unwrap();
     host.step(&[]).unwrap();
     assert!(!linked(host));
-    assert!(affected(host, robot, "CarrierLost"));
+    assert!(affected(host, robot, "State_CarrierLost"));
     host.step(&[go(94)]).unwrap();
     present(&mut app);
     app.retain_controlled_selection();
@@ -169,7 +170,7 @@ fn final_controller_disconnects_group_recall_and_clears_old_destinations() {
     app.key(controls::WindowKey::Group(0));
     assert!(app.selected.is_empty());
     let host = &mut app.session.host;
-    host.step(&[pack::request(host, first, "TogglePower")])
+    host.step(&[pack::request(host, first, "Structure_TogglePower")])
         .unwrap();
     // Supply changes are committed before the next status refresh.
     assert!(!linked(host));
@@ -245,7 +246,7 @@ fn control_sound_is_one_edge_per_change_and_disabled_selection_has_its_own_voice
             let config = app.audio.as_ref().unwrap().config();
             let command = site
                 .filter(|_| tick == 0)
-                .map(|id| pack::request(host, id, "TogglePower"));
+                .map(|id| pack::request(host, id, "Structure_TogglePower"));
             host.step(command.as_slice()).unwrap();
             let current = host.snapshot_for(LOCAL_HOUSE, Some(&previous));
             for t in app
@@ -285,7 +286,11 @@ fn selected_factory_self_click_issues_a_real_order_then_right_click_deselects() 
     let batch = take_batch(&mut app);
     assert_eq!(
         batch,
-        vec![pack::request(&app.session.host, second, "ChooseProducer")]
+        vec![pack::request(
+            &app.session.host,
+            second,
+            "Factory_SetPrimary"
+        )]
     );
     app.session.host.step(&batch).unwrap();
     present(&mut app);
@@ -344,7 +349,7 @@ fn preferred_producer_and_accepted_rally_use_separate_eva_reports() {
     host.enable_presentation();
     let config = audio_config(host);
     use crate::presentation::audio::AudioEvent;
-    let selected = AudioEvent::Notice(host.symbols().tag("ProducerChosen").unwrap().0);
+    let selected = AudioEvent::Notice(host.symbols().tag("Factory_ProducerChosen").unwrap().0);
     let template = host.symbols().template("GAPILE").unwrap().0;
     let origin = engine_render_proto::fx::Point { x: 0, y: 0, z: 0 };
     for (event, suffix) in [(selected, "055"), (AudioEvent::RallyPoint, "100")] {
@@ -373,10 +378,10 @@ fn preferred_producer_and_accepted_rally_use_separate_eva_reports() {
     };
     for (command, want) in [
         (
-            pack::request(host, factory, "ChooseProducer"),
+            pack::request(host, factory, "Factory_SetPrimary"),
             Some("ceva055"),
         ),
-        (pack::request(host, factory, "ChooseProducer"), None),
+        (pack::request(host, factory, "Factory_SetPrimary"), None),
         (rally(factory, pack::map_cell(12, 6)), Some("ceva100")),
         (rally(yard, pack::map_cell(11, 6)), None),
         (rally(factory, CellCoord { x: -1, y: -1 }), None),

@@ -9,7 +9,7 @@ fn retail_skirmish_field_relights_only_the_authorized_view() {
     let mut w = World::match_view(
         "[Settings]\nSide=6\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
     );
     w.host.enable_presentation();
@@ -24,7 +24,7 @@ fn retail_skirmish_field_relights_only_the_authorized_view() {
     w.camera.center = project(position(body.x), position(body.y), position(body.z));
     w.camera.center[1] -= 10.;
     w.camera.zoom = 1.65;
-    let ability = w.host.symbols().ability("DesoDeploy").unwrap();
+    let ability = w.host.symbols().ability("DESO_Deploy").unwrap();
     let record = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
     let mut fired = false;
     for i in 0..46 {

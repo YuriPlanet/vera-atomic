@@ -71,7 +71,7 @@ pub(super) fn coast_for(
             &scene,
             &[Command::AddCounter {
                 target: ScopeTarget::House(PLAYER),
-                counter: s.counter("Money").unwrap(),
+                counter: s.counter("Economy_Credits").unwrap(),
                 delta: 20000,
             }],
         )
@@ -84,7 +84,7 @@ pub(super) fn coast_for(
 }
 
 fn enter(state: &mut Match, s: &Symbols, guest: EntityId, port: EntityId) {
-    let ability = s.ability("SeekService").unwrap();
+    let ability = s.ability("Ability_SeekService").unwrap();
     assert_eq!(
         state.sims[0].context_cast(PLAYER, guest, port),
         Some(ability),
@@ -137,10 +137,14 @@ fn three_yards_and_allied_pads_bill_the_guest_only_after_arrival() {
         (unit(&game.sims[0], &s, guest), port, CellCoord { x, y }, hp)
     });
     let sim = &game.sims[0];
-    let service = s.ability("SeekService");
+    let service = s.ability("Ability_SeekService");
     let cash = funds(sim, &s);
-    let ally_cash =
-        |sim: &Sim| sim.counter(ScopeTarget::House(PARTNER), s.counter("Money").unwrap());
+    let ally_cash = |sim: &Sim| {
+        sim.counter(
+            ScopeTarget::House(PARTNER),
+            s.counter("Economy_Credits").unwrap(),
+        )
+    };
     let other = ally_cash(sim);
     for (client, dock) in [(0, 2), (2, 0)] {
         assert_ne!(
@@ -212,18 +216,21 @@ fn pad_rechecks_the_alliance_and_cancels_without_a_completion_notice() {
         while game.frame < 330 {
             let observed = &game.sims[2];
             for n in observed.notices(PARTNER).filter(|n| n.anchor == pad) {
-                if Some(n.tag) == s.tag("ServiceStarted") {
+                if Some(n.tag) == s.tag("Structure_ServiceStarted") {
                     started += 1;
                 }
-                if Some(n.tag) == s.tag("ServicePaidInFull") {
+                if Some(n.tag) == s.tag("Structure_ServicePaidInFull") {
                     finished += 1;
                 }
             }
             for h in [PLAYER, HouseId(2)] {
                 assert!(!observed.notices(h).any(|n| {
                     n.anchor == pad
-                        && [s.tag("ServiceStarted"), s.tag("ServicePaidInFull")]
-                            .contains(&Some(n.tag))
+                        && [
+                            s.tag("Structure_ServiceStarted"),
+                            s.tag("Structure_ServicePaidInFull"),
+                        ]
+                        .contains(&Some(n.tag))
                 }));
             }
             if interrupt && !revoked && observed.health(guest).unwrap().0 == 399 {
@@ -260,7 +267,7 @@ fn a_working_berth_does_not_take_the_shipyard_launch_lease() {
         game.step(&[Command::RequestAbility {
             house: PLAYER,
             caster: id.into(),
-            ability: s.ability("PlaceBuilding").unwrap(),
+            ability: s.ability("Ability_PlaceBuilding").unwrap(),
         }]);
         game.step(&[Command::SelectAbilityTarget {
             stage: 0,
@@ -287,7 +294,7 @@ fn a_working_berth_does_not_take_the_shipyard_launch_lease() {
         Command::RequestAbility {
             house: PLAYER,
             caster: yard.into(),
-            ability: s.ability("TrainLCRF").unwrap(),
+            ability: s.ability("LCRF_Train").unwrap(),
         },
     ]);
     assert!(

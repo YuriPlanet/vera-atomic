@@ -122,7 +122,7 @@ fn secret_lab_sidebar_reward_buttons_track_live_lab_source_on_non_native_nation(
 
     let barracks = spawn_new(&mut host, "GAPILE", 0, 4, 10);
     let yard = spawn_new(&mut host, "GACNST", 0, 14, 10);
-    let placed = host.symbols().counter("Placed").unwrap();
+    let placed = host.symbols().counter("Structure_Placed").unwrap();
     host.step(&[
         Command::AddCounter {
             target: ScopeTarget::Entity(barracks),
@@ -136,8 +136,8 @@ fn secret_lab_sidebar_reward_buttons_track_live_lab_source_on_non_native_nation(
         },
     ])
     .unwrap();
-    assert!(!button_visible_in_tabs(&host, &mut sidebar, "TrainSNIPE"));
-    assert!(!button_visible_in_tabs(&host, &mut sidebar, "BuildGTGCAN"));
+    assert!(!button_visible_in_tabs(&host, &mut sidebar, "SNIPE_Train"));
+    assert!(!button_visible_in_tabs(&host, &mut sidebar, "GTGCAN_Build"));
 
     // Spawn pool labs until house 0 holds at least one SNIPE and one GTGCAN source.
     let mut snipe_labs = Vec::new();
@@ -151,10 +151,10 @@ fn secret_lab_sidebar_reward_buttons_track_live_lab_source_on_non_native_nation(
                 host.symbols().tag(tag_name).unwrap(),
             )
         };
-        if has("LabSNIPE") {
+        if has("Support_LabSNIPE") {
             snipe_labs.push(lab);
         }
-        if has("LabGTGCAN") {
+        if has("Support_LabGTGCAN") {
             gtg_labs.push(lab);
         }
         if !snipe_labs.is_empty() && !gtg_labs.is_empty() {
@@ -162,8 +162,8 @@ fn secret_lab_sidebar_reward_buttons_track_live_lab_source_on_non_native_nation(
         }
     }
     assert!(!snipe_labs.is_empty() && !gtg_labs.is_empty());
-    assert!(button_visible_in_tabs(&host, &mut sidebar, "TrainSNIPE"));
-    assert!(button_visible_in_tabs(&host, &mut sidebar, "BuildGTGCAN"));
+    assert!(button_visible_in_tabs(&host, &mut sidebar, "SNIPE_Train"));
+    assert!(button_visible_in_tabs(&host, &mut sidebar, "GTGCAN_Build"));
 
     // Remove only SNIPE sources: SNIPE button disappears while GTGCAN stays visible.
     host.step(
@@ -173,8 +173,8 @@ fn secret_lab_sidebar_reward_buttons_track_live_lab_source_on_non_native_nation(
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    assert!(!button_visible_in_tabs(&host, &mut sidebar, "TrainSNIPE"));
-    assert!(button_visible_in_tabs(&host, &mut sidebar, "BuildGTGCAN"));
+    assert!(!button_visible_in_tabs(&host, &mut sidebar, "SNIPE_Train"));
+    assert!(button_visible_in_tabs(&host, &mut sidebar, "GTGCAN_Build"));
 
     host.step(
         &gtg_labs
@@ -183,5 +183,5 @@ fn secret_lab_sidebar_reward_buttons_track_live_lab_source_on_non_native_nation(
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    assert!(!button_visible_in_tabs(&host, &mut sidebar, "BuildGTGCAN"));
+    assert!(!button_visible_in_tabs(&host, &mut sidebar, "GTGCAN_Build"));
 }

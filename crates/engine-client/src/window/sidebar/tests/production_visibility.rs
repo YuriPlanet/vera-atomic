@@ -5,6 +5,7 @@
 use super::*;
 use crate::sidebar::{GridVisual, TacticalTab};
 use crate::ui_canvas::{CanvasConfig, layout::CanvasLayout};
+use crate::window::pack_hud::hud_id;
 use engine_schema::{RuleKind, RuleSources};
 use engine_sim::ScopeTarget;
 
@@ -34,7 +35,7 @@ pub(super) fn place(host: &mut SessionHost, template: &str, x: i32, y: i32) -> E
         .request(
             host,
             entity,
-            host.symbols().ability("PlaceBuilding").unwrap(),
+            host.symbols().ability("Ability_PlaceBuilding").unwrap(),
         )
         .unwrap();
     let receipt = host
@@ -156,7 +157,13 @@ fn assert_tabs(host: &SessionHost, sidebar: &mut WindowSidebar, expected: [bool;
             .config
             .nodes
             .iter()
-            .find(|node| node.name == format!("{name}Tab{index}Btn"))
+            .find(|node| {
+                node.name
+                    == hud_id(
+                        host.houses()[0].side,
+                        ["tab_0_btn", "tab_1_btn", "tab_2_btn", "tab_3_btn"][index],
+                    )
+            })
             .unwrap()
             .id;
         assert_eq!(
@@ -182,9 +189,9 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             "GAPOWR",
             "GAREFN",
             "GAPILE",
-            "BuildGAPOWR",
-            "BuildGAREFN",
-            "TrainGI",
+            "GAPOWR_Build",
+            "GAREFN_Build",
+            "E1_Train",
         ),
         (
             5,
@@ -192,9 +199,9 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             "NAPOWR",
             "NAREFN",
             "NAHAND",
-            "BuildNAPOWR",
-            "BuildNAREFN",
-            "TrainE2",
+            "NAPOWR_Build",
+            "NAREFN_Build",
+            "E2_Train",
         ),
     ] {
         let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
@@ -246,7 +253,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         assert_tabs(&host, &mut sidebar, [false, false, false, false]);
         spawn(&mut host, yard, 0, 3, 3);
         let enemy = spawn(&mut host, power, 1, 20, 20);
-        let placed = host.symbols().counter("Placed").unwrap();
+        let placed = host.symbols().counter("Structure_Placed").unwrap();
         host.step(&[Command::AddCounter {
             target: ScopeTarget::Entity(enemy),
             counter: placed,
@@ -270,7 +277,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         let orders = sidebar
             .panel_info()
             .into_iter()
-            .find(|panel| panel.name == "Orders")
+            .find(|panel| panel.name == "Panel_Orders")
             .unwrap();
         assert!(
             sidebar.panel_presented_selectable(&orders, &BTreeSet::from([Handle(1)])),
@@ -316,7 +323,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             host.step(&[]).unwrap();
         }
         assert!(stalled, "zero funds must stall the existing order");
-        let money = host.symbols().counter("Money").unwrap();
+        let money = host.symbols().counter("Economy_Credits").unwrap();
         host.step(&[Command::AddCounter {
             target: ScopeTarget::House(LOCAL_HOUSE),
             counter: money,
@@ -343,9 +350,9 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             &host,
             &unlocked,
             if side == 0 {
-                "BuildGAWEAP"
+                "GAWEAP_Build"
             } else {
-                "BuildNAWEAP"
+                "NAWEAP_Build"
             }
         ));
         place(&mut host, refinery, 13, 7);
@@ -354,9 +361,9 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             &host,
             &grid(&host, &mut sidebar, TacticalTab::Structure),
             if side == 0 {
-                "BuildGAWEAP"
+                "GAWEAP_Build"
             } else {
-                "BuildNAWEAP"
+                "NAWEAP_Build"
             }
         ));
         assert!(has(
@@ -480,12 +487,12 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         assert!(ready.ready);
         let placement = production_click(&host, &mut sidebar, ready, false);
         assert!(
-            matches!(placement.as_slice(), [Command::RequestAbility { ability, .. }] if Some(*ability) == host.symbols().ability("PlaceBuilding"))
+            matches!(placement.as_slice(), [Command::RequestAbility { ability, .. }] if Some(*ability) == host.symbols().ability("Ability_PlaceBuilding"))
         );
         let defense = if side == 0 {
-            "BuildGAPILL"
+            "GAPILL_Build"
         } else {
-            "BuildNALASR"
+            "NALASR_Build"
         };
         let defense_product = if side == 0 { "GAPILL" } else { "NALASR" };
         let defense_id = host
@@ -532,7 +539,7 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
         );
         let remaining = grid(&host, &mut sidebar, TacticalTab::Defense);
         assert_eq!(remaining.len(), usize::from(side == 5));
-        assert_eq!(has(&host, &remaining, "BuildNABNKR"), side == 5);
+        assert_eq!(has(&host, &remaining, "NABNKR_Build"), side == 5);
         let active_panel = sidebar.active_panel();
         // The Soviet bunker preview only needs the yard.
         assert_tabs(&host, &mut sidebar, [true, side == 5, false, false]);
@@ -582,7 +589,7 @@ fn industrial_price_tracks_real_sites_without_touching_the_bill_or_world() {
     spawn(&mut host, "AMCV", 1, 33, 33);
     host.step(&[Command::AddCounter {
         target: ScopeTarget::House(LOCAL_HOUSE),
-        counter: host.symbols().counter("PowerSupply").unwrap(),
+        counter: host.symbols().counter("Power_Supply").unwrap(),
         delta: 1800,
     }])
     .unwrap();
@@ -594,7 +601,7 @@ fn industrial_price_tracks_real_sites_without_touching_the_bill_or_world() {
         let buttons = grid(host, &mut sidebar, TacticalTab::Unit);
         let item = buttons
             .iter()
-            .find(|item| has(host, std::slice::from_ref(*item), "TrainHTNK"))
+            .find(|item| has(host, std::slice::from_ref(*item), "HTNK_Train"))
             .unwrap();
         let id = *sidebar.canvas_grids.keys().next().unwrap();
         let point = [item.rect[0] + 10., item.rect[1] + 10.];
@@ -610,7 +617,7 @@ fn industrial_price_tracks_real_sites_without_touching_the_bill_or_world() {
             })
             .collect();
         assert_eq!(shown[0], format!("Rhino ${price}"), "{shown:?}");
-        assert!(!shown.contains(&"TrainHTNK"));
+        assert!(!shown.contains(&"HTNK_Train"));
         assert_eq!(host.sim().state_hash(), hash);
     };
     check(&host, 900);

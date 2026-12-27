@@ -14,27 +14,27 @@ fn notices_require_the_actual_audience_and_are_frame_local() {
     for capture in [false, true] {
         let (mut sim, s) = setup(CASE);
         sim.set_presentation_enabled(capture);
-        let target = spawn(&mut sim, &s, 1, "Carrier", 4);
-        let actor = spawn(&mut sim, &s, 0, "Source", 3);
-        spawn(&mut sim, &s, 3, "Carrier", 5);
-        cast(&mut sim, &s, actor, target, "Report");
+        let target = spawn(&mut sim, &s, 1, "Test_Carrier", 4);
+        let actor = spawn(&mut sim, &s, 0, "Test_Source", 3);
+        spawn(&mut sim, &s, 3, "Test_Carrier", 5);
+        cast(&mut sim, &s, actor, target, "Ability_Report");
         let hash = sim.state_hash();
         if let Some(other) = before {
             assert_eq!(hash, other);
         }
         before = Some(hash);
         for (recipient, expected) in [
-            (0, &["InSight", "ForCaster"][..]),
-            (1, &["InSight", "ForController"][..]),
+            (0, &["Test_InSight", "Test_ForCaster"][..]),
+            (1, &["Test_InSight", "Test_ForController"][..]),
             (2, &[][..]),
-            (3, &["InSight"][..]),
+            (3, &["Test_InSight"][..]),
             (u32::MAX, &[][..]),
         ] {
             let got = sim
                 .notices(HouseId(recipient))
                 .map(|notice| {
                     assert_eq!(notice.anchor, target);
-                    assert_eq!(Some(notice.template), s.template("Carrier"));
+                    assert_eq!(Some(notice.template), s.template("Test_Carrier"));
                     assert_eq!(Some(notice.pose.position), sim.position(target));
                     notice.tag
                 })
@@ -59,15 +59,15 @@ fn notices_require_the_actual_audience_and_are_frame_local() {
 #[test]
 fn notices_reject_bad_audiences_slots_and_anchors() {
     for bad in [
-        "Eff_Notify(Ally,Target,InSight)",
-        "Eff_Notify(Observed,OwnerHouse,InSight)",
+        "Eff_Notify(Ally,Target,Test_InSight)",
+        "Eff_Notify(Observed,OwnerHouse,Test_InSight)",
         "Eff_Notify(Observed,Target,Unknown)",
         "Eff_Notify(Observed,Target)",
     ] {
         assert!(
             compile_ini(
                 "bad.ini",
-                &CASE.replace("Eff_Notify(Observed,Target,InSight)", bad)
+                &CASE.replace("Eff_Notify(Observed,Target,Test_InSight)", bad)
             )
             .is_err(),
             "{bad}"

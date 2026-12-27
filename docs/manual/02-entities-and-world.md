@@ -10,7 +10,7 @@
 
 从外部启动器加载旧图或预转换的原生场景，见[地图转换与排错](../reference/testing-and-replays.md#map-conversion)。预置静态物可在原图标明的位置保留阻挡基底。普通单位移动、动态建造和部署仍需通过地表与租约校验。
 
-**统一战区（Theater）**。一张地图共用同一套逻辑地格和通行规则。`TileSet` 选择地块集合，`Profile` 指定素材查找规则，`Biome` 决定区域外观。集合可以复用同一个素材预设，例如 `Garden` 和 `Temperate` 都引用 `TEMPERATE`。原版的温带、雪地、城市、新城市、沙漠和月球是随包提供的素材预设，作者可以另外注册集合。导入旧图时，原图的 Theater 只提供缺省外观。
+**统一战区（Theater）**。一张地图共用同一套逻辑地格和通行规则。`TileSet` 选择地块集合，`Profile` 指定素材查找规则，`Biome` 决定区域外观。集合可以复用同一个素材预设，例如 `Tiles_Garden` 和 `Temperate` 都引用 `TEMPERATE`。原版的温带、雪地、城市、新城市、沙漠和月球是随包提供的素材预设，作者可以另外注册集合。导入旧图时，原图的 Theater 只提供缺省外观。
 
 **可执行样例** · 先看包内的[地块表](../../crates/engine-client/scenarios/skirmish-pack/tiles.ini)和[混排图](../../crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)。地图沿 X 方向每五格换一套外观。坐标 (5,9) 用沙漠道路，按 Road 通行，位于雪地区域。(14,5) 的油井跨越区域边界，整栋显式使用雪地外观。坐标 (22,6) 示范自定义集合复用另一套色板。该图用于小范围验证，启动器是否列出自定义文件由外部客户端决定。
 
@@ -128,7 +128,7 @@ AutoNameTag=no  ; 布尔值，默认 yes
 
 例如[遭遇战落位筛选](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)允许本方有效基地提供范围，开启盟友建造后也允许当前同盟的建造厂提供范围。盟友的普通电厂不提供范围。预览通过后若解盟，正式落位会重验并拒绝，蓝图保留。待放蓝图不揭雾，也不能扩展建造区。
 
-[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/buildings.ini)将 `Adjacent` 加一后传给范围，提供者挂 `BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
+[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/buildings.ini)将 `Adjacent` 加一后传给范围，提供者挂 `Match_BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
 
 `OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；需要临岸的建筑同时声明 `Footprint.Adjacent=Ground`。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
 
@@ -311,7 +311,7 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 
 ### 按目标落位
 
-`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)。
+`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneOnRelease](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)。
 
 ### 地格投放与区段
 
@@ -333,15 +333,15 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 [House:0]
 Side=0
 Alliance=0
-Counter.Money=50000
+Counter.Economy_Credits=50000
 
-[Spawn:GroundTank]
+[Spawn:Opening_GroundTank]
 Template=HTNK       ; 单位名称
 House=0             ; 玩家槽号，0 至 31
 Cell=84,54          ; X,Y
 SurfaceId=0         ; 表面编号，默认 0
 
-[Spawn:DeckTank]
+[Spawn:Opening_DeckTank]
 Template=HTNK       ; 单位名称
 House=0             ; 玩家槽号，0 至 31
 Cell=84,54          ; X,Y
@@ -355,7 +355,7 @@ SurfaceId=7         ; 表面编号，默认 0
   - `[RetailCrate:原名]`：`Template`、`House`、`Surface=Land|Water|Tile`。前两种严格检查箱址，`Tile` 服从实际地格。实体足迹也须允许对应表面，箱子不会把陆地改成水面。
   - `[RetailWall:原名]`、`[RetailTerrain:原名]`、`[RetailStructure:原名]`、`[RetailOwner:原名]`；建筑占地和玩法字段须在 Atomic 规则 INI 中显式配置。
 
-[YR-Core 地图预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/terrain.ini)复用单格足迹和生命绑定。`YRVegetation` 可传 `Strength`、`Armor`。`YRMineralSource` 绑定起始与释放事件。`YRSupplyBox` 以 `Reward` 指定接触事件。参见[实战事件与地格筛选原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)，更改金额时同步调整收款条件，避免超出计数器上限。矿柱完成动画后重新选格，失败不积存待产数量。地图转换时，若包声明了地形映射，未登记地形只计入离线诊断。
+[YR-Core 地图预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/terrain.ini)复用单格足迹和生命绑定。`YRTerrainDecoration` 可传 `Strength`、`Armor`。`YROreSource` 绑定起始与释放事件。`YRSupplyCrate` 以 `Reward` 指定接触事件。参见[实战事件与地格筛选原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)，更改金额时同步调整收款条件，避免超出计数器上限。矿柱完成动画后重新选格，失败不积存待产数量。地图转换时，若包声明了地形映射，未登记地形只计入离线诊断。
 
 ## 战争迷雾和雷达条件
 

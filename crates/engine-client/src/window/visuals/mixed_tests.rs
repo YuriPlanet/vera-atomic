@@ -17,7 +17,7 @@ fn retail_mixed_theater_geometry_and_regions() {
     let pack = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let mixed = include_str!("../../../scenarios/skirmish-pack/examples/mixed.amap");
     let mut single = mixed
-        .replace("=Garden.Path", "=Temperate.Path")
+        .replace("=Tiles_Garden.Road_Path", "=Temperate.Road_Path")
         .replace("\r\n", "\n");
     for set in ["Snow", "Urban", "NewUrban", "Desert", "Lunar"] {
         single = single
@@ -259,16 +259,16 @@ fn retail_skirmish_pack_ecology_scene() {
         .unwrap();
 
     for name in [
-        "MapGAWALL",
-        "MapNAWALL",
-        "MapGAFWLL",
-        "MapGASAND",
-        "MapCAFNCP",
-        "MapCAFNCB",
-        "MapCAFNCW",
-        "MapCAKRMW",
-        "MapCRATE",
-        "MapWCRATE",
+        "GAWALL_OnMap",
+        "NAWALL_OnMap",
+        "GAFWLL_OnMap",
+        "GASAND",
+        "CAFNCP",
+        "CAFNCB",
+        "CAFNCW",
+        "CAKRMW",
+        "CRATE",
+        "WCRATE",
         "TIBTRE01",
         "TIBTRE02",
         "TIBTRE03",
@@ -355,13 +355,13 @@ fn retail_skirmish_crossings() {
         &[
             ("HTNK", 105, 223, 112, 223),
             ("FV", 136, 240, 119, 240),
-            ("GTNK", 119, 239, 136, 239),
+            ("MTNK", 119, 239, 136, 239),
             ("HTNK", 99, 197, 119, 197),
         ][..]
     } else {
         &[
             ("HTNK", 9, 12, 22, 12),
-            ("GTNK", 15, 6, 15, 18),
+            ("MTNK", 15, 6, 15, 18),
             ("FV", 22, 27, 9, 27),
         ][..]
     };
@@ -418,7 +418,7 @@ fn retail_skirmish_crossings() {
     let mut shaded = [0; 2];
     let mut returning = false;
     let mut counters = [0usize; 4];
-    let anchor = host.symbols().template("SectionAnchor").unwrap();
+    let anchor = host.symbols().template("Terrain_SectionAnchor").unwrap();
     assert_eq!(
         host.sim()
             .entities()

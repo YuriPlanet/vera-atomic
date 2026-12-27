@@ -31,7 +31,7 @@ fn actor(m: &Match, s: &Symbols, name: &str) -> EntityId {
 }
 
 fn plant(m: &mut Match, s: &Symbols, caster: EntityId, target: EntityId) {
-    let ability = s.ability("IVANBomber").unwrap();
+    let ability = s.ability("IVAN_Bomber").unwrap();
     assert_eq!(
         m.sims[0].context_cast(PLAYER, caster, target),
         Some(ability)
@@ -60,7 +60,10 @@ fn plant(m: &mut Match, s: &Symbols, caster: EntityId, target: EntityId) {
 }
 
 fn armed(sim: &Sim, s: &Symbols, target: EntityId) -> bool {
-    sim.has_tag(ScopeTarget::Entity(target), s.tag("IvanBomb").unwrap())
+    sim.has_tag(
+        ScopeTarget::Entity(target),
+        s.tag("Match_IvanBomb").unwrap(),
+    )
 }
 
 #[test]
@@ -78,7 +81,7 @@ fn planted_charge_is_centered_on_the_footprint_and_survives_its_planter() {
     let start = m.frame;
     let status = engine_schema::StatusId(
         s.iter()
-            .find(|s| s.kind == engine_schema::RuleKind::Status && s.name == "IvanBomb")
+            .find(|s| s.kind == engine_schema::RuleKind::Status && s.name == "State_IvanBomb")
             .unwrap()
             .id,
     );
@@ -357,14 +360,14 @@ fn opportunity_fire_keeps_the_route_live_and_picks_the_correct_round() {
         let x = sim.position(tank).unwrap().x.to_bits() >> 32;
         if sim
             .entities()
-            .any(|id| sim.template(id) == s.template("RoundAPOCPrimary"))
+            .any(|id| sim.template(id) == s.template("120mmx_Projectile"))
         {
             assert!((6..24).contains(&x));
             fired = true;
         }
         assert!(
             !sim.entities()
-                .any(|id| sim.template(id) == s.template("RoundAPOCSecondary"))
+                .any(|id| sim.template(id) == s.template("MammothTusk_Projectile"))
         );
     }
     assert!(fired);
@@ -376,12 +379,12 @@ fn opportunity_fire_keeps_the_route_live_and_picks_the_correct_round() {
 fn losing_a_wall_does_not_relay_damage_to_the_touching_wall() {
     let (mut m, s) = repairs::coast(&[
         ("HTNK", PLAYER, 5, 11, None),
-        ("MapGAWALL", PLAYER, 10, 11, Some(1)),
-        ("MapNAWALL", PLAYER, 10, 12, None),
+        ("GAWALL_OnMap", PLAYER, 10, 11, Some(1)),
+        ("NAWALL_OnMap", PLAYER, 10, 12, None),
     ]);
     let gun = unit(&m.sims[0], &s, "HTNK");
-    let wall = unit(&m.sims[0], &s, "MapGAWALL");
-    let next = unit(&m.sims[0], &s, "MapNAWALL");
+    let wall = unit(&m.sims[0], &s, "GAWALL_OnMap");
+    let next = unit(&m.sims[0], &s, "NAWALL_OnMap");
     let before = m.sims[0].health(next).unwrap();
     m.step(&[Command::ForceAttack {
         house: PLAYER,
@@ -416,11 +419,11 @@ fn a_parked_airframe_hit_on_the_deck_has_no_fall_or_secondary_blast() {
     for (name, x, y) in [("GAPOWR", 10, 15), ("AMRADR", 15, 10)] {
         m.step(&[spawn(&s, PLAYER, name, x, y)]);
         let b = unit(&m.sims[0], &s, name);
-        m.step(&[use_ability(b, "PlaceBuilding")]);
+        m.step(&[use_ability(b, "Ability_PlaceBuilding")]);
         m.place(b);
     }
     let host = unit(&m.sims[0], &s, "AMRADR");
-    m.step(&[use_ability(host, "TrainORCA")]);
+    m.step(&[use_ability(host, "ORCA_Train")]);
     m.until(m.frame + 770);
     let parked = unit(&m.sims[0], &s, "ORCA");
     assert_eq!(m.sims[0].spatial_pose(parked).unwrap().z.to_bits(), 0);
@@ -439,7 +442,7 @@ fn a_parked_airframe_hit_on_the_deck_has_no_fall_or_secondary_blast() {
         m.step(&[]);
     }
     assert!(!m.sims[0].is_alive(parked));
-    assert!(find(&m.sims[0], &s, "MaverickLoss").is_empty());
+    assert!(find(&m.sims[0], &s, "Maverick_Wreck").is_empty());
     m.until(m.frame + 5);
     assert_eq!(m.sims[0].health(host), Some(hp));
 }
@@ -447,10 +450,10 @@ fn a_parked_airframe_hit_on_the_deck_has_no_fall_or_secondary_blast() {
 #[test]
 fn a_flyby_falls_at_its_last_airborne_position_and_reuses_primary_damage() {
     for (airframe, payload, expected) in [
-        ("ORCA", "MaverickLoss", 150),
-        ("BEAG", "Maverick2Loss", 200),
-        ("ASW", "ASWBombLoss", 50),
-        ("HORNET", "HornetBombLoss", 40),
+        ("ORCA", "Maverick_Wreck", 150),
+        ("BEAG", "Maverick2_Wreck", 200),
+        ("ASW", "ASWBomb_Wreck", 50),
+        ("HORNET", "HornetBomb_Wreck", 40),
     ] {
         let (mut m, s) = repairs::coast(&[
             (airframe, PLAYER, 3, 11, Some(1)),

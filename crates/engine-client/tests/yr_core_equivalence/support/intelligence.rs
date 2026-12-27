@@ -12,12 +12,12 @@ fn infiltrator_camp(sim: &mut Sim, s: &Symbols) -> EntityId {
         spawn(s, AGENT, "GAPILE", 2, 2),
         Command::AddCounter {
             target: ScopeTarget::House(AGENT),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 8000,
         },
         Command::AddCounter {
             target: ScopeTarget::House(AGENT),
-            counter: s.counter("PowerSupply").unwrap(),
+            counter: s.counter("Power_Supply").unwrap(),
             delta: 600,
         },
     ])
@@ -29,8 +29,9 @@ fn infiltrator_camp(sim: &mut Sim, s: &Symbols) -> EntityId {
     };
     let yard = own("AMCV");
     let barracks = own("GAPILE");
-    sim.step(&[issue(s, yard, "Deploy")]).unwrap();
-    sim.step(&[issue(s, barracks, "PlaceBuilding")]).unwrap();
+    sim.step(&[issue(s, yard, "AMCV_Deploy")]).unwrap();
+    sim.step(&[issue(s, barracks, "Ability_PlaceBuilding")])
+        .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
         house: AGENT,
         caster: barracks.into(),
@@ -55,13 +56,16 @@ fn issue(s: &Symbols, caster: EntityId, name: &str) -> Command {
 #[test]
 fn infiltration_authorizes_real_barracks_orders_and_respects_trainable_products() {
     let paths = inputs();
-    let xp = paths[0].symbols.counter("CombatXP").unwrap();
+    let xp = paths[0].symbols.counter("Rank_Experience").unwrap();
     for input in paths {
         let (mut sim, s) = setup(input);
         let camp = infiltrator_camp(&mut sim, &s);
         let money = |sim: &Sim| {
-            sim.counter(ScopeTarget::House(AGENT), s.counter("Money").unwrap())
-                .unwrap()
+            sim.counter(
+                ScopeTarget::House(AGENT),
+                s.counter("Economy_Credits").unwrap(),
+            )
+            .unwrap()
         };
         let target = site(&mut sim, &s, "NAHAND", 15, 10);
         infiltrate(&mut sim, &s, target, 19, 10);
@@ -70,7 +74,7 @@ fn infiltration_authorizes_real_barracks_orders_and_respects_trainable_products(
             ("NATECH", "CIVAN", 1750),
             ("YATECH", "PTROOP", 1000),
         ] {
-            let train = || issue(&s, camp, &format!("Train{product}"));
+            let train = || issue(&s, camp, &format!("{product}_Train"));
             let before = money(&sim);
             sim.step(&[train()]).unwrap();
             assert!(sim.production_queue(camp).is_empty());
@@ -78,7 +82,7 @@ fn infiltration_authorizes_real_barracks_orders_and_respects_trainable_products(
             let x = 15;
             let t = site(&mut sim, &s, lab, x, 15);
             infiltrate(&mut sim, &s, t, x, 19);
-            request(&mut sim, &s, t, "SellBuilding");
+            request(&mut sim, &s, t, "Structure_Sell");
             assert_eq!(sim.owner(t), None);
             sim.step(&[train()]).unwrap();
             assert!(
@@ -94,7 +98,7 @@ fn infiltration_authorizes_real_barracks_orders_and_respects_trainable_products(
             assert_eq!(money(&sim), before - price);
             if product == "CIVAN" {
                 // Trainable=no. Stolen training must not override the product.
-                assert!(!sim.has_tag(ScopeTarget::Entity(sold), s.tag("Veteran").unwrap()));
+                assert!(!sim.has_tag(ScopeTarget::Entity(sold), s.tag("Rank_Veteran").unwrap()));
                 continue;
             }
             assert_eq!(
@@ -102,7 +106,7 @@ fn infiltration_authorizes_real_barracks_orders_and_respects_trainable_products(
                 3 * price,
                 "{product}"
             );
-            assert!(sim.has_tag(ScopeTarget::Entity(sold), s.tag("Veteran").unwrap()));
+            assert!(sim.has_tag(ScopeTarget::Entity(sold), s.tag("Rank_Veteran").unwrap()));
         }
     }
 }
@@ -110,7 +114,7 @@ fn infiltration_authorizes_real_barracks_orders_and_respects_trainable_products(
 const AGENT: HouseId = HouseId(1);
 
 fn infiltrate(sim: &mut Sim, s: &Symbols, target: EntityId, x: i32, y: i32) {
-    let previous = unit_charge(sim, s, target, "Intrusions");
+    let previous = unit_charge(sim, s, target, "Specialist_Intrusions");
     sim.step(&[spawn(s, AGENT, "SPY", x, y)]).unwrap();
     let agent = sim
         .entities()
@@ -119,7 +123,7 @@ fn infiltrate(sim: &mut Sim, s: &Symbols, target: EntityId, x: i32, y: i32) {
     sim.step(&[Command::RequestAbility {
         house: AGENT,
         caster: agent.into(),
-        ability: s.ability("Infiltrate").unwrap(),
+        ability: s.ability("Ability_Infiltrate").unwrap(),
     }])
     .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
@@ -138,7 +142,10 @@ fn infiltrate(sim: &mut Sim, s: &Symbols, target: EntityId, x: i32, y: i32) {
         tick(sim, 1);
     }
     assert_eq!(sim.owner(agent), None, "{:?}", sim.diagnostics());
-    assert_eq!(unit_charge(sim, s, target, "Intrusions"), previous + 1);
+    assert_eq!(
+        unit_charge(sim, s, target, "Specialist_Intrusions"),
+        previous + 1
+    );
 }
 
 fn setup(input: Compilation) -> (Sim, Symbols) {
@@ -151,13 +158,13 @@ fn setup_with_fog(input: Compilation, mode: Option<engine_schema::FogMode>) -> (
         spawn(&s, PLAYER, "SMCV", 11, 11),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("PowerSupply").unwrap(),
+            counter: s.counter("Power_Supply").unwrap(),
             delta: 600,
         },
     ])
     .unwrap();
     let mcv = unit(&sim, &s, "SMCV");
-    request(&mut sim, &s, mcv, "DeploySoviet");
+    request(&mut sim, &s, mcv, "SMCV_Deploy");
     (sim, s)
 }
 
@@ -175,12 +182,18 @@ fn site(sim: &mut Sim, s: &Symbols, name: &str, x: i32, y: i32) -> EntityId {
 fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
     for (side, vehicle, deploy, yard, power, camp, engineer) in [
         (
-            1, "AMCV", "Deploy", "GACNST", "GAPOWR", "GAPILE", "ENGINEER",
+            1,
+            "AMCV",
+            "AMCV_Deploy",
+            "GACNST",
+            "GAPOWR",
+            "GAPILE",
+            "ENGINEER",
         ),
         (
             5,
             "SMCV",
-            "DeploySoviet",
+            "SMCV_Deploy",
             "NACNST",
             "NAPOWR",
             "NAHAND",
@@ -189,7 +202,7 @@ fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
         (
             9,
             "PCV",
-            "DeployYard",
+            "PCV_Deploy",
             "YACNST",
             "YAPOWR",
             "YABRCK",
@@ -209,7 +222,7 @@ fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
                 &mut sim,
                 &s,
                 barracks,
-                &format!("Train{engineer}"),
+                &format!("{engineer}_Train"),
                 engineer,
             );
             assert_eq!(before - funds(&sim, &s), 500);
@@ -257,11 +270,11 @@ fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
                 .entities()
                 .find(|&id| sim.template(id) == s.template("IVAN"))
                 .unwrap();
-            let bomb = s.tag("IvanBomb").unwrap();
+            let bomb = s.tag("Match_IvanBomb").unwrap();
             let armed = |sim: &Sim| sim.has_tag(ScopeTarget::Entity(target), bomb);
             for (house, caster, skill, planted) in [
-                (AGENT, bomber, "IVANBomber", true),
-                (PLAYER, technician, "DefuseBomb", false),
+                (AGENT, bomber, "IVAN_Bomber", true),
+                (PLAYER, technician, "Engineer_Defuse", false),
             ] {
                 sim.step(&[Command::RequestAbility {
                     house,
@@ -285,9 +298,9 @@ fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
                     tick(&mut sim, 1);
                 }
                 let expected = if planted {
-                    "DefuseBomb"
+                    "Engineer_Defuse"
                 } else {
-                    "EngineerRepair"
+                    "Engineer_Repair"
                 };
                 assert_eq!(
                     sim.context_cast(PLAYER, technician, target),
@@ -319,15 +332,18 @@ fn infiltration_resets_only_the_chosen_silo_and_respects_shutdown() {
         let (mut sim, s) = setup(input);
         let a = site(&mut sim, &s, "NAMISL", 15, 10);
         let b = site(&mut sim, &s, "NAMISL", 15, 15);
-        let stock = |sim: &Sim, site| unit_charge(sim, &s, site, "NAMISLCharge");
+        let stock = |sim: &Sim, site| unit_charge(sim, &s, site, "NAMISL_Charge");
         tick(&mut sim, 9000);
         assert_eq!((stock(&sim, a), stock(&sim, b)), (2, 2));
-        request(&mut sim, &s, a, "TogglePower");
+        request(&mut sim, &s, a, "Structure_TogglePower");
         infiltrate(&mut sim, &s, a, 19, 10);
-        assert!(!sim.has_tag(ScopeTarget::Entity(a), s.tag("NAMISLReady").unwrap()));
+        assert!(!sim.has_tag(
+            ScopeTarget::Entity(a),
+            s.tag("Superweapon_NAMISLReady").unwrap()
+        ));
         assert_eq!((stock(&sim, a), stock(&sim, b)), (1, 2));
         tick(&mut sim, 100);
-        request(&mut sim, &s, a, "TogglePower");
+        request(&mut sim, &s, a, "Structure_TogglePower");
         tick(&mut sim, 8999);
         assert_eq!((stock(&sim, a), stock(&sim, b)), (1, 2));
         tick(&mut sim, 1);
@@ -344,17 +360,23 @@ fn infiltration_separates_lab_grid_and_fractional_theft() {
         let refinery = site(&mut sim, &s, "NAREFN", 10, 15);
         tick(&mut sim, 4500);
         infiltrate(&mut sim, &s, lab, 19, 10);
-        assert!(sim.has_tag(ScopeTarget::House(AGENT), s.tag("SovietSecrets").unwrap()));
-        assert!(!sim.has_tag(ScopeTarget::House(PLAYER), s.tag("SovietSecrets").unwrap()));
-        assert_eq!(unit_charge(&sim, &s, lab, "BarrierStock"), 2);
-        assert_eq!(charge(&sim, &s, PLAYER, "GridOutage"), 0);
+        assert!(sim.has_tag(
+            ScopeTarget::House(AGENT),
+            s.tag("Specialist_SovietSecrets").unwrap()
+        ));
+        assert!(!sim.has_tag(
+            ScopeTarget::House(PLAYER),
+            s.tag("Specialist_SovietSecrets").unwrap()
+        ));
+        assert_eq!(unit_charge(&sim, &s, lab, "Superweapon_BarrierStock"), 2);
+        assert_eq!(charge(&sim, &s, PLAYER, "Match_GridOutage"), 0);
         infiltrate(&mut sim, &s, station, 19, 15);
-        assert_eq!(charge(&sim, &s, PLAYER, "GridOutage"), 1);
+        assert_eq!(charge(&sim, &s, PLAYER, "Match_GridOutage"), 1);
         tick(&mut sim, 999);
-        assert_eq!(charge(&sim, &s, PLAYER, "GridOutage"), 1);
+        assert_eq!(charge(&sim, &s, PLAYER, "Match_GridOutage"), 1);
         tick(&mut sim, 1);
-        assert_eq!(charge(&sim, &s, PLAYER, "GridOutage"), 0);
-        let cash = |sim: &Sim| (funds(sim, &s), charge(sim, &s, AGENT, "Money"));
+        assert_eq!(charge(&sim, &s, PLAYER, "Match_GridOutage"), 0);
+        let cash = |sim: &Sim| (funds(sim, &s), charge(sim, &s, AGENT, "Economy_Credits"));
         let (before, other) = cash(&sim);
         infiltrate(&mut sim, &s, refinery, 9, 15);
         assert_eq!(cash(&sim), (before - before / 2, other + before / 2));
@@ -374,13 +396,16 @@ fn deployed_mining_facility_can_be_infiltrated_independently_of_repair_access() 
 
 #[test]
 fn commando_approaches_a_building_and_demolishes_without_a_charge() {
-    assert!(shift_to_site("CCOMAND", "DemolishSite", 22, false) > 16);
+    assert!(shift_to_site("CCOMAND", "Ability_DemolishSite", 22, false) > 16);
 }
 
 #[test]
 fn teleport_recovery_defers_an_ivan_charge_and_stop_cancels_both_approaches() {
-    assert_eq!(shift_to_site("CIVAN", "IVANBomber", 19, false), 16);
-    for (name, ability) in [("CCOMAND", "DemolishSite"), ("CIVAN", "IVANBomber")] {
+    assert_eq!(shift_to_site("CIVAN", "IVAN_Bomber", 19, false), 16);
+    for (name, ability) in [
+        ("CCOMAND", "Ability_DemolishSite"),
+        ("CIVAN", "IVAN_Bomber"),
+    ] {
         shift_to_site(name, ability, 22, true);
     }
 }
@@ -407,8 +432,12 @@ fn shift_to_site(name: &str, ability: &str, x: i32, cancel: bool) -> u64 {
         })
         .unwrap();
     let skill = s.ability(ability).unwrap();
-    let armed =
-        |m: &Match| m.sims[0].has_tag(ScopeTarget::Entity(building), s.tag("IvanBomb").unwrap());
+    let armed = |m: &Match| {
+        m.sims[0].has_tag(
+            ScopeTarget::Entity(building),
+            s.tag("Match_IvanBomb").unwrap(),
+        )
+    };
     let from = game.sims[0].position(actor).unwrap();
     game.step(&[issue(&s, actor, ability)]);
     game.step(&[Command::SelectAbilityTarget {
@@ -475,7 +504,7 @@ fn shift_to_site(name: &str, ability: &str, x: i32, cancel: bool) -> u64 {
 #[test]
 fn delayed_demolition_survives_planter_loss_and_does_not_follow_a_reused_slot() {
     let paths = inputs();
-    let armed = paths[0].symbols.tag("C4Armed").unwrap();
+    let armed = paths[0].symbols.tag("Specialist_C4Armed").unwrap();
     for input in paths {
         for (name, replace) in [("GHOST", false), ("TANY", true), ("PTROOP", false)] {
             let (mut sim, s) = setup(input.clone());
@@ -485,7 +514,7 @@ fn delayed_demolition_survives_planter_loss_and_does_not_follow_a_reused_slot() 
                 .entities()
                 .find(|&e| sim.owner(e) == Some(AGENT) && sim.template(e) == s.template(name))
                 .unwrap();
-            sim.step(&[issue(&s, agent, "PlantC4")]).unwrap();
+            sim.step(&[issue(&s, agent, "Ability_PlantC4")]).unwrap();
             sim.step(&[Command::SelectAbilityTarget {
                 house: AGENT,
                 caster: agent.into(),
@@ -537,13 +566,13 @@ fn radar_infiltration_only_clears_unobserved_memory_after_satellite_power_loss()
         assert_eq!(sim.fog_cell_with_mask(1, far), FogCell::Visible);
         infiltrate(&mut sim, &s, radar, 19, 10);
         assert_eq!(sim.fog_cell_with_mask(1, far), FogCell::Visible);
-        request(&mut sim, &s, sat, "TogglePower");
+        request(&mut sim, &s, sat, "Structure_TogglePower");
         tick(&mut sim, 30);
         assert_eq!(sim.fog_cell_with_mask(1, far), FogCell::Fog);
         infiltrate(&mut sim, &s, radar, 19, 10);
         assert_eq!(sim.fog_cell_with_mask(1, far), FogCell::Unexplored);
         assert_eq!(sim.fog_cell_with_mask(1, base), FogCell::Visible);
-        request(&mut sim, &s, sat, "TogglePower");
+        request(&mut sim, &s, sat, "Structure_TogglePower");
         tick(&mut sim, 30);
         assert_eq!(sim.fog_cell_with_mask(1, far), FogCell::Visible);
         assert_eq!(sim.fog_cell_with_mask(2, far), FogCell::Unexplored);
@@ -565,7 +594,7 @@ fn grinder_prices_follow_the_product_scale_only_at_intake() {
         for (name, discounted, value) in [
             ("HTNK", false, 900),
             ("HTNK", true, 675),
-            ("GI", true, 100),
+            ("E1", true, 100),
             ("GGI", true, 150),
             ("CIVAN", true, 500),
             ("HTNK", false, 900),
@@ -601,16 +630,16 @@ fn unpriced_salvage_defaults_to_half_then_uses_the_live_production_factor() {
         name: "salvage.ini",
         text: r#"
 [Entity:SalvageProbe]
-@Preset=YRMotorUnit(Motion=Drive4Turn5),YRVehiclePassenger()
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5),YRVehicleSlot()
 Vitality.MaxHP=100
 Vitality.Armor=Light
-Tags=Machine
+Tags=Combat_Machine
 [Ability:TrainSalvageProbe]
-Train.Product=SalvageProbe
-Train.Queue=VehicleQueue
-Train.Cost=800
-Train.Scale=UnitProductionScale
-Train.Frames=100
+TrainUnit.Product=SalvageProbe
+TrainUnit.Queue=QueueManager_VehicleQueue
+TrainUnit.Cost=800
+TrainUnit.Scale=Value_UnitProductionScale
+TrainUnit.Frames=100
 "#,
     });
     let (mut sim, s) = setup(compile_layers(&layers).unwrap());

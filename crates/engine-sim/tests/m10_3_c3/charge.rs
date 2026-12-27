@@ -193,7 +193,7 @@ fn detaching_or_losing_host_cancels_in_flight_charge_and_refunds() {
     assert_eq!(sim.cast_sessions(gunner).len(), 1);
 
     // Unload while charging: the recorded origin/port is no longer live.
-    let exit = symbols.ability("ExitCarrier").unwrap();
+    let exit = symbols.ability("Ability_ExitCarrier").unwrap();
     sim.step(&[Command::RequestAbility {
         house,
         caster: carrier.into(),
@@ -372,7 +372,7 @@ fn allied_passenger_inside_open_carrier_never_fires_from_host_port() {
         target,
     }])
     .unwrap();
-    let gi_ability = symbols.ability("GIPrimary").unwrap();
+    let gi_ability = symbols.ability("E1_Primary").unwrap();
     let mut fired = Vec::new();
     for (frame, shot) in collect_shots(&mut sim, 30) {
         if shot.ability == gi_ability {
@@ -537,7 +537,7 @@ fn charged_passenger_retains_port_rate_and_payment_across_sling_handoffs() {
     assert_eq!(balance(&sim), 940);
     // HIND must finish landing before the detach request. A rejected
     // airborne command cannot revive on its own after touchdown.
-    let exit = ids.ability("ExitSling").unwrap();
+    let exit = ids.ability("Ability_ExitSling").unwrap();
     let can_exit = |sim: &engine_sim::Sim| {
         sim.observe_ability_admission(house, air, exit, &mut 128)
             .unwrap()
@@ -573,7 +573,7 @@ fn charged_passenger_retains_port_rate_and_payment_across_sling_handoffs() {
     sim.step(&[release()]).unwrap();
     assert_ne!(sim.spatial_pose(vehicle), sim.spatial_pose(air));
     assert_eq!(sim.container_templates(vehicle).count(), 1);
-    let primary = ids.ability("BFRTPrimary").unwrap();
+    let primary = ids.ability("BFRT_Primary").unwrap();
     assert!(
         collect_shots(&mut sim, 120)
             .iter()

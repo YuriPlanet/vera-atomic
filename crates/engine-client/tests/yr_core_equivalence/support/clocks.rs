@@ -11,7 +11,7 @@ fn public_timer_follows_next_installed_source_and_hides_stale_receivers() {
         let (mut sim, s) = match_with(input, 5, 10000, &[]);
         let binding = UiBindingId(
             s.iter()
-                .find(|id| id.kind == RuleKind::UiBinding && id.name == "NukeClock")
+                .find(|id| id.kind == RuleKind::UiBinding && id.name == "Nuke_Clock")
                 .unwrap()
                 .id,
         );
@@ -28,13 +28,13 @@ fn public_timer_follows_next_installed_source_and_hides_stale_receivers() {
         };
         sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
         let mcv = unit(&sim, &s, "SMCV");
-        request(&mut sim, &s, mcv, "DeploySoviet");
+        request(&mut sim, &s, mcv, "SMCV_Deploy");
         sim.step(&[
             spawn(&s, PLAYER, "NAMISL", 2, 2),
             spawn(&s, PLAYER, "NAMISL", 2, 3),
             Command::AddCounter {
                 target: ScopeTarget::House(PLAYER),
-                counter: s.counter("PowerSupply").unwrap(),
+                counter: s.counter("Power_Supply").unwrap(),
                 delta: 400,
             },
         ])
@@ -48,13 +48,13 @@ fn public_timer_follows_next_installed_source_and_hides_stale_receivers() {
         let (before, total, held) = read(&sim).unwrap();
         assert_eq!((total, held), (9000, false));
         assert!(before <= 8880);
-        request(&mut sim, &s, a, "TogglePower");
+        request(&mut sim, &s, a, "Structure_TogglePower");
         assert!(read(&sim).is_some_and(|(left, _, paused)| !paused && left > before));
-        request(&mut sim, &s, a, "TogglePower");
+        request(&mut sim, &s, a, "Structure_TogglePower");
         assert!(read(&sim).is_some_and(|(left, _, paused)| !paused && left <= before));
-        request(&mut sim, &s, a, "SellBuilding");
+        request(&mut sim, &s, a, "Structure_Sell");
         assert!(read(&sim).is_some_and(|(left, _, paused)| !paused && left > before));
-        request(&mut sim, &s, b, "TogglePower");
+        request(&mut sim, &s, b, "Structure_TogglePower");
         let held = read(&sim).unwrap();
         assert!(held.2);
         tick(&mut sim, 40);
@@ -66,7 +66,7 @@ fn public_timer_follows_next_installed_source_and_hides_stale_receivers() {
         let c = unit(&sim, &s, "NAMISL");
         place(&mut sim, &s, c, 15, 10);
         assert!(read(&sim).is_some());
-        sim.step(&[spawn(&s, PLAYER, "NeutralMarker", 4, 4)])
+        sim.step(&[spawn(&s, PLAYER, "Terrain_NeutralMarker", 4, 4)])
             .unwrap();
         assert_eq!(
             read(&sim),

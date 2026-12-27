@@ -61,27 +61,24 @@ fn building_value(
     counter: &str,
 ) -> Result<String> {
     let name = format!("Entity:{id}");
-    let section = rules.edit(&name)?;
-    let prefix = section
-        .fields
+    let section = rules.section(&name)?;
+    let mapping = format!("Map.{suffix}");
+    let (key, preset) = rules
+        .sections
         .iter()
-        .find_map(|(k, _)| k.strip_suffix(&format!(".{suffix}")))
-        .ok_or_else(|| format!("{id} does not accept {suffix}"))?
-        .to_owned();
-    let key = format!("{prefix}.{suffix}");
-    section.set(&key, value);
+        .filter(|s| s.name.starts_with("PresetCompat:") && s.get("HostKinds") == Some("Entity"))
+        .find_map(|s| {
+            let key = s.get(&mapping)?;
+            section.get(key)?;
+            Some((key.to_owned(), format!("Preset:{}", s.get("Preset")?)))
+        })
+        .ok_or_else(|| format!("{id} does not accept {suffix}"))?;
+    rules.edit(&name)?.set(&key, value);
     if value == 0 && suffix != "Refund" {
-        rules
-            .edit(&format!("Preset:YR{prefix}"))?
-            .set(&format!("Min.{suffix}"), 0);
+        rules.edit(&preset)?.set(&format!("Min.{suffix}"), 0);
     }
     raise(rules, &format!("Counter:{counter}"), "Max", value)?;
-    raise(
-        rules,
-        &format!("Preset:YR{prefix}"),
-        &format!("Max.{suffix}"),
-        value,
-    )?;
+    raise(rules, &preset, &format!("Max.{suffix}"), value)?;
     Ok(format!("[{name}] {key}, {counter}"))
 }
 
@@ -139,11 +136,15 @@ impl Pack {
         let building = obj.kind == "BuildingTypes";
         let target = match key {
             "STRENGTH" | "SIGHT" | "ARMOR" => {
-                let wall = self.rules.section(&entity)?.get("Wall.Refund").is_some();
+                let wall = self
+                    .rules
+                    .section(&entity)?
+                    .get("BarrierSegment.Refund")
+                    .is_some();
                 let (field, native) = match key {
                     "STRENGTH" => (
                         if wall {
-                            "Wall.Strength"
+                            "BarrierSegment.Strength"
                         } else {
                             "Vitality.MaxHP"
                         },
@@ -151,7 +152,11 @@ impl Pack {
                     ),
                     "SIGHT" => ("Vision.Radius", value.parse::<u32>()?.to_string()),
                     _ => (
-                        if wall { "Wall.Armor" } else { "Vitality.Armor" },
+                        if wall {
+                            "BarrierSegment.Armor"
+                        } else {
+                            "Vitality.Armor"
+                        },
                         named(&self.rules, "Armor", value)
                             .ok_or("unknown Armor")?
                             .to_owned(),
@@ -170,7 +175,7 @@ impl Pack {
                     .section(&entity)?
                     .require("Locomotor")?
                     .to_owned();
-                let name = format!("YrMove_{id}");
+                let name = format!("{id}_Movement");
                 let section = format!("Locomotor:{name}");
                 if old != name {
                     let base = self.rules.section(&format!("Locomotor:{old}"))?.clone();
@@ -178,24 +183,20 @@ impl Pack {
                     self.rules.edit(&entity)?.set("Locomotor", &name);
                 }
                 let loco = self.rules.edit(&section)?;
-                let prefix = if loco.get("Drive.Speed").is_some() {
-                    "Drive."
-                } else {
-                    ""
-                };
+                let ground = loco.get("GroundTravel.Speed").is_some();
                 let n = value.parse::<u32>()?;
                 if key == "ROT" && obj.kind == "AircraftTypes" && n > 256 {
                     return Err("invalid flight ROT".into());
                 }
-                let (field, text) = if prefix == "Drive." && key == "SPEED" {
-                    ("Drive.Speed".to_owned(), n.to_string())
-                } else if prefix == "Drive." {
+                let (field, text) = if ground && key == "SPEED" {
+                    ("GroundTravel.Speed".to_owned(), n.to_string())
+                } else if ground {
                     let text = if obj.kind == "AircraftTypes" {
                         fraction(n, 256)
                     } else {
                         n.to_string()
                     };
-                    ("Drive.TurnRate".to_owned(), text)
+                    ("GroundTravel.TurnRate".to_owned(), text)
                 } else if key == "ROT" {
                     ("TurnSpeed".to_owned(), fraction(n, 256))
                 } else {
@@ -204,19 +205,12 @@ impl Pack {
                 loco.set(&field, &text);
                 format!("[{section}] {field}")
             }
-            "COST" | "BUILDTIMEMULTIPLIER" if obj.product.is_some() => {
-                let producer = format!("Ability:{}", obj.product.as_ref().unwrap());
-                let group = if building {
-                    "Build"
-                } else if obj.kind == "AircraftTypes" {
-                    "ServiceTrain"
-                } else {
-                    "Train"
-                };
+            "COST" | "BUILDTIMEMULTIPLIER" if obj.production.is_some() => {
+                let production = obj.production.as_ref().unwrap();
+                let producer = format!("Ability:{}", production.action);
                 let skill = self.rules.edit(&producer)?;
-                let field = format!("{group}.Cost");
                 if key == "COST" {
-                    skill.set(&field, value.parse::<std::num::NonZeroU32>()?);
+                    skill.set(&production.cost, value.parse::<std::num::NonZeroU32>()?);
                 } else {
                     multipliers.insert(id.clone(), value.into());
                 }
@@ -225,12 +219,17 @@ impl Pack {
                     .map(String::as_str)
                     .or_else(|| index.lookup("BuildMultipliers", &obj.template))
                     .unwrap_or("1");
-                let cost = skill.require(&field)?.parse::<u32>()?;
-                skill.set(&format!("{group}.Frames"), frames(cost, multiplier)?);
-                let mut result = format!("[{producer}] {field}, {group}.Frames");
+                let cost = skill.require(&production.cost)?.parse::<u32>()?;
+                skill.set(&production.frames, frames(cost, multiplier)?);
+                let mut result = format!("[{producer}] {}, {}", production.cost, production.frames);
                 if building && key == "COST" {
-                    let refund =
-                        building_value(&mut self.rules, id, "Refund", cost / 2, "BuildingPrice")?;
+                    let refund = building_value(
+                        &mut self.rules,
+                        id,
+                        "Refund",
+                        cost / 2,
+                        "Structure_BuildingPrice",
+                    )?;
                     result.push_str(&format!(", {refund}"));
                 }
                 result
@@ -238,11 +237,16 @@ impl Pack {
             "POWER" if building => {
                 let signed = value.parse::<i32>()?;
                 let (suffix, counter, total) = if signed > 0
-                    || (signed == 0 && self.rules.section(&entity)?.get("Plant.Supply").is_some())
+                    || (signed == 0
+                        && self
+                            .rules
+                            .section(&entity)?
+                            .get("PowerGenerator.Supply")
+                            .is_some())
                 {
-                    ("Supply", "PowerOutput", "PowerSupply")
+                    ("Supply", "Power_Output", "Power_Supply")
                 } else {
-                    ("Demand", "PowerUse", "PowerDemand")
+                    ("Demand", "Power_Consumption", "Power_Demand")
                 };
                 let n = signed.unsigned_abs();
 
@@ -270,7 +274,11 @@ impl Pack {
                 {
                     return Err("unsupported aircraft country restriction".into());
                 }
-                let producer = obj.product.as_ref().ok_or("missing service producer")?;
+                let producer = &obj
+                    .production
+                    .as_ref()
+                    .ok_or("missing service producer")?
+                    .action;
                 format!(
                     "[Ability:{producer}] StartCondition and [UiButton:{producer}] VisibleCondition"
                 )
@@ -280,10 +288,10 @@ impl Pack {
                 format!(
                     "{} factories, UiButton:{}",
                     obj.kind,
-                    obj.product.as_ref().unwrap()
+                    obj.production.as_ref().unwrap().action
                 )
             }
-            "NAME" | "UINAME" if obj.product.is_some() => {
+            "NAME" | "UINAME" if obj.production.is_some() => {
                 let section = obj.button().unwrap();
                 let field = if key == "NAME" { "Label" } else { "LabelKey" };
                 self.sidebar.edit(&section)?.set(field, value);

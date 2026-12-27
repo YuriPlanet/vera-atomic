@@ -443,12 +443,12 @@ fn skirmish_pack_actual_combat_cues_use_smudge_bindings() {
 
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     for (attacker, projectile, target, require_destroyed) in [
-        ("GTNK", "GrizzlyShell", "HTNK", false),
-        ("HTNK", "RhinoShell", "GTNK", false),
-        ("FV", "IFVMissile", "GTNK", false),
-        ("HTK", "FlakGroundShell", "GTNK", false),
-        ("GTNK", "GrizzlyShell", "GAPOWR", true),
-        ("GTNK", "GrizzlyShell", "HTNK", true),
+        ("MTNK", "105mm_Projectile", "HTNK", false),
+        ("HTNK", "120mm_Projectile", "MTNK", false),
+        ("FV", "HoverMissile_Projectile", "MTNK", false),
+        ("HTK", "Combat_FlakGroundShell", "MTNK", false),
+        ("MTNK", "105mm_Projectile", "GAPOWR", true),
+        ("MTNK", "105mm_Projectile", "HTNK", true),
     ] {
         let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
         let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
@@ -522,17 +522,17 @@ fn skirmish_pack_actual_combat_cues_use_smudge_bindings() {
             assert_eq!(host.sim().is_blueprint_pending(plant), Some(false));
             host.step(&[Command::AddCounter {
                 target: object,
-                counter: host.symbols().counter("Placed").unwrap(),
+                counter: host.symbols().counter("Structure_Placed").unwrap(),
                 delta: 1,
             }])
             .unwrap();
             assert!(
                 host.sim()
-                    .has_tag(object, host.symbols().tag("PassiveTarget").unwrap())
+                    .has_tag(object, host.symbols().tag("Terrain_PassiveTarget").unwrap())
             );
             assert!(
                 host.sim()
-                    .has_tag(object, host.symbols().tag("Combatant").unwrap())
+                    .has_tag(object, host.symbols().tag("Combat_Unit").unwrap())
             );
             Command::Attack {
                 house: HouseId(0),
@@ -617,7 +617,7 @@ fn retail_anytown_overlay_inventory() {
     )
     .unwrap();
     for name in ["CAFNCB", "CAFNCW", "CAKRMW"] {
-        let template = compiled.symbols.template(&format!("Map{name}")).unwrap().0;
+        let template = compiled.symbols.template(name).unwrap().0;
         let wall = entity(1, template, 0, 0);
         assert!(
             assets

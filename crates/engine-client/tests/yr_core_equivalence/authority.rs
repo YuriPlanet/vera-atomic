@@ -30,7 +30,7 @@ fn scenario() -> (Match, Symbols) {
     m.step(&[Command::RequestAbility {
         house: PLAYER,
         caster: unit(&m.sims[0], &s, "AMCV").into(),
-        ability: s.ability("Deploy").unwrap(),
+        ability: s.ability("AMCV_Deploy").unwrap(),
     }]);
     (m, s)
 }
@@ -42,7 +42,7 @@ fn build_here(m: &mut Match, s: &Symbols, template: &str) -> EntityId {
     m.step(&[Command::RequestAbility {
         house: PLAYER,
         caster: site.into(),
-        ability: s.ability("PlaceBuilding").unwrap(),
+        ability: s.ability("Ability_PlaceBuilding").unwrap(),
     }]);
     m.place(site);
     assert_eq!(m.sims[0].is_blueprint_pending(site), Some(false));
@@ -90,9 +90,9 @@ fn two_grants_replace_duration_and_exclude_intrusion_sabotage_and_control() {
     let action = |m: &Match, name| m.sims[0].context_cast(RIVAL, actor(&m.sims[0], &s, name), site);
     let check = |m: &Match, open: bool| {
         for (name, ability) in [
-            ("ENGINEER", "CaptureBuilding"),
-            ("SPY", "Infiltrate"),
-            ("GHOST", "PlantC4"),
+            ("ENGINEER", "Engineer_Capture"),
+            ("SPY", "Ability_Infiltrate"),
+            ("GHOST", "Ability_PlantC4"),
         ] {
             assert_eq!(
                 action(m, name),
@@ -110,12 +110,12 @@ fn two_grants_replace_duration_and_exclude_intrusion_sabotage_and_control() {
             );
         }
     };
-    m.step(&[spawn(&s, PLAYER, "SendCurtain", 15, 10)]);
-    assert_eq!(protection(&m, &s, site, "IronCurtain"), Some(750));
+    m.step(&[spawn(&s, PLAYER, "Test_SendCurtain", 15, 10)]);
+    assert_eq!(protection(&m, &s, site, "State_IronCurtain"), Some(750));
     m.until(m.frame + 150);
-    m.step(&[spawn(&s, PLAYER, "SendBarrier", 15, 10)]);
-    assert_eq!(protection(&m, &s, site, "IronCurtain"), None);
-    assert_eq!(protection(&m, &s, site, "ForceShield"), Some(500));
+    m.step(&[spawn(&s, PLAYER, "Test_SendBarrier", 15, 10)]);
+    assert_eq!(protection(&m, &s, site, "State_IronCurtain"), None);
+    assert_eq!(protection(&m, &s, site, "State_ForceShield"), Some(500));
     m.until(m.frame + 498);
     m.step(&[
         spawn(&s, RIVAL, "ENGINEER", 20, 10),
@@ -127,10 +127,10 @@ fn two_grants_replace_duration_and_exclude_intrusion_sabotage_and_control() {
     check(&m, false);
     m.step(&[]);
     check(&m, true);
-    m.step(&[spawn(&s, PLAYER, "SendBarrier", 15, 10)]);
-    m.step(&[spawn(&s, PLAYER, "SendCurtain", 15, 10)]);
-    assert_eq!(protection(&m, &s, site, "IronCurtain"), Some(750));
-    assert_eq!(protection(&m, &s, site, "ForceShield"), None);
+    m.step(&[spawn(&s, PLAYER, "Test_SendBarrier", 15, 10)]);
+    m.step(&[spawn(&s, PLAYER, "Test_SendCurtain", 15, 10)]);
+    assert_eq!(protection(&m, &s, site, "State_IronCurtain"), Some(750));
+    assert_eq!(protection(&m, &s, site, "State_ForceShield"), None);
     check(&m, false);
 }
 
@@ -150,7 +150,7 @@ fn manual_control_respects_default_immunity_and_satellite_can_be_captured() {
         );
         let engineer = actor(&m.sims[0], &s, "ENGINEER");
         let entry = m.sims[0].context_cast(RIVAL, engineer, site);
-        let capture = s.ability("CaptureBuilding").unwrap();
+        let capture = s.ability("Engineer_Capture").unwrap();
         assert_eq!(
             entry == Some(capture),
             matches!(name, "GASPYSAT" | "GAWEAP"),
@@ -235,8 +235,8 @@ fn shore_weapon_needs_a_surfaced_contact_instead_of_permanent_hull_identity() {
         entities: vec![sub],
         target: AbilityTarget::Cell(CellCoord { x: 10, y: 12 }),
     }]);
-    assert!(!find(&m.sims[0], &s, "RoundCMISL").is_empty());
-    assert_eq!(preview(&m, &s, "HTNK", sub), s.ability("HTNKPrimary"));
+    assert!(!find(&m.sims[0], &s, "CMISL_Projectile").is_empty());
+    assert_eq!(preview(&m, &s, "HTNK", sub), s.ability("120mm"));
     m.until(m.frame + 55);
     assert!(m.sims[0].is_alive(sub));
     assert!(preview(&m, &s, "HTNK", sub).is_none());
@@ -245,7 +245,7 @@ fn shore_weapon_needs_a_surfaced_contact_instead_of_permanent_hull_identity() {
 #[test]
 fn area_claim_uses_the_live_layer_even_if_no_one_detects_the_hull() {
     let (mut m, s) = coast();
-    m.step(&[spawn(&s, PLAYER, "DominatorOrigin", 20, 12)]);
+    m.step(&[spawn(&s, PLAYER, "Superweapon_DominatorOrigin", 20, 12)]);
     // Isolate the claim on the tick after the blast. Entries in the blast
     // are covered by the real charged strike in support::strategic.
     m.until(m.frame + 12);

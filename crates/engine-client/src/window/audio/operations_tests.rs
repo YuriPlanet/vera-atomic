@@ -38,7 +38,7 @@ fn scenario(
             .collect(),
         ..Default::default()
     };
-    let money = compilation.symbols.counter("Money").unwrap();
+    let money = compilation.symbols.counter("Economy_Credits").unwrap();
     let mut host = SessionHost::new_shared_with_scene(
         flat_map().into(),
         compilation,
@@ -60,7 +60,7 @@ fn scenario(
     host.enable_presentation();
     // Initial scenes supply an existing footprint. Activate its authored ledger
     // through the same counter transition as a newly accepted placement.
-    let counter = host.symbols().counter("Placed").unwrap();
+    let counter = host.symbols().counter("Structure_Placed").unwrap();
     let placement = host
         .sim()
         .entities()
@@ -81,7 +81,7 @@ fn scenario(
 }
 
 fn factory(side: u32) -> (SessionHost, AudioConfig, AudioFeedback) {
-    scenario(side, 1000, &[("RadioPlant", 0, 12, 11, None)])
+    scenario(side, 1000, &[("Test_RadioPlant", 0, 12, 11, None)])
 }
 
 fn dispatch(
@@ -110,9 +110,9 @@ fn dispatch(
 fn radio_follows_the_active_order_for_each_side() {
     for (side, voice) in [(0, "ceva"), (5, "csof"), (9, "cyur")] {
         let (mut host, cfg, mut feed) = factory(side);
-        let plant = actor(&host, "RadioPlant");
-        let infantry = submit(&host, plant, "RadioFoot");
-        let armor = submit(&host, plant, "RadioArmor");
+        let plant = actor(&host, "Test_RadioPlant");
+        let infantry = submit(&host, plant, "Ability_RadioFoot");
+        let armor = submit(&host, plant, "Ability_RadioArmor");
         let mut issue = |command| dispatch(&mut host, &cfg, &mut feed, command);
         let (head, heard) = issue(infantry);
         let head = head.unwrap();
@@ -155,7 +155,7 @@ fn mixed_removals_report_only_a_real_local_loss() {
         1000,
         &[
             ("GADEPT", 0, 12, 14, None),
-            ("GI", 0, 16, 16, None),
+            ("E1", 0, 16, 16, None),
             ("GGI", 0, 16, 17, None),
             ("SENGINEER", 0, 15, 16, None),
         ],
@@ -190,8 +190,8 @@ fn mixed_removals_report_only_a_real_local_loss() {
         removal("HORNET", "HORNET", None),
         removal("DTRUCK", "DTRUCK", None),
         removal("GADEPT", "GADEPT", None),
-        removal("SENGINEER", "SENGINEER", Some("EngineerRepair")),
-        removal("GI", "GI", Some("RecycleUnit")),
+        removal("SENGINEER", "SENGINEER", Some("Engineer_Repair")),
+        removal("E1", "E1", Some("Recycling_Enter")),
         removal("GGI", "GGI", None),
     ];
     let heard = feed.triggers(&cfg, &host, &before, &after, &cues, None);
@@ -207,11 +207,14 @@ fn mixed_removals_report_only_a_real_local_loss() {
 #[test]
 fn queue_receipts_keep_same_tick_order_and_strip_unacknowledged_suffixes() {
     let (mut host, cfg, mut feed) = factory(5);
-    let plant = actor(&host, "RadioPlant");
-    let request = submit(&host, plant, "RadioFoot");
+    let plant = actor(&host, "Test_RadioPlant");
+    let request = submit(&host, plant, "Ability_RadioFoot");
     let commands = [request.clone(), request.clone()];
     let r = host.step_with_ability_receipts(&commands).unwrap();
-    assert_eq!(r.front_order(0), host.symbols().ability("RadioFoot"));
+    assert_eq!(
+        r.front_order(0),
+        host.symbols().ability("Ability_RadioFoot")
+    );
     assert!(r.front_order(1).is_none());
     let hash = host.sim().state_hash();
     feed.production(&cfg, &host, &commands, &r);
@@ -230,7 +233,10 @@ fn queue_receipts_keep_same_tick_order_and_strip_unacknowledged_suffixes() {
         request,
     ];
     let mut r = host.step_with_ability_receipts(&commands).unwrap();
-    assert_eq!(r.front_order(0), host.symbols().ability("RadioFoot"));
+    assert_eq!(
+        r.front_order(0),
+        host.symbols().ability("Ability_RadioFoot")
+    );
     assert_eq!(r.front_order(1), r.front_order(0));
     assert!(r.front_order(2).is_none());
     r.retain_prefix(1);
@@ -240,10 +246,10 @@ fn queue_receipts_keep_same_tick_order_and_strip_unacknowledged_suffixes() {
 #[test]
 fn a_stalled_installment_resumes_without_restarting_the_order() {
     for (side, voice) in [(0, "ceva"), (5, "csof"), (9, "cyur")] {
-        let (mut host, cfg, mut feed) = scenario(side, 30, &[("RadioPlant", 0, 12, 11, None)]);
-        let entity = actor(&host, "RadioPlant");
-        let order = submit(&host, entity, "RadioFoot");
-        let ability = host.symbols().ability("RadioFoot").unwrap();
+        let (mut host, cfg, mut feed) = scenario(side, 30, &[("Test_RadioPlant", 0, 12, 11, None)]);
+        let entity = actor(&host, "Test_RadioPlant");
+        let order = submit(&host, entity, "Ability_RadioFoot");
+        let ability = host.symbols().ability("Ability_RadioFoot").unwrap();
         let manager = host.rules().abilities[ability.0 as usize]
             .queue_manager
             .unwrap();
@@ -276,7 +282,7 @@ fn a_stalled_installment_resumes_without_restarting_the_order() {
 fn full_construction_lane_is_denied_and_the_first_blueprint_completes_once() {
     for (side, voice) in [(0, "ceva"), (5, "csof"), (9, "cyur")] {
         let (mut host, cfg, mut feed) = factory(side);
-        let plan = submit(&host, actor(&host, "RadioPlant"), "RadioPlan");
+        let plan = submit(&host, actor(&host, "Test_RadioPlant"), "Ability_RadioPlan");
         let (_, start) = dispatch(&mut host, &cfg, &mut feed, plan.clone());
         assert_eq!(start, [format!("{voice}052")]);
         let prev = host.snapshot_for(LOCAL_HOUSE, None);
@@ -311,12 +317,12 @@ fn full_construction_lane_is_denied_and_the_first_blueprint_completes_once() {
 fn service_and_power_voices_resolve_three_banks_and_require_known_tags() {
     let (host, cfg, _) = factory(9);
     for (tag, sample) in [
-        ("ServiceStarted", "057"),
-        ("ServicePaidInFull", "070"),
-        ("ServiceOutOfFunds", "050"),
-        ("BridgeRestored", "046"),
-        ("PowerDisconnected", "060"),
-        ("PowerConnected", "061"),
+        ("Structure_ServiceStarted", "057"),
+        ("Structure_ServicePaidInFull", "070"),
+        ("Structure_ServiceOutOfFunds", "050"),
+        ("Economy_BridgeRestored", "046"),
+        ("Power_Disconnected", "060"),
+        ("Power_Connected", "061"),
     ] {
         let event = AudioEvent::Notice(host.symbols().tag(tag).unwrap().0);
         for (side, prefix) in [(0, "ceva"), (5, "csof"), (9, "cyur")] {
@@ -364,7 +370,7 @@ fn service_and_power_voices_resolve_three_banks_and_require_known_tags() {
 fn money(host: &SessionHost, delta: i64) -> Command {
     Command::AddCounter {
         target: ScopeTarget::House(LOCAL_HOUSE),
-        counter: host.symbols().counter("Money").unwrap(),
+        counter: host.symbols().counter("Economy_Credits").unwrap(),
         delta,
     }
 }
@@ -398,7 +404,7 @@ fn local_switch_and_automatic_outage_have_distinct_voices() {
         1000,
         &[("GADEPT", 0, 8, 5, None), ("YACNST", 0, 14, 11, None)],
     );
-    let switch = submit(&host, actor(&host, "GADEPT"), "TogglePower");
+    let switch = submit(&host, actor(&host, "GADEPT"), "Structure_TogglePower");
     assert!(low_power(&cfg, &host));
     assert_eq!(
         run(&mut host, &cfg, &mut feed, std::slice::from_ref(&switch)),
@@ -407,7 +413,7 @@ fn local_switch_and_automatic_outage_have_distinct_voices() {
     assert!(!low_power(&cfg, &host));
     assert_eq!(run(&mut host, &cfg, &mut feed, &[switch]), ["cyur061"]);
     assert!(low_power(&cfg, &host));
-    let counter = host.symbols().counter("PowerSupply").unwrap();
+    let counter = host.symbols().counter("Power_Supply").unwrap();
     let supply = |delta| Command::AddCounter {
         target: ScopeTarget::House(LOCAL_HOUSE),
         counter,
@@ -429,7 +435,7 @@ fn shortage_waits_for_the_first_yard_and_rearms_only_after_recovery() {
         (9, "YACNST", "cyur053", 16),
     ] {
         let (mut host, cfg, mut feed) = scenario(side, 1000, &[("GADEPT", 0, 8, 5, None)]);
-        let counter = host.symbols().counter("PowerSupply").unwrap();
+        let counter = host.symbols().counter("Power_Supply").unwrap();
         let supply = |delta| Command::AddCounter {
             target: ScopeTarget::House(LOCAL_HOUSE),
             counter,
@@ -471,11 +477,11 @@ fn physical_intake_plays_the_grinder_once_without_reporting_a_loss() {
     let (mut host, cfg, mut feed) = scenario(
         9,
         1000,
-        &[("YAGRND", 0, 8, 5, None), ("GI", 0, 10, 10, None)],
+        &[("YAGRND", 0, 8, 5, None), ("E1", 0, 10, 10, None)],
     );
-    let unit = actor(&host, "GI");
+    let unit = actor(&host, "E1");
     let plant = actor(&host, "YAGRND");
-    let order = submit(&host, unit, "RecycleUnit");
+    let order = submit(&host, unit, "Recycling_Enter");
     let mut heard = run(&mut host, &cfg, &mut feed, &[order]);
     let target = Command::SelectAbilityTarget {
         house: LOCAL_HOUSE,
@@ -515,7 +521,7 @@ fn service_arrival_and_final_paid_heal_are_separate_from_denial() {
         );
         let guest = actor(&host, "HTNK");
         let pad = actor(&host, "GADEPT");
-        let order = submit(&host, guest, "SeekService");
+        let order = submit(&host, guest, "Ability_SeekService");
         let mut heard = run(&mut host, &cfg, &mut feed, &[order]);
         let target = Command::SelectAbilityTarget {
             house: LOCAL_HOUSE,
@@ -541,7 +547,7 @@ fn service_arrival_and_final_paid_heal_are_separate_from_denial() {
         assert_eq!(heard, expected, "funds {funds}");
         let slot = engine_map::CellCoord { x: 9, y: 6 };
         let account = ScopeTarget::House(LOCAL_HOUSE);
-        let money = host.symbols().counter("Money").unwrap();
+        let money = host.symbols().counter("Economy_Credits").unwrap();
         if funds < 6 {
             assert_eq!(host.sim().position(guest).unwrap().cell_floor(), slot);
             assert_eq!(host.sim().health(guest).unwrap().0, 383 + 8 * (funds / 2));

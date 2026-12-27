@@ -53,7 +53,7 @@ pub(super) fn with_allies(
         ("SENGINEER", 0, 13, 19),
         ("CASLAB", 1, 15, 19),
         ("BFRT", 0, 24, 25),
-        ("GI", 0, 23, 25),
+        ("E1", 0, 23, 25),
     ]
     .map(|(name, owner, x, y)| {
         let coord = |v: i32| SimFixed::from_bits((i64::from(v) << 32) + (1 << 31));
@@ -103,10 +103,7 @@ pub(super) fn actor(host: &SessionHost, name: &str) -> EntityId {
 fn pack_attack_voice_uses_the_accepted_weapon_before_contact_and_deploy_uses_the_old_caster() {
     let (mut host, cfg, mut feed) = session();
     let brute = actor(&host, "BRUTE");
-    for (victim, weapon, voice) in [
-        ("HTNK", "BRUTESecondary", "ibrucra"),
-        ("E2", "BRUTEPrimary", "ibruata"),
-    ] {
+    for (victim, weapon, voice) in [("HTNK", "Smash", "ibrucra"), ("E2", "Punch", "ibruata")] {
         let cmd = Command::Attack {
             house: LOCAL_HOUSE,
             entities: vec![brute],
@@ -122,8 +119,8 @@ fn pack_attack_voice_uses_the_accepted_weapon_before_contact_and_deploy_uses_the
         assert!(heard.iter().any(|name| name == voice), "{victim} {heard:?}");
     }
     for (actor_name, action, asset) in [
-        ("GGI", "GGIDeploy", "iggidepa"),
-        ("GGI_Deployed", "GGIUndeploy", "igidepa"),
+        ("GGI", "GGI_Deploy", "iggidepa"),
+        ("GGI_FormDeployed", "GGI_Undeploy", "igidepa"),
     ] {
         let before = host.snapshot_for(LOCAL_HOUSE, None);
         let order = submit(&host, actor(&host, actor_name), action);
@@ -159,16 +156,24 @@ fn pack_deployed_field_reports_every_real_discharge_once_and_stops_on_release() 
         },
     };
     host.step(&[initial]).unwrap();
-    let signal = host.symbols().tag("RadEruptionWeapon").unwrap();
+    let signal = host.symbols().tag("Radiation_RadEruptionWeapon").unwrap();
     let mut fired = Vec::new();
     let mut previous = host.snapshot_for(LOCAL_HOUSE, None);
     for tick in 0..920 {
         let order = match tick {
-            0 => Some(submit(&host, actor(&host, "DESO"), "DesoDeploy")),
-            865 => Some(submit(&host, actor(&host, "DESO_Deployed"), "DesoUndeploy")),
+            0 => Some(submit(&host, actor(&host, "DESO"), "DESO_Deploy")),
+            865 => Some(submit(
+                &host,
+                actor(&host, "DESO_FormDeployed"),
+                "DESO_Undeploy",
+            )),
             // Already inside an active site. The second transformation itself must be silent.
-            870 => Some(submit(&host, actor(&host, "DESO"), "DesoDeploy")),
-            906 => Some(submit(&host, actor(&host, "DESO_Deployed"), "DesoUndeploy")),
+            870 => Some(submit(&host, actor(&host, "DESO"), "DESO_Deploy")),
+            906 => Some(submit(
+                &host,
+                actor(&host, "DESO_FormDeployed"),
+                "DESO_Undeploy",
+            )),
             _ => None,
         };
         host.step(order.as_slice()).unwrap();
@@ -208,7 +213,7 @@ fn pack_secret_lab_announces_actual_capture_once_in_the_new_owners_voice() {
     let (mut host, cfg, mut feed) = session();
     let engineer = actor(&host, "SENGINEER");
     let lab = actor(&host, "CASLAB");
-    let capture = submit(&host, engineer, "CaptureBuilding");
+    let capture = submit(&host, engineer, "Engineer_Capture");
     let notice = "cyur137";
     let heard = run(&mut host, &cfg, &mut feed, &[capture]);
     assert!(
@@ -273,7 +278,11 @@ fn pack_order_and_capture_bindings_use_the_actual_template() {
             .unwrap();
         cfg.sound(t.sound).unwrap().asset.as_str()
     };
-    for action in ["CaptureBuilding", "EngineerRepair", "RestorePassage"] {
+    for action in [
+        "Engineer_Capture",
+        "Engineer_Repair",
+        "Engineer_RestoreBridge",
+    ] {
         let event = AudioEvent::Order(host.symbols().ability(action).unwrap().0);
         for (actor, expected) in [
             ("ENGINEER", "ienaata"),
@@ -297,9 +306,9 @@ fn pack_order_and_capture_bindings_use_the_actual_template() {
         ("CAOILD", "ceva138"),
         ("CAOUTP", "ceva139"),
     ] {
-        let event = AudioEvent::Notice(host.symbols().tag("SiteAcquired").unwrap().0);
+        let event = AudioEvent::Notice(host.symbols().tag("Economy_SiteAcquired").unwrap().0);
         assert_eq!(voice(event, name), expected);
-        let loss = AudioEvent::Notice(host.symbols().tag("SiteLost").unwrap().0);
+        let loss = AudioEvent::Notice(host.symbols().tag("Economy_SiteLost").unwrap().0);
         assert_eq!(voice(loss, name), "ceva106");
     }
 }
@@ -346,17 +355,17 @@ fn pack_creation_and_secondary_reports_keep_the_standard_samples() {
         assert_eq!(cfg.sound(single.sound).unwrap().asset, expected, "{name}");
     }
     for (name, sample) in [
-        ("BRUTESecondary", "ibrucra"),
-        ("MarkSite", "iboraib"),
-        ("MarkSiteElite", "iboraib"),
-        ("LeechSite", "vflosta"),
+        ("Smash", "ibrucra"),
+        ("Ability_MarkSite", "iboraib"),
+        ("Ability_MarkSiteElite", "iboraib"),
+        ("Ability_LeechSite", "vflosta"),
         ("MagneShake", "vmagatc"),
-        ("CruiseMissile", "vbooa1a"),
-        ("CruiseMissileElite", "vbooa1a"),
+        ("Ability_CruiseMissile", "vbooa1a"),
+        ("Ability_CruiseMissileElite", "vbooa1a"),
         ("160mm", "vchoa2a"),
         ("160mmE", "vchoa2a"),
-        ("UnpackHub", "vslahae"),
-        ("PackHub", "vslamob"),
+        ("Ability_UnpackHub", "vslahae"),
+        ("Ability_PackHub", "vslamob"),
     ] {
         let event = AudioEvent::Order(compiled.symbols.ability(name).unwrap().0);
         let t = cfg.trigger_ui(event, None, 0, 0, CENTER).unwrap();
@@ -368,7 +377,7 @@ fn pack_creation_and_secondary_reports_keep_the_standard_samples() {
 fn pack_vehicle_audio_follows_real_seats_on_enter_and_leave() {
     let (mut host, cfg, mut feed) = session();
     let carrier = actor(&host, "BFRT");
-    let unit = actor(&host, "GI");
+    let unit = actor(&host, "E1");
     for name in ["FV", "BFRT", "HTK", "LCRF", "SAPC", "YHVR", "SHAD"] {
         let template = host.symbols().template(name).unwrap().0;
         for (event, sample) in [
@@ -382,7 +391,7 @@ fn pack_vehicle_audio_follows_real_seats_on_enter_and_leave() {
             );
         }
     }
-    let embark = submit(&host, unit, "EmbarkCarrier");
+    let embark = submit(&host, unit, "Ability_EmbarkCarrier");
     let first = run(&mut host, &cfg, &mut feed, &[embark]);
     assert!(!first.iter().any(|s| s == "genter1a"));
     let target = Command::SelectAbilityTarget {
@@ -393,7 +402,7 @@ fn pack_vehicle_audio_follows_real_seats_on_enter_and_leave() {
         cast: host.sim().cast_sessions(unit)[0].id,
         target: AbilityTarget::Entity(carrier),
     };
-    let exit = submit(&host, carrier, "ExitCarrier");
+    let exit = submit(&host, carrier, "Ability_ExitCarrier");
     for (order, count, sample) in [(target, 1, "genter1a"), (exit, 0, "gexit1a")] {
         let mut next = Some(order);
         let mut heard = vec![];
@@ -492,7 +501,7 @@ fn pack_charge_reports_only_on_the_start_and_alerts_fall_back_to_attack() {
             source: Handle(1),
             source_template: host.symbols().template("DISK").unwrap().0,
             source_pose: pose,
-            ability: host.symbols().ability("DISKPrimary").unwrap().0,
+            ability: host.symbols().ability("DiskLaser").unwrap().0,
             phase,
         });
         let fired = cfg.triggers(&[charge]);
@@ -559,7 +568,7 @@ fn receipts_isolate_owner_feedback_from_same_frame_requests_and_installments() {
             name: "order-echo.ini",
             text: INI,
         }));
-        let template = host.symbols().template("EchoFactory").unwrap();
+        let template = host.symbols().template("Test_EchoFactory").unwrap();
         let spawn = |house, x: i32| Command::Spawn {
             house,
             template,
@@ -568,7 +577,7 @@ fn receipts_isolate_owner_feedback_from_same_frame_requests_and_installments() {
                 y: SimFixed::from_bits((6 << 32) + (1 << 31)),
             },
         };
-        let counter = host.symbols().counter("Money").unwrap();
+        let counter = host.symbols().counter("Economy_Credits").unwrap();
         let deposit = |house, delta| Command::AddCounter {
             target: ScopeTarget::House(house),
             counter,
@@ -589,11 +598,11 @@ fn receipts_isolate_owner_feedback_from_same_frame_requests_and_installments() {
         let [local, other] = ids[..] else {
             panic!("missing factory")
         };
-        let mut parallel = submit(&host, other, "EchoInstallments");
+        let mut parallel = submit(&host, other, "Ability_EchoInstallments");
         if let Command::RequestAbility { house, .. } = &mut parallel {
             *house = payer;
         }
-        let local_order = submit(&host, local, "EchoPrepay");
+        let local_order = submit(&host, local, "Ability_EchoPrepay");
         let receipts = host
             .step_with_ability_receipts(&[local_order.clone(), parallel])
             .unwrap();

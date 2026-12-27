@@ -25,7 +25,7 @@ fn place_lab(host: &mut crate::session::SessionHost, name: &str) {
     host.step(&[Command::RequestAbility {
         house,
         caster: caster.into(),
-        ability: host.symbols().ability("PlaceBuilding").unwrap(),
+        ability: host.symbols().ability("Ability_PlaceBuilding").unwrap(),
     }])
     .unwrap();
     let cast = host.sim().cast_sessions(caster)[0].id;
@@ -44,12 +44,12 @@ fn place_lab(host: &mut crate::session::SessionHost, name: &str) {
 fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
     use engine_sim::{Command, HouseId, ScopeTarget};
     for (building, yard, side, train, hatch) in [
-        ("GAWEAP", "GACNST", 0, "TrainGTNK", false),
-        ("GAWEAP", "GACNST", 0, "TrainSHAD", true),
-        ("NAWEAP", "NACNST", 5, "TrainHTNK", false),
-        ("NAWEAP", "NACNST", 5, "TrainZEP", true),
-        ("YAWEAP", "YACNST", 9, "TrainLTNK", false),
-        ("YAWEAP", "YACNST", 9, "TrainDISK", true),
+        ("GAWEAP", "GACNST", 0, "MTNK_Train", false),
+        ("GAWEAP", "GACNST", 0, "SHAD_Train", true),
+        ("NAWEAP", "NACNST", 5, "HTNK_Train", false),
+        ("NAWEAP", "NACNST", 5, "ZEP_Train", true),
+        ("YAWEAP", "YACNST", 9, "LTNK_Train", false),
+        ("YAWEAP", "YACNST", 9, "DISK_Train", true),
     ] {
         let (mut host, config, factory) = placed_building(building, yard, side);
         let house = HouseId(0);
@@ -61,7 +61,7 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
             counter: host.symbols().counter(name).unwrap(),
             delta: 10000,
         };
-        host.step(&[credit("Money"), credit("PowerSupply")])
+        host.step(&[credit("Economy_Credits"), credit("Power_Supply")])
             .unwrap();
         let ability = host.symbols().ability(train).unwrap();
         let def = &host.rules().abilities[ability.0 as usize];
@@ -129,15 +129,15 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
                 let layers = config.layers(producer.template_id);
                 assert_eq!(
                     layers[layer].name,
-                    if hatch { "Roof" } else { "Exit" },
+                    if hatch { "Layer_Roof" } else { "Layer_Exit" },
                     "{train} at {}",
                     frame.frame
                 );
                 for (index, name) in layers.iter().map(|l| l.name.as_str()).enumerate() {
-                    if ["UnderDoor", "UnderRoof"].contains(&name) {
+                    if ["Layer_UnderDoor", "Layer_UnderRoof"].contains(&name) {
                         assert_eq!(
                             selection.poses[index].is_some(),
-                            (name == "UnderRoof") == hatch
+                            (name == "Layer_UnderRoof") == hatch
                         );
                     }
                 }

@@ -21,7 +21,7 @@ fn engagement(xp: i64) -> (Match, Symbols, EntityId) {
     if xp != 0 {
         game.step(&[Command::AddCounter {
             target: ScopeTarget::Entity(tank),
-            counter: symbols.counter("CombatXP").unwrap(),
+            counter: symbols.counter("Rank_Experience").unwrap(),
             delta: xp,
         }]);
     }
@@ -46,18 +46,18 @@ fn shots(sim: &Sim, tank: EntityId) -> Vec<AbilityId> {
 #[test]
 fn mirage_ground_shots_use_ranked_range_damage_and_rearm_at_the_exact_boundary() {
     for (xp, name, radius, base_delay, base_damage, damage, interval) in [
-        (0, "MGTKPrimary", 7, 70, 100, 100, 70),
-        (3_000, "MGTKPrimary", 7, 70, 100, 110, 70),
-        (6_000, "MGTKElite", 9, 80, 150, 165, 48),
+        (0, "MirageGun", 7, 70, 100, 100, 70),
+        (3_000, "MirageGun", 7, 70, 100, 110, 70),
+        (6_000, "MirageGunE", 9, 80, 150, 165, 48),
     ] {
         let (mut game, s, tank) = engagement(xp);
         let weapon = s.ability(name).unwrap();
         let rules = &inputs()[0].rules;
         let def = &rules.abilities[weapon.0 as usize];
         assert_eq!(def.cooldown.frames(), base_delay);
-        assert_eq!(def.cooldown.key(weapon), s.ability("MGTKPrimary").unwrap());
+        assert_eq!(def.cooldown.key(weapon), s.ability("MirageGun").unwrap());
         let EffectOp::Ref(hit) = def.effects[0] else {
-            panic!("expected YRStrike direct damage");
+            panic!("expected YRApplyHit direct damage");
         };
         let warhead = s
             .iter()
@@ -124,10 +124,10 @@ fn mirage_ground_shots_use_ranked_range_damage_and_rearm_at_the_exact_boundary()
 #[test]
 fn mirage_killing_shot_switches_weapon_without_resetting_the_active_clock() {
     let (mut game, s, tank) = engagement(5_500);
-    let primary = s.ability("MGTKPrimary").unwrap();
-    let elite = s.ability("MGTKElite").unwrap();
+    let primary = s.ability("MirageGun").unwrap();
+    let elite = s.ability("MirageGunE").unwrap();
     let actor = ScopeTarget::Entity(tank);
-    assert!(game.sims[0].has_tag(actor, s.tag("Veteran").unwrap()));
+    assert!(game.sims[0].has_tag(actor, s.tag("Rank_Veteran").unwrap()));
     game.step(&[
         spawn(&s, ENEMY, "SENGINEER", 12, 8),
         spawn(&s, ENEMY, "SMCV", 17, 8),
@@ -141,11 +141,11 @@ fn mirage_killing_shot_switches_weapon_without_resetting_the_active_clock() {
     let sim = &game.sims[0];
     assert_eq!(shots(sim, tank), [primary]);
     assert_eq!(
-        sim.counter(actor, s.counter("CombatXP").unwrap()),
+        sim.counter(actor, s.counter("Rank_Experience").unwrap()),
         Some(6_000)
     );
-    assert!(sim.has_tag(actor, s.tag("Elite").unwrap()));
-    assert!(!sim.has_tag(actor, s.tag("Veteran").unwrap()));
+    assert!(sim.has_tag(actor, s.tag("Rank_Elite").unwrap()));
+    assert!(!sim.has_tag(actor, s.tag("Rank_Veteran").unwrap()));
     let due = sim.ability_cooldown_until(tank, primary).unwrap();
     assert_eq!(sim.ability_cooldown_until(tank, elite), Some(due));
     let target = sim
@@ -182,7 +182,7 @@ fn mirage_both_public_weapons_resolve_retail_muzzles_and_reports_after_strip() {
         layer: Layer::Ground,
         surface_id: 0,
     };
-    for name in ["MGTKPrimary", "MGTKElite"] {
+    for name in ["MirageGun", "MirageGunE"] {
         let cue = Cue {
             frame: 1,
             sequence: 0,

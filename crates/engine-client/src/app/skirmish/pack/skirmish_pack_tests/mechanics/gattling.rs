@@ -6,7 +6,7 @@ use super::*;
 fn charge(sim: &engine_sim::Sim, s: &engine_schema::Symbols, entity: EntityId) -> i64 {
     sim.counter(
         ScopeTarget::Entity(entity),
-        s.counter("GattlingCharge").unwrap(),
+        s.counter("Counter_GattlingCharge").unwrap(),
     )
     .unwrap()
 }
@@ -88,13 +88,13 @@ fn skirmish_pack_gattling_elite_thresholds_and_promotion_clamp() {
     let price = sim
         .counter(
             ScopeTarget::Entity(tank),
-            s.counter("StandardPrice").unwrap(),
+            s.counter("Economy_StandardPrice").unwrap(),
         )
         .unwrap();
     assert_eq!(price, 600);
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(tank),
-        counter: s.counter("CombatXP").unwrap(),
+        counter: s.counter("Rank_Experience").unwrap(),
         delta: price * 6,
     }])
     .unwrap();
@@ -121,12 +121,12 @@ fn skirmish_pack_gattling_elite_thresholds_and_promotion_clamp() {
     let price = sim
         .counter(
             ScopeTarget::Entity(promoted),
-            s.counter("StandardPrice").unwrap(),
+            s.counter("Economy_StandardPrice").unwrap(),
         )
         .unwrap();
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(promoted),
-        counter: s.counter("CombatXP").unwrap(),
+        counter: s.counter("Rank_Experience").unwrap(),
         delta: price * 6,
     }])
     .unwrap();
@@ -176,7 +176,7 @@ fn skirmish_pack_gattling_cannon_uses_power_ground_air_switch_and_outage() {
     assert_eq!(charge(&sim, s, cannon), meter_before + 40);
 
     let before_outage = charge(&sim, s, cannon);
-    sim.step(&[request(s, power, "SellBuilding")]).unwrap();
+    sim.step(&[request(s, power, "Structure_Sell")]).unwrap();
     // The removal ledger commits after the weapon phase: at most one queued
     // shot may land, then no further fire while the plant is gone.
     sim.step(&[]).unwrap();

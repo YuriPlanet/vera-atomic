@@ -9,7 +9,7 @@ fn skirmish_pack_range_sites_placement_power_and_visibility() {
     let s = &c.symbols;
     let mut sim = flat_skirmish_sim(&c, 2);
     let house = ScopeTarget::House(PLAYER);
-    let demand = s.counter("PowerDemand").unwrap();
+    let demand = s.counter("Power_Demand").unwrap();
     let rival = HouseId(1);
     spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
     let lab = place_building(&mut sim, s, "GATECH", PLAYER, 15, 10);
@@ -20,7 +20,10 @@ fn skirmish_pack_range_sites_placement_power_and_visibility() {
     let gap = place_building(&mut sim, s, "GAGAP", PLAYER, 15, 14);
     assert_eq!(sim.is_blueprint_pending(gap), Some(false));
     assert_eq!(sim.counter(house, demand), Some(200));
-    assert!(!sim.has_tag(ScopeTarget::Entity(gap), s.tag("Capturable").unwrap()));
+    assert!(!sim.has_tag(
+        ScopeTarget::Entity(gap),
+        s.tag("Economy_Capturable").unwrap()
+    ));
     assert_eq!(sim.fog_at(rival, point), Some(engine_sim::FogCell::Visible));
     sim.step(&[Command::Despawn { entity: scout }]).unwrap();
     for _ in 0..121 {
@@ -30,10 +33,10 @@ fn skirmish_pack_range_sites_placement_power_and_visibility() {
         sim.fog_at(rival, point),
         Some(engine_sim::FogCell::Unexplored)
     );
-    sim.step(&[mechanics::request(s, plant, "SellBuilding")])
+    sim.step(&[mechanics::request(s, plant, "Structure_Sell")])
         .unwrap();
     assert_eq!(
-        sim.counter(house, s.counter("PowerSupply").unwrap()),
+        sim.counter(house, s.counter("Power_Supply").unwrap()),
         Some(0)
     );
     let scout = spawn_template(&mut sim, s, "E2", rival, point.x, point.y);
@@ -43,15 +46,15 @@ fn skirmish_pack_range_sites_placement_power_and_visibility() {
         sim.step(&[]).unwrap();
     }
     assert_eq!(sim.fog_at(rival, point), Some(engine_sim::FogCell::Visible));
-    for (name, power) in [("MapNAPSIS", 50), ("NAPSYB", 100)] {
+    for (name, power) in [("NAPSIS_OnMap", 50), ("NAPSYB", 100)] {
         let id = spawn_template(&mut sim, s, name, PLAYER, 25, 25);
         assert_ne!(sim.is_blueprint_pending(id), Some(true));
         assert_eq!(sim.counter(house, demand), Some(200 + power));
         assert_eq!(
-            sim.has_tag(ScopeTarget::Entity(id), s.tag("RadarReady").unwrap()),
-            name == "MapNAPSIS"
+            sim.has_tag(ScopeTarget::Entity(id), s.tag("Match_RadarReady").unwrap()),
+            name == "NAPSIS_OnMap"
         );
-        sim.step(&[mechanics::request(s, id, "SellBuilding")])
+        sim.step(&[mechanics::request(s, id, "Structure_Sell")])
             .unwrap();
         assert_eq!(sim.counter(house, demand), Some(200));
     }
@@ -78,7 +81,7 @@ fn skirmish_pack_observed_mixed_delivery_matches_unobserved_frames() {
             counter: s.counter(counter).unwrap(),
             delta,
         };
-        sim.step(&[add("ChronoOre", 14), add("ChronoGem", 6)])
+        sim.step(&[add("Counter_ChronoOre", 14), add("Counter_ChronoGem", 6)])
             .unwrap();
         let mut hashes = Vec::new();
         let mut receipts = Vec::new();
@@ -91,7 +94,7 @@ fn skirmish_pack_observed_mixed_delivery_matches_unobserved_frames() {
                     .filter(|r| {
                         r.source == miner
                             && r.house == PLAYER
-                            && Some(r.counter) == s.counter("Money")
+                            && Some(r.counter) == s.counter("Economy_Credits")
                     })
                     .map(|r| r.delta),
             );
@@ -111,14 +114,14 @@ fn skirmish_pack_oil_receipt_excludes_capture_and_records_only_actual_credit() {
     spawn_template(&mut sim, s, "GACNST", PLAYER, 15, 12);
     spawn_template(&mut sim, s, "NACNST", HouseId(1), 25, 22);
     sim.step(&[Command::Spawn {
-        template: s.template("NeutralMarker").unwrap(),
+        template: s.template("Terrain_NeutralMarker").unwrap(),
         house: HouseId(2),
         position: cell_pos(2, 2),
     }])
     .unwrap();
     let engineer = spawn_template(&mut sim, s, "ENGINEER", PLAYER, 4, 4);
     let well = spawn_template(&mut sim, s, "CAOILD", HouseId(2), 8, 4);
-    sim.step(&[mechanics::request(s, engineer, "CaptureBuilding")])
+    sim.step(&[mechanics::request(s, engineer, "Engineer_Capture")])
         .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
         stage: 0,
@@ -129,7 +132,7 @@ fn skirmish_pack_oil_receipt_excludes_capture_and_records_only_actual_credit() {
         target: AbilityTarget::Entity(well),
     }])
     .unwrap();
-    let wallet = s.counter("Money").unwrap();
+    let wallet = s.counter("Economy_Credits").unwrap();
     let owner = ScopeTarget::House(PLAYER);
     for _ in 0..160 {
         if sim.owner(well) == Some(PLAYER) {

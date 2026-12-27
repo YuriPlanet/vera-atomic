@@ -41,7 +41,7 @@ pub(super) fn spawn_now(w: &mut World, name: &str, owner: HouseId, at: [i32; 2])
 }
 pub(super) fn place(w: &mut World, name: &str, at: [i32; 2]) -> EntityId {
     let caster = spawn(w, name, PLAYER, at);
-    let ability = w.host.symbols().ability("PlaceBuilding").unwrap();
+    let ability = w.host.symbols().ability("Ability_PlaceBuilding").unwrap();
     w.host
         .step(&[Command::RequestAbility {
             house: PLAYER,
@@ -82,7 +82,7 @@ fn retail_skirmish_beam_mounts() {
     let mut w = World::match_view(
         "[Settings]\nSide=0\nColor=1\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "AMCV",
-        "Deploy",
+        "AMCV_Deploy",
         "GACNST",
     );
     w.host.enable_presentation();
@@ -114,8 +114,8 @@ fn retail_skirmish_beam_mounts() {
     let source = Handle(link.to_wire());
     let idle = w.draw("prism", "idle");
     assert!(
-        counter(&w.host, ScopeTarget::House(PLAYER), "PowerSupply")
-            >= counter(&w.host, ScopeTarget::House(PLAYER), "PowerDemand")
+        counter(&w.host, ScopeTarget::House(PLAYER), "Power_Supply")
+            >= counter(&w.host, ScopeTarget::House(PLAYER), "Power_Demand")
     );
     let recording = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
     let head = |w: &World| {
@@ -217,7 +217,7 @@ fn retail_skirmish_beam_mounts() {
     }
     assert_eq!(shot, Some(28));
     assert_eq!(w.host.sim().health(target), Some((100, 400)));
-    let sell = w.host.symbols().ability("SellBuilding").unwrap();
+    let sell = w.host.symbols().ability("Structure_Sell").unwrap();
     w.host
         .step(&plants.map(|caster| Command::RequestAbility {
             house: PLAYER,
@@ -229,7 +229,7 @@ fn retail_skirmish_beam_mounts() {
     let unpowered = w.draw("prism", "offline");
     assert!(head(&w) > 0);
     assert_eq!(
-        counter(&w.host, ScopeTarget::House(PLAYER), "PowerSupply"),
+        counter(&w.host, ScopeTarget::House(PLAYER), "Power_Supply"),
         0
     );
     for _ in 0..8 {
@@ -315,7 +315,7 @@ fn retail_skirmish_tesla_charge() {
     let mut w = World::match_view(
         "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
     );
     w.host.enable_presentation();
@@ -411,7 +411,7 @@ fn retail_skirmish_tesla_direct() {
     let mut w = World::match_view(
         "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
     );
     w.host.enable_presentation();
@@ -579,7 +579,7 @@ fn retail_skirmish_turret_reaction() {
     let mut w = World::match_view(
         "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
     );
     w.host.enable_presentation();

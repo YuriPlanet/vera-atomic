@@ -23,9 +23,9 @@ fn capture(sim: &mut Sim, s: &Symbols, target: EntityId) {
         .unwrap();
     assert_eq!(
         sim.context_cast(AGENT, engineer, target),
-        s.ability("CaptureBuilding")
+        s.ability("Engineer_Capture")
     );
-    sim.step(&[issue(s, engineer, "CaptureBuilding")]).unwrap();
+    sim.step(&[issue(s, engineer, "Engineer_Capture")]).unwrap();
     sim.step(&[Command::SelectAbilityTarget {
         house: AGENT,
         caster: engineer.into(),
@@ -55,7 +55,7 @@ fn last_satellite_rebuilds_shroud_from_physical_sight_for_the_former_owner() {
                 let last = site(&mut sim, &s, "GASPYSAT", 15, 15);
                 tick(&mut sim, 30);
                 assert_eq!(sim.fog_at(PLAYER, FAR), Some(FogCell::Visible));
-                request(&mut sim, &s, first, "SellBuilding");
+                request(&mut sim, &s, first, "Structure_Sell");
                 assert!(!sim.is_alive(first));
                 assert_eq!(sim.fog_at(PLAYER, FAR), Some(FogCell::Visible));
                 assert_eq!(sim.fog_at(AGENT, FAR), Some(FogCell::Unexplored));
@@ -63,7 +63,7 @@ fn last_satellite_rebuilds_shroud_from_physical_sight_for_the_former_owner() {
                     Exit::Destroy => {
                         sim.step(&[Command::Despawn { entity: last }]).unwrap();
                     }
-                    Exit::Sell => request(&mut sim, &s, last, "SellBuilding"),
+                    Exit::Sell => request(&mut sim, &s, last, "Structure_Sell"),
                     Exit::Capture => capture(&mut sim, &s, last),
                 }
                 assert_eq!(
@@ -93,7 +93,7 @@ fn temporary_power_loss_preserves_memory_and_radar_infiltration_clears_only_when
             let satellite = site(&mut sim, &s, "GASPYSAT", 15, 15);
             tick(&mut sim, 30);
             infiltrate(&mut sim, &s, radar, 19, 10);
-            let supply = s.counter("PowerSupply").unwrap();
+            let supply = s.counter("Power_Supply").unwrap();
             for (delta, expected) in [(-600, memory), (600, FogCell::Visible)] {
                 sim.step(&[Command::AddCounter {
                     target: ScopeTarget::House(PLAYER),
@@ -105,13 +105,13 @@ fn temporary_power_loss_preserves_memory_and_radar_infiltration_clears_only_when
                 assert_eq!(sim.fog_at(PLAYER, FAR), Some(expected), "{mode:?} {delta}");
                 assert_eq!(sim.fog_at(PLAYER, HOME), Some(FogCell::Visible));
             }
-            request(&mut sim, &s, satellite, "TogglePower");
+            request(&mut sim, &s, satellite, "Structure_TogglePower");
             tick(&mut sim, 30);
             assert_eq!(sim.fog_at(PLAYER, FAR), Some(memory));
             infiltrate(&mut sim, &s, radar, 19, 10);
             assert_eq!(sim.fog_at(PLAYER, FAR), Some(FogCell::Unexplored));
             assert_eq!(sim.fog_at(PLAYER, HOME), Some(FogCell::Visible));
-            request(&mut sim, &s, satellite, "TogglePower");
+            request(&mut sim, &s, satellite, "Structure_TogglePower");
             tick(&mut sim, 30);
             assert_eq!(sim.fog_at(PLAYER, FAR), Some(FogCell::Visible));
             assert_eq!(sim.fog_at(AGENT, FAR), Some(FogCell::Unexplored));

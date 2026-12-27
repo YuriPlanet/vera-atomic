@@ -12,7 +12,7 @@ fn commit_first_shot(m: &mut Match, symbols: &Symbols, target: &str) {
     assert_eq!(m.frame, 1);
     m.until(VIRUS_WINDUP);
     assert!(m.sims[0].is_alive(victim));
-    for kind in ["SporeSeed", "Spore"] {
+    for kind in ["Gas_SporeSeed", "Gas_Spore"] {
         assert!(find(&m.sims[0], symbols, kind).is_empty());
     }
     m.step(&[]);
@@ -42,7 +42,7 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
     ]);
     commit_first_shot(&mut m, &s, "ENGINEER");
     assert!(find(&m.sims[0], &s, "ENGINEER").is_empty());
-    let seed = unit(&m.sims[0], &s, "SporeSeed");
+    let seed = unit(&m.sims[0], &s, "Gas_SporeSeed");
     let shooter = m.sims[0]
         .entities()
         .find(|&e| m.sims[0].template(e) == s.template("VIRUS"))
@@ -60,12 +60,12 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
         |game: &Match| [vulnerable, adjacent, immune].map(|e| game.sims[0].health(e).unwrap().0);
     let full = hp(&m);
     m.until(VIRUS_WINDUP + 17);
-    assert!(find(&m.sims[0], &s, "Spore").is_empty());
-    assert_eq!(find(&m.sims[0], &s, "SporeSeed"), [seed]);
+    assert!(find(&m.sims[0], &s, "Gas_Spore").is_empty());
+    assert_eq!(find(&m.sims[0], &s, "Gas_SporeSeed"), [seed]);
     m.step(&[]);
-    let clouds = find(&m.sims[0], &s, "Spore");
+    let clouds = find(&m.sims[0], &s, "Gas_Spore");
     assert_eq!(clouds.len(), 3);
-    assert!(find(&m.sims[0], &s, "SporeSeed").is_empty());
+    assert!(find(&m.sims[0], &s, "Gas_SporeSeed").is_empty());
     m.until(VIRUS_WINDUP + 47);
     assert_eq!(hp(&m), full);
     m.step(&[]);
@@ -86,12 +86,12 @@ fn gas_death_tracks_separate_physical_carriers_and_contact_with_or_without_fx() 
         Command::Despawn { entity: adjacent },
     ]);
     m.until(VIRUS_WINDUP + 1017);
-    assert_eq!(find(&m.sims[0], &s, "Spore"), clouds);
+    assert_eq!(find(&m.sims[0], &s, "Gas_Spore"), clouds);
     let mut births = std::collections::BTreeMap::new();
     let mut expires = Vec::new();
     while m.frame < VIRUS_WINDUP + 2118 {
         m.step(&[]);
-        let live = find(&m.sims[0], &s, "SporeTail");
+        let live = find(&m.sims[0], &s, "Gas_SporeTail");
         for &t in &live {
             births.entry(t).or_insert(m.frame);
         }
@@ -119,10 +119,10 @@ fn nonhuman_poison_death_is_immediate_and_single() {
     ]);
     commit_first_shot(&mut m, &s, "ADOG");
     assert!(find(&m.sims[0], &s, "ADOG").is_empty());
-    assert!(find(&m.sims[0], &s, "SporeSeed").is_empty());
-    let cloud = unit(&m.sims[0], &s, "Spore");
+    assert!(find(&m.sims[0], &s, "Gas_SporeSeed").is_empty());
+    let cloud = unit(&m.sims[0], &s, "Gas_Spore");
     m.until(VIRUS_WINDUP + 31);
-    assert_eq!(find(&m.sims[0], &s, "Spore"), [cloud]);
+    assert_eq!(find(&m.sims[0], &s, "Gas_Spore"), [cloud]);
 }
 #[test]
 fn support_samples_only_the_occupied_cell_on_the_current_side_of_the_deck() {
@@ -154,7 +154,7 @@ fn support_samples_only_the_occupied_cell_on_the_current_side_of_the_deck() {
         };
         m.step(&[spawn(&s, FOE, "VIRUS", 24, 10), engineer(surface_id)]);
         commit_first_shot(&mut m, &s, "ENGINEER");
-        assert_eq!(find(&m.sims[0], &s, "SporeSeed").len(), 1);
+        assert_eq!(find(&m.sims[0], &s, "Gas_SporeSeed").len(), 1);
         let gun = m.sims[0]
             .entities()
             .find(|&e| m.sims[0].template(e) == s.template("VIRUS"))
@@ -172,7 +172,7 @@ fn support_samples_only_the_occupied_cell_on_the_current_side_of_the_deck() {
                 .unwrap();
             m.step(&[Command::AddCounter {
                 target: ScopeTarget::Entity(deck),
-                counter: s.counter("Fear").unwrap(),
+                counter: s.counter("Rank_Fear").unwrap(),
                 delta: 125,
             }]);
         }

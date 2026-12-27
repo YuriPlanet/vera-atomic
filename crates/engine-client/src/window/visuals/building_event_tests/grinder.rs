@@ -9,7 +9,7 @@ use engine_sim::{AbilityTarget, Command, HouseId, Position};
 fn grinder_opens_only_on_committed_entry_then_restores_the_idle_door() {
     let (mut host, config, plant) = placed_building("YAGRND", "YACNST", 9);
     let house = HouseId(0);
-    let template = host.symbols().template("GI").unwrap();
+    let template = host.symbols().template("E1").unwrap();
     let half = |x: i64| SimFixed::from_bits((x << 32) + (1 << 31));
     host.step(&[Command::Spawn {
         house,
@@ -25,7 +25,7 @@ fn grinder_opens_only_on_committed_entry_then_restores_the_idle_door() {
         .entities()
         .find(|&id| host.sim().template(id) == Some(template))
         .unwrap();
-    let ability = host.symbols().ability("RecycleUnit").unwrap();
+    let ability = host.symbols().ability("Recycling_Enter").unwrap();
     host.step(&[Command::RequestAbility {
         house,
         caster: rider.into(),
@@ -64,13 +64,13 @@ fn grinder_opens_only_on_committed_entry_then_restores_the_idle_door() {
         }
         let playing = entered.is_some_and(|tick| frame.frame - tick < 96);
         assert_eq!(
-            selection.poses[at("Grinding")].is_some(),
+            selection.poses[at("Layer_Grinding")].is_some(),
             playing,
             "tick {}",
             frame.frame
         );
-        assert_eq!(selection.poses[at("Activeanim")].is_some(), !playing);
-        assert!(selection.poses[at("GrindingDamaged")].is_none());
+        assert_eq!(selection.poses[at("Layer_Activeanim")].is_some(), !playing);
+        assert!(selection.poses[at("Layer_GrindingDamaged")].is_none());
         count += u32::from(playing);
         slots.finish();
         host.step(&[]).unwrap();

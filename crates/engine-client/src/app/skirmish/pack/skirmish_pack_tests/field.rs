@@ -14,12 +14,12 @@ fn skirmish_pack_four_clients_complete_the_same_move_and_recover() {
     let host = place_building(&mut sim, s, "GAAIRC", PLAYER, 15, 10);
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
-        counter: s.counter("Money").unwrap(),
+        counter: s.counter("Economy_Credits").unwrap(),
         delta: 15000,
     }])
     .unwrap();
     for _ in 0..4 {
-        sim.step(&[mechanics::request(s, host, "TrainORCA")])
+        sim.step(&[mechanics::request(s, host, "ORCA_Train")])
             .unwrap();
     }
     for _ in 0..3040 {
@@ -128,7 +128,10 @@ fn skirmish_pack_four_clients_complete_the_same_move_and_recover() {
     assert_eq!(shots.len(), 2, "{shots:?}");
     assert!(shots[0] >= 290 && shots[0] < 347 && shots[1] >= shots[0] + 270);
     assert_eq!(
-        sim.counter(ScopeTarget::Entity(id), s.counter("Payload").unwrap()),
+        sim.counter(
+            ScopeTarget::Entity(id),
+            s.counter("Flight_Payload").unwrap()
+        ),
         Some(1)
     );
 }

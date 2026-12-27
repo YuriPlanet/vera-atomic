@@ -315,7 +315,7 @@ fn spark_art(w: &mut World) -> Vec<std::sync::Arc<crate::sprite::SpriteFrame>> {
         .animations
         .clips
         .iter()
-        .position(|c| c.name == "ChronoSparkle")
+        .position(|c| c.name == "Anim_ChronoSparkle")
         .unwrap();
     (0..13)
         .map(|stage| assets.animation_frame(config, clip, stage).unwrap().frame)
@@ -330,12 +330,12 @@ fn retail_displacement_pulses_center_and_only_authorized_occupied_ports() {
     for _ in 0..80 {
         w.host.step(&[]).unwrap();
     }
-    let passenger = spawn(&mut w, "GI", PLAYER, [5, 3]);
+    let passenger = spawn(&mut w, "E1", PLAYER, [5, 3]);
     w.host
         .step(&[Command::RequestAbility {
             house: PLAYER,
             caster: passenger.into(),
-            ability: w.host.symbols().ability("EmbarkCarrier").unwrap(),
+            ability: w.host.symbols().ability("Ability_EmbarkCarrier").unwrap(),
         }])
         .unwrap();
     w.host
@@ -476,7 +476,7 @@ fn retail_shared_aim_tracks_committed_source_through_release() {
         .linked_styles(t.0)
         .next()
         .unwrap();
-    let round = w.host.symbols().template("MigRound").unwrap();
+    let round = w.host.symbols().template("Mig_Projectile").unwrap();
     let mut first = None;
     let mut release = None;
     let mut clear = None;

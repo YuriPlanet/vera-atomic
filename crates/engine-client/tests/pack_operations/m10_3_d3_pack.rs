@@ -100,8 +100,8 @@ fn d3_naval_config_has_sensors_and_torpedo_rhythm() {
         (7, 8)
     );
     assert_eq!(template("CARRIER").vision_sensors, 0);
-    let sonar = symbols.tag("Sonar").unwrap();
-    let combatant = symbols.tag("Combatant").unwrap();
+    let sonar = symbols.tag("Unit_Sonar").unwrap();
+    let combatant = symbols.tag("Combat_Unit").unwrap();
     assert!(template("DEST").tags.contains(&combatant));
     for name in ["SUB", "BSUB"] {
         assert!(template(name).tags.contains(&sonar));
@@ -110,14 +110,14 @@ fn d3_naval_config_has_sensors_and_torpedo_rhythm() {
     }
     let ability = |name: &str| &rules.abilities[symbols.ability(name).unwrap().0 as usize];
     assert_eq!(ability("SubTorpedo").burst, 1);
-    assert_eq!(ability("SubTorpedoElite").burst, 2);
+    assert_eq!(ability("SubTorpedoE").burst, 2);
     assert_eq!(ability("BoomerTorpedo").burst, 2);
-    assert_eq!(ability("BoomerTorpedoElite").burst, 4);
+    assert_eq!(ability("BoomerTorpedoE").burst, 4);
     for name in [
         "SubTorpedo",
-        "SubTorpedoElite",
+        "SubTorpedoE",
         "BoomerTorpedo",
-        "BoomerTorpedoElite",
+        "BoomerTorpedoE",
     ] {
         let torpedo = ability(name);
         assert_eq!(torpedo.cooldown.frames(), 120, "{name}");
@@ -128,10 +128,13 @@ fn d3_naval_config_has_sensors_and_torpedo_rhythm() {
         let entity = &rules.templates()[symbols.template(name).unwrap().0 as usize];
         rules.locomotors[entity.locomotor.unwrap().0 as usize].speed_per_tick
     };
-    assert_eq!(speed("RoundSubTorpedo"), Some((25_i64 << 32) / 64));
-    assert_eq!(speed("RoundSubTorpedoElite"), Some((18_i64 << 32) / 64));
-    assert_eq!(speed("RoundBoomerTorpedo"), Some((25_i64 << 32) / 64));
-    assert_eq!(speed("RoundBoomerTorpedoElite"), Some((18_i64 << 32) / 64));
+    assert_eq!(speed("SubTorpedo_Projectile"), Some((25_i64 << 32) / 64));
+    assert_eq!(speed("SubTorpedoE_Projectile"), Some((18_i64 << 32) / 64));
+    assert_eq!(speed("BoomerTorpedo_Projectile"), Some((25_i64 << 32) / 64));
+    assert_eq!(
+        speed("BoomerTorpedoE_Projectile"),
+        Some((18_i64 << 32) / 64)
+    );
     for host in ["CARRIER", "DEST"] {
         let def = template(host);
         assert!(def.abilities.iter().any(|&id| {
@@ -193,7 +196,7 @@ fn d3_destroyer_sorties_asw_to_ally_detected_far_submarine_without_chasing() {
     let dest = symbols.template("DEST").unwrap();
     let sub = symbols.template("SUB").unwrap();
     let asw = symbols.template("ASW").unwrap();
-    let round = symbols.template("RoundDESTPrimary").unwrap();
+    let round = symbols.template("155mm_Projectile").unwrap();
     sim.step(&[
         Command::Spawn {
             template: dest,
@@ -264,7 +267,7 @@ fn d3_submarine_torpedo_fire_does_not_reveal_boat() {
     let (mut sim, symbols) = new_sim(compiled, 20, 16);
     let sub = symbols.template("SUB").unwrap();
     let aegis = symbols.template("AEGIS").unwrap();
-    let round = symbols.template("RoundSubTorpedo").unwrap();
+    let round = symbols.template("SubTorpedo_Projectile").unwrap();
     sim.step(&[
         Command::Spawn {
             template: sub,

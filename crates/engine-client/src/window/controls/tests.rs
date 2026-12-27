@@ -447,7 +447,7 @@ fn skirmish_engineer_context_admission_and_classic_right_cancel_share_the_cast()
             .sim()
             .context_cast(LOCAL_HOUSE, engineer, building)
             .expect("target visible and permitted");
-        assert_eq!(Some(ability), host.symbols().ability("CaptureBuilding"));
+        assert_eq!(Some(ability), host.symbols().ability("Engineer_Capture"));
         let request = cast.request(&host, engineer, ability).unwrap();
         cast.aim_after_admission(building);
         let receipt = host

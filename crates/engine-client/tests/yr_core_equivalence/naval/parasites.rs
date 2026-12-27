@@ -50,7 +50,7 @@ fn apply(sim: &mut Sim, s: &Symbols, host: EntityId, counter: &str, delta: i64) 
 
 #[test]
 fn only_external_above_threshold_impacts_prevent_escape_from_a_dying_host() {
-    let suppression = cases()[0].symbols.counter("Suppression").unwrap();
+    let suppression = cases()[0].symbols.counter("Weapon_Suppression").unwrap();
     for input in cases() {
         for (sea, threshold) in [(false, 5), (true, 250)] {
             for extra in [0, 1] {
@@ -60,7 +60,7 @@ fn only_external_above_threshold_impacts_prevent_escape_from_a_dying_host() {
                 let hp = sim.health(host).unwrap().0;
                 assert_eq!(hp, if sea { 300 } else { 950 });
                 let amount = threshold + extra;
-                apply(&mut sim, &s, host, "ContactRound", amount);
+                apply(&mut sim, &s, host, "Test_ContactRound", amount);
                 assert_eq!(sim.health(host).unwrap().0, hp - amount);
                 assert_eq!(sim.spatial_pose(enemy), sim.spatial_pose(host));
                 let left = sim.counter(target, suppression).unwrap();
@@ -84,7 +84,7 @@ fn only_external_above_threshold_impacts_prevent_escape_from_a_dying_host() {
                     tick(&mut sim, 1);
                     assert_eq!(sim.health(host).unwrap().0, before - 50);
                     assert_eq!(sim.counter(target, suppression), Some(0));
-                    apply(&mut sim, &s, host, "ContactRound", 1000);
+                    apply(&mut sim, &s, host, "Test_ContactRound", 1000);
                     assert!(!sim.is_alive(host) && !sim.is_alive(enemy));
                 }
             }
@@ -109,7 +109,7 @@ fn iron_kills_the_biter_but_returns_the_grappler_only_if_a_sea_exit_exists() {
                 sim.step(&walls).unwrap();
             }
             let hp = sim.health(host).unwrap().0;
-            apply(&mut sim, &s, host, "Coat", 1);
+            apply(&mut sim, &s, host, "Test_Coat", 1);
             tick(&mut sim, 3);
             assert_eq!(
                 sim.is_alive(enemy),
@@ -134,11 +134,11 @@ fn real_paid_pad_removes_a_drone_only_after_the_first_paid_increment() {
         let cash = funds(&sim, &s);
         sim.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: -cash,
         }])
         .unwrap();
-        request(&mut sim, &s, host, "SeekService");
+        request(&mut sim, &s, host, "Ability_SeekService");
         sim.step(&[Command::SelectAbilityTarget {
             stage: 0,
             attempt: 0,
@@ -169,7 +169,7 @@ fn real_paid_pad_removes_a_drone_only_after_the_first_paid_increment() {
         );
         sim.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 100,
         }])
         .unwrap();

@@ -1,8 +1,11 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "../fixtures/pack_hud.rs"]
+mod pack_hud;
 use engine_client::ui_canvas::{Action, CanvasConfig, ScaleMode, Widget, layout::CanvasLayout};
 use engine_schema::{RuleSources, compile_layers};
+use pack_hud::hud_id;
 use std::path::PathBuf;
 
 fn pack_canvas() -> CanvasConfig {
@@ -158,26 +161,26 @@ fn skirmish_pack_layout_uses_available_height() {
             let scale = viewport[1] as f32 / 1080.;
             let width_matches = |r: [f32; 4], n: f32| ((r[2] - r[0]) - n * scale).abs() <= 1.;
             let layout = CanvasLayout::resolve(&config, viewport, side).unwrap();
-            let sidebar = layout.node(node(&format!("{theme}Side"))).unwrap();
+            let sidebar = layout.node(node(hud_id(side, "side"))).unwrap();
             assert!(width_matches(sidebar.rect, 168.), "{theme} {viewport:?}");
             assert_eq!(sidebar.rect[2], viewport[0] as f32);
-            let grid = layout.node(node(&format!("{theme}Slots"))).unwrap();
+            let grid = layout.node(node(hud_id(side, "slots"))).unwrap();
             assert_eq!(layout.scale, scale, "{theme} {viewport:?}");
             assert_eq!(grid.grid.unwrap().full_rows, 16, "{theme} {viewport:?}");
-            let footer = layout.node(node(&format!("{theme}FooterArt"))).unwrap();
-            let tail = layout.node(node(&format!("{theme}TailArt"))).unwrap();
+            let footer = layout.node(node(hud_id(side, "footer_art"))).unwrap();
+            let tail = layout.node(node(hud_id(side, "tail_art"))).unwrap();
             assert_eq!(footer.rect[1], grid.grid.unwrap().last_row_bottom.round());
             assert_eq!(tail.rect[1], footer.rect[3]);
             assert_eq!(tail.rect[3], viewport[1] as f32);
             assert_eq!(tail.rect[3], tail.clip[3]);
-            for name in ["Prev", "Next"] {
-                let id = node(&format!("{theme}{name}"));
+            for name in ["prev", "next"] {
+                let id = node(hud_id(side, name));
                 let control = layout.node(id).unwrap();
                 let Widget::Button(button) = &config.node(id).unwrap().widget else {
                     panic!("{name} must be a button")
                 };
                 assert!(
-                    matches!(button.action, Action::ScrollSlotGrid { grid, delta } if grid == node(&format!("{theme}Slots")) && delta == if name == "Prev" { -1 } else { 1 })
+                    matches!(button.action, Action::ScrollSlotGrid { grid, delta } if grid == node(hud_id(side, "slots")) && delta == if name == "prev" { -1 } else { 1 })
                 );
                 assert!(width_matches(control.rect, 46.));
                 let h = if theme == "Allied" { 25.0 } else { 27.0 };
@@ -196,16 +199,16 @@ fn skirmish_pack_layout_uses_available_height() {
                     "{theme} {viewport:?} {name}"
                 );
             }
-            let settings = layout.node(node("SettingsOverlay")).unwrap();
+            let settings = layout.node(node("Widget_SettingsOverlay")).unwrap();
             assert!(settings.rect[0] >= 0.0 && settings.rect[1] >= 0.0);
             assert!(
                 settings.rect[2] <= viewport[0] as f32 && settings.rect[3] <= viewport[1] as f32
             );
-            for name in ["Tab0Btn", "Tab1Btn", "Tab2Btn", "Tab3Btn"] {
-                let control = layout.node(node(&format!("{theme}{name}"))).unwrap();
+            for name in ["tab_0_btn", "tab_1_btn", "tab_2_btn", "tab_3_btn"] {
+                let control = layout.node(node(hud_id(side, name))).unwrap();
                 assert_eq!(control.rect, control.clip, "{theme} {viewport:?} {name}");
             }
-            let diplomacy = node(&format!("{theme}Diplomacy"));
+            let diplomacy = node(hud_id(side, "diplomacy"));
             assert!(matches!(
                 config.node(diplomacy).unwrap().widget,
                 Widget::Button(_)
@@ -223,12 +226,12 @@ fn skirmish_pack_layout_uses_available_height() {
                 )),
                 Some(diplomacy)
             );
-            let id = node(&format!("{theme}Options"));
+            let id = node(hud_id(side, "options"));
             let Widget::Button(button) = &config.node(id).unwrap().widget else {
                 panic!("{theme}Options must be a button");
             };
             assert!(
-                matches!(button.action, Action::ToggleOverlay(target) if target == node("SettingsOverlay"))
+                matches!(button.action, Action::ToggleOverlay(target) if target == node("Widget_SettingsOverlay"))
             );
             let placed = layout.node(id).unwrap();
             assert!(width_matches(placed.rect, 72.));
@@ -249,7 +252,7 @@ fn skirmish_pack_layout_uses_available_height() {
                     .iter()
                     .any(|node| node.name == "ReadoutPlate" || node.name == "PowerSummary")
             );
-            let power_id = node(&format!("{theme}PowerBar"));
+            let power_id = node(hud_id(side, "power_bar"));
             let Widget::CounterBar(power) = &config.node(power_id).unwrap().widget else {
                 panic!("power bar")
             };
@@ -258,10 +261,10 @@ fn skirmish_pack_layout_uses_available_height() {
             let power_rect = layout.node(power_id).unwrap().rect;
             assert_eq!(power_rect[1], grid.rect[1]);
             assert!(power_rect[3] >= grid.grid.unwrap().last_row_bottom.round());
-            let hints = layout.node(node("Readout")).unwrap();
+            let hints = layout.node(node("Widget_Readout")).unwrap();
             assert!(hints.rect[0] >= layout.tactical[0] && hints.rect[1] >= layout.tactical[1]);
             assert!(hints.rect[2] <= layout.tactical[2] && hints.rect[3] <= layout.tactical[3]);
-            let radar_id = node(&format!("{theme}Radar"));
+            let radar_id = node(hud_id(side, "radar"));
             let radar = layout.node(radar_id).unwrap();
             let Widget::Minimap(spec) = &config.node(radar_id).unwrap().widget else {
                 panic!("{theme} radar")
@@ -280,72 +283,72 @@ fn skirmish_pack_layout_uses_available_height() {
         }
         let small = CanvasLayout::resolve(&config, [320, 200], side).unwrap();
         assert!((small.scale - 200.0 / 1080.0).abs() < 0.0001);
-        let settings_id = node("SettingsOverlay");
-        let play = node("PlayPane");
-        let audio = node("AudioPane");
-        let display = node("DisplayPane");
+        let settings_id = node("Widget_SettingsOverlay");
+        let play = node("Widget_PlayPane");
+        let audio = node("Widget_AudioPane");
+        let display = node("Widget_DisplayPane");
         for (panel, buttons) in [
             (
-                "SettingsOverlay",
+                "Widget_SettingsOverlay",
                 &[
-                    "PlayPage",
-                    "LoadGame",
-                    "SaveGame",
-                    "DeleteGame",
-                    "Exit",
-                    "Continue",
+                    "Widget_PlayPage",
+                    "Widget_LoadGame",
+                    "Widget_SaveGame",
+                    "Widget_DeleteGame",
+                    "Widget_Exit",
+                    "Widget_Continue",
                 ][..],
             ),
             (
-                "PlayPane",
+                "Widget_PlayPane",
                 &[
-                    "GameSpeed",
-                    "ScrollSpeed",
-                    "SmoothZoom",
-                    "ZoomSpeed",
-                    "ActionLines",
-                    "Tooltips",
-                    "Orders",
-                    "AudioPage",
-                    "EditKeys",
-                    "DisplayPage",
-                    "PlayBack",
+                    "Widget_GameSpeed",
+                    "Widget_ScrollSpeed",
+                    "Widget_SmoothZoom",
+                    "Widget_ZoomSpeed",
+                    "Widget_ActionLines",
+                    "Widget_Tooltips",
+                    "Widget_Orders",
+                    "Widget_AudioPage",
+                    "Widget_EditKeys",
+                    "Widget_DisplayPage",
+                    "Widget_PlayBack",
                 ][..],
             ),
             (
-                "AudioPane",
+                "Widget_AudioPane",
                 &[
-                    "FxVolume",
-                    "EvaVolume",
-                    "ScoreVolume",
-                    "ToggleFx",
-                    "ToggleEva",
-                    "AudioBack",
+                    "Widget_FxVolume",
+                    "Widget_EvaVolume",
+                    "Widget_ScoreVolume",
+                    "Widget_ToggleFx",
+                    "Widget_ToggleEva",
+                    "Widget_AudioBack",
                 ][..],
             ),
             (
-                "DisplayPane",
+                "Widget_DisplayPane",
                 &[
-                    "WindowMode",
-                    "WindowSize",
-                    "UiScale",
-                    "FontScale",
-                    "PointerScale",
-                    "VxlFXAA",
-                    "ResetScale",
-                    "DisplayBack",
+                    "Widget_WindowMode",
+                    "Widget_WindowSize",
+                    "Widget_UiScale",
+                    "Widget_FontScale",
+                    "Widget_PointerScale",
+                    "Widget_VxlFXAA",
+                    "Widget_ResetScale",
+                    "Widget_DisplayBack",
                 ][..],
             ),
         ] {
             let layout = CanvasLayout::resolve_filtered(&config, [320, 200], side, |id| {
                 if id == play {
-                    return panel != "SettingsOverlay";
+                    return panel != "Widget_SettingsOverlay";
                 }
                 if id == audio {
-                    return panel == "AudioPane";
+                    return panel == "Widget_AudioPane";
                 }
                 if id == display {
-                    return panel == "DisplayPane";
+                    return panel == "Widget_DisplayPane";
                 }
                 true
             })
@@ -368,12 +371,12 @@ fn skirmish_pack_layout_uses_available_height() {
             }
         }
         let order = [
-            "PlayPage",
-            "LoadGame",
-            "SaveGame",
-            "DeleteGame",
-            "Exit",
-            "Continue",
+            "Widget_PlayPage",
+            "Widget_LoadGame",
+            "Widget_SaveGame",
+            "Widget_DeleteGame",
+            "Widget_Exit",
+            "Widget_Continue",
         ];
         let mut last = 0.;
         for key in order {
@@ -386,7 +389,10 @@ fn skirmish_pack_layout_uses_available_height() {
             };
             assert_eq!(
                 button.action == Action::Unavailable,
-                matches!(key, "LoadGame" | "SaveGame" | "DeleteGame")
+                matches!(
+                    key,
+                    "Widget_LoadGame" | "Widget_SaveGame" | "Widget_DeleteGame"
+                )
             );
         }
         assert!(small.node(settings_id).is_some());
@@ -394,13 +400,12 @@ fn skirmish_pack_layout_uses_available_height() {
         let mut config = config.clone();
         config.scale_mode = ScaleMode::Integer;
         config.integer_min_viewport = Some([520, 360]);
-        let settings_id = node("SettingsOverlay");
+        let settings_id = node("Widget_SettingsOverlay");
         let compact =
             CanvasLayout::resolve_filtered(&config, [420, 360], side, |id| id != settings_id)
                 .unwrap();
         assert!((compact.scale - 420.0 / 520.0).abs() < 0.0001);
-        let prefix = if side == 0 { "" } else { theme };
-        let rail_id = node(&format!("{prefix}CommandRailArt"));
+        let rail_id = node(hud_id(side, "command_rail_art"));
         let rail = compact.node(rail_id).unwrap();
         let Widget::Image(image) = &config.node(rail_id).unwrap().widget else {
             panic!("{theme} command rail must be an image");
@@ -410,9 +415,9 @@ fn skirmish_pack_layout_uses_available_height() {
             engine_client::ui_canvas::ImageMode::SplitStretchX
         ));
         assert!(rail.rect[2] > rail.rect[0]);
-        let strip = node(&format!("{prefix}CommandStrip"));
-        let open = node(&format!("{prefix}CommandOpen"));
-        let cap = node(&format!("{prefix}CommandRightCap"));
+        let strip = node(hud_id(side, "command_strip"));
+        let open = node(hud_id(side, "command_open"));
+        let cap = node(hud_id(side, "command_right_cap"));
         let closed = CanvasLayout::resolve_filtered(&config, [420, 360], side, |id| {
             id != settings_id && id != strip
         })
@@ -452,24 +457,24 @@ fn skirmish_pack_layout_uses_available_height() {
                 .unwrap();
         for (layout, full) in [(&compact, false), (&wide, true)] {
             for name in [
-                "CommandToggle",
-                "Group1",
-                "Group2",
-                "Group3",
-                "Guard",
-                "Deploy",
-                "AttackMove",
-                "Stop",
-                "PlanningArt",
-                "SelectType",
-                "Cheer",
+                "command_toggle",
+                "group_1",
+                "group_2",
+                "group_3",
+                "guard",
+                "deploy",
+                "attack_move",
+                "stop",
+                "planning_art",
+                "select_type",
+                "cheer",
             ] {
-                let id = node(&format!("{prefix}{name}"));
+                let id = node(hud_id(side, name));
                 let control = layout.node(id).unwrap();
                 let shown = full
                     || matches!(
                         name,
-                        "CommandToggle" | "Group1" | "Group2" | "Group3" | "Guard"
+                        "command_toggle" | "group_1" | "group_2" | "group_3" | "guard"
                     );
                 if shown {
                     assert_eq!(control.rect, control.clip, "{theme} {name}");

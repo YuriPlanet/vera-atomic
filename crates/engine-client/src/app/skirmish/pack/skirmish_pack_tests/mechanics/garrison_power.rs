@@ -4,7 +4,7 @@
 use super::*;
 
 fn board(s: &engine_schema::Symbols, sim: &mut engine_sim::Sim, unit: EntityId, host: EntityId) {
-    let _ = sim.step(&[request(s, unit, "EmbarkCarrier")]);
+    let _ = sim.step(&[request(s, unit, "Ability_EmbarkCarrier")]);
     if let Some(cast) = sim.cast_sessions(unit).first().map(|v| v.id) {
         let _ = sim.step(&[Command::SelectAbilityTarget {
             stage: 0,
@@ -26,8 +26,8 @@ fn skirmish_pack_yapowr_occupants_scale_output_with_health_and_release_gaps() {
     let s = &compiled.symbols;
     let mut sim = skirmish_with_side(&compiled, 2, 9);
     let house = ScopeTarget::House(PLAYER);
-    let supply = s.counter("PowerSupply").unwrap();
-    let output = s.counter("PowerOutput").unwrap();
+    let supply = s.counter("Power_Supply").unwrap();
+    let output = s.counter("Power_Output").unwrap();
     spawn_template(&mut sim, s, "YACNST", PLAYER, 10, 10);
     let power = place_building(&mut sim, s, "YAPOWR", PLAYER, 15, 10);
     assert_eq!(sim.counter(house, supply), Some(150));
@@ -37,7 +37,7 @@ fn skirmish_pack_yapowr_occupants_scale_output_with_health_and_release_gaps() {
         .into_iter()
         .enumerate()
     {
-        let guest = spawn_template(&mut sim, s, "GI", PLAYER, x, y);
+        let guest = spawn_template(&mut sim, s, "E1", PLAYER, x, y);
         board(s, &mut sim, guest, power);
         assert_eq!(sim.container_templates(power).count(), n + 1);
         assert_eq!(sim.counter(house, supply), Some(150 + 100 * (n as i64 + 1)));
@@ -57,7 +57,8 @@ fn skirmish_pack_yapowr_occupants_scale_output_with_health_and_release_gaps() {
     assert_eq!(sim.counter(house, supply), Some(650));
 
     // Losing occupants returns every share in the same frame they leave.
-    sim.step(&[request(s, power, "ExitCarrier")]).unwrap();
+    sim.step(&[request(s, power, "Ability_ExitCarrier")])
+        .unwrap();
     for _ in 0..4 {
         sim.step(&[]).unwrap();
     }
@@ -69,7 +70,7 @@ fn skirmish_pack_yapowr_occupants_scale_output_with_health_and_release_gaps() {
         sim.step(&[Command::Despawn { entity: guest }]).unwrap();
     }
     for (x, y) in [(14, 10), (14, 11), (15, 12), (16, 12), (17, 10)] {
-        let guest = spawn_template(&mut sim, s, "GI", PLAYER, x, y);
+        let guest = spawn_template(&mut sim, s, "E1", PLAYER, x, y);
         board(s, &mut sim, guest, power);
     }
     assert_eq!(sim.container_templates(power).count(), 5);
@@ -101,11 +102,11 @@ fn skirmish_pack_yapowr_occupants_scale_output_with_health_and_release_gaps() {
     );
     sim.step(&[Command::AddCounter {
         target: house,
-        counter: s.counter("Money").unwrap(),
+        counter: s.counter("Economy_Credits").unwrap(),
         delta: 10000,
     }])
     .unwrap();
-    sim.step(&[request(s, power, "RepairBuilding")]).unwrap();
+    sim.step(&[request(s, power, "Structure_Repair")]).unwrap();
     let mut healed = hurt;
     for _ in 0..20 {
         sim.step(&[]).unwrap();
@@ -117,7 +118,7 @@ fn skirmish_pack_yapowr_occupants_scale_output_with_health_and_release_gaps() {
         );
     }
     assert!(healed > hurt);
-    sim.step(&[request(s, power, "SellBuilding")]).unwrap();
+    sim.step(&[request(s, power, "Structure_Sell")]).unwrap();
     assert!(sim.health(power).is_none());
     assert_eq!(sim.counter(house, supply), Some(0));
 }
@@ -130,7 +131,7 @@ fn skirmish_pack_yapowr_capture_moves_total_output_once_and_death_clears_it() {
     let enemy = HouseId(1);
     let neutral = HouseId(2);
     sim.step(&[Command::Spawn {
-        template: s.template("NeutralMarker").unwrap(),
+        template: s.template("Terrain_NeutralMarker").unwrap(),
         house: neutral,
         position: cell_pos(2, 2),
     }])
@@ -138,16 +139,16 @@ fn skirmish_pack_yapowr_capture_moves_total_output_once_and_death_clears_it() {
     spawn_template(&mut sim, s, "YACNST", PLAYER, 10, 10);
     let power = place_building(&mut sim, s, "YAPOWR", PLAYER, 15, 10);
     for (x, y) in [(14, 10), (14, 11)] {
-        let guest = spawn_template(&mut sim, s, "GI", PLAYER, x, y);
+        let guest = spawn_template(&mut sim, s, "E1", PLAYER, x, y);
         board(s, &mut sim, guest, power);
     }
-    let supply = s.counter("PowerSupply").unwrap();
+    let supply = s.counter("Power_Supply").unwrap();
     assert_eq!(sim.counter(ScopeTarget::House(PLAYER), supply), Some(350));
     let engineer = spawn_template(&mut sim, s, "ENGINEER", enemy, 14, 12);
     sim.step(&[Command::RequestAbility {
         house: enemy,
         caster: engineer.into(),
-        ability: s.ability("CaptureBuilding").unwrap(),
+        ability: s.ability("Engineer_Capture").unwrap(),
     }])
     .unwrap();
     let cast = sim.cast_sessions(engineer)[0].id;
@@ -174,7 +175,7 @@ fn skirmish_pack_yapowr_capture_moves_total_output_once_and_death_clears_it() {
     let output = sim
         .counter(
             ScopeTarget::Entity(power),
-            s.counter("PowerOutput").unwrap(),
+            s.counter("Power_Output").unwrap(),
         )
         .unwrap();
     assert!(output >= 350, "{output}");
@@ -183,7 +184,7 @@ fn skirmish_pack_yapowr_capture_moves_total_output_once_and_death_clears_it() {
     sim.step(&[Command::RequestAbility {
         house: enemy,
         caster: power.into(),
-        ability: s.ability("SellBuilding").unwrap(),
+        ability: s.ability("Structure_Sell").unwrap(),
     }])
     .unwrap();
     assert!(sim.health(power).is_none());

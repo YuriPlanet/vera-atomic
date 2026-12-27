@@ -152,7 +152,7 @@ fn schp_air_and_ground_share_identity_facing_and_life() {
     let template = symbols.template("SCHP").unwrap();
     spawn(&mut sim, template, 0, CellCoord { x: 10, y: 10 });
     let id = sim.entities().next().unwrap();
-    let xp = symbols.counter("CombatXP").unwrap();
+    let xp = symbols.counter("Rank_Experience").unwrap();
     let before_hp = sim.health(id).unwrap().0;
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(id),
@@ -161,14 +161,14 @@ fn schp_air_and_ground_share_identity_facing_and_life() {
     }])
     .unwrap();
     assert_eq!(sim.counter(ScopeTarget::Entity(id), xp), Some(150));
-    let deploy = symbols.ability("SCHPDeploy").unwrap();
+    let deploy = symbols.ability("SCHP_Deploy").unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
         caster: id.into(),
         ability: deploy,
     }])
     .unwrap();
-    let ground_template = symbols.template("SCHPDEPL").unwrap();
+    let ground_template = symbols.template("SCHP_FormDeployed").unwrap();
     let mut transitioned = false;
     let mut samples = Vec::new();
     for _ in 0..240 {
@@ -181,7 +181,7 @@ fn schp_air_and_ground_share_identity_facing_and_life() {
     }
     assert!(
         transitioned,
-        "SCHP should deploy onto SCHPDEPL: {:?}",
+        "SCHP should deploy onto SCHP_FormDeployed: {:?}",
         sim.diagnostics()
     );
     assert!(
@@ -225,14 +225,14 @@ fn schp_air_and_ground_share_identity_facing_and_life() {
         anchored,
         "deployed artillery cannot drive"
     );
-    let undeploy = symbols.ability("SCHPUndeploy").unwrap();
+    let undeploy = symbols.ability("SCHP_Undeploy").unwrap();
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
         caster: id.into(),
         ability: undeploy,
     }])
     .unwrap();
-    let packing = symbols.tag("Packing").unwrap();
+    let packing = symbols.tag("Weapon_Packing").unwrap();
     if !sim.has_tag(ScopeTarget::Entity(id), packing) {
         sim.step(&[]).unwrap();
     }
@@ -256,11 +256,11 @@ fn schp_air_and_ground_share_identity_facing_and_life() {
 fn schp_descent_blocks_fire_until_cancelled_and_then_can_shoot_again() {
     let (mut sim, symbols) = scenario();
     let schp_template = symbols.template("SCHP").unwrap();
-    let gi_template = symbols.template("GI").unwrap();
-    let round = symbols.template("RoundBlackHawkCannon").unwrap();
+    let gi_template = symbols.template("E1").unwrap();
+    let round = symbols.template("BlackHawkCannon_Projectile").unwrap();
     spawn(&mut sim, schp_template, 0, CellCoord { x: 8, y: 8 });
     let schp = owned_entity(&sim, schp_template, 0).unwrap();
-    let deploy = symbols.ability("SCHPDeploy").unwrap();
+    let deploy = symbols.ability("SCHP_Deploy").unwrap();
     sim.step(&[
         Command::Spawn {
             template: gi_template,
@@ -285,7 +285,7 @@ fn schp_descent_blocks_fire_until_cancelled_and_then_can_shoot_again() {
     assert_eq!(sim.template(schp), Some(schp_template));
     assert!(
         launched_during_descent.is_empty(),
-        "descent must disable SCHPPrimary: {launched_during_descent:?}"
+        "descent must disable SCHP_Primary: {launched_during_descent:?}"
     );
     assert!(
         damage_during_descent.is_empty(),
@@ -364,19 +364,19 @@ fn schp_descent_blocks_fire_until_cancelled_and_then_can_shoot_again() {
 fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
     let (mut sim, symbols) = scenario();
     let schp_template = symbols.template("SCHP").unwrap();
-    let gi_template = symbols.template("GI").unwrap();
-    let round_air = symbols.template("RoundBlackHawkCannonE").unwrap();
-    let round_ground = symbols.template("Round160mmE").unwrap();
-    let ground_template = symbols.template("SCHPDEPL").unwrap();
-    let price = symbols.counter("StandardPrice").unwrap();
-    let xp = symbols.counter("CombatXP").unwrap();
+    let gi_template = symbols.template("E1").unwrap();
+    let round_air = symbols.template("BlackHawkCannonE_Projectile").unwrap();
+    let round_ground = symbols.template("160mmE_Projectile").unwrap();
+    let ground_template = symbols.template("SCHP_FormDeployed").unwrap();
+    let price = symbols.counter("Economy_StandardPrice").unwrap();
+    let xp = symbols.counter("Rank_Experience").unwrap();
 
     spawn(&mut sim, schp_template, 0, CellCoord { x: 8, y: 8 });
     let schp = owned_entity(&sim, schp_template, 0).unwrap();
     assert_eq!(
         sim.counter(ScopeTarget::Entity(schp), price),
         Some(1100),
-        "on-spawn quote should initialize StandardPrice once"
+        "on-spawn quote should initialize Economy_StandardPrice once"
     );
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(schp),
@@ -387,7 +387,7 @@ fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
     sim.step(&[]).unwrap();
     assert_eq!(sim.counter(ScopeTarget::Entity(schp), xp), Some(6600));
     assert_eq!(sim.counter(ScopeTarget::Entity(schp), price), Some(1100));
-    let elite = symbols.tag("Elite").unwrap();
+    let elite = symbols.tag("Rank_Elite").unwrap();
     assert!(
         sim.has_tag(ScopeTarget::Entity(schp), elite),
         "counter threshold should promote SCHP to Elite"
@@ -435,7 +435,7 @@ fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
     }
     assert!(
         air_launched.contains(&round_air),
-        "elite SCHP should launch RoundBlackHawkCannonE: {air_launched:?} damage={air_damage:?} hp={:?}",
+        "elite SCHP should launch BlackHawkCannonE_Projectile: {air_launched:?} damage={air_damage:?} hp={:?}",
         sim.health(near_gi)
     );
     assert!(
@@ -454,7 +454,7 @@ fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
         caster: schp.into(),
-        ability: symbols.ability("SCHPDeploy").unwrap(),
+        ability: symbols.ability("SCHP_Deploy").unwrap(),
     }])
     .unwrap();
     let mut ground_launched = sim
@@ -480,7 +480,7 @@ fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
     }
     assert!(
         landed,
-        "SCHP should land as SCHPDEPL: {:?}",
+        "SCHP should land as SCHP_FormDeployed: {:?}",
         sim.diagnostics()
     );
     ground_launched += landed_events
@@ -488,7 +488,7 @@ fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
         .filter(|template| **template == round_ground)
         .count();
 
-    // Ground range is 12, outside SCHPDEPL's own sight 7; an unarmed
+    // Ground range is 12, outside SCHP_FormDeployed's own sight 7; an unarmed
     // friendly structure supplies vision over the distant target.
     let spotter_template = symbols.template("CAARMY02").unwrap();
     spawn(&mut sim, spotter_template, 0, CellCoord { x: 17, y: 8 });
@@ -539,15 +539,15 @@ fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
 #[test]
 fn schp_deployed_shell_deals_90_and_repeats_every_100_frames() {
     let (mut sim, symbols) = scenario();
-    let ground_template = symbols.template("SCHPDEPL").unwrap();
-    let gi_template = symbols.template("GI").unwrap();
+    let ground_template = symbols.template("SCHP_FormDeployed").unwrap();
+    let gi_template = symbols.template("E1").unwrap();
     let spotter_template = symbols.template("CAARMY02").unwrap();
-    let round = symbols.template("Round160mm").unwrap();
+    let round = symbols.template("160mm_Projectile").unwrap();
     spawn(&mut sim, ground_template, 0, CellCoord { x: 8, y: 8 });
     let grounded_at = sim.frame();
     spawn(&mut sim, gi_template, 1, CellCoord { x: 20, y: 8 });
     let gi = owned_entity(&sim, gi_template, 1).unwrap();
-    // Target sits beyond SCHPDEPL's own Sight 7 but inside ground range 12.
+    // Target sits beyond SCHP_FormDeployed's own Sight 7 but inside ground range 12.
     spawn(&mut sim, spotter_template, 0, CellCoord { x: 17, y: 8 });
 
     let mut launched = launch_frames_in_frame(&sim);
@@ -634,8 +634,8 @@ fn schp_closed_terrain_and_mid_descent_loss_leave_no_ghost_or_reservation() {
     let at = CellCoord { x: 10, y: 10 };
     let (mut sim, symbols) = scenario_with_blocked(&[at]);
     let schp_template = symbols.template("SCHP").unwrap();
-    let ground_template = symbols.template("SCHPDEPL").unwrap();
-    let deploy = symbols.ability("SCHPDeploy").unwrap();
+    let ground_template = symbols.template("SCHP_FormDeployed").unwrap();
+    let deploy = symbols.ability("SCHP_Deploy").unwrap();
     spawn(&mut sim, schp_template, 0, at);
     let schp = owned_entity(&sim, schp_template, 0).unwrap();
     sim.step(&[Command::RequestAbility {
@@ -662,8 +662,8 @@ fn schp_closed_terrain_and_mid_descent_loss_leave_no_ghost_or_reservation() {
 
     let (mut sim, symbols) = scenario();
     let schp_template = symbols.template("SCHP").unwrap();
-    let ground_template = symbols.template("SCHPDEPL").unwrap();
-    let deploy = symbols.ability("SCHPDeploy").unwrap();
+    let ground_template = symbols.template("SCHP_FormDeployed").unwrap();
+    let deploy = symbols.ability("SCHP_Deploy").unwrap();
     spawn(&mut sim, schp_template, 0, at);
     let schp = owned_entity(&sim, schp_template, 0).unwrap();
     sim.step(&[Command::RequestAbility {

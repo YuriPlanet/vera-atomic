@@ -75,7 +75,7 @@ impl World {
         Self::match_view(
             "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
             "SMCV",
-            "DeploySoviet",
+            "SMCV_Deploy",
             "NACNST",
         )
     }

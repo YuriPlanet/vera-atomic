@@ -597,7 +597,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
     // building already has independent activity, shadow and damage sheets.
     use crate::app::skirmish::pack::{entity, place_at, request};
     let host = &mut session.host;
-    host.step(&[request(host, entity(host, "AMCV"), "Deploy")])
+    host.step(&[request(host, entity(host, "AMCV"), "AMCV_Deploy")])
         .unwrap();
     place_at(host, "GAPOWR", 8, 1);
     let radar = place_at(host, "AMRADR", 11, 1);
@@ -618,7 +618,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         let layer = cfg
             .layers(found.template_id)
             .iter()
-            .position(|l| l.name == "PowerIcon")
+            .position(|l| l.name == "Layer_PowerIcon")
             .unwrap();
         let frames: Vec<_> = (0..7)
             .map(|index| {
@@ -644,7 +644,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         (frame, marker)
     };
     assert!(observe(host, &mut visuals).1.is_none());
-    let toggle = request(host, radar, "TogglePower");
+    let toggle = request(host, radar, "Structure_TogglePower");
     host.step(std::slice::from_ref(&toggle)).unwrap();
     host.step(&[]).unwrap();
     let (after, marker) = observe(host, &mut visuals);

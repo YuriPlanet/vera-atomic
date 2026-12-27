@@ -28,10 +28,10 @@ fn explored_ground_authorizes_new_targets_only_under_classic_shroud() {
         m.step(&[
             spawn(&s, PLAYER, "AMCV", 19, 12),
             spawn(&s, PLAYER, "SMCV", 3, 2),
-            spawn(&s, PLAYER, "GTNK", 2, 2),
+            spawn(&s, PLAYER, "MTNK", 2, 2),
         ]);
         let scout = actor(&m, &s, "AMCV");
-        let shooter = actor(&m, &s, "GTNK");
+        let shooter = actor(&m, &s, "MTNK");
         m.step(&[Command::Despawn { entity: scout }]);
         m.step(&[spawn(&s, OTHER, "HTNK", 19, 12)]);
         let target = actor(&m, &s, "HTNK");
@@ -62,10 +62,10 @@ fn exercise_defuse(mut m: Match, s: Symbols) {
     let yard = actor(&m, &s, "NACNST");
     let technician = actor(&m, &s, "ENGINEER");
     plant(&mut m, &s, bomber, yard);
-    let defuse = s.ability("DefuseBomb").unwrap();
+    let defuse = s.ability("Engineer_Defuse").unwrap();
     let mark = engine_schema::StatusId(
         s.iter()
-            .find(|entry| entry.kind == RuleKind::Status && entry.name == "IvanBomb")
+            .find(|entry| entry.kind == RuleKind::Status && entry.name == "State_IvanBomb")
             .unwrap()
             .id,
     );

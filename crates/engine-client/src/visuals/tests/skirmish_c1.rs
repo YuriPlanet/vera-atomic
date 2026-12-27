@@ -20,8 +20,8 @@ fn skirmish_pack_schp_deploy_binds_reverse_shadow_and_fixed_rate() {
     )
     .unwrap();
     let schp = compiled.symbols.template("SCHP").unwrap();
-    let ground = compiled.symbols.template("SCHPDEPL").unwrap();
-    let packing = compiled.symbols.tag("Packing").unwrap();
+    let ground = compiled.symbols.template("SCHP_FormDeployed").unwrap();
+    let packing = compiled.symbols.tag("Weapon_Packing").unwrap();
     let air = config.definition(schp.0).unwrap();
     assert_eq!(air.image, "schp.vxl");
     assert_eq!(air.shadow_index, 2);
@@ -33,7 +33,7 @@ fn skirmish_pack_schp_deploy_binds_reverse_shadow_and_fixed_rate() {
         .layers(ground.0)
         .iter()
         .find(|layer| layer.visual.image == "schpdepl.shp")
-        .expect("SCHPDEPL deploy layer");
+        .expect("SCHP_FormDeployed deploy layer");
     assert!(layer.visual.shadow);
     assert!(layer.state.replace_body);
     assert_eq!(layer.state.replaces, Some(schp));

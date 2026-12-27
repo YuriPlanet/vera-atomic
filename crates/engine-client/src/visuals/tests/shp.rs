@@ -671,7 +671,7 @@ fn skirmish_pack_infantry_he_uses_retail_die2_only() {
             .unwrap()
             .id
     };
-    for name in ["GI", "GI_Deployed", "E2", "ENGINEER"] {
+    for name in ["E1", "E1_FormDeployed", "E2", "ENGINEER"] {
         let visual = config
             .definition(compiled.symbols.template(name).unwrap().0)
             .unwrap();

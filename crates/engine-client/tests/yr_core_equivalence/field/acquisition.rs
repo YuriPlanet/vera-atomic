@@ -36,7 +36,7 @@ fn fixed_mount_follows_only_its_committed_target_and_keeps_the_body_authoritativ
     ]);
     let tank = unit(&m.sims[0], &s, "TNKD");
     let target = foe(&m, &s, "SMCV");
-    let gun = s.ability("TNKDPrimary").unwrap();
+    let gun = s.ability("SABOT").unwrap();
     let original = m.sims[0].position(tank);
     m.until(2);
     let heading = m.sims[0].facing(tank).unwrap();
@@ -64,7 +64,7 @@ fn first_scan_spreads_automatic_work_but_explicit_targets_are_immediate() {
     wave.push(spawn(&s, FOE, "AMCV", 8, 12));
     m.step(&wave);
     let tanks = find(&m.sims[0], &s, "TNKD");
-    let gun = s.ability("TNKDPrimary").unwrap();
+    let gun = s.ability("SABOT").unwrap();
     let ready = |m: &Match, i: usize| m.sims[0].ability_cooldown_until(tanks[i], gun);
     assert!(ready(&m, 0).is_some());
     assert_eq!(ready(&m, 5), None);
@@ -125,10 +125,7 @@ fn mixed_attack_move_holds_waypoints_pursues_a_live_contact_then_resumes() {
 
 #[test]
 fn passive_search_respects_travel_but_attack_move_and_independent_weapon_orders_remain_live() {
-    for (kind, weapon, moving) in [
-        ("HTNK", "HTNKPrimary", true),
-        ("TNKD", "TNKDPrimary", false),
-    ] {
+    for (kind, weapon, moving) in [("HTNK", "120mm", true), ("TNKD", "SABOT", false)] {
         let (mut m, s) = field();
         m.step(&[
             spawn(&s, PLAYER, kind, 7, 8),
@@ -173,7 +170,7 @@ fn attack_move_ignores_an_unarmed_yard_and_explicit_attack_still_hurts_it() {
     let unit = unit(&m.sims[0], &s, "HTNK");
     let yard = foe(&m, &s, "NACNST");
     let full = m.sims[0].health(yard).unwrap().0;
-    let gun = s.ability("HTNKPrimary").unwrap();
+    let gun = s.ability("120mm").unwrap();
     let goal = CellCoord { x: 11, y: 10 };
     m.step(&[Command::AttackMove {
         house: PLAYER,
@@ -212,11 +209,11 @@ fn cursor_previews_are_private_bounded_and_do_not_issue_or_retarget_orders() {
     for _ in 0..32 {
         assert_eq!(
             preview(PLAYER, foot),
-            Some((s.ability("BRUTEPrimary").unwrap(), true))
+            Some((s.ability("Punch").unwrap(), true))
         );
         assert_eq!(
             preview(PLAYER, hull),
-            Some((s.ability("BRUTESecondary").unwrap(), false))
+            Some((s.ability("Smash").unwrap(), false))
         );
         assert_eq!(preview(FOE, foot), None);
         assert_eq!(preview(PLAYER, brute), None);

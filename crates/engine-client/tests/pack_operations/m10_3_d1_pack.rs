@@ -15,8 +15,8 @@ fn pack() -> (PathBuf, engine_schema::Compilation) {
 fn d1_hornet_and_asw_strafe_once_per_operation_with_range_derived_cooldowns() {
     let (_, compiled) = pack();
     for (entity, ability, round, cooldown) in [
-        ("HORNET", "HornetBomb", "HornetBombRound", 76),
-        ("ASW", "ASWBomb", "ASWBombRound", 59),
+        ("HORNET", "HornetBomb", "HornetBomb_Projectile", 76),
+        ("ASW", "ASWBomb", "ASWBomb_Projectile", 59),
     ] {
         let template = compiled.symbols.template(entity).unwrap();
         let def = &compiled.rules.templates()[template.0 as usize];
@@ -48,8 +48,8 @@ fn d1_hornet_and_asw_strafe_once_per_operation_with_range_derived_cooldowns() {
 fn orca_and_beag_keep_per_shot_weapons_and_course_entry_landing_policy() {
     let (_, compiled) = pack();
     for (entity, ability, round) in [
-        ("ORCA", "Maverick", "MaverickRound"),
-        ("BEAG", "Maverick2", "Maverick2Round"),
+        ("ORCA", "Maverick", "Maverick_Projectile"),
+        ("BEAG", "Maverick2", "Maverick2_Projectile"),
     ] {
         let template = compiled.symbols.template(entity).unwrap();
         let def = &compiled.rules.templates()[template.0 as usize];

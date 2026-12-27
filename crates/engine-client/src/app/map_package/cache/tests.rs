@@ -279,7 +279,7 @@ fn check_mixed_materials(loaded: &engine_map::retail::LoadedMap) {
     use engine_schema::LandType;
     let theater = &loaded.visuals.theater;
     // Tile family, ground passability and the regional object profile are
-    // independent. Garden shares its TMP with Temperate but uses a snow palette.
+    // independent. Tiles_Garden shares its TMP with Temperate but uses a snow palette.
     for (x, y, image, palette, profile) in [
         (5, 9, "proad01.des", "isodes.pal", "SNOW"),
         (22, 6, "plat01.tem", "isosno.pal", "DESERT"),

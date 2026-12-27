@@ -32,7 +32,11 @@ fn neighboring_work_crews_deliver_to_their_own_site_and_recover_together() {
                     (
                         x + dx,
                         y + dy,
-                        if dy == 0 { "GemField" } else { "OreField" },
+                        if dy == 0 {
+                            "TileResource_GemField"
+                        } else {
+                            "TileResource_OreField"
+                        },
                     )
                 })
             })
@@ -45,7 +49,7 @@ fn neighboring_work_crews_deliver_to_their_own_site_and_recover_together() {
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    activate_all(&mut sim, &s, "SMIN", "UnpackHub");
+    activate_all(&mut sim, &s, "SMIN", "Ability_UnpackHub");
     tick(&mut sim, 30);
     let depots = find(&sim, &s, "YAREFN");
     let crew = find(&sim, &s, "SLAV");
@@ -65,8 +69,8 @@ fn neighboring_work_crews_deliver_to_their_own_site_and_recover_together() {
     }
     assert!(teams.iter().all(|group| group.len() == 5));
     let mut income = vec![0; depots.len()];
-    let ore = s.counter("HandOre").unwrap();
-    let gems = s.counter("HandGem").unwrap();
+    let ore = s.counter("Counter_HandOre").unwrap();
+    let gems = s.counter("Counter_HandGem").unwrap();
     let value = |sim: &Sim, worker| {
         let account = ScopeTarget::Entity(worker);
         25 * sim.counter(account, ore).unwrap() + 50 * sim.counter(account, gems).unwrap()
@@ -122,7 +126,7 @@ fn contested_power_links_never_double_count_sources_and_reassign_on_loss() {
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    activate_all(&mut sim, &s, "SMCV", "DeploySoviet");
+    activate_all(&mut sim, &s, "SMCV", "SMCV_Deploy");
     let mut pairs = Vec::new();
     let mut soldiers = Vec::new();
     for (x, y) in sites() {
@@ -161,15 +165,15 @@ fn contested_power_links_never_double_count_sources_and_reassign_on_loss() {
 
 #[test]
 fn field_crew_redeployment_keeps_one_veterancy_history() {
-    let (mut sim, s) = economy(9, 0, &[(13, 11, "OreField")]);
+    let (mut sim, s) = economy(9, 0, &[(13, 11, "TileResource_OreField")]);
     sim.step(&[spawn(&s, PLAYER, "SMIN", 10, 10)]).unwrap();
-    let xp = s.counter("CombatXP").unwrap();
-    let veteran = s.tag("Veteran").unwrap();
-    let elite = s.tag("Elite").unwrap();
+    let xp = s.counter("Rank_Experience").unwrap();
+    let veteran = s.tag("Rank_Veteran").unwrap();
+    let elite = s.tag("Rank_Elite").unwrap();
     for (form, ability, change, expected) in [
-        ("SMIN", "UnpackHub", 5251, 5251),
-        ("YAREFN", "PackHub", 5250, 10501),
-        ("SMIN", "UnpackHub", 0, 10501),
+        ("SMIN", "Ability_UnpackHub", 5251, 5251),
+        ("YAREFN", "Ability_PackHub", 5250, 10501),
+        ("SMIN", "Ability_UnpackHub", 0, 10501),
     ] {
         let caster = unit(&sim, &s, form);
         if change != 0 {
@@ -204,8 +208,9 @@ fn guards_reopen_work_only_on_a_confirmed_empty_post_and_stop_stays_stopped() {
     let paths = inputs();
     let symbols = paths[0].symbols.clone();
     for input in paths {
-        for (miner, cargo) in [("HARV", "WarOre"), ("CMIN", "ChronoOre")] {
-            let (mut sim, s) = match_with(input.clone(), 5, 0, &[(10, 10, "OreField")]);
+        for (miner, cargo) in [("HARV", "Counter_WarOre"), ("CMIN", "Counter_ChronoOre")] {
+            let (mut sim, s) =
+                match_with(input.clone(), 5, 0, &[(10, 10, "TileResource_OreField")]);
             sim.step(&[spawn(&s, PLAYER, miner, 10, 10)]).unwrap();
             let truck = unit(&sim, &s, miner);
             let stop = Command::Stop {
@@ -274,9 +279,9 @@ fn mobile_grid_changes_follow_counts_not_spawn_or_death_assumptions() {
         };
         assert_eq!(
             (
-                read(PLAYER, "PowerDemand"),
-                read(rival, "PowerDemand"),
-                read(PLAYER, "PowerSupply")
+                read(PLAYER, "Power_Demand"),
+                read(rival, "Power_Demand"),
+                read(PLAYER, "Power_Supply")
             ),
             (ours, theirs, supply),
             "frame {}",
@@ -301,7 +306,7 @@ fn mobile_grid_changes_follow_counts_not_spawn_or_death_assumptions() {
     m.step(&[Command::RequestAbility {
         caster: chassis.into(),
         house: PLAYER,
-        ability: s.ability("Deploy").unwrap(),
+        ability: s.ability("AMCV_Deploy").unwrap(),
     }]);
     let yard = unit(&m.sims[0], &s, "GACNST");
     assert!(m.sims[0].owner_bound(yard));

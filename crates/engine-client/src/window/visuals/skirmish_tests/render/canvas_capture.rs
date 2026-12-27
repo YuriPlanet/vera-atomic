@@ -7,6 +7,7 @@ use super::*;
 use crate::ui_canvas::CanvasConfig;
 use crate::window::hud::{CanvasState, FrameContext, draw_for_frame};
 use crate::window::minimap::Minimap;
+use crate::window::pack_hud::hud_id;
 
 #[path = "hud_cycle.rs"]
 mod hud_cycle;
@@ -17,8 +18,6 @@ mod menu;
 #[ignore = "requires the local retail YR assets and an offscreen GPU adapter"]
 fn retail_skirmish_pack_canvas_countries() {
     for (side, name) in [(0, "Allied"), (8, "Soviet"), (9, "Yuri")] {
-        let prefix = if side == 0 { "" } else { name };
-
         let Alamo {
             ref mut host,
             side: actual_side,
@@ -96,7 +95,7 @@ fn retail_skirmish_pack_canvas_countries() {
             .config
             .nodes
             .iter()
-            .find(|node| node.name == format!("{name}Slots"))
+            .find(|node| node.name == hud_id(side, "slots"))
             .unwrap();
         let layout = state.layout.as_ref().unwrap();
         let placed = layout.node(grid.id).unwrap();
@@ -125,12 +124,12 @@ fn retail_skirmish_pack_canvas_countries() {
         let scale = layout.scale;
         if side != 0 {
             state.commit_presented(false);
-            for suffix in ["Tab2Btn", "Tab3Btn"] {
+            for suffix in ["tab_2_btn", "tab_3_btn"] {
                 let node = state
                     .config
                     .nodes
                     .iter()
-                    .find(|node| node.name == format!("{prefix}{suffix}"))
+                    .find(|node| node.name == hud_id(side, suffix))
                     .unwrap();
                 let crate::ui_canvas::Widget::Button(button) = &node.widget else {
                     panic!("missing tab")
@@ -181,7 +180,7 @@ fn retail_skirmish_pack_canvas_countries() {
         let offline_spec = state
             .config
             .images
-            .get(&format!("{name}RadarOffline"))
+            .get(hud_id(side, "image_radar_offline"))
             .unwrap();
         let offline = state.assets.draw(
             offline_spec,
@@ -202,7 +201,7 @@ fn retail_skirmish_pack_canvas_countries() {
             .config
             .nodes
             .iter()
-            .find(|node| node.name == format!("{name}Radar"))
+            .find(|node| node.name == hud_id(side, "radar"))
             .unwrap();
         let crate::ui_canvas::Widget::Minimap(spec) = &radar.widget else {
             panic!("missing minimap")
@@ -256,8 +255,15 @@ fn retail_skirmish_pack_canvas_countries() {
             .unwrap();
             assert_eq!(online_draws.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image, .. } if std::sync::Arc::ptr_eq(image, offline_image))),age==0, "offline artwork at transition tick {age}");
         }
-        for suffix in ["RepairBtn", "SellBtn", "Prev", "Next", "Tab0Btn", "Tab1Btn"] {
-            let expected = format!("{name}{suffix}");
+        for suffix in [
+            "repair_btn",
+            "sell_btn",
+            "prev",
+            "next",
+            "tab_0_btn",
+            "tab_1_btn",
+        ] {
+            let expected = hud_id(side, suffix);
             let placed = state
                 .layout
                 .as_ref()
@@ -281,23 +287,23 @@ fn retail_skirmish_pack_canvas_countries() {
                 .map(|node| node.name.as_str());
             assert_eq!(
                 hit,
-                Some(expected.as_str()),
+                Some(expected),
                 "{expected} was covered by another HUD element"
             );
         }
         for node_name in [
-            "Group1",
-            "Group2",
-            "Group3",
-            "AttackMove",
-            "Stop",
-            "Cheer",
-            "SelectType",
-            "Deploy",
-            "Guard",
-            "CommandToggle",
+            "group_1",
+            "group_2",
+            "group_3",
+            "attack_move",
+            "stop",
+            "cheer",
+            "select_type",
+            "deploy",
+            "guard",
+            "command_toggle",
         ] {
-            let node_name = format!("{prefix}{node_name}");
+            let node_name = hud_id(side, node_name);
             let placed = state
                 .layout
                 .as_ref()
@@ -321,15 +327,14 @@ fn retail_skirmish_pack_canvas_countries() {
                 .map(|node| node.name.as_str());
             assert_eq!(
                 hit,
-                Some(node_name.as_str()),
+                Some(node_name),
                 "{node_name} was covered by another HUD element"
             );
         }
         assert!(state.layout.as_ref().unwrap().nodes.iter().all(|placed| {
-            state
-                .config
-                .node(placed.id)
-                .is_none_or(|node| node.name != "Orders" && node.name != "Settings")
+            state.config.node(placed.id).is_none_or(|node| {
+                node.name != "Widget_Orders" && node.name != "Widget_SettingsOverlay"
+            })
         }));
         let fallback_config =
             CanvasConfig::compile("skirmish-pack/ui-layout.ini", &input, host.symbols()).unwrap();
@@ -359,64 +364,59 @@ fn retail_skirmish_pack_canvas_countries() {
         }
         let mut regions = Vec::new();
         let themed = [
-            "RadarArt",
-            "RadarOffline",
-            "Row",
-            "Tab1",
-            "Tab2",
-            "Tab3",
-            "Credits",
-            "Repair",
-            "Sell",
-            "Middle",
-            "Top",
-            "Footer",
-            "Tail",
-            "ScrollUp",
-            "ScrollDown",
+            "image_radar_art",
+            "image_radar_offline",
+            "image_row",
+            "image_tab_1",
+            "image_tab_2",
+            "image_tab_3",
+            "image_credits",
+            "image_repair",
+            "image_sell",
+            "image_middle",
+            "image_top",
+            "image_footer",
+            "image_tail",
+            "image_scroll_up",
+            "image_scroll_down",
         ]
-        .map(|role| format!("{name}{role}"));
+        .map(|role| hud_id(side, role));
         let command = [
-            "Rail",
-            "Tiles",
-            "CapLeft",
-            "CapRight",
-            "Group1",
-            "Group2",
-            "Group3",
-            "Select",
-            "Deploy",
-            "Guard",
-            "AttackMove",
-            "Stop",
-            "Planning",
-            "Cheer",
+            "image_command_rail",
+            "image_command_tiles",
+            "image_command_cap_left",
+            "image_command_cap_right",
+            "image_command_group_1",
+            "image_command_group_2",
+            "image_command_group_3",
+            "image_command_select",
+            "image_command_deploy",
+            "image_command_guard",
+            "image_command_attack_move",
+            "image_command_stop",
+            "image_command_planning",
+            "image_command_cheer",
         ]
-        .map(|role| format!("{prefix}Command{role}"));
+        .map(|role| hud_id(side, role));
         for key in themed.into_iter().chain(command) {
-            let spec = state.config.images.get(&key).expect("configured image");
-            let button_name = match key.strip_prefix(name) {
-                Some("ScrollUp") => format!("{name}Prev"),
-                Some("ScrollDown") => format!("{name}Next"),
-                _ => format!("{key}Btn"),
-            };
+            let spec = state.config.images.get(key).expect("configured image");
             let disabled_frame = state.config.nodes.iter().find_map(|node| {
-                if node.name == button_name
-                    && initial_disabled.contains(&node.id)
+                if initial_disabled.contains(&node.id)
                     && let crate::ui_canvas::Widget::Button(button) = &node.widget
+                    && button.image.as_ref() == Some(spec)
                 {
                     button.disabled_frame
                 } else {
                     None
                 }
             });
-            let probe = if key == format!("{prefix}CommandRail")
-                || key == format!("{prefix}CommandTiles")
+            let probe = if key == hud_id(side, "image_command_rail")
+                || key == hud_id(side, "image_command_tiles")
             {
-                let node_name = if key.ends_with("Rail") {
-                    format!("{prefix}CommandRailArt")
+                let node_name = if key == hud_id(side, "image_command_rail") {
+                    hud_id(side, "command_rail_art")
                 } else {
-                    format!("{prefix}CommandTileArt")
+                    hud_id(side, "command_tile_art")
                 };
                 let node = state
                     .config
@@ -428,7 +428,7 @@ fn retail_skirmish_pack_canvas_countries() {
             } else {
                 [0.0, 0.0, 16.0, 16.0]
             };
-            if key == format!("{name}Tab1") {
+            if key == hud_id(side, "image_tab_1") {
                 // Stand-alone, disabled previews are selectable as a *page*.
                 assert_eq!(disabled_frame, (side == 0).then_some(2));
             }
@@ -498,7 +498,7 @@ fn retail_skirmish_pack_canvas_countries() {
             &draws,
             &sidebar,
             &mut state,
-            name,
+            actual_side,
             &capture.rgba,
         );
         for (key, region) in regions {
@@ -526,18 +526,18 @@ fn retail_skirmish_pack_canvas_countries() {
         }
         let mut command_checks = Vec::new();
         for (node_name, image_name) in [
-            ("Group1", "CommandGroup1"),
-            ("Group2", "CommandGroup2"),
-            ("Group3", "CommandGroup3"),
-            ("AttackMove", "CommandAttackMove"),
-            ("Stop", "CommandStop"),
-            ("Cheer", "CommandCheer"),
-            ("SelectType", "CommandSelect"),
-            ("Deploy", "CommandDeploy"),
-            ("Guard", "CommandGuard"),
+            ("group_1", "image_command_group_1"),
+            ("group_2", "image_command_group_2"),
+            ("group_3", "image_command_group_3"),
+            ("attack_move", "image_command_attack_move"),
+            ("stop", "image_command_stop"),
+            ("cheer", "image_command_cheer"),
+            ("select_type", "image_command_select"),
+            ("deploy", "image_command_deploy"),
+            ("guard", "image_command_guard"),
         ] {
-            let node_name = format!("{prefix}{node_name}");
-            let image_name = format!("{prefix}{image_name}");
+            let node_name = hud_id(side, node_name);
+            let image_name = hud_id(side, image_name);
             let placed = state
                 .layout
                 .as_ref()
@@ -555,7 +555,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 (placed.rect[0] + placed.rect[2]) * 0.5,
                 (placed.rect[1] + placed.rect[3]) * 0.5,
             ];
-            let spec = state.config.images.get(&image_name).unwrap();
+            let spec = state.config.images.get(image_name).unwrap();
             let texture = state.assets.draw(
                 spec,
                 None,
@@ -578,7 +578,7 @@ fn retail_skirmish_pack_canvas_countries() {
                 state
                     .config
                     .node(placed.id)
-                    .is_some_and(|node| node.name == format!("{prefix}CommandToggle"))
+                    .is_some_and(|node| node.name == hud_id(side, "command_toggle"))
             })
             .unwrap();
         let toggle_point = [
@@ -589,7 +589,7 @@ fn retail_skirmish_pack_canvas_countries() {
             .config
             .nodes
             .iter()
-            .find(|node| node.name == format!("{prefix}CommandToggle"))
+            .find(|node| node.name == hud_id(side, "command_toggle"))
             .unwrap();
         let crate::ui_canvas::Widget::Button(button) = &toggle.widget else {
             panic!("missing toggle button")
@@ -618,12 +618,11 @@ fn retail_skirmish_pack_canvas_countries() {
         )
         .unwrap();
         assert!(state.layout.as_ref().unwrap().nodes.iter().all(|placed| {
-            state
-                .config
-                .node(placed.id)
-                .is_none_or(|node| node.name != "Orders" && node.name != "Settings")
+            state.config.node(placed.id).is_none_or(|node| {
+                node.name != "Widget_Orders" && node.name != "Widget_SettingsOverlay"
+            })
         }));
-        let open_name = format!("{prefix}CommandOpen");
+        let open_name = hud_id(side, "command_open");
         let open = state
             .layout
             .as_ref()
@@ -646,16 +645,16 @@ fn retail_skirmish_pack_canvas_countries() {
                 .hit(open_point)
                 .and_then(|id| state.config.node(id))
                 .map(|node| node.name.as_str()),
-            Some(open_name.as_str())
+            Some(open_name)
         );
-        for (node_name, point, image) in &command_checks {
+        for &(node_name, point, ref image) in &command_checks {
             assert!(!collapsed.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image: actual, .. } if std::sync::Arc::ptr_eq(actual, image))), "{node_name} still drawn while collapsed");
             assert_ne!(
                 state
-                    .hit(*point)
+                    .hit(point)
                     .and_then(|id| state.config.node(id))
                     .map(|node| node.name.as_str()),
-                Some(node_name.as_str()),
+                Some(node_name),
                 "{node_name} still hit while collapsed"
             );
         }
@@ -709,16 +708,16 @@ fn retail_skirmish_pack_canvas_countries() {
                 .hit(toggle_point)
                 .and_then(|id| state.config.node(id))
                 .map(|node| node.name.as_str()),
-            Some(format!("{prefix}CommandToggle").as_str())
+            Some(hud_id(side, "command_toggle"))
         );
-        for (node_name, point, image) in &command_checks {
+        for &(node_name, point, ref image) in &command_checks {
             assert!(reopened.iter().any(|draw| matches!(draw, SidebarDraw::Texture { image: actual, .. } if std::sync::Arc::ptr_eq(actual, image))), "{node_name} missing after reopening");
             assert_eq!(
                 state
-                    .hit(*point)
+                    .hit(point)
                     .and_then(|id| state.config.node(id))
                     .map(|node| node.name.as_str()),
-                Some(node_name.as_str())
+                Some(node_name)
             );
         }
         hud_cycle::Review {

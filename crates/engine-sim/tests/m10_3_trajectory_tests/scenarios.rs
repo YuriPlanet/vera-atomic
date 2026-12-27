@@ -50,12 +50,12 @@ pub(super) fn htnk_cannon_arc(c: &Compilation) -> Vec<String> {
     let mut h = Harness::new(c, flat_map(32, 32), &InitialScene::default());
     h.step(&[
         spawn(&h.symbols, 0, "HTNK", 8, 16),
-        spawn(&h.symbols, 1, "GTNK", 13, 16),
+        spawn(&h.symbols, 1, "MTNK", 13, 16),
     ]);
     let mut shells = 0;
     for _ in 0..60 {
         h.idle(1);
-        shells += h.ids("RhinoShell").len();
+        shells += h.ids("120mm_Projectile").len();
     }
     assert!(shells > 0, "the gun never produced a projectile");
     h.rows
@@ -63,9 +63,9 @@ pub(super) fn htnk_cannon_arc(c: &Compilation) -> Vec<String> {
 
 pub(super) fn cmin_teleport(c: &Compilation) -> Vec<String> {
     // Refinery at (10,10) with the ore field at (14..18,12..15) mirrors the
-    // real pack route cycle; ReturnShift teleports inside TransferRange=50.
+    // real pack route cycle; Motion_ReturnShift teleports inside TransferRange=50.
     let mut scene = InitialScene::default();
-    let ore = resource(&c.symbols, "OreField");
+    let ore = resource(&c.symbols, "TileResource_OreField");
     for y in 12..=15 {
         scene.resources.push(InitialTileResource {
             cell: CellCoord { x: 14, y },
@@ -79,7 +79,7 @@ pub(super) fn cmin_teleport(c: &Compilation) -> Vec<String> {
         spawn(&h.symbols, 0, "GAREFN", 10, 10),
     ]);
     let refinery = h.only("GAREFN");
-    let place = h.symbols.ability("PlaceBuilding").unwrap();
+    let place = h.symbols.ability("Ability_PlaceBuilding").unwrap();
     h.step(&[Command::RequestAbility {
         house: HouseId(0),
         caster: refinery.into(),

@@ -128,7 +128,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
             color_mask: [0; 3],
             ignore_fog: false,
         };
-        for resource_name in ["OreField", "GemField"] {
+        for resource_name in ["TileResource_OreField", "TileResource_GemField"] {
             let resource = host
                 .symbols()
                 .iter()
@@ -172,7 +172,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                         })
                         .unwrap();
                     check_ground(&gpu, &resource, flat.clone());
-                    if resource_name == "OreField" {
+                    if resource_name == "TileResource_OreField" {
                         for ramp in 1..=4 {
                             let tile = art
                                 .terrain

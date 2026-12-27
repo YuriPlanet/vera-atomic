@@ -17,10 +17,10 @@ fn national_orders_share_one_admission_with_captured_factories_and_the_test_side
     for side in 0..=10 {
         let (mut sim, s) = economy(side, 50000, &[]);
         let base = fixture(&mut sim, &s, "AMCV", 11, 11);
-        request(&mut sim, &s, base, "Deploy");
+        request(&mut sim, &s, base, "AMCV_Deploy");
         let yard = unit(&sim, &s, "GACNST");
         let soviet = fixture(&mut sim, &s, "SMCV", 39, 11);
-        request(&mut sim, &s, soviet, "DeploySoviet");
+        request(&mut sim, &s, soviet, "SMCV_Deploy");
         fixture(&mut sim, &s, "GAPOWR", 15, 10);
         fixture(&mut sim, &s, "GAREFN", 10, 15);
         let allied = fixture(&mut sim, &s, "GAPILE", 5, 10);
@@ -38,25 +38,25 @@ fn national_orders_share_one_admission_with_captured_factories_and_the_test_side
         fixture(&mut sim, &s, "NANRCT", 38, 15);
         tick(&mut sim, 5);
         for (host, skill, ordinary) in [
-            (yard, "BuildAMRADR", side == 0),
-            (yard, "BuildGAAIRC", side != 0),
-            (air, "TrainBEAG", side == 1),
-            (air, "TrainORCA", side != 1),
-            (yard, "BuildGTGCAN", side == 2),
-            (armory, "TrainTNKD", side == 3),
-            (allied, "TrainSNIPE", side == 4),
-            (heavy, "TrainDTRUCK", side == 5),
-            (rival, "TrainDESO", side == 6),
-            (rival, "TrainTERROR", side == 7),
-            (heavy, "TrainTTNK", side == 8),
-            (allied, "TrainYADOG", side == 9),
-            (rival, "TrainYDOG", side == 9),
-            (rival, "TrainADOG", false), // even the test house must use the correct producer
+            (yard, "AMRADR_Build", side == 0),
+            (yard, "GAAIRC_Build", side != 0),
+            (air, "BEAG_Train", side == 1),
+            (air, "ORCA_Train", side != 1),
+            (yard, "GTGCAN_Build", side == 2),
+            (armory, "TNKD_Train", side == 3),
+            (allied, "SNIPE_Train", side == 4),
+            (heavy, "DTRUCK_Train", side == 5),
+            (rival, "DESO_Train", side == 6),
+            (rival, "TERROR_Train", side == 7),
+            (heavy, "TTNK_Train", side == 8),
+            (allied, "YADOG_Train", side == 9),
+            (rival, "YDOG_Train", side == 9),
+            (rival, "ADOG_Train", false), // even the test house must use the correct producer
         ] {
             let admit = sim
                 .observe_production_denial(PLAYER, host, s.ability(skill).unwrap(), &mut 65536)
                 .unwrap();
-            let expected = ordinary || (side == 10 && skill != "TrainADOG");
+            let expected = ordinary || (side == 10 && skill != "ADOG_Train");
             assert_eq!(admit.is_none(), expected, "{side} {skill} {admit:?}");
             if !expected {
                 let before = funds(&sim, &s);
@@ -77,19 +77,19 @@ fn national_orders_share_one_admission_with_captured_factories_and_the_test_side
             9 => (rival, "YDOG"),
             _ => (armory, "MGTK"),
         };
-        let actor = order(&mut sim, &s, host, &format!("Train{product}"), product);
+        let actor = order(&mut sim, &s, host, &format!("{product}_Train"), product);
         assert!(sim.spatial_pose(actor).is_some());
 
         // The prerequisite is held by the house. A compatible factory may
         // execute the order, but cannot substitute for the lost prerequisite.
         let (prerequisite, executor, skill) = match side {
-            2 => (yard, unit(&sim, &s, "NACNST"), "BuildGTGCAN"),
-            3 => (armory, heavy, "TrainTNKD"),
-            4 => (allied, rival, "TrainSNIPE"),
-            5 => (heavy, armory, "TrainDTRUCK"),
-            6 => (rival, allied, "TrainDESO"),
-            7 => (rival, allied, "TrainTERROR"),
-            8 => (heavy, armory, "TrainTTNK"),
+            2 => (yard, unit(&sim, &s, "NACNST"), "GTGCAN_Build"),
+            3 => (armory, heavy, "TNKD_Train"),
+            4 => (allied, rival, "SNIPE_Train"),
+            5 => (heavy, armory, "DTRUCK_Train"),
+            6 => (rival, allied, "DESO_Train"),
+            7 => (rival, allied, "TERROR_Train"),
+            8 => (heavy, armory, "TTNK_Train"),
             _ => continue,
         };
         let ability = s.ability(skill).unwrap();
@@ -130,37 +130,37 @@ fn advanced_orders_follow_actual_factory_and_live_prerequisites() {
         );
         for product in ["CLEG", "TELE", "CAOS"] {
             assert!(s.template(product).is_some());
-            assert!(s.ability(&format!("Train{product}")).is_some());
+            assert!(s.ability(&format!("{product}_Train")).is_some());
         }
         let mobile = fixture(&mut sim, &s, "PCV", 11, 11);
-        request(&mut sim, &s, mobile, "DeployYard");
+        request(&mut sim, &s, mobile, "PCV_Deploy");
         fixture(&mut sim, &s, "YAPOWR", 15, 10);
         let factory = fixture(&mut sim, &s, "YAWEAP", 10, 15);
         if side == 9 {
-            request(&mut sim, &s, factory, "TrainTELE");
+            request(&mut sim, &s, factory, "TELE_Train");
             assert!(sim.production_queue(factory).is_empty());
             assert_eq!(funds(&sim, &s), 15000);
         }
         let sensor = (side == 9).then(|| fixture(&mut sim, &s, "NAPSIS", 6, 10));
-        order(&mut sim, &s, factory, "TrainTELE", "TELE");
+        order(&mut sim, &s, factory, "TELE_Train", "TELE");
         assert_eq!(funds(&sim, &s), 14000);
         if let Some(sensor) = sensor {
-            request(&mut sim, &s, sensor, "SellBuilding");
+            request(&mut sim, &s, sensor, "Structure_Sell");
             let balance = funds(&sim, &s);
-            request(&mut sim, &s, factory, "TrainTELE");
+            request(&mut sim, &s, factory, "TELE_Train");
             assert!(sim.production_queue(factory).is_empty());
             assert_eq!(funds(&sim, &s), balance);
         }
     }
     let (mut sim, s) = economy(0, 15000, &[]);
     let mobile = fixture(&mut sim, &s, "AMCV", 11, 11);
-    request(&mut sim, &s, mobile, "Deploy");
+    request(&mut sim, &s, mobile, "AMCV_Deploy");
     fixture(&mut sim, &s, "GAPOWR", 15, 10);
     let barracks = fixture(&mut sim, &s, "GAPILE", 5, 10);
-    request(&mut sim, &s, barracks, "TrainCLEG");
+    request(&mut sim, &s, barracks, "CLEG_Train");
     assert!(sim.production_queue(barracks).is_empty());
     fixture(&mut sim, &s, "GATECH", 10, 15);
-    order(&mut sim, &s, barracks, "TrainCLEG", "CLEG");
+    order(&mut sim, &s, barracks, "CLEG_Train", "CLEG");
     assert_eq!(funds(&sim, &s), 13500);
 }
 
@@ -168,11 +168,11 @@ fn advanced_orders_follow_actual_factory_and_live_prerequisites() {
 fn landable_products_clear_the_factory_exit_and_can_be_boarded_at_rally() {
     let (mut sim, s) = economy(0, 5000, &[]);
     let base = fixture(&mut sim, &s, "AMCV", 11, 11);
-    request(&mut sim, &s, base, "Deploy");
+    request(&mut sim, &s, base, "AMCV_Deploy");
     fixture(&mut sim, &s, "GAPOWR", 15, 10);
     let factory = fixture(&mut sim, &s, "GAWEAP", 10, 5);
     let rally = CellCoord { x: 16, y: 6 };
-    let craft = order(&mut sim, &s, factory, "TrainSHAD", "SHAD");
+    let craft = order(&mut sim, &s, factory, "SHAD_Train", "SHAD");
     let mut flew = false;
     for _ in 0..100 {
         flew |= sim.spatial_pose(craft).unwrap().layer == engine_sim::Layer::Air;
@@ -182,10 +182,10 @@ fn landable_products_clear_the_factory_exit_and_can_be_boarded_at_rally() {
     assert!(flew);
     assert_eq!(pose.layer, engine_sim::Layer::Ground, "{pose:?}");
     assert_eq!(pose.position.cell_floor(), rally);
-    let rider = fixture(&mut sim, &s, "GI", 17, 6);
+    let rider = fixture(&mut sim, &s, "E1", 17, 6);
     assert_eq!(
         sim.context_cast(PLAYER, rider, craft),
-        s.ability("EmbarkCarrier")
+        s.ability("Ability_EmbarkCarrier")
     );
 }
 
@@ -194,11 +194,11 @@ fn chaos_pulse_changes_automatic_acquisition_without_transferring_control() {
     for input in inputs() {
         let (mut sim, s) = match_with(input, 9, 15000, &[]);
         let yard = fixture(&mut sim, &s, "PCV", 11, 11);
-        request(&mut sim, &s, yard, "DeployYard");
+        request(&mut sim, &s, yard, "PCV_Deploy");
         fixture(&mut sim, &s, "YAPOWR", 15, 10);
         let factory = fixture(&mut sim, &s, "YAWEAP", 10, 15);
         let before = funds(&sim, &s);
-        let drone = order(&mut sim, &s, factory, "TrainCAOS", "CAOS");
+        let drone = order(&mut sim, &s, factory, "CAOS_Train", "CAOS");
         assert_eq!(funds(&sim, &s), before - 1000);
         tick(&mut sim, 80);
         let pos = sim.position(drone).unwrap().cell_floor();
@@ -232,13 +232,16 @@ fn chaos_pulse_changes_automatic_acquisition_without_transferring_control() {
         };
         request(&mut sim, &s, drone, "ChaosAttack");
         assert!(
-            affected(&sim, gun, "ConfusedHull"),
+            affected(&sim, gun, "State_ConfusedHull"),
             "{:?}",
             sim.diagnostics()
         );
-        assert!(affected(&sim, foot, "ConfusedFoot"));
+        assert!(affected(&sim, foot, "State_ConfusedFoot"));
         for e in [immune, own, drone] {
-            assert!(!affected(&sim, e, "ConfusedHull") && !affected(&sim, e, "ConfusedFoot"));
+            assert!(
+                !affected(&sim, e, "State_ConfusedHull")
+                    && !affected(&sim, e, "State_ConfusedFoot")
+            );
         }
         sim.step(&[
             Command::Despawn { entity: drone },
@@ -253,12 +256,12 @@ fn chaos_pulse_changes_automatic_acquisition_without_transferring_control() {
             "must engage a friendly without a force order"
         );
         tick(&mut sim, 218);
-        assert!(affected(&sim, gun, "ConfusedHull"));
+        assert!(affected(&sim, gun, "State_ConfusedHull"));
         tick(&mut sim, 1);
-        assert!(!affected(&sim, gun, "ConfusedHull"));
-        assert!(affected(&sim, foot, "ConfusedFoot"));
+        assert!(!affected(&sim, gun, "State_ConfusedHull"));
+        assert!(affected(&sim, foot, "State_ConfusedFoot"));
         tick(&mut sim, 300);
-        assert!(!affected(&sim, foot, "ConfusedFoot"));
+        assert!(!affected(&sim, foot, "State_ConfusedFoot"));
     }
 }
 
@@ -281,7 +284,7 @@ fn temporal_contributors_stack_and_only_the_last_departure_releases_the_target()
         let progress = |sim: &Sim| {
             sim.counter(
                 ScopeTarget::Entity(target),
-                s.counter("Displacement").unwrap(),
+                s.counter("Specialist_Displacement").unwrap(),
             )
             .unwrap()
         };
@@ -371,7 +374,7 @@ fn magnetic_orders_require_a_command_and_move_an_actual_hull() {
             "stop {airborne:?} end {end:?}"
         );
         assert_eq!(sim.owner(target), Some(PLAYER));
-        request(&mut sim, &s, target, "Deploy");
+        request(&mut sim, &s, target, "AMCV_Deploy");
         let yard = unit(&sim, &s, "GACNST");
         let old = sim.health(yard).unwrap().0;
         let another = fixture(&mut sim, &s, "TELE", 10, 16);
@@ -396,7 +399,7 @@ fn magnetic_orders_require_a_command_and_move_an_actual_hull() {
 #[test]
 fn magnetic_release_lands_over_foot_units_and_crashes_on_a_hard_obstruction() {
     let paths = inputs();
-    let xp = paths[0].symbols.counter("CombatXP").unwrap();
+    let xp = paths[0].symbols.counter("Rank_Experience").unwrap();
     for input in paths {
         for obstacle in ["ENGINEER", "SMCV"] {
             let (mut sim, s) = match_with(input.clone(), 9, 15000, &[]);

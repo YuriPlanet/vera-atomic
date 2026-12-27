@@ -11,12 +11,12 @@ fn charged(input: Compilation) -> (Sim, Symbols, EntityId) {
     let (mut sim, s) = naval::coast_input(0, input);
     sim.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]).unwrap();
     let mcv = unit(&sim, &s, "AMCV");
-    request(&mut sim, &s, mcv, "Deploy");
+    request(&mut sim, &s, mcv, "AMCV_Deploy");
     sim.step(&[
         spawn(&s, PLAYER, "GACSPH", 2, 2),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("PowerSupply").unwrap(),
+            counter: s.counter("Power_Supply").unwrap(),
             delta: 500,
         },
     ])
@@ -25,11 +25,11 @@ fn charged(input: Compilation) -> (Sim, Symbols, EntityId) {
     place(&mut sim, &s, device, 15, 10);
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(device),
-        counter: s.counter("GACSPHCharge").unwrap(),
+        counter: s.counter("GACSPH_Charge").unwrap(),
         delta: 1,
     }])
     .unwrap();
-    assert_eq!(unit_charge(&sim, &s, device, "GACSPHCharge"), 2);
+    assert_eq!(unit_charge(&sim, &s, device, "GACSPH_Charge"), 2);
     sim.set_presentation_enabled(true);
     (sim, s, device)
 }
@@ -37,7 +37,7 @@ fn charged(input: Compilation) -> (Sim, Symbols, EntityId) {
 fn confirm(sim: &mut Sim, s: &Symbols, device: EntityId, from: CellCoord, to: AbilityTarget) {
     let name = "ChronoSphereSpecial";
     dispatch_at(sim, s, device, name, from);
-    assert_eq!(unit_charge(sim, s, device, "GACSPHCharge"), 2);
+    assert_eq!(unit_charge(sim, s, device, "GACSPH_Charge"), 2);
     assert!(sim.broadcast_activations(ENEMY).next().is_none());
     let caster = engine_sim::AbilityCaster::Entity(device);
     let cast = sim.cast_sessions(caster)[0].id;
@@ -51,7 +51,7 @@ fn confirm(sim: &mut Sim, s: &Symbols, device: EntityId, from: CellCoord, to: Ab
     }])
     .unwrap();
     assert_eq!(
-        unit_charge(sim, s, device, "GACSPHCharge"),
+        unit_charge(sim, s, device, "GACSPH_Charge"),
         1,
         "{:?}",
         sim.diagnostics()
@@ -91,7 +91,7 @@ fn tank_on_open_water_and_ship_on_dry_ground_receive_one_hostile_lethal_hit() {
             assert_eq!(hits.count(), 1, "{kind}");
             sim.step(&[]).unwrap();
             assert!(sim.broadcast_activations(ENEMY).next().is_none());
-            assert_eq!(unit_charge(&sim, &s, device, "GACSPHCharge"), 1);
+            assert_eq!(unit_charge(&sim, &s, device, "GACSPH_Charge"), 1);
         }
     }
 }
@@ -156,7 +156,7 @@ Effect=Eff_AddCounter(SourceHouse,TransitCredit,1)
 #[test]
 fn available_without_a_mismatch_policy_leaves_the_same_visible_tank_in_place() {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let token = "Available,OnTerrainMismatch=FailedTransit";
+    let token = "Available,OnTerrainMismatch=Superweapon_FailedTransit";
     let layer = source
         .layers()
         .find(|layer| layer.text.contains(token))
@@ -221,11 +221,11 @@ fn occupied_water_precedes_terrain_mismatch_and_free_hover_preserves_offset() {
         sim.step(&[
             spawn(&s, PLAYER, "HTNK", LAND.x, LAND.y),
             spawn(&s, PLAYER, "LCRF", LAND.x + 1, LAND.y),
-            spawn(&s, PLAYER, "GTNK", LAND.x - 1, LAND.y),
+            spawn(&s, PLAYER, "MTNK", LAND.x - 1, LAND.y),
             spawn(&s, PLAYER, "DEST", SEA.x, SEA.y),
         ])
         .unwrap();
-        let fatal = unit(&sim, &s, "GTNK");
+        let fatal = unit(&sim, &s, "MTNK");
         confirm(&mut sim, &s, device, LAND, AbilityTarget::Cell(SEA));
         assert!(!sim.is_alive(fatal));
         for (kind, cell) in [
@@ -254,11 +254,11 @@ fn transported_crew_stays_embarked_on_a_valid_landing() {
         let (mut sim, s, device) = charged(input);
         sim.step(&[
             spawn(&s, PLAYER, "LCRF", LAND.x, LAND.y),
-            spawn(&s, PLAYER, "GTNK", LAND.x - 1, LAND.y),
+            spawn(&s, PLAYER, "MTNK", LAND.x - 1, LAND.y),
         ])
         .unwrap();
         let host = unit(&sim, &s, "LCRF");
-        let tank = unit(&sim, &s, "GTNK");
+        let tank = unit(&sim, &s, "MTNK");
         naval::embark(&mut sim, &s, tank, host);
         assert_eq!(sim.container_slots(host).count(), 3);
         confirm(&mut sim, &s, device, LAND, AbilityTarget::Cell(SEA));
@@ -297,7 +297,7 @@ fn a_closed_deck_exposes_the_lethal_water_surface() {
         text: concat!(
             include_str!("../../../scenarios/skirmish-pack/testing/bridge-watch.ini"),
             "\n[Entity:SeverDeck]\nOccupiesCell=no\nEvents=SeverDeck\n",
-            "[Event:SeverDeck]\nEvent=OnSpawn\nEffect=Eff_SetSurfaceSpan(WatchBridge,false,Destroy)\n"
+            "[Event:SeverDeck]\nEvent=OnSpawn\nEffect=Eff_SetSurfaceSpan(Path_WatchBridge,false,Destroy)\n"
         ),
     }));
     let (mut sim, s, device) = charged(base);
@@ -321,11 +321,11 @@ fn a_sinking_transport_does_not_leave_its_passenger_at_the_origin() {
     let (mut sim, s, device) = charged(PLAIN.clone());
     sim.step(&[
         spawn(&s, PLAYER, "FV", LAND.x, LAND.y),
-        spawn(&s, PLAYER, "GI", LAND.x - 1, LAND.y),
+        spawn(&s, PLAYER, "E1", LAND.x - 1, LAND.y),
     ])
     .unwrap();
     let host = unit(&sim, &s, "FV");
-    let rider = unit(&sim, &s, "GI");
+    let rider = unit(&sim, &s, "E1");
     naval::embark(&mut sim, &s, rider, host);
     assert!(sim.is_alive(rider) && sim.spatial_pose(rider).is_none());
     confirm(&mut sim, &s, device, LAND, AbilityTarget::Cell(SEA));

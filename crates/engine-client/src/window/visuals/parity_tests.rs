@@ -123,8 +123,12 @@ fn retail_ifv_burst_origin_and_trail() {
             y: SimFixed::from_bits((10i64 << 32) + (1i64 << 31)),
         },
     };
-    let setup = [spawn("FV", 0, 10i64), spawn("GTNK", 1, 14i64)];
-    let missile = host.symbols().template("IFVMissile").unwrap().0;
+    let setup = [spawn("FV", 0, 10i64), spawn("MTNK", 1, 14i64)];
+    let missile = host
+        .symbols()
+        .template("HoverMissile_Projectile")
+        .unwrap()
+        .0;
     let vehicle = host.symbols().template("FV").unwrap().0;
     let mut launches = Vec::new();
     for i in 0..31 {
@@ -251,7 +255,7 @@ fn retail_plant_status_sale_and_debris() {
     }
     host.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(id),
-        counter: host.symbols().counter("RepairSwitch").unwrap(),
+        counter: host.symbols().counter("Structure_RepairSwitch").unwrap(),
         delta: 1,
     }])
     .unwrap();
@@ -282,7 +286,7 @@ fn retail_plant_status_sale_and_debris() {
         let icon = cfg
             .layers(template)
             .iter()
-            .position(|l| l.name == "RepairIcon")
+            .position(|l| l.name == "Layer_RepairIcon")
             .unwrap();
         let expected = assets
             .resolve_layer(
@@ -310,7 +314,7 @@ fn retail_plant_status_sale_and_debris() {
     }
     host.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(id),
-        counter: host.symbols().counter("RepairSwitch").unwrap(),
+        counter: host.symbols().counter("Structure_RepairSwitch").unwrap(),
         delta: -1,
     }])
     .unwrap();
@@ -333,7 +337,7 @@ fn retail_plant_status_sale_and_debris() {
                 layer: Layer::Ground,
                 surface_id: 0,
             }),
-            ability: Some(host.symbols().ability("SellBuilding").unwrap().0),
+            ability: Some(host.symbols().ability("Structure_Sell").unwrap().0),
             warhead: None,
         },
     };
@@ -435,7 +439,7 @@ fn flat_map() -> StaticMap {
 #[ignore = "requires local retail assets and GPU"]
 fn retail_voxel_debris_tumbles_then_settles_without_fading_in_air() {
     let session = crate::app::skirmish::pack::feedback_session();
-    let template = session.host.symbols().template("TestArmor").unwrap().0;
+    let template = session.host.symbols().template("Test_Armor").unwrap().0;
     let cfg = crate::app::skirmish::pack::feedback_visuals(&session.host);
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let source = crate::app::retail::open_visual_sources(&root).unwrap();
@@ -531,9 +535,9 @@ fn retail_explosion_stages_and_damaged_activity() {
         let (cfg, assets) = view.assets.as_mut().unwrap();
         for (e, start) in f.entities.iter().zip([3, 8, 19]) {
             let active = if hp > 50 {
-                "Activity"
+                "Layer_Activity"
             } else {
-                "ActivityDamaged"
+                "Layer_ActivityDamaged"
             };
             let layers = cfg.layers(e.template_id);
             let slot = layers.iter().position(|l| l.name == active).unwrap();
@@ -571,16 +575,16 @@ fn retail_explosion_stages_and_damaged_activity() {
         );
     }
     let list = [
-        "InfBlast",
-        "ShellImpact",
-        "IFVImpact",
-        "FlakGroundImpact",
-        "FlakAirImpact",
-        "RetailDeathExplosion",
-        "twlt070",
-        "s_bang48",
-        "s_brnl58",
-        "s_tumu60",
+        "Anim_InfBlast",
+        "Anim_ShellImpact",
+        "Anim_IFVImpact",
+        "Anim_FlakGroundImpact",
+        "Anim_FlakAirImpact",
+        "Anim_RetailDeathExplosion",
+        "Anim_twlt070",
+        "Anim_s_bang48",
+        "Anim_s_brnl58",
+        "Anim_s_tumu60",
         "TWLT026",
         "TWLT036",
     ];
@@ -633,8 +637,8 @@ fn retail_no_extra_flash_without_a_muzzle_animation() {
     };
     let mut cues = Vec::new();
     for (j, (unit, skill)) in [
-        ("E2", "E2Primary"),
-        ("FV", "FVPrimary"),
+        ("E2", "M1Carbine"),
+        ("FV", "HoverMissile"),
         ("ORCA", "Maverick"),
         ("BEAG", "Maverick2"),
     ]

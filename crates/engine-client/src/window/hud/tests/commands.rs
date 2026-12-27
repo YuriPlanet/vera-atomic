@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::window::pack_hud::hud_id;
 
 #[test]
 fn group_commands_are_validated_from_ini() {
@@ -45,7 +46,7 @@ fn skirmish_pack_group_buttons_compile_and_are_hittable() {
                 let bar = layout
                     .nodes
                     .iter()
-                    .find(|p| config.node(p.id).unwrap().name.ends_with("CommandRow"))
+                    .find(|p| config.node(p.id).unwrap().name == hud_id(side, "command_row"))
                     .unwrap();
                 let order = [
                     "Group1",

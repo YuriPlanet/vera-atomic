@@ -44,7 +44,7 @@ fn skirmish_vehicles_start_only_on_observed_motion_and_resume_after_stop() {
         let mut session = session();
         let host = &mut session.host;
         let config = AudioConfig::compile("audio.ini", &read("audio.ini"), host.symbols()).unwrap();
-        let (impact, _) = config.animation_sounds.get("ShellImpact").unwrap();
+        let (impact, _) = config.animation_sounds.get("Anim_ShellImpact").unwrap();
         assert_eq!(
             config.sound(impact.unwrap()).unwrap().variants,
             ["gexp14a", "gexp14b", "gexp14c", "gexp14d"]
@@ -52,7 +52,7 @@ fn skirmish_vehicles_start_only_on_observed_motion_and_resume_after_stop() {
         assert!(
             config
                 .animation_sounds
-                .get("RetailDeathExplosion")
+                .get("Anim_RetailDeathExplosion")
                 .unwrap()
                 .0
                 .is_some()
@@ -196,12 +196,12 @@ fn skirmish_deploy_and_fire_on_the_authored_map() {
         sidebar
             .tactical_bindings(TacticalAbility::Deploy)
             .iter()
-            .any(|&(_, ability)| Some(ability) == host.symbols().ability("Deploy"))
+            .any(|&(_, ability)| Some(ability) == host.symbols().ability("AMCV_Deploy"))
     );
 
-    let supply = house_counter(host, "PowerSupply");
-    let demand = house_counter(host, "PowerDemand");
-    host.step(&[request(host, mcv, "Deploy")]).unwrap();
+    let supply = house_counter(host, "Power_Supply");
+    let demand = house_counter(host, "Power_Demand");
+    host.step(&[request(host, mcv, "AMCV_Deploy")]).unwrap();
     assert_eq!(host.sim().position(mcv), None);
     let yard = entity(host, "GACNST");
     assert_eq!(host.sim().health(yard), Some((1000, 1000)));
@@ -210,8 +210,8 @@ fn skirmish_deploy_and_fire_on_the_authored_map() {
         host.sim().position(yard).unwrap().cell_floor(),
         map_cell(3, 1)
     );
-    assert_eq!(house_counter(host, "PowerSupply"), supply);
-    assert_eq!(house_counter(host, "PowerDemand"), demand);
+    assert_eq!(house_counter(host, "Power_Supply"), supply);
+    assert_eq!(house_counter(host, "Power_Demand"), demand);
 
     let enemy = spawn_at(host, "HTNK", HouseId(1), map_cell(7, 11));
     host.step(&[Command::ForceAttack {
@@ -220,7 +220,7 @@ fn skirmish_deploy_and_fire_on_the_authored_map() {
         target: AbilityTarget::Entity(enemy),
     }])
     .unwrap();
-    let shell = host.symbols().template("RhinoShell").unwrap();
+    let shell = host.symbols().template("120mm_Projectile").unwrap();
     let mut saw_shell = false;
     for _ in 0..60 {
         saw_shell |= host
@@ -238,7 +238,7 @@ fn skirmish_deploy_and_fire_on_the_authored_map() {
 
 #[test]
 fn tracked_skirmish_units_crush_hostile_infantry_but_not_allies() {
-    for template_name in ["AMCV", "SMCV", "GTNK", "HTNK"] {
+    for template_name in ["AMCV", "SMCV", "MTNK", "HTNK"] {
         for victim_house in [HouseId(1), PLAYER] {
             let mut session = session();
             let host = &mut session.host;
@@ -327,7 +327,7 @@ fn retail_samples_decode_from_the_retail_asset_stack() {
     )
     .unwrap();
     let assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
-    for name in ["AMCV", "HTNK", "GACNST", "RhinoShell"] {
+    for name in ["AMCV", "HTNK", "GACNST", "120mm_Projectile"] {
         assert!(
             assets.has_template(host.symbols().template(name).unwrap().0),
             "{name}"

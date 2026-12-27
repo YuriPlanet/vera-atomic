@@ -79,7 +79,7 @@ fn disguise(game: &mut Match, s: &Symbols, id: EntityId, target: EntityId) {
 
 #[test]
 fn initial_uniform_uses_the_owner_side_and_never_grants_control() {
-    for (spy_house, viewer, form) in [(BLUE, RED, "GI"), (RED, THIRD, "E2"), (THIRD, BLUE, "INIT")]
+    for (spy_house, viewer, form) in [(BLUE, RED, "E1"), (RED, THIRD, "E2"), (THIRD, BLUE, "INIT")]
     {
         let (mut game, s) = session();
         game.step(&[
@@ -125,7 +125,7 @@ fn copy_is_immediate_costs_no_hit_points_and_outlives_the_sampled_handle() {
         before,
         (game.sims[0].position(spy), game.sims[0].health(soldier))
     );
-    let changed = s.tag("UniformChanged").unwrap();
+    let changed = s.tag("Disguise_UniformChanged").unwrap();
     assert!(game.sims[0].has_tag(ScopeTarget::Entity(spy), changed));
     assert!(game.sims[0].cast_sessions(spy).is_empty());
     let uniform = face(&s, "SENGINEER", RED);
@@ -225,13 +225,13 @@ fn qualified_controllers_can_take_a_spy_and_transfer_reissues_a_default_uniform(
         if kind == "YAPSYT" {
             game.step(&[
                 spawn(&s, RED, "YACNST", 4, 4),
-                counter(&s, "PowerSupply", 200),
+                counter(&s, "Power_Supply", 200),
             ]);
         }
         game.step(&[spawn(&s, RED, kind, 8, 5)]);
         let controller = actor(&game, &s, kind);
         if kind == "YAPSYT" {
-            request(&mut game, &s, controller, "PlaceBuilding");
+            request(&mut game, &s, controller, "Ability_PlaceBuilding");
             select(
                 &mut game,
                 controller,
@@ -250,7 +250,7 @@ fn qualified_controllers_can_take_a_spy_and_transfer_reissues_a_default_uniform(
         // Use an actual combat loss / grid failure, not an administrative
         // scenario removal, so owner changes are published by the event bucket.
         if kind == "YAPSYT" {
-            game.step(&[counter(&s, "GridOutage", 1)]);
+            game.step(&[counter(&s, "Match_GridOutage", 1)]);
         } else {
             game.step(&[spawn(&s, BLUE, "SNIPE", 8, 3)]);
         }
@@ -269,7 +269,7 @@ fn qualified_controllers_can_take_a_spy_and_transfer_reissues_a_default_uniform(
         assert!(!game.sims[0].owner_bound(spy));
         assert_eq!(
             view(&game, THIRD, spy).appearance,
-            face(&s, "GI", BLUE),
+            face(&s, "E1", BLUE),
             "{kind}"
         );
     }
@@ -289,9 +289,12 @@ fn failed_copy_cannot_emit_a_tag_edge_or_start_the_clock() {
         let kit = s.ability("MakeupKit").unwrap();
         let before = game.sims[0].ability_cooldown_until(spy, kit);
         disguise(&mut game, &s, spy, invalid);
-        assert_eq!(view(&game, RED, spy).appearance, face(&s, "GI", BLUE));
+        assert_eq!(view(&game, RED, spy).appearance, face(&s, "E1", BLUE));
         assert_eq!(game.sims[0].ability_cooldown_until(spy, kit), before);
-        assert!(!game.sims[0].has_tag(ScopeTarget::Entity(spy), s.tag("UniformChanged").unwrap()));
+        assert!(!game.sims[0].has_tag(
+            ScopeTarget::Entity(spy),
+            s.tag("Disguise_UniformChanged").unwrap()
+        ));
     }
 }
 
@@ -338,7 +341,7 @@ fn counter(s: &Symbols, name: &str, delta: i64) -> Command {
 
 #[test]
 fn installed_sensor_gates_identity_by_power_and_never_grants_free_vision() {
-    for name in ["MapNAPSIS", "NAPSIS"] {
+    for name in ["NAPSIS_OnMap", "NAPSIS"] {
         let (mut game, s) = session();
         game.step(&[
             spawn(&s, RED, "YACNST", 5, 5),
@@ -349,13 +352,13 @@ fn installed_sensor_gates_identity_by_power_and_never_grants_free_vision() {
                 if name == "NAPSIS" { 2 } else { 9 },
                 if name == "NAPSIS" { 2 } else { 5 },
             ),
-            counter(&s, "PowerSupply", 200),
+            counter(&s, "Power_Supply", 200),
             spawn(&s, BLUE, "SPY", 24, 6),
         ]);
         let sensor = actor(&game, &s, name);
         let spy = actor(&game, &s, "SPY");
         if name == "NAPSIS" {
-            request(&mut game, &s, sensor, "PlaceBuilding");
+            request(&mut game, &s, sensor, "Ability_PlaceBuilding");
             select(
                 &mut game,
                 sensor,
@@ -385,19 +388,19 @@ fn installed_sensor_gates_identity_by_power_and_never_grants_free_vision() {
             "radius is strictly below fifteen"
         );
         for expected in [false, true] {
-            request(&mut game, &s, sensor, "TogglePower");
+            request(&mut game, &s, sensor, "Structure_TogglePower");
             game.step(&[]);
             assert_eq!(view(&game, RED, spy).identified, expected);
         }
         for delta in [1, -1] {
-            game.step(&[counter(&s, "GridOutage", delta)]);
+            game.step(&[counter(&s, "Match_GridOutage", delta)]);
             assert_eq!(view(&game, RED, spy).identified, delta < 0);
         }
-        game.step(&[spawn(&s, RED, "MapNAPSIS", 12, 8)]);
+        game.step(&[spawn(&s, RED, "NAPSIS_OnMap", 12, 8)]);
         game.step(&[Command::Despawn { entity: sensor }]);
         assert!(view(&game, RED, spy).identified && view(&game, RED, edge).identified);
         game.step(&[Command::Despawn {
-            entity: actor(&game, &s, "MapNAPSIS"),
+            entity: actor(&game, &s, "NAPSIS_OnMap"),
         }]);
         assert!(!view(&game, RED, spy).identified && !view(&game, RED, edge).identified);
     }
@@ -424,7 +427,7 @@ fn first_shot(xp: i64) -> (Match, Symbols, EntityId) {
     if xp != 0 {
         game.step(&[Command::AddCounter {
             target: ScopeTarget::Entity(tank),
-            counter: s.counter("CombatXP").unwrap(),
+            counter: s.counter("Rank_Experience").unwrap(),
             delta: xp,
         }]);
     }
@@ -525,8 +528,8 @@ fn motion_removes_the_tree_and_stopping_restores_it() {
 fn manual_shot_exposes_a_tree_for_twice_the_actual_damage_after_armor() {
     for xp in [0, 3000] {
         let (mut game, s, tank) = first_shot(xp);
-        game.step(&[spawn(&s, RED, "GI", 11, 8)]);
-        let gi = actor(&game, &s, "GI");
+        game.step(&[spawn(&s, RED, "E1", 11, 8)]);
+        let gi = actor(&game, &s, "E1");
         game.until(19);
         camouflage(&game, &s, tank);
         let (hp, max) = game.sims[0].health(tank).unwrap();
@@ -549,7 +552,7 @@ fn manual_shot_exposes_a_tree_for_twice_the_actual_damage_after_armor() {
         let loss = hp - damaged;
         assert!(
             (1..15).contains(&loss),
-            "GI base 15 must be reduced by armor, got {loss}"
+            "E1 base 15 must be reduced by armor, got {loss}"
         );
         let expires = game.frame + 2 * loss as usize;
         assert!(view(&game, RED, tank).auto_attack);
@@ -579,7 +582,7 @@ fn only_registered_infantry_are_copyable_and_identification_is_not_sonar() {
         "CLEG",
         "DESO",
         "DOG",
-        "GI",
+        "E1",
         "E2",
         "ENGINEER",
         "FLAKT",
@@ -601,12 +604,12 @@ fn only_registered_infantry_are_copyable_and_identification_is_not_sonar() {
         "YENGINEER",
         "YURI",
         "YURIPR",
-        "GI_Deployed",
-        "GGI_Deployed",
-        "DESO_Deployed",
+        "E1_FormDeployed",
+        "GGI_FormDeployed",
+        "DESO_FormDeployed",
         "SLAV",
     ];
-    let foot = s.tag("InfantryForm").unwrap();
+    let foot = s.tag("Disguise_InfantryForm").unwrap();
     for name in roster {
         assert!(definition(name).tags.contains(&foot), "{name}");
     }
@@ -617,8 +620,8 @@ fn only_registered_infantry_are_copyable_and_identification_is_not_sonar() {
     let personal = [
         "ADOG", "DOG", "PTROOP", "YADOG", "YDOG", "YURI", "YAPSYT", "NAPSYB",
     ];
-    let identify = s.tag("Identify").unwrap();
-    let sonar = s.tag("Sonar").unwrap();
+    let identify = s.tag("Disguise_Identify").unwrap();
+    let sonar = s.tag("Unit_Sonar").unwrap();
     for name in personal {
         let d = definition(name);
         assert!(
@@ -627,7 +630,7 @@ fn only_registered_infantry_are_copyable_and_identification_is_not_sonar() {
         );
         assert_eq!((d.vision_sensors, d.identity.radius), (0, 0));
     }
-    for name in ["NAPSIS", "MapNAPSIS"] {
+    for name in ["NAPSIS", "NAPSIS_OnMap"] {
         let d = definition(name);
         assert!(d.tags.contains(&identify) && d.tags.contains(&sonar));
         assert_eq!(
@@ -662,7 +665,7 @@ fn stripped_pack_preserves_the_copy_skill_and_its_own_effect_report() {
     assert!(s.ability("MakeupKit").is_some());
     let ini = read_bundle(&pack().join("audio.ini"), 1024 * 1024).unwrap();
     let audio = AudioConfig::compile("audio.ini", &ini, s).unwrap();
-    let event = AudioEvent::TagEntered(s.tag("UniformChanged").unwrap().0);
+    let event = AudioEvent::TagEntered(s.tag("Disguise_UniformChanged").unwrap().0);
     let playback = audio
         .trigger_ui(event, None, 1, 0, Point { x: 0, y: 0, z: 0 })
         .unwrap();
@@ -678,7 +681,7 @@ fn promotion_from_the_killing_blow_does_not_shorten_the_fired_weapons_flash() {
     let tank = actor(&game, &s, "MGTK");
     game.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(tank),
-        counter: s.counter("CombatXP").unwrap(),
+        counter: s.counter("Rank_Experience").unwrap(),
         delta: 5500,
     }]);
     game.step(&[
@@ -686,14 +689,14 @@ fn promotion_from_the_killing_blow_does_not_shorten_the_fired_weapons_flash() {
         spawn(&s, RED, "SENGINEER", 11, 8),
     ]);
     for _ in 0..8 {
-        if game.sims[0].has_tag(ScopeTarget::Entity(tank), s.tag("Elite").unwrap()) {
+        if game.sims[0].has_tag(ScopeTarget::Entity(tank), s.tag("Rank_Elite").unwrap()) {
             break;
         }
         game.step(&[]);
     }
     assert!(game.sims[0].presentation_events().iter().any(|event| {
         matches!(event, PresentationEvent::WeaponFired{source,ability,..}
-            if *source==tank && Some(*ability)==s.ability("MGTKPrimary"))
+            if *source==tank && Some(*ability)==s.ability("MirageGun"))
     }));
     let fired = game.frame;
     game.until(fired + 14);

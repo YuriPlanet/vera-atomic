@@ -8,7 +8,7 @@ fn released_cmisl_survives_target_and_platform_loss() {
     let (_, compiled) = pack();
     let symbols = compiled.symbols.clone();
     let (mut sim, _) = new_sim(compiled, 36, 16, 11);
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.set_presentation_enabled(true);
     let (host, target, _) = spawn_bsub_scene(&mut sim, &symbols);
     sim.step(&[Command::ForceAttack {
@@ -73,7 +73,7 @@ fn platform_loss_between_releases_kills_held_slot_and_reuses_generation_cleanly(
     let symbols = compiled.symbols.clone();
     let (mut sim, _) = new_sim(compiled, 36, 16, 11);
     let bsub = symbols.template("BSUB").unwrap();
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.set_presentation_enabled(true);
     let (host, target, _) = spawn_bsub_scene(&mut sim, &symbols);
     sim.step(&[Command::ForceAttack {
@@ -169,7 +169,7 @@ fn aegis_intercepts_only_released_cmisl_without_resetting_rearm_clock() {
     let bsub = symbols.template("BSUB").unwrap();
     let amcv = symbols.template("AMCV").unwrap();
     let aegis = symbols.template("AEGIS").unwrap();
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.set_presentation_enabled(true);
     sim.step(&[
         spawn(bsub, HouseId(0), 5, 8),
@@ -288,7 +288,7 @@ fn bsub_cruise_fire_breaks_concealment_then_sonar_is_required_again() {
         target: AbilityTarget::Entity(target),
     }])
     .unwrap();
-    let missile = symbols.template("RoundCMISL").unwrap();
+    let missile = symbols.template("CMISL_Projectile").unwrap();
     let mut exposed = false;
     for _ in 0..140 {
         if !entities_of(&sim, missile).is_empty() && !exposed {

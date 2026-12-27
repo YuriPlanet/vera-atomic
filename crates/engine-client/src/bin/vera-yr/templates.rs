@@ -5,7 +5,16 @@ use crate::{
     Pack, Result,
     ini::{Doc, Field, Report, parse},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone)]
+pub struct Production {
+    pub action: String,
+    pub cost: String,
+    pub frames: String,
+    product: String,
+    preset: String,
+}
 
 #[derive(Clone)]
 pub struct Object {
@@ -13,7 +22,7 @@ pub struct Object {
     pub template: String,
     pub kind: String,
     pub image: String,
-    pub product: Option<String>,
+    pub production: Option<Production>,
     pub deployed: Option<String>,
     pub cloneable: bool,
 }
@@ -22,7 +31,9 @@ impl Object {
         std::iter::once(self.id.as_str()).chain(self.deployed.as_deref())
     }
     pub fn button(&self) -> Option<String> {
-        self.product.as_ref().map(|p| format!("Button:{p}"))
+        self.production
+            .as_ref()
+            .map(|p| format!("Button:{}", p.action))
     }
 }
 pub struct Index {
@@ -45,21 +56,45 @@ pub fn identifier(s: &str) -> Result<()> {
 pub fn stem(s: &str) -> &str {
     s.split('.').next().unwrap_or(s)
 }
-pub fn product(rules: &Doc, id: &str) -> Result<Option<String>> {
-    let mut matches = rules.sections.iter().filter(|s| {
-        s.name.starts_with("Ability:")
-            && ["Build.Product", "Train.Product", "ServiceTrain.Product"]
-                .iter()
-                .any(|k| s.get(k) == Some(id))
-    });
-    let result = matches
-        .next()
-        .map(|s| s.name["Ability:".len()..].to_string());
-    if matches.next().is_some() {
-        return Err(format!("multiple producers for {id}").into());
+// Read each set of bare fields from the same production preset.
+fn productions(rules: &Doc) -> Result<BTreeMap<&str, Production>> {
+    let mappings = rules
+        .sections
+        .iter()
+        .filter(|s| s.name.starts_with("PresetCompat:") && s.get("HostKinds") == Some("Ability"))
+        .filter_map(|s| {
+            Some((
+                s.get("Map.Product")?,
+                s.get("Map.Cost")?,
+                s.get("Map.Frames")?,
+                s.get("Preset")?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let mut result = BTreeMap::new();
+    for skill in &rules.sections {
+        let Some(action) = skill.name.strip_prefix("Ability:") else {
+            continue;
+        };
+        for &(product, cost, frames, preset) in &mappings {
+            let Some(id) = skill.get(product) else {
+                continue;
+            };
+            let production = Production {
+                action: action.into(),
+                product: product.into(),
+                cost: cost.into(),
+                frames: frames.into(),
+                preset: preset.into(),
+            };
+            if result.insert(id, production).is_some() {
+                return Err(format!("multiple producers for {id}").into());
+            }
+        }
     }
     Ok(result)
 }
+
 fn transform(rules: &Doc, id: &str) -> Result<Option<(String, String)>> {
     let entity = rules.section(&format!("Entity:{id}"))?;
     for name in entity
@@ -69,8 +104,8 @@ fn transform(rules: &Doc, id: &str) -> Result<Option<(String, String)>> {
         .map(str::trim)
     {
         if let Some(to) = rules.find(&format!("Ability:{name}")).and_then(|s| {
-            s.get("Transform.Into")
-                .or_else(|| s.get("RankTransform.Into"))
+            s.get("ChangeForm.Into")
+                .or_else(|| s.get("ChangeFormWithRank.Into"))
         }) {
             return Ok(Some((name.into(), to.into())));
         }
@@ -84,6 +119,7 @@ impl Index {
             ..Default::default()
         };
         let mut objects = vec![];
+        let mut producers = productions(&pack.rules)?;
         for s in &pack.rules.sections {
             let Some(id) = s.name.strip_prefix("Entity:") else {
                 continue;
@@ -119,7 +155,7 @@ impl Index {
                 template: id.into(),
                 kind: kind.into(),
                 image: stem(image).into(),
-                product: product(&pack.rules, id)?,
+                production: producers.remove(id),
                 deployed: if cloneable {
                     transform(&pack.rules, id)?.map(|(_, to)| to)
                 } else {
@@ -218,7 +254,11 @@ impl Index {
                     .ok_or_else(|| format!("invalid Owner {country}"))?,
             );
         }
-        let name = obj.product.as_ref().ok_or("missing training ability")?;
+        let name = &obj
+            .production
+            .as_ref()
+            .ok_or("missing training ability")?
+            .action;
         let mut checks = vec![];
         for side in ["Allied", "Soviet"] {
             let factory = self
@@ -246,7 +286,7 @@ impl Index {
                     names.push(existing.name["Condition:".len()..].to_owned());
                     continue;
                 }
-                let key = format!("YrHas_{}_{i}", obj.id);
+                let key = format!("{}_HasProducer{i}", obj.id);
                 pack.rules
                     .insert(&format!("Condition:{key}"), Default::default())?
                     .set("Op", op);
@@ -261,7 +301,7 @@ impl Index {
             {
                 existing.name["Condition:".len()..].to_owned()
             } else {
-                let key = format!("YrHas_{}", obj.id);
+                let key = format!("{}_AnyProducer", obj.id);
                 pack.rules
                     .insert(&format!("Condition:{key}"), Default::default())?
                     .set("Any", any);
@@ -301,15 +341,16 @@ impl Pack {
         Ok(())
     }
     fn duplicate(&mut self, source: &Object, id: &str) -> Result<Object> {
-        let old = source
-            .product
+        let production = source
+            .production
             .as_ref()
             .ok_or("missing template production")?;
-        let train = format!("Train{id}");
+        let old = &production.action;
+        let train = format!("{id}_Train");
         self.copy_action(old, &train)?;
         self.rules
             .edit(&format!("Ability:{train}"))?
-            .set("Train.Product", id);
+            .set(&production.product, id);
         self.sidebar
             .edit(&format!("Button:{train}"))?
             .set("Label", id);
@@ -329,8 +370,14 @@ impl Pack {
         }
         let mut new = source.clone();
         new.id = id.into();
-        new.product = Some(train);
-        new.deployed = source.deployed.as_ref().map(|_| format!("{id}_Deployed"));
+        new.production = Some(Production {
+            action: train,
+            ..production.clone()
+        });
+        new.deployed = source
+            .deployed
+            .as_ref()
+            .map(|_| format!("{id}_FormDeployed"));
         for (from, to) in source.forms().zip(new.forms()) {
             if named(&self.rules, "Tag", to).is_some() {
                 return Err(format!("tag conflict {to}").into());
@@ -339,13 +386,20 @@ impl Pack {
             if from != source.id
                 && let Some(events) = entity.get("Events")
             {
+                let quote = self
+                    .rules
+                    .section(&format!("Preset:{}", production.preset))?
+                    .require("Default.Quote")?;
+                let original = quote.replace("${Product}", &source.id);
+                let replacement = quote.replace("${Product}", id);
                 let names = events
                     .split(',')
+                    .map(str::trim)
                     .map(|v| {
-                        if v == format!("ValueOf{}", source.id) {
-                            format!("ValueOf{id}")
+                        if v == original {
+                            replacement.as_str()
                         } else {
-                            v.to_owned()
+                            v
                         }
                     })
                     .collect::<Vec<_>>()
@@ -364,10 +418,10 @@ impl Pack {
                     continue;
                 }
                 let ability = self.rules.section(&format!("Ability:{action}"))?;
-                let binding = if ability.get("RankTransform.Into").is_some() {
-                    "RankTransform.Into"
+                let binding = if ability.get("ChangeFormWithRank.Into").is_some() {
+                    "ChangeFormWithRank.Into"
                 } else {
-                    "Transform.Into"
+                    "ChangeForm.Into"
                 };
                 if let Some(target) = ability.get(binding) {
                     let destination = source
@@ -376,7 +430,11 @@ impl Pack {
                         .find(|(v, _)| *v == target)
                         .ok_or("unpaired transformation")?
                         .1;
-                    let name = format!("Yr_{id}_{action}");
+                    let name = if from == source.id {
+                        format!("{id}_Deploy")
+                    } else {
+                        format!("{id}_Undeploy")
+                    };
                     self.copy_action(action, &name)?;
                     self.rules
                         .edit(&format!("Ability:{name}"))?

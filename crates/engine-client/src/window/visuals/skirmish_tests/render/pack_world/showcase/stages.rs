@@ -8,7 +8,7 @@ fn range_world() -> World {
         "xmp03t4.map",
         "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
         |_| {},
     );
@@ -99,7 +99,7 @@ fn retail_staged_crew_changes() {
     let fv = beams::spawn(&mut w, "FV", PLAYER, [4, 6]);
     let mut previous = None;
     let mut tick = 0;
-    for name in ["GI", "ENGINEER", "GGI"] {
+    for name in ["E1", "ENGINEER", "GGI"] {
         let passenger = beams::spawn(&mut w, name, PLAYER, [3, 6]);
         snap(&mut w);
         cam(&mut w, Some(fv), 3., -10.);
@@ -109,8 +109,8 @@ fn retail_staged_crew_changes() {
             caster: caster.into(),
             ability: w.host.symbols().ability(action).unwrap(),
         };
-        let enter = request(passenger, "EmbarkCarrier");
-        let exit = request(fv, "ExitCarrier");
+        let enter = request(passenger, "Ability_EmbarkCarrier");
+        let exit = request(fv, "Ability_ExitCarrier");
         for i in 0..32 {
             let command = match i {
                 6 => Some(enter.clone()),
@@ -186,9 +186,9 @@ fn verify_salvo(mut w: World, name: &str, group: &str, shots: usize, frames: usi
         .host
         .symbols()
         .template(if name == "DRED" {
-            "RoundDREDPrimary"
+            "DredLauncher_Projectile"
         } else {
-            "RoundV3Primary"
+            "V3Launcher_Projectile"
         })
         .unwrap();
     let mut launched = Vec::new();
@@ -260,7 +260,7 @@ fn retail_staged_land_interception_after_launcher_loss() {
     snap(&mut w);
     cam_pair(&mut w, host, target, 1., -55.);
     w.camera.size = [650., 300.];
-    let template = w.host.symbols().template("RoundV3Primary").unwrap();
+    let template = w.host.symbols().template("V3Launcher_Projectile").unwrap();
     w.host
         .step(&[Command::ForceAttack {
             house: PLAYER,
@@ -326,7 +326,7 @@ fn retail_staged_emplacement_and_passenger_fire() {
     }
     for (name, rider, group) in [
         ("NATBNK", "HTNK", "m102-seat"),
-        ("NABNKR", "GI", "m102-ports"),
+        ("NABNKR", "E1", "m102-ports"),
         ("BFRT", "E2", "m102-carrier"),
     ] {
         let mut w = World::alamo();
@@ -348,8 +348,8 @@ fn retail_staged_emplacement_and_passenger_fire() {
             caster: caster.into(),
             ability: w.host.symbols().ability(action).unwrap(),
         };
-        let enter = request(passenger, "EmbarkCarrier");
-        let exit = request(host, "ExitCarrier");
+        let enter = request(passenger, "Ability_EmbarkCarrier");
+        let exit = request(host, "Ability_ExitCarrier");
         let end = CellCoord {
             x: w.anchor.x + 8,
             y: w.anchor.y + 2,

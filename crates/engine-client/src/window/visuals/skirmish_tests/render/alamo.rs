@@ -51,9 +51,9 @@ impl Alamo {
         let actual_side = host.houses()[PLAYER.0 as usize].side;
         assert_eq!(actual_side, side);
         let (mcv_name, ability_name, yard_name) = match side {
-            9 => ("PCV", "DeployYard", "YACNST"),
-            8 => ("SMCV", "DeploySoviet", "NACNST"),
-            _ => ("AMCV", "Deploy", "GACNST"),
+            9 => ("PCV", "PCV_Deploy", "YACNST"),
+            8 => ("SMCV", "SMCV_Deploy", "NACNST"),
+            _ => ("AMCV", "AMCV_Deploy", "GACNST"),
         };
         let mcv = one(host, PLAYER, mcv_name);
         let mcv_start = host.sim().position(mcv).unwrap().cell_floor();

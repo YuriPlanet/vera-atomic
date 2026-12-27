@@ -56,7 +56,7 @@ fn unannounced_abilities_private_sites_and_wrong_audiences_are_not_bindable() {
         "Broadcast:NukeSpecial",
         "Activated:SpyPlaneSpecial",
         "Discovered:GAWEAT",
-        "ConditionEntered:FundsAdvisory",
+        "ConditionEntered:Technology_FundsAdvisory",
     ] {
         compile(good).unwrap();
     }
@@ -66,7 +66,7 @@ fn unannounced_abilities_private_sites_and_wrong_audiences_are_not_bindable() {
         "Discovered:BRUTE",
         "Discovered",
         "ConditionEntered:Missing",
-        "ConditionExited:SatelliteCoverage]\nRepeatTicks=1\n[Invalid",
+        "ConditionExited:Specialist_SatelliteCoverage]\nRepeatTicks=1\n[Invalid",
     ] {
         assert!(compile(bad).is_err(), "{bad}");
     }
@@ -141,7 +141,7 @@ fn pack_owner_collector_and_ally_share_suppression_without_disclosing_allied_uni
         sequence: 0,
         kind: CueKind::Emitted {
             entity: Handle(1),
-            template: template("SurveySnapshot"),
+            template: template("Support_SurveySnapshot"),
             pose,
         },
     };
@@ -187,12 +187,12 @@ fn pack_site_requires_completed_nonlocal_placement_and_only_foes_trigger_voice()
             caster: actor(host, name).into(),
             ability: host.symbols().ability(action).unwrap(),
         };
-        let deploy = request(&host, "AMCV", "Deploy");
+        let deploy = request(&host, "AMCV", "AMCV_Deploy");
         run(&mut host, &cfg, &mut feed, &[deploy]);
         let cmd = spawn(&host, owner, "NAMISL", 15, 10);
         let seen = run(&mut host, &cfg, &mut feed, &[cmd]);
         assert!(!seen.iter().any(|s| s == "cyur001"));
-        let order = request(&host, "NAMISL", "PlaceBuilding");
+        let order = request(&host, "NAMISL", "Ability_PlaceBuilding");
         run(&mut host, &cfg, &mut feed, &[order]);
         let id = actor(&host, "NAMISL");
         let place = Command::SelectAbilityTarget {

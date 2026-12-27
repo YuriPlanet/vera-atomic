@@ -41,7 +41,7 @@ fn drive_ship_and_prone_rates_follow_committed_health_and_stack_with_rank() {
     let id = |m: &Match, name| unit(&m.sims[0], &s, name);
     let impact = |m: &Match, name, delta| Command::AddCounter {
         target: ScopeTarget::Entity(id(m, name)),
-        counter: s.counter("ContactRound").unwrap(),
+        counter: s.counter("Test_ContactRound").unwrap(),
         delta,
     };
     let speed = |m: &Match, name| m.sims[0].modifier_factor(id(m, name), MoveSpeed).unwrap();
@@ -67,7 +67,10 @@ fn drive_ship_and_prone_rates_follow_committed_health_and_stack_with_rank() {
     for name in infantry {
         let prone = !matches!(name, "FLAKT" | "DESO");
         assert_eq!(
-            m.sims[0].has_tag(ScopeTarget::Entity(id(&m, name)), s.tag("Prone").unwrap()),
+            m.sims[0].has_tag(
+                ScopeTarget::Entity(id(&m, name)),
+                s.tag("Rank_Prone").unwrap()
+            ),
             prone,
             "{name}"
         );
@@ -93,12 +96,12 @@ fn drive_ship_and_prone_rates_follow_committed_health_and_stack_with_rank() {
     let current = m.sims[0]
         .counter(
             ScopeTarget::Entity(tank),
-            s.counter("StandardPrice").unwrap(),
+            s.counter("Economy_StandardPrice").unwrap(),
         )
         .unwrap();
     m.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(tank),
-        counter: s.counter("CombatXP").unwrap(),
+        counter: s.counter("Rank_Experience").unwrap(),
         delta: 3 * current,
     }]);
     let stacked = (i128::from(HURT) * i128::from(NORMAL * 6 / 5)) >> 32;

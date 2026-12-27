@@ -79,7 +79,10 @@ fn advance(game: &mut Match, mover: EntityId) {
 
 fn xp(game: &Match, s: &Symbols, mover: EntityId) -> i64 {
     game.sims[0]
-        .counter(ScopeTarget::Entity(mover), s.counter("CombatXP").unwrap())
+        .counter(
+            ScopeTarget::Entity(mover),
+            s.counter("Rank_Experience").unwrap(),
+        )
         .unwrap()
 }
 
@@ -105,10 +108,10 @@ fn check_one_removal(game: &mut Match, mover: EntityId, victim: EntityId, until:
 
 #[test]
 fn curtain_preserves_life_lease_and_credit_until_a_fresh_contact() {
-    let (mut game, s, mover, victim) = lane("HTNK", "GI", ENEMY);
+    let (mut game, s, mover, victim) = lane("HTNK", "E1", ENEMY);
     game.step(&[
-        spawn(&s, ENEMY, "SendCurtain", GOAL.x, GOAL.y),
-        spawn(&s, PLAYER, "SendCurtain", 1, 2),
+        spawn(&s, ENEMY, "Test_SendCurtain", GOAL.x, GOAL.y),
+        spawn(&s, PLAYER, "Test_SendCurtain", 1, 2),
     ]);
     let start = game.frame;
     let life = game.sims[0].health(victim);
@@ -130,7 +133,7 @@ fn curtain_preserves_life_lease_and_credit_until_a_fresh_contact() {
 
 #[test]
 fn ordinary_contact_removes_one_enemy_and_earns_its_value_once() {
-    let (mut game, s, mover, victim) = lane("HTNK", "GI", ENEMY);
+    let (mut game, s, mover, victim) = lane("HTNK", "E1", ENEMY);
     advance(&mut game, mover);
     check_one_removal(&mut game, mover, victim, 100);
     assert!(!game.sims[0].is_alive(victim));
@@ -206,7 +209,7 @@ fn fortress_respects_allies_resistance_and_curtain() {
     ] {
         let (mut game, s, mover, other) = lane("BFRT", victim, house);
         if shield {
-            game.step(&[spawn(&s, ENEMY, "SendCurtain", GOAL.x, GOAL.y)]);
+            game.step(&[spawn(&s, ENEMY, "Test_SendCurtain", GOAL.x, GOAL.y)]);
         }
         advance(&mut game, mover);
         game.until(90);

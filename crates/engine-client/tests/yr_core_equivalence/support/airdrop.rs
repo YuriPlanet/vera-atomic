@@ -6,9 +6,9 @@ use super::*;
 #[test]
 fn tech_flight_uses_the_captor_roster() {
     for (side, id, member, count) in [
-        (0, "ParaDropSpecial", "GI", 6),
-        (5, "ParaDropSoviet", "E2", 9),
-        (9, "ParaDropYuri", "INIT", 6),
+        (0, "ParaDropSpecial", "E1", 6),
+        (5, "Ability_ParaDropSoviet", "E2", 9),
+        (9, "Ability_ParaDropYuri", "INIT", 6),
     ] {
         for input in inputs() {
             let (mut sim, s) = match_with_houses(input, side, 0, &[], true);
@@ -21,13 +21,13 @@ fn tech_flight_uses_the_captor_roster() {
             capture(&mut sim, &s, PLAYER, airport, 10);
             tick(&mut sim, 3600);
             assert_eq!(
-                charge(&sim, &s, PLAYER, "ParaDropStock"),
+                charge(&sim, &s, PLAYER, "Support_ParaDropStock"),
                 1,
                 "side={side} stock"
             );
             dispatch(&mut sim, &s, airport, id);
             assert_eq!(
-                charge(&sim, &s, PLAYER, "ParaDropStock"),
+                charge(&sim, &s, PLAYER, "Support_ParaDropStock"),
                 0,
                 "{:?}",
                 sim.diagnostics()
@@ -105,13 +105,13 @@ fn lost_plane_takes_only_unreleased_passengers_and_never_restores_spent_charge()
     let airport = unit(&game.sims[0], &s, "CAAIRP");
     game.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
-        counter: s.counter("ParaDropStock").unwrap(),
+        counter: s.counter("Support_ParaDropStock").unwrap(),
         delta: 1,
     }]);
     game.step(&[Command::RequestAbility {
         house: PLAYER,
         caster: airport.into(),
-        ability: s.ability("ParaDropSoviet").unwrap(),
+        ability: s.ability("Ability_ParaDropSoviet").unwrap(),
     }]);
     game.step(&[Command::SelectAbilityTarget {
         house: PLAYER,
@@ -143,7 +143,7 @@ fn lost_plane_takes_only_unreleased_passengers_and_never_restores_spent_charge()
             .iter()
             .all(|&id| sim.spatial_pose(id).unwrap().z.to_bits() == 0)
     );
-    assert_eq!(charge(sim, &s, PLAYER, "ParaDropStock"), 0);
+    assert_eq!(charge(sim, &s, PLAYER, "Support_ParaDropStock"), 0);
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn explored_water_cancels_cost_and_retains_target_selection_before_launch() {
         let airport = unit(&sim, &s, "CAAIRP");
         sim.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("ParaDropStock").unwrap(),
+            counter: s.counter("Support_ParaDropStock").unwrap(),
             delta: 1,
         }])
         .unwrap();
@@ -166,7 +166,7 @@ fn explored_water_cancels_cost_and_retains_target_selection_before_launch() {
         assert_eq!(sim.fog_at(PLAYER, sea), Some(engine_sim::FogCell::Visible));
         dispatch_at(&mut sim, &s, airport, "ParaDropSpecial", sea);
         assert!(find(&sim, &s, "PDPLANE").is_empty());
-        assert_eq!(charge(&sim, &s, PLAYER, "ParaDropStock"), 1);
+        assert_eq!(charge(&sim, &s, PLAYER, "Support_ParaDropStock"), 1);
         let cast = &sim.cast_sessions(airport)[0];
         sim.step(&[Command::SelectAbilityTarget {
             house: PLAYER,
@@ -183,6 +183,6 @@ fn explored_water_cancels_cost_and_retains_target_selection_before_launch() {
             "{:?}",
             sim.diagnostics()
         );
-        assert_eq!(charge(&sim, &s, PLAYER, "ParaDropStock"), 0);
+        assert_eq!(charge(&sim, &s, PLAYER, "Support_ParaDropStock"), 0);
     }
 }

@@ -12,10 +12,10 @@ fn host_order_priority_cooldown_exhaustion_and_attack_scope() {
     let (mut sim, symbols) = scenario();
     let house = HouseId(0);
     let carrier_t = symbols.template("C3FocusCarrier").unwrap();
-    let gi_t = symbols.template("GI").unwrap();
+    let gi_t = symbols.template("E1").unwrap();
     let target_t = symbols.template("C3Target").unwrap();
     let priority_t = symbols.template("C3PriorityTarget").unwrap();
-    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
+    let gi_ability = symbols.ability("Para").unwrap();
     let focus_ability = symbols.ability("C3FocusPrimary").unwrap();
     let carrier = spawn(&mut sim, carrier_t, 0, CellCoord { x: 10, y: 10 });
     let gi = spawn(&mut sim, gi_t, 0, CellCoord { x: 9, y: 10 });
@@ -183,7 +183,7 @@ fn ground_and_air_gunners_fire_independently_inside_a_host() {
     );
     let gi = spawn(
         &mut sim,
-        symbols.template("GI").unwrap(),
+        symbols.template("E1").unwrap(),
         0,
         CellCoord { x: 9, y: 10 },
     );
@@ -228,7 +228,7 @@ fn ground_and_air_gunners_fire_independently_inside_a_host() {
         .find(|&&id| sim.template(id) == symbols.template("C3AirTarget"))
         .copied()
         .unwrap();
-    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
+    let gi_ability = symbols.ability("Para").unwrap();
     let air_ability = symbols.ability("C3AirShot").unwrap();
     let mut saw_ground = false;
     let mut saw_air = false;

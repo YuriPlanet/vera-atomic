@@ -720,10 +720,10 @@ mod tests {
 
     #[test]
     fn named_screen_shortcuts_can_be_unbound_and_share_the_command_bar() {
-        let key = "Select.Controlled";
-        let selector = ToolName::new("Controlled").unwrap();
+        let key = "Select.TemporaryControl";
+        let selector = ToolName::new("TemporaryControl").unwrap();
         let action = Action::Select(selector);
-        let ini = "[Hotkeys]\nSelect.Controlled=Unbound";
+        let ini = "[Hotkeys]\nSelect.TemporaryControl=Unbound";
         let keys = Hotkeys::parse("keys", ini).unwrap();
         assert_eq!(keys.selectors().collect::<Vec<_>>(), [selector]);
         assert_eq!(keys.binding(action), None);

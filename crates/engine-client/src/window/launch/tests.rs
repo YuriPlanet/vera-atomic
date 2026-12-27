@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::window::pack_hud::hud_id;
 
 #[test]
 fn cncnet_speed_and_audio_levels_are_client_only() {
@@ -45,8 +46,8 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
         .unwrap()
         .unwrap();
     let panels = sidebar.panel_info();
-    assert!(panels.iter().any(|panel| panel.name == "Orders"));
-    let orders_panel = sidebar.panel_id("Orders").unwrap();
+    assert!(panels.iter().any(|panel| panel.name == "Panel_Orders"));
+    let orders_panel = sidebar.panel_id("Panel_Orders").unwrap();
     assert!(sidebar.set_active_panel(orders_panel));
     let config = files.canvas(&compiled.symbols).unwrap();
     config
@@ -71,26 +72,21 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
     assert!(files.validate_tools(&hotkeys, &config, None).is_err());
 
     for side in (0..=9).chain([u32::MAX]) {
-        let theme = match side {
-            5..=8 => "Soviet",
-            9 => "Yuri",
-            _ => "Allied",
-        };
         let node = |name: &str| config.nodes.iter().find(|node| node.name == name).unwrap();
         let layout = CanvasLayout::resolve_filtered(&config, [1160, 620], side, |id| {
             !matches!(config.node(id).unwrap().widget, Widget::Overlay(_))
         })
         .unwrap();
         assert!(
-            layout.node(node(&format!("{theme}Side")).id).is_some(),
+            layout.node(node(hud_id(side, "side")).id).is_some(),
             "side {side}"
         );
-        for other in ["Allied", "Soviet", "Yuri"]
+        for other in [0, 5, 9]
             .into_iter()
-            .filter(|&n| n != theme)
+            .filter(|&id| hud_id(id, "side") != hud_id(side, "side"))
         {
             assert!(
-                layout.node(node(&format!("{other}Side")).id).is_none(),
+                layout.node(node(hud_id(other, "side")).id).is_none(),
                 "side {side}"
             );
         }
@@ -98,7 +94,10 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
             .iter()
             .enumerate()
         {
-            let tab = node(&format!("{theme}Tab{index}Btn"));
+            let tab = node(hud_id(
+                side,
+                ["tab_0_btn", "tab_1_btn", "tab_2_btn", "tab_3_btn"][index],
+            ));
             assert!(
                 matches!(&tab.widget, Widget::Button(button) if button.action == Action::CommandAction((*action).into()))
             );
@@ -113,7 +112,7 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
                 "side {side} {action}"
             );
         }
-        let grid = node(&format!("{theme}Slots"));
+        let grid = node(hud_id(side, "slots"));
         assert!(matches!(&grid.widget, Widget::SlotGrid(grid) if grid.panel == PanelRef::Active));
         let first = &layout.node(grid.id).unwrap().slots[0];
         let center = [
@@ -128,14 +127,14 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
             )),
             Some(grid.id)
         );
-        let orders = node("Orders");
+        let orders = node("Widget_Orders");
         assert!(
-            matches!(&orders.widget, Widget::Button(button) if button.action == Action::SwitchPanel("Orders".into()))
+            matches!(&orders.widget, Widget::Button(button) if button.action == Action::SwitchPanel("Panel_Orders".into()))
         );
         assert!(layout.node(orders.id).is_none());
         let menu = CanvasLayout::resolve_filtered(&config, [1160, 620], side, |id| {
             let node = config.node(id).unwrap();
-            !matches!(&node.widget, Widget::Overlay(overlay) if !matches!(node.name.as_str(),"SettingsOverlay" | "PlayPane") && !overlay.initially_open)
+            !matches!(&node.widget, Widget::Overlay(overlay) if !matches!(node.name.as_str(),"Widget_SettingsOverlay" | "Widget_PlayPane") && !overlay.initially_open)
         }).unwrap();
         let rect = menu.node(orders.id).unwrap().rect;
         let center = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
@@ -146,7 +145,7 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
             )),
             Some(orders.id)
         );
-        let radar = &config.images[&format!("{theme}RadarArt")];
+        let radar = &config.images[hud_id(side, "image_radar_art")];
         assert!(matches!(
             CanvasAssets::default()
                 .draw(
@@ -208,4 +207,77 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
     apply_pack_defaults(&mut layout_only, &discovered);
     assert_eq!(layout_only.sidebar, Some(pack.join("sidebar.ini")));
     assert_eq!(layout_only.ui_layout, Some(PathBuf::from("custom-ui.ini")));
+}
+
+#[test]
+fn explicit_hud_presets_resolve_the_loaded_sidebar_tools_and_optional_counters() {
+    use crate::ui_canvas::{Action, BarValue, TextValue, Widget};
+    use engine_schema::{RuleSources, compile_layers};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let pack = root.join("scenarios/skirmish-pack");
+    let discovered = support::cncnet::discover_pack(Some(&pack))
+        .unwrap()
+        .unwrap();
+    let sources = RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let mut reference = None;
+    for (preset, themes) in [("ui-modern-default.ini", 1), ("ui-yr-classic.ini", 3)] {
+        let mut paths = ConfigPaths {
+            ui_layout: Some(root.join("src/window/hud").join(preset)),
+            ..Default::default()
+        };
+        apply_pack_defaults(&mut paths, &discovered);
+        let files = paths.read().unwrap();
+        let sidebar = files
+            .sidebar(&compiled.rules, &compiled.symbols, None)
+            .unwrap()
+            .unwrap();
+        let canvas = files.canvas(&compiled.symbols).unwrap();
+        canvas
+            .validate_context(&compiled.rules, Some(&sidebar.panel_info()))
+            .unwrap();
+        files
+            .validate_tools(&files.hotkeys().unwrap(), &canvas, Some(&sidebar))
+            .unwrap();
+
+        // Optional references can compile successfully while displaying no values.
+        let mut tools = 0;
+        let mut funds = Vec::new();
+        let mut power = Vec::new();
+        for node in &canvas.nodes {
+            match &node.widget {
+                Widget::Button(button) if matches!(&button.action, Action::CommandAction(id) if id.starts_with("Tool.")) =>
+                {
+                    tools += 1;
+                }
+                Widget::SidebarReadout(r) => {
+                    funds.push(r.money.as_ref().unwrap().id.unwrap());
+                    power.push((
+                        r.supply.as_ref().unwrap().id.unwrap(),
+                        r.demand.as_ref().unwrap().id.unwrap(),
+                    ));
+                }
+                Widget::CounterText(text) => {
+                    if let TextValue::Counter(counter) = &text.value {
+                        funds.push(counter.id.unwrap());
+                    }
+                }
+                Widget::CounterBar(bar) => {
+                    if let BarValue::SupplyDemand { supply, demand, .. } = &bar.value {
+                        power.push((supply.id.unwrap(), demand.id.unwrap()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            (tools, funds.len(), power.len()),
+            (2 * themes, themes, themes),
+            "{preset}"
+        );
+        for values in funds.into_iter().zip(power) {
+            assert_eq!(*reference.get_or_insert(values), values, "{preset}");
+        }
+    }
 }

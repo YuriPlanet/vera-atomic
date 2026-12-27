@@ -20,6 +20,13 @@
 | 自动化与本地练习 | [scene.ini](scene.ini) 与 [scenario.map](scenario.map) 配成三方场景。`--scenario skirmish-pack` 从这里启动，复用实战规则与表现。[专题配置](testing/)由各自的[测试入口](../../src/app/skirmish/pack/)显式追加。 |
 | 切换测试范围 | [全科技映射](testing/all-tech.ini) 与[可选玩法](rules/profiles/)由同步脚本加入部署副本。普通实战包、测试方和可选包分开验收。 |
 
+## 命名与查找
+
+- 沿用原版注册名。美国大兵查 `E1`，灰熊坦克查 `MTNK`。模型、图像、调色盘和语音仍按实际资产名读取，文件名可以与注册名不同。
+- 对象独有的操作和派生物以对象名开头，如 `DRED_Train`、`DredLauncher_Projectile`。多个对象共用的规则以功能开头，如 `Economy_Credits`、`Rank_Experience`。地图对象和测试用例分别按实际用途分组。
+- 规则预设以 `YR` 开头并写明用途。以 `YRTrainUnit` 为例，同一宿主可以选择显式预设或 `TrainUnit.*` 裸键中的一种写法。修改参数时对照该预设的 `PresetCompat` 映射。
+- 生产卡、规则按钮和下单技能共用对应的操作名。分隔注释标明对象或预设，便于从注册名查到其他功能文件中的同一对象。
+
 <a id="dreadnought"></a>
 
 ## 用无畏舰追一条生产链
@@ -28,23 +35,23 @@
 
 ```mermaid
 flowchart LR
-    Yard["NAYARD · 船厂"] -->|Abilities| Train["TrainDRED"]
-    Train -->|Train.Product| Hull["DRED · 舰体"]
-    Hull -->|Abilities| Gun["DREDPrimary"]
-    Hull -->|Abilities| Elite["DREDPrimaryElite"]
-    Gun -->|Shot.Round| Round["RoundDREDPrimary"]
-    Round --> Motion["MotionDREDPrimary"]
-    Round --> Impact["Spread1p5Ground · DreadImpact · DMISLWH"]
-    TrainPreset["YRTrain"] -.-> Train
-    LaunchPreset["YRLaunch"] -.-> Gun
-    RoundPreset["YRRound"] -.-> Round
+    Yard["NAYARD · 船厂"] -->|Abilities| Train["DRED_Train"]
+    Train -->|TrainUnit.Product| Hull["DRED · 舰体"]
+    Hull -->|Abilities| Gun["DredLauncher"]
+    Hull -->|Abilities| Elite["DRED_PrimaryElite"]
+    Gun -->|FireProjectile.Round| Round["DredLauncher_Projectile"]
+    Round --> Motion["DredLauncher_Flight"]
+    Round --> Impact["Blast_1p5Ground · Value_DreadImpact · DMISLWH"]
+    TrainPreset["YRTrainUnit"] -.-> Train
+    LaunchPreset["YRFireProjectile"] -.-> Gun
+    RoundPreset["YRProjectileImpact"] -.-> Round
     Button["生产卡与 UiButton"] -.-> Train
     Art["舰体图层与发射点"] -.-> Hull
     Cue["发射动画与声音"] -.-> Round
 ```
 
-1. **找生产者**。在[海军名录](rules/units/fleet.ini)找 `[Entity:NAYARD]` 的 `Abilities`，再找 `[Ability:TrainDRED]`。`Train.Queue`、`Train.Cost`、`Train.Frames` 来自[生产预设](yr-core/rules/production.ini)。核对实际厂、科技条件、队列和费用，再核对[生产卡](sidebar/production.ini)的 `RuleButton` 与 `Ability`。
-2. **找武器**。从 `[Entity:DRED]` 的 `Abilities` 转到[舰载导弹](rules/weapons/missiles.ini)。`Shot.Round` 由[战斗预设](yr-core/rules/combat.ini)映射到发射操作，`YRRound` 组合运动、影响范围、伤害表达式与弹头。改精英武器时一并检查 `CooldownKey`。
+1. **找生产者**。在[海军名录](rules/units/fleet.ini)找 `[Entity:NAYARD]` 的 `Abilities`，再找 `[Ability:DRED_Train]`。`TrainUnit.Queue`、`TrainUnit.Cost`、`TrainUnit.Frames` 来自[生产预设](yr-core/rules/production.ini)。核对实际厂、科技条件、队列和费用，再核对[生产卡](sidebar/production.ini)的 `RuleButton` 与 `Ability`。
+2. **找武器**。从 `[Entity:DRED]` 的 `Abilities` 转到[舰载导弹](rules/weapons/missiles.ini)。`FireProjectile.Round` 由[战斗预设](yr-core/rules/combat.ini)映射到发射操作，`YRProjectileImpact` 组合运动、影响范围、伤害表达式与弹头。改精英武器时一并检查 `CooldownKey`。
 3. **找画面与声音**。[舰船外观](visuals/units/fleet.ini)绑定舰体、发射点、空载层与两种导弹。[船厂动画](visuals/structures/shipyards.ini)响应生产交付。[海军声音](audio/fleet.ini)分别按单位和发射弹体匹配。外部配置按名访问的规则符号要有公开绑定。
 
 ## 其他跨文件关系

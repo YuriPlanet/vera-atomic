@@ -30,7 +30,7 @@ fn center(at: CellCoord) -> Position {
 
 impl Scenario {
     fn new(side: u32) -> Self {
-        Self::new_with_resource(side, "OreField")
+        Self::new_with_resource(side, "TileResource_OreField")
     }
 
     fn new_with_resource(side: u32, resource_name: &str) -> Self {
@@ -162,9 +162,9 @@ impl Scenario {
 
     fn build(&mut self, yard: EntityId, name: &str, at: CellCoord) -> EntityId {
         assert!(self.find(name, 0).is_none());
-        self.request(yard, &format!("Build{name}"));
+        self.request(yard, &format!("{name}_Build"));
         let blueprint = self.wait_for(name, 2500);
-        self.request(blueprint, "PlaceBuilding");
+        self.request(blueprint, "Ability_PlaceBuilding");
         self.target(blueprint, AbilityTarget::Cell(at));
         assert_eq!(
             self.sim.position(blueprint).unwrap().cell_floor(),
@@ -178,7 +178,7 @@ impl Scenario {
         self.sim
             .counter(
                 ScopeTarget::House(HouseId(house)),
-                self.symbols.counter("Money").unwrap(),
+                self.symbols.counter("Economy_Credits").unwrap(),
             )
             .unwrap()
     }
@@ -188,8 +188,8 @@ impl Scenario {
 fn deploying_gi_preserves_its_cell_and_neighboring_infantry_subcell() {
     let mut s = Scenario::new(0);
     let at = cell(8, 8);
-    let first = s.spawn("GI", 0, at);
-    let neighbor = s.spawn("GI", 0, at);
+    let first = s.spawn("E1", 0, at);
+    let neighbor = s.spawn("E1", 0, at);
     let first_slot = s.sim.ground_subcell(first).unwrap();
     let neighbor_slot = s.sim.ground_subcell(neighbor).unwrap();
     let neighbor_position = s.sim.position(neighbor).unwrap();
@@ -198,9 +198,9 @@ fn deploying_gi_preserves_its_cell_and_neighboring_infantry_subcell() {
     assert_eq!(neighbor_slot.0, at);
     assert_ne!(first_slot.1, neighbor_slot.1);
 
-    s.request(first, "GIDeploy");
+    s.request(first, "E1_Deploy");
     assert!(!s.sim.is_alive(first), "GI deployment did not transform");
-    let deployed = s.find("GI_Deployed", 0).expect("deployed GI");
+    let deployed = s.find("E1_FormDeployed", 0).expect("deployed GI");
     let deployed_slot = s
         .sim
         .ground_subcell(deployed)
@@ -212,13 +212,13 @@ fn deploying_gi_preserves_its_cell_and_neighboring_infantry_subcell() {
     assert_eq!(s.sim.position(neighbor), Some(neighbor_position));
     assert_eq!(s.sim.health(neighbor), neighbor_health);
 
-    let third = s.spawn("GI", 0, at);
+    let third = s.spawn("E1", 0, at);
     let third_slot = s.sim.ground_subcell(third).unwrap();
     assert_eq!(third_slot.0, at);
     assert_ne!(third_slot.1, deployed_slot.1);
     assert_ne!(third_slot.1, neighbor_slot.1);
 
-    s.request(deployed, "GIUndeploy");
+    s.request(deployed, "E1_Undeploy");
     assert!(
         !s.sim.is_alive(deployed),
         "GI undeployment did not transform"
@@ -226,7 +226,7 @@ fn deploying_gi_preserves_its_cell_and_neighboring_infantry_subcell() {
     let restored = s
         .sim
         .entities()
-        .find(|&id| id != neighbor && id != third && s.sim.template(id) == s.symbols.template("GI"))
+        .find(|&id| id != neighbor && id != third && s.sim.template(id) == s.symbols.template("E1"))
         .expect("restored GI");
     let restored_slot = s.sim.ground_subcell(restored).unwrap();
     assert_eq!(restored_slot.0, at);
@@ -256,27 +256,27 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
         (
             0,
             "AMCV",
-            "Deploy",
+            "AMCV_Deploy",
             "GACNST",
             "GAPOWR",
             "GAREFN",
             "CMIN",
-            "ChronoOre",
+            "Counter_ChronoOre",
             "GAPILE",
-            "GI",
+            "E1",
             "GAWEAP",
-            "GTNK",
+            "MTNK",
             "AMRADR",
         ),
         (
             1,
             "SMCV",
-            "DeploySoviet",
+            "SMCV_Deploy",
             "NACNST",
             "NAPOWR",
             "NAREFN",
             "HARV",
-            "WarOre",
+            "Counter_WarOre",
             "NAHAND",
             "E2",
             "NAWEAP",
@@ -285,7 +285,7 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
         ),
     ] {
         let mut s = Scenario::new(side);
-        let money = s.symbols.counter("Money").unwrap();
+        let money = s.symbols.counter("Economy_Credits").unwrap();
         s.sim
             .step(&[Command::AddCounter {
                 target: ScopeTarget::House(HouseId(0)),
@@ -318,30 +318,30 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
         );
         assert_eq!(s.money(1), 0);
         let barracks = s.build(yard, barracks, cell(21, 4));
-        s.request(barracks, &format!("Train{infantry}"));
+        s.request(barracks, &format!("{infantry}_Train"));
         let soldier = s.wait_for(infantry, 2500);
-        if infantry == "GI" {
-            s.request(soldier, "GIDeploy");
+        if infantry == "E1" {
+            s.request(soldier, "E1_Deploy");
             assert!(!s.sim.is_alive(soldier));
-            let deployed = s.wait_for("GI_Deployed", 5);
-            s.request(deployed, "GIUndeploy");
+            let deployed = s.wait_for("E1_FormDeployed", 5);
+            s.request(deployed, "E1_Undeploy");
             assert!(!s.sim.is_alive(deployed));
-            s.wait_for("GI", 5);
+            s.wait_for("E1", 5);
         }
         let service = if side == 0 { "ENGINEER" } else { "SENGINEER" };
-        s.request(barracks, &format!("Train{service}"));
+        s.request(barracks, &format!("{service}_Train"));
         let engineer = s.wait_for(service, 2500);
         let engineer_cell = s.sim.position(engineer).unwrap().cell_floor();
         s.sim
             .step(&[Command::Spawn {
-                template: s.symbols.template("NeutralMarker").unwrap(),
+                template: s.symbols.template("Terrain_NeutralMarker").unwrap(),
                 house: HouseId(1),
                 position: center(cell(50, 50)),
             }])
             .unwrap();
         let oil = s.spawn("CAOILD", 1, cell(engineer_cell.x + 2, engineer_cell.y));
         s.sim.set_presentation_enabled(true);
-        s.request(engineer, "CaptureBuilding");
+        s.request(engineer, "Engineer_Capture");
         s.target(engineer, AbilityTarget::Entity(oil));
         assert_eq!(s.sim.owner(oil), Some(HouseId(1)));
         let before_capture = s.money(0);
@@ -380,7 +380,7 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
         s.sim.set_presentation_enabled(false);
         assert_eq!(s.money(1), 0);
         let factory = s.build(yard, factory, cell(25, 2));
-        s.request(factory, &format!("Train{tank}"));
+        s.request(factory, &format!("{tank}_Train"));
         s.wait_for(tank, 2500);
         assert!(!s.sim.radar_enabled(HouseId(0)));
         s.build(yard, radar, cell(12, 8));
@@ -389,7 +389,7 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
             "{radar} should operate with sufficient power"
         );
         let before_sale = s.money(0);
-        s.request(plant, "SellBuilding");
+        s.request(plant, "Structure_Sell");
         assert!(!s.sim.is_alive(plant));
         assert!(s.money(0) >= before_sale + if side == 0 { 400 } else { 300 });
         assert!(
@@ -402,7 +402,7 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
 
 #[test]
 fn both_tanks_explore_and_fire_using_pack_sight_and_weapons() {
-    for (side, tank, target) in [(0, "GTNK", "HTNK"), (1, "HTNK", "GTNK")] {
+    for (side, tank, target) in [(0, "MTNK", "HTNK"), (1, "HTNK", "MTNK")] {
         let mut s = Scenario::new(side);
         let attacker = s.spawn(tank, 0, cell(5, 25));
         let enemy = s.spawn(target, 1, cell(25, 25));
@@ -446,7 +446,7 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
             "GAREFN",
             "AMRADR",
             "ATESLA",
-            "PrismDefenseFire",
+            "PrismShot",
         ),
         (
             1,
@@ -455,11 +455,11 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
             "NAREFN",
             "NARADR",
             "TESLA",
-            "TeslaDefenseFire",
+            "Ability_TeslaDefenseFire",
         ),
     ] {
         let mut s = Scenario::new(side);
-        let money = s.symbols.counter("Money").unwrap();
+        let money = s.symbols.counter("Economy_Credits").unwrap();
         s.sim
             .step(&[Command::AddCounter {
                 target: ScopeTarget::House(HouseId(0)),
@@ -475,11 +475,11 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
         assert_eq!(
             s.sim.counter(
                 ScopeTarget::Entity(gun),
-                s.symbols.counter("PowerUse").unwrap()
+                s.symbols.counter("Power_Consumption").unwrap()
             ),
             Some(75)
         );
-        let supply = s.symbols.counter("PowerSupply").unwrap();
+        let supply = s.symbols.counter("Power_Supply").unwrap();
         let available = s
             .sim
             .counter(ScopeTarget::House(HouseId(0)), supply)
@@ -492,7 +492,7 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
             }])
             .unwrap();
         // Keep the target away from the refinery's active ore-hauling route.
-        let target = s.spawn("GI", 1, cell(14, 15));
+        let target = s.spawn("E1", 1, cell(14, 15));
         let hp = s.sim.health(target).unwrap().0;
         s.sim.set_presentation_enabled(true);
         for _ in 0..100 {
@@ -534,11 +534,19 @@ fn powered_beam_defenses_are_built_and_obey_the_power_gate() {
 #[test]
 fn defenses_require_placement_and_sentry_requires_power() {
     for (side, mcv, deploy, yard, power, barracks, defense) in [
-        (0, "AMCV", "Deploy", "GACNST", "GAPOWR", "GAPILE", "GAPILL"),
+        (
+            0,
+            "AMCV",
+            "AMCV_Deploy",
+            "GACNST",
+            "GAPOWR",
+            "GAPILE",
+            "GAPILL",
+        ),
         (
             1,
             "SMCV",
-            "DeploySoviet",
+            "SMCV_Deploy",
             "NACNST",
             "NAPOWR",
             "NAHAND",
@@ -546,7 +554,7 @@ fn defenses_require_placement_and_sentry_requires_power() {
         ),
     ] {
         let mut s = Scenario::new(side);
-        let money = s.symbols.counter("Money").unwrap();
+        let money = s.symbols.counter("Economy_Credits").unwrap();
         s.sim
             .step(&[Command::AddCounter {
                 target: ScopeTarget::House(HouseId(0)),
@@ -559,7 +567,7 @@ fn defenses_require_placement_and_sentry_requires_power() {
         let yard = s.wait_for(yard, 5);
         let plant = s.build(yard, power, cell(12, 4));
         s.build(yard, barracks, cell(16, 4));
-        s.request(yard, &format!("Build{defense}"));
+        s.request(yard, &format!("{defense}_Build"));
         let blueprint = s.wait_for(defense, 2500);
         let enemy = s.spawn("AMCV", 1, cell(10, 8));
         let initial = s.sim.health(enemy).unwrap().0;
@@ -571,14 +579,14 @@ fn defenses_require_placement_and_sentry_requires_power() {
             initial,
             "unplaced {defense} fired"
         );
-        s.request(blueprint, "PlaceBuilding");
+        s.request(blueprint, "Ability_PlaceBuilding");
         s.target(blueprint, AbilityTarget::Cell(cell(12, 9)));
         for _ in 0..80 {
             s.sim.step(&[]).unwrap();
         }
         let powered = s.sim.health(enemy).unwrap().0;
         assert!(powered < initial, "powered {defense} failed to fire");
-        s.request(plant, "SellBuilding");
+        s.request(plant, "Structure_Sell");
         let low_start = s.sim.health(enemy).unwrap().0;
         for _ in 0..100 {
             s.sim.step(&[]).unwrap();
@@ -603,21 +611,13 @@ fn defenses_require_placement_and_sentry_requires_power() {
 #[test]
 fn low_power_slows_and_restoring_power_resumes_real_infantry_production() {
     for (side, mcv, deploy, yard, power, barracks, infantry) in [
-        (0, "AMCV", "Deploy", "GACNST", "GAPOWR", "GAPILE", "GI"),
-        (
-            1,
-            "SMCV",
-            "DeploySoviet",
-            "NACNST",
-            "NAPOWR",
-            "NAHAND",
-            "E2",
-        ),
+        (0, "AMCV", "AMCV_Deploy", "GACNST", "GAPOWR", "GAPILE", "E1"),
+        (1, "SMCV", "SMCV_Deploy", "NACNST", "NAPOWR", "NAHAND", "E2"),
     ] {
         let mut durations = Vec::new();
         for low_power in [false, true] {
             let mut s = Scenario::new(side);
-            let money = s.symbols.counter("Money").unwrap();
+            let money = s.symbols.counter("Economy_Credits").unwrap();
             s.sim
                 .step(&[Command::AddCounter {
                     target: ScopeTarget::House(HouseId(0)),
@@ -631,13 +631,13 @@ fn low_power_slows_and_restoring_power_resumes_real_infantry_production() {
             let plant = s.build(yard, power, cell(12, 4));
             let barracks = s.build(yard, barracks, cell(16, 4));
             if low_power {
-                s.request(plant, "SellBuilding");
+                s.request(plant, "Structure_Sell");
                 for _ in 0..16 {
                     s.sim.step(&[]).unwrap();
                 }
             }
             let start = s.sim.frame();
-            s.request(barracks, &format!("Train{infantry}"));
+            s.request(barracks, &format!("{infantry}_Train"));
             let soldier = s.wait_for(infantry, 1000);
             durations.push(s.sim.frame() - start);
             if low_power {
@@ -647,7 +647,7 @@ fn low_power_slows_and_restoring_power_resumes_real_infantry_production() {
                     s.sim.step(&[]).unwrap();
                 }
                 let start = s.sim.frame();
-                s.request(barracks, &format!("Train{infantry}"));
+                s.request(barracks, &format!("{infantry}_Train"));
                 s.wait_for(infantry, 1000);
                 let restored = s.sim.frame() - start;
                 assert!(
@@ -669,26 +669,26 @@ fn manual_gem_order_delivers_value_for_both_refinery_miners() {
         (
             0,
             "AMCV",
-            "Deploy",
+            "AMCV_Deploy",
             "GACNST",
             "GAPOWR",
             "GAREFN",
             "CMIN",
-            "ChronoGem",
+            "Counter_ChronoGem",
         ),
         (
             1,
             "SMCV",
-            "DeploySoviet",
+            "SMCV_Deploy",
             "NACNST",
             "NAPOWR",
             "NAREFN",
             "HARV",
-            "WarGem",
+            "Counter_WarGem",
         ),
     ] {
-        let mut s = Scenario::new_with_resource(side, "GemField");
-        let money = s.symbols.counter("Money").unwrap();
+        let mut s = Scenario::new_with_resource(side, "TileResource_GemField");
+        let money = s.symbols.counter("Economy_Credits").unwrap();
         s.sim
             .step(&[Command::AddCounter {
                 target: ScopeTarget::House(HouseId(0)),
@@ -705,7 +705,9 @@ fn manual_gem_order_delivers_value_for_both_refinery_miners() {
         let gem = TileResourceId(
             s.symbols
                 .iter()
-                .find(|entry| entry.kind == RuleKind::TileResource && entry.name == "GemField")
+                .find(|entry| {
+                    entry.kind == RuleKind::TileResource && entry.name == "TileResource_GemField"
+                })
                 .unwrap()
                 .id,
         );

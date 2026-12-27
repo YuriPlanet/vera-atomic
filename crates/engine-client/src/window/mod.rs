@@ -28,6 +28,9 @@ mod loop_events;
 mod minimap;
 mod outcome;
 mod overlay;
+#[cfg(test)]
+#[path = "../../tests/fixtures/pack_hud.rs"]
+mod pack_hud;
 mod popups;
 mod reload;
 mod settings;

@@ -113,7 +113,7 @@ mod tests {
         let ini = VisualConfig::read(scenario_file("visuals.ini")).unwrap();
         let config =
             VisualConfig::compile("visuals.ini", &ini, &pack.rules, &pack.symbols).unwrap();
-        let style = config.beam_styles["pulseray"];
+        let style = config.beam_styles["beam_pulseray"];
         assert_eq!(style.color, [0, 255, 0]);
         assert_eq!(style.core, style.color);
         assert!(!style.fade);

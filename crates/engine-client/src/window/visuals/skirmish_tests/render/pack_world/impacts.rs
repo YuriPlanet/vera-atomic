@@ -9,7 +9,7 @@ use super::*;
 #[ignore = "requires local retail assets and GPU"]
 fn retail_skirmish_rhino_shell_contact() {
     let (mut w, actor) = duel("HTNK", |_| {});
-    let shell = w.host.symbols().template("RhinoShell").unwrap().0;
+    let shell = w.host.symbols().template("120mm_Projectile").unwrap().0;
     let mut fire = None;
     let mut impact = None;
     let mut target = None;
@@ -47,7 +47,7 @@ fn retail_skirmish_rhino_shell_contact() {
             )
             .unwrap();
         for s in w.visuals.animation_pool.take_sounds() {
-            if s.name == "ShellImpact" && s.start {
+            if s.name == "Anim_ShellImpact" && s.start {
                 reports += 1;
                 assert_eq!(Some(i), impact);
             }
@@ -75,7 +75,7 @@ fn retail_skirmish_rhino_shell_contact() {
                 .animations
                 .clips
                 .iter()
-                .position(|c| c.name == "ShellImpact")
+                .position(|c| c.name == "Anim_ShellImpact")
                 .unwrap();
             let resolved = assets.resolve_animation(config, clip, i - t).unwrap();
             let sprites = w.visuals.sprites.instances.clone();
@@ -117,7 +117,7 @@ fn duel(unit: &str, edit: impl FnOnce(&mut String)) -> (World, Handle) {
 }
 
 fn duel_at(unit: &str, at: [i32; 2], edit: impl FnOnce(&mut String)) -> (World, Handle) {
-    let mut w = World::with_visuals(BATTLE, "SMCV", "DeploySoviet", "NACNST", edit);
+    let mut w = World::with_visuals(BATTLE, "SMCV", "SMCV_Deploy", "NACNST", edit);
     w.host.enable_presentation();
     let actor = Handle(spawn(&mut w, unit, PLAYER, at).to_wire());
     w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
@@ -136,9 +136,10 @@ fn duel_at(unit: &str, at: [i32; 2], edit: impl FnOnce(&mut String)) -> (World, 
 #[test]
 #[ignore = "requires local retail assets and GPU"]
 fn retail_skirmish_hit_infantry_clip() {
-    let mut w = World::match_view(BATTLE, "SMCV", "DeploySoviet", "NACNST");
+    let mut w = World::match_view(BATTLE, "SMCV", "SMCV_Deploy", "NACNST");
     w.host.enable_presentation();
-    let clouds = ["Spore", "SporeTail"].map(|name| w.host.symbols().template(name).unwrap().0);
+    let clouds =
+        ["Gas_Spore", "Gas_SporeTail"].map(|name| w.host.symbols().template(name).unwrap().0);
     // The victim must have been observed *before* a lethal instant shot.
     spawn(&mut w, "SMCV", PLAYER, [11, 9]);
     let victim = Handle(spawn(&mut w, "ENGINEER", OPPONENT, [10, 5]).to_wire());
@@ -247,7 +248,7 @@ fn retail_skirmish_hit_infantry_clip() {
                 .animations
                 .clips
                 .iter()
-                .position(|c| c.name == "InfVirus")
+                .position(|c| c.name == "Anim_InfVirus")
                 .unwrap();
             let resolved = assets
                 .resolve_animation(config, clip, visible.len() as u64)
@@ -283,7 +284,9 @@ fn retail_skirmish_hit_infantry_clip() {
 
     assert_eq!(deaths, 1);
     assert_eq!(
-        logs.iter().filter(|(_, name)| name == "InfVirus").count(),
+        logs.iter()
+            .filter(|(_, name)| name == "Anim_InfVirus")
+            .count(),
         1
     );
     assert_eq!(visible.len(), 35);
@@ -345,10 +348,10 @@ fn retail_skirmish_span_burst_is_tied_to_one_observed_shot() {
     use crate::window::visuals::Shape;
     let (mut w, _) = duel("SREF", |ini| {
         *ini = ini.replace(
-            "FireEffect.SREFPrimary=PrismMobile",
-            "FireEffect.SREFPrimary=Trace",
+            "FireEffect.Comet=Beam_PrismMobile",
+            "FireEffect.Comet=Trace",
         );
-        ini.push_str("[BeamVisual:Trace]\n@Preset=YRRailTrace\n[Emitter:SREF:Helix]\n@Preset=YRRailParticles\nOnBeam=Trace\n");
+        ini.push_str("[BeamVisual:Trace]\n@Preset=YRRailTraceStyle\n[Emitter:SREF:Helix]\n@Preset=YRRailParticlesStyle\nOnBeam=Trace\n");
     });
     let mut shots = 0;
     let mut born = None;
@@ -416,9 +419,9 @@ fn retail_skirmish_stream_and_gas_profiles() {
     let (mut w, _) = duel("SREF", |ini| {
         ini.push_str(
             r#"[Animation:Cloud]
-@Preset=YRGasClip
+@Preset=YRGasClipStyle
 [Animation:Stream]
-@Preset=YRStreamClip
+@Preset=YRStreamClipStyle
 [Emitter:SMCV:Sample]
 Mode=Point
 Animation=Cloud
@@ -426,7 +429,7 @@ Period=600
 Lifetime=112
 Velocity=0,0,0
 [Emitter:SREF:Sample]
-@Preset=YRStream
+@Preset=YRStreamStyle
 Offset=0,0,128
 Animation=Stream
 "#,

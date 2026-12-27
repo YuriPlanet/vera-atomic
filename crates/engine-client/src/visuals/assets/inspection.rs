@@ -167,7 +167,7 @@ fn retail_extension_palette_resolves_seventeen_real_sheets_with_native_fallback(
     }
     assert_eq!(images.len(), 17);
     assert_eq!(images.iter().filter(|n| n.starts_with("sqdg_")).count(), 8);
-    for clip in ["ShellImpact", "tstimpct", "IFVImpact"] {
+    for clip in ["Anim_ShellImpact", "Anim_tstimpct", "Anim_IFVImpact"] {
         let def = config
             .animations
             .clips

@@ -12,7 +12,7 @@ fn fog_session() -> ScenarioSession {
 }
 
 fn click(sidebar: &mut Sidebar, host: &SessionHost, button: &str) -> Command {
-    let panel = sidebar.panel_id("Construction").unwrap();
+    let panel = sidebar.panel_id("Panel_Construction").unwrap();
     assert!(sidebar.set_active_panel(panel));
     let caster = entity(host, "SMCV");
     let request = sidebar.ui_request(PLAYER, &[caster], None).unwrap();
@@ -91,16 +91,17 @@ fn pack_fog_sidebar_controls_power_reveal_expiry_and_reobservation() {
     );
     assert!(!sees(&initial, target));
 
-    let radar = entity(host, "MapNAPSIS");
+    let radar = entity(host, "NAPSIS_OnMap");
     for expected in [false, true] {
-        host.step(&[request(host, radar, "TogglePower")]).unwrap();
+        host.step(&[request(host, radar, "Structure_TogglePower")])
+            .unwrap();
         host.step(&[]).unwrap();
         assert_eq!(host.snapshot_for(PLAYER, None).radar_enabled, expected);
     }
     for (delta, expected) in [(1, false), (-1, true)] {
         host.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: host.symbols().counter("GridOutage").unwrap(),
+            counter: host.symbols().counter("Match_GridOutage").unwrap(),
             delta,
         }])
         .unwrap();
@@ -108,7 +109,7 @@ fn pack_fog_sidebar_controls_power_reveal_expiry_and_reobservation() {
         assert_eq!(host.snapshot_for(PLAYER, None).radar_enabled, expected);
     }
 
-    let reveal = click(&mut sidebar, host, "Survey");
+    let reveal = click(&mut sidebar, host, "Ability_Survey");
     host.step(&[reveal]).unwrap();
     let visible = host.snapshot_for(PLAYER, None);
     assert_eq!(
@@ -126,10 +127,10 @@ fn pack_fog_sidebar_controls_power_reveal_expiry_and_reobservation() {
     );
     assert!(!sees(&fogged, target));
 
-    let reveal = click(&mut sidebar, host, "Survey");
+    let reveal = click(&mut sidebar, host, "Ability_Survey");
     host.step(&[reveal]).unwrap();
     assert!(sees(&host.snapshot_for(PLAYER, None), target));
-    let cover = click(&mut sidebar, host, "RestoreShroud");
+    let cover = click(&mut sidebar, host, "Ability_RestoreShroud");
     host.step(&[cover]).unwrap();
     for _ in 0..45 {
         host.step(&[]).unwrap();

@@ -31,7 +31,7 @@ fn deploy(host: &mut SessionHost, template: &str, at: CellCoord) {
         .request(
             host,
             entity,
-            host.symbols().ability("PlaceBuilding").unwrap(),
+            host.symbols().ability("Ability_PlaceBuilding").unwrap(),
         )
         .unwrap();
     let receipt = host
@@ -57,7 +57,7 @@ fn grant(host: &mut SessionHost, mcv_start: CellCoord) {
     };
     host.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
-        counter: host.symbols().counter("PowerSupply").unwrap(),
+        counter: host.symbols().counter("Power_Supply").unwrap(),
         delta: 1800,
     }])
     .unwrap();
@@ -192,7 +192,7 @@ fn retail_support_rail_real_capture() {
             .config
             .nodes
             .iter()
-            .find(|node| node.name == "SupportRail")
+            .find(|node| node.name == "Widget_SupportRail")
             .unwrap();
         let visuals_grid = sidebar
             .canvas_grid_visuals(rail.id, frame.frame, &selected)

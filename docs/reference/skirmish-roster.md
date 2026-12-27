@@ -35,18 +35,18 @@
 
 | Side | 初始配置 | 常规分流 |
 | --- | --- | --- |
-| 0–4 盟军 | `AMCV`，`GTNK` / `GI` | 0 美国空指部，1 韩国黑鹰，2 法国巨炮，3 德国坦克杀手，4 英国狙击手。美国以外用普通空指部，韩国以外使用入侵者 |
+| 0–4 盟军 | `AMCV`，`MTNK` / `E1` | 0 美国空指部，1 韩国黑鹰，2 法国巨炮，3 德国坦克杀手，4 英国狙击手。美国以外用普通空指部，韩国以外使用入侵者 |
 | 5–8 苏联 | `SMCV`，`HTNK` / `E2` | 5 利比亚自爆卡车，6 伊拉克辐射工兵，7 古巴恐怖分子，8 苏俄磁能坦克 |
 | 9 尤里 | `PCV`，`LTNK` / `INIT` | 持有盟军或苏军兵营时分别可训练 `YADOG` 或 `YDOG`。三方工程师按国家与生产设施筛选 |
-| 10 测试侧 | 三种基地车与上述六种单位 | `OpenDesigns` 提供测试授权，仍需实际工厂。启用方法见[选包与测试阵营](testing-and-replays.md#pack-options) |
+| 10 测试侧 | 三种基地车与上述六种单位 | `Technology_OpenDesigns` 提供测试授权，仍需实际工厂。启用方法见[选包与测试阵营](testing-and-replays.md#pack-options) |
 
 <a id="playable-roster"></a>
 
 ## 已开放对象
 
-- **名称和参数**以[登记表](unit-registry.csv)的 ID、类别和科技等级为索引，括号中可见不同的 Atomic 模板名。中文名供检索。属性按生命、护甲、视野、移动速度与转速排列。建筑另列电力与占地。空项写作 `—`。
-- **费用 / 工时**取自生产技能，单位为资金和逻辑帧，15 帧为标称 1 秒。开工折扣、多厂倍率、低电及 `YRBay` 的 39 帧开门会影响实际费用或出厂时间。
-- **准入**列出主要设施和条件。`POWER`、`PROC`、`BARRACKS`、`RADAR`、`FACTORY`、`TECH` 是前置组，`SMIN` 也能满足 `PROC`。完整条件查看费用链接所指的 `Access.Requires`、`StartCondition` 和生产者挂载。
+- **名称和参数**以[登记表](unit-registry.csv)的 ID、类别和科技等级为索引，Atomic 模板沿用登记 ID。中文名供检索。属性按生命、护甲、视野、移动速度与转速排列。建筑另列电力与占地。空项写作 `—`。
+- **费用 / 工时**取自生产技能，单位为资金和逻辑帧，15 帧为标称 1 秒。开工折扣、多厂倍率、低电及 `YRDockingBay` 的 39 帧开门会影响实际费用或出厂时间。
+- **准入**列出主要设施和条件。`POWER`、`PROC`、`BARRACKS`、`RADAR`、`FACTORY`、`TECH` 是前置组，`SMIN` 也能满足 `PROC`。完整条件查看费用链接所指的 `TechnologyGate.Requires`、`StartCondition` 和生产者挂载。
 - **限额**按当前实体的 `ProductionLimit` 标注。原版 12 项正限额中，实战包给 6 座战略设施、3 名英雄和复制中心设置了上限。矿石精炼器与工业工厂允许叠加。三方作战实验室均可独立充能力场护盾。
 
 <a id="allies-live"></a>
@@ -74,7 +74,7 @@
 | `GAGAP` [裂缝产生器](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建7 | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 600 / wood / 5 / — / -100 / 1×1 | `GATECH`、`GACNST` | **基础可用** 通电每 15 帧维护 10 格遮蔽，并重盖敌方探索 | 失电移除持续遮蔽，已擦除的探索记忆不会主动恢复 |
 | `GAOREP` [矿石精炼器](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建10 | [2500 / 1566](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 900 / wood / 5 / — / -200 / 3×3 | `GATECH`、`GAREFN`、`GACNST` | **基础可用** 每座落位后给矿车交矿增加 25% 收益 | 分矿种结转余数，易主或变卖后调整归属 |
 | `GASPYSAT` [间谍卫星](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建9 | [1500 / 918](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 1000 / wood / 5 / — / -100 / 2×2 | `GATECH`、`GACNST` | **基础可用** 每 15 帧核对供电，开启全图探索、视野与雷达 | 断电撤销持续视野，保留探索记忆 |
-| `E1` (`GI`) [美国大兵](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) 步1 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 125 / none / 5 / 4·— | `GAPILE` | **基础可用** 步枪、部署与收起、驻军 | 部署前后保留经验，伏地与欢呼用于未部署形态 |
+| `E1` [美国大兵](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) 步1 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 125 / none / 5 / 4·— | `GAPILE` | **基础可用** 步枪、部署与收起、驻军 | 部署前后保留经验，伏地与欢呼用于未部署形态 |
 | `ENGINEER` [盟军工程师](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 步1 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 75 / none / 4 / 4·— | `Barracks`，盟军 5 国 | **基础可用** 占领、修满建筑、修桥与拆弹 | 己方目标优先拆弹，成功后工程师保留 |
 | `ADOG` [盟军警犬](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) 步2 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) | 100 / none / 9 / 8·— | `Barracks`，盟军 5 国 | **基础可用** 对步兵近战 | 自行识破伪装，不向周围射手共享 |
 | `GGI` [重装大兵](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) 步2 | [400 / 216](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) | 100 / none / 6 / 3·— | `GAPILE` | **基础可用** 部署后发射反装甲和防空飞弹，保留经验 | — |
@@ -83,7 +83,7 @@
 | `GHOST` [海豹部队](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) 步9 | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) | 125 / flak / 8 / 5·— | `GAPILE`、`RADAR` | **基础可用** MP5 反步兵，射程 6 格 | 支持游泳与建筑爆破 |
 | `TANY` [谭雅](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) 步9 | [1500 / 918](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) | 200 / flak / 8 / 6·— | `GAPILE`、`GATECH`，限 1 | **基础可用** 双枪反步兵与建筑爆破 | 常驻自愈。反载具趋近爆破与双枪共用射击间隔 |
 | `CMIN` [超时空采矿车](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 车1 | [1400 / 864](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 1000 / medium / 4 / 4·5 | `GAWEAP`、`PROC` | **基础可用** 混仓 20 份，50 格内预约泊位并传送返厂 | [靠泊与手测范围](../milestones/m09-map-and-naval-acceptance.md#m9-4) |
-| `MTNK` (`GTNK`) [灰熊坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) 车2 | [700 / 648](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 300 / heavy / 8 / 7·5 | `GAWEAP` | **基础可用** 105 mm 主炮、碾压与独立炮塔 | — |
+| `MTNK` [灰熊坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) 车2 | [700 / 648](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 300 / heavy / 8 / 7·5 | `GAWEAP` | **基础可用** 105 mm 主炮、碾压与独立炮塔 | — |
 | `TNKD` [坦克杀手](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) 车2 | [900 / 540](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) | 400 / heavy / 8 / 5·5 | `GAWEAP`、`RADAR`，德国 | **基础可用** `SABOT` 高穿甲直击对装甲 100% 伤害（`UltraAP`） | — |
 | `ROBO` [遥控坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) 车2 | [600 / 486](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini) | 180 / heavy / 6 / 10·5 | `GAWEAP`、`GAROBO` | **基础可用** 依赖己方机器人控制中心和电力 | 水陆通行，断电后按支撑面判断沉没 |
 | `FV` [多功能步兵车](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) 车3 | [600 / 378](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 200 / light / 8 / 10·5 | `GAWEAP` | **基础可用** 单人换装，空车对地 6 格、对空 10 格 | 四种炮塔，含心灵脉冲和[持续抹除](../../crates/engine-client/tests/yr_core_equivalence/gunners.rs) |
@@ -111,7 +111,7 @@
 | `NAMISL` [核弹发射井](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini) 建10 | [5000 / 3132](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini) | 1000 / concrete / 4 / — / -200 / 3×3 | NACNST、NATECH、房间开启，限 1 | **基础可用** 各井独立充能 9000 帧，实弹投射及辐射 | [发射与落点时序](../milestones/m10-ability-acceptance.md#nuke-timing) |
 | `NATECH` [苏军作战实验室](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建7 | [2000 / 1242](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 500 / wood / 6 / — / -100 / 3×3 | `NAWEAP`、`RADAR`、`NACNST` | **前置可用** 高级科技、核电站前置、力场护盾和技术情报 | 护盾另受供电和房间开关限制 |
 | `NAINDP` [工业工厂](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建10 | [2500 / 1566](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 1000 / wood / 4 / — / -200 / 3×3 | `NATECH`、`NAREFN`、`NACNST` | **基础可用** 载具与舰船新订单按 0.75 的设施数次方折扣 | 正工时订单开工锁价，回收按当前倍率另算 |
-| `NANRCT` [核子反应炉](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建9 | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 1000 / concrete / 5 / — / +2000 / 4×4 | `HasSovietLab` | **基础可用** 满血供电 2000，受损降额，战损爆炸并留辐射场 | 主动出售撤电，不触发战损爆炸 |
+| `NANRCT` [核子反应炉](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建9 | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 1000 / concrete / 5 / — / +2000 / 4×4 | `Technology_HasSovietLab` | **基础可用** 满血供电 2000，受损降额，战损爆炸并留辐射场 | 主动出售撤电，不触发战损爆炸 |
 | `NAWALL` [苏军围墙](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建1 | [100 / 162](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 300 / concrete / 1 / — / 0 / 1×1 | `NAHAND` | **基础可用** 阻挡、建造、出售 | 同 `GAWALL` |
 | `NABNKR` [战斗碉堡](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini) 建1 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini) | 600 / steel / 6 / — / 0 / 2×2 | `NACNST` | **基础可用** 可驻 5 名步兵，轮射，射程加 1 | 仅允许单体尺寸 1 |
 | `NALASR` [哨戒炮](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini) 建1 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 400 / steel / 7 / —·10 / 0 / 1×1 | `BARRACKS`、`NACNST` | **基础可用** `Vulcan`（50 伤/5.5 格/26 帧），无电停火（依原版 `Powered=yes`）与 `Aim.*` | — |
@@ -121,20 +121,20 @@
 | `SENGINEER` [苏军工程师](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 步1 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 75 / none / 4 / 4·— | `Barracks`，苏联 4 国 | **基础可用** 占领、修满建筑、修桥与拆弹 | 己方目标优先拆弹，成功后工程师保留 |
 | `FLAKT` [防空步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步1 | [300 / 162](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 100 / none / 5 / 4·— | `NAHAND`、`NARADR` | **基础可用** 对地 5 格抛射，对空 8 格溅射 | 按实战配置使用站立武器，无伏地预设 |
 | `DOG` [苏军警犬](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步2 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 100 / none / 9 / 8·— | `Barracks`，苏联 4 国 | **基础可用** 对步兵近战 | 自行识破伪装，不向周围射手共享 |
-| `SHK` [磁暴步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步5 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 130 / Plate / 6 / 4·— | `NAHAND` | **基础可用** 普通 3 格、精英 5 格分两道电弧，近距给同主线圈充能 | 没有 `Crushable` 标签 |
+| `SHK` [磁暴步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步5 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 130 / Plate / 6 / 4·— | `NAHAND` | **基础可用** 普通 3 格、精英 5 格分两道电弧，近距给同主线圈充能 | 没有 `Combat_Crushable` 标签 |
 | `TERROR` [恐怖分子](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/demolition.ini) 步5 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/demolition.ini) | 75 / flak / 9 / 6·— | `NAHAND`、`NARADR`，古巴 | **基础可用** 贴近引爆，225 伤害，半径 2 格 | 主动引爆与战损共用一次结算 |
 | `DESO` [辐射工兵](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步8 | [600 / 378](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 150 / plate / 6 / 4·— | `NAHAND`、`RADAR`，伊拉克 | **基础可用** 普通光束 125/6，精英 200/8，间隔 50。部署维持 500/10，收起保留军衔 | 按共享护甲、等级修正及场强结算 |
-| `BORIS` [鲍里斯](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步9 | [1500 / 918](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 200 / flak / 9 / 5·— | `HasSovietLab`，限 1 | **基础可用** AKM 连射、自愈和标定建筑空袭 | 普通 2 架、精英 4 架，按标定者独立恢复 |
+| `BORIS` [鲍里斯](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步9 | [1500 / 918](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 200 / flak / 9 / 5·— | `Technology_HasSovietLab`，限 1 | **基础可用** AKM 连射、自愈和标定建筑空袭 | 普通 2 架、精英 4 架，按标定者独立恢复 |
 | `IVAN` [疯狂伊文](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 步5 | [600 / 378](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 125 / none / 6 / 4·— | `NAHAND`、`NARADR` | **基础可用** 定时炸弹 450 帧 | 工程师可拆弹。伊文战死只结算一次自带爆炸 |
 | `V3` [V3火箭发射车](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车3 | [800 / 486](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 150 / light / 7 / 4·5 | `NAWEAP`、`NARADR` | **基础可用** 200 伤害，射程 5–18 | 单槽待发 60 帧，离架后 400 帧补充，可拦截 |
 | `HARV` [武装采矿车](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 车1 | [1400 / 864](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 1000 / medium / 4 / 4·5 | `NAWEAP`、`PROC` | **基础可用** 混仓 40 份，自卫机枪与晋升 | [倒车入场](../milestones/m09-map-and-naval-acceptance.md#m9-4) |
 | `HTNK` [犀牛坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) 车2 | [900 / 702](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 400 / heavy / 8 / 6·5 | `NAWEAP` | **基础可用** 120 mm 主炮、独立炮塔与后坐 | — |
 | `HTK` [防空履带车](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) 车3 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 180 / heavy / 8 / 8·5 | `NAWEAP` | **基础可用** 地空双武器，载员容量 5 | 可卸载，载员单体上限 2 |
 | `HIND` [雌鹿直升机](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车（扩展） | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 300 / light / 7 / 15·10 | NAWEAP（扩展） | **基础可用** 悬停机炮，内载 10 人、外吊 1 辆车 | 先放车再卸兵，嵌套射击需双层授权 |
-| `APOC` [天启坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车7 | [1750 / 1080](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 800 / heavy / 6 / 4·5 | `HasSovietLab` | **基础可用** 双联 120 mm 主炮与对空导弹 | 挂载 `Regenerating`，不要求先晋升 |
-| `SCHP` [武装直升机](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车7 | [1100 / 648](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 300 / light / 7 / 12·5 | `AdvancedTechnology` | **基础可用** 悬停机炮（35 伤 / 地空 / 6 格）+ 部署为 160mm 重炮阵地（90 伤 / 12 格 / 100 帧，精英两发），可收起复飞 | 过渡期禁射，部署期间保留同一代际、生命与军衔 |
-| `TTNK` [磁能坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车10 | [1200 / 864](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 300 / heavy / 8 / 6·5 | `HasSovietRadar`，苏俄 | **基础可用** 电弧普通 135 伤害、4 格，精英 150 伤害 | 精英射程 6 格，分 2 道 |
-| `ZEP` [基洛夫空艇](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车10 | [2000 / 1242](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 2000 / medium / 8 / 5·10 | `HasSovietLab` | **基础可用** 高空投弹，250 伤害、半径 2 格 | 常驻自愈。按标准表悬停运动，未另配主动加速命令 |
+| `APOC` [天启坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车7 | [1750 / 1080](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 800 / heavy / 6 / 4·5 | `Technology_HasSovietLab` | **基础可用** 双联 120 mm 主炮与对空导弹 | 挂载 `State_Regenerating`，不要求先晋升 |
+| `SCHP` [武装直升机](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车7 | [1100 / 648](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 300 / light / 7 / 12·5 | `Technology_AdvancedTechnology` | **基础可用** 悬停机炮（35 伤 / 地空 / 6 格）+ 部署为 160mm 重炮阵地（90 伤 / 12 格 / 100 帧，精英两发），可收起复飞 | 过渡期禁射，部署期间保留同一代际、生命与军衔 |
+| `TTNK` [磁能坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车10 | [1200 / 864](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 300 / heavy / 8 / 6·5 | `Technology_HasSovietRadar`，苏俄 | **基础可用** 电弧普通 135 伤害、4 格，精英 150 伤害 | 精英射程 6 格，分 2 道 |
+| `ZEP` [基洛夫空艇](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) 车10 | [2000 / 1242](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini) | 2000 / medium / 8 / 5·10 | `Technology_HasSovietLab` | **基础可用** 高空投弹，250 伤害、半径 2 格 | 常驻自愈。按标准表悬停运动，未另配主动加速命令 |
 | `DTRUCK` [自爆卡车](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/demolition.ini) 车10 | [1500 / 918](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/demolition.ini) | 150 / light / 5 / 5·5 | `NAWEAP`、`RADAR`，利比亚 | **基础可用** 主动自爆和被击毁共用一次死亡结算，300 伤害、半径 8，另留 100/8 的场 | 直接伤害与环境伤害分账 |
 | `SMCV` [苏军基地车](../../crates/engine-client/scenarios/skirmish-pack/rules/yards.ini) 车10 | [3000 / 1890](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 1000 / heavy / 6 / 4·5 | `NAWEAP`、`NADEPT` | **基础可用** 展开或收回建造厂，维修厂解锁重造 | — |
 
@@ -146,25 +146,25 @@
 | --- | ---: | --- | --- | --- | --- |
 | `YAPOWR` [生化反应炉](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建1 | [600 / 378](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 700 / wood / 4 / — / +150 / 2×2 | `YACNST` | **基础可用** 基础供电 150，最多 5 名步兵各加 100 | 电力按当前生命比例折算 |
 | `YAREFN` [奴隶矿场](../../crates/engine-client/scenarios/skirmish-pack/rules/economy/mining.ini) 建1 | [1750 / 1242](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 2000 / medium / 6 / — / 0 / 2×2 | `POWER`、`YACNST` | **基础可用** 管辖 5 名矿工，收放时维持所属关系，可迁矿 | — |
-| `YABRCK` [尤里兵营](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建2 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 500 / steel / 5 / — / -10 / 2×3 | `POWER`、`YACNST` | **基础可用** 尤里 `YuriInfantry` 队列训练、集结点 | 限额见各单位 |
+| `YABRCK` [尤里兵营](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建2 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 500 / steel / 5 / — / -10 / 2×3 | `POWER`、`YACNST` | **基础可用** 尤里 `QueueManager_YuriInfantry` 队列训练、集结点 | 限额见各单位 |
 | `YAWEAP` [尤里战车工厂](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建2 | [2000 / 1242](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 1000 / wood / 4 / — / -25 / 5×3 | `PROC`、`YABRCK`、`YACNST` | **基础可用** 双门放行、出厂集结与易主交接 | 同线有效工厂参与工时计算 |
 | `NAPSIS` [心灵探测器](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建3 | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 750 / wood / 10 / — / -50 / 2×2 | YACNST、PROC | **基础可用** 供电雷达、15 格反隐、识破、意图探测和主动揭幕 | 反隐与识破按半径分别判断。授权的行动线和落点警示受供电控制 |
 | `YAGRND` [部队回收站](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建9 | [600 / 378](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 900 / wood / 6 / — / -50 / 3×3 | YACNST、YAWEAP | **前置可用** 基地车重造前置，回收己方步兵和车辆，结转折算余数 | 复制由 `NACLON` 负责，被控或寄生时的组合需单验 |
 | `YAGNTC` [基因突变器](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini) 建10 | [2500 / 1566](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini) | 1000 / concrete / 5 / — / -200 / 3×3 | `YACNST`、`YATECH`、房间开启，限 1 | **基础可用** 充能 4500 帧，半径 5 格，合格目标致死后延迟生成狂兽人 | 按弹头与目标资格结算 |
 | `YAPSYT` [心灵控制塔](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) 建7 | [1500 / 918](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) | 455 / steel / 5 / — / -100 / 1×1 | NAPSIS | **基础可用** 同时维持最多 3 条控制关系 | 失电释放 |
 | `YAPPET` [心灵控制器](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini) 建10 | [5000 / 3132](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini) | 1000 / concrete / 5 / — / -200 / 3×3 | YACNST、YATECH、房间开启，限 1 | **基础可用** 先范围伤害再永久接管 | 仅地面合格目标 |
-| `YATECH` [尤里作战实验室](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建8 | [2000 / 1242](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 500 / wood / 6 / — / -100 / 3×2 | `YuriFactory`、`RadarExists` | **前置可用** 高级科技、力场护盾和技术情报 | 护盾另受供电和房间开关限制 |
-| `GAFWLL` [尤里围墙](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 建2 | [100 / 162](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 300 / concrete / 1 / — / 0 / 1×1 | `YuriBarracks` | **基础可用** 尤里围墙（建造与阻挡） | 四向连接，三段损伤 |
+| `YATECH` [尤里作战实验室](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 建8 | [2000 / 1242](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 500 / wood / 6 / — / -100 / 3×2 | `Technology_YuriFactory`、`Match_RadarExists` | **前置可用** 高级科技、力场护盾和技术情报 | 护盾另受供电和房间开关限制 |
+| `GAFWLL` [尤里围墙](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 建2 | [100 / 162](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 300 / concrete / 1 / — / 0 / 1×1 | `Technology_YuriBarracks` | **基础可用** 尤里围墙（建造与阻挡） | 四向连接，三段损伤 |
 | `NATBNK` [坦克碉堡](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini) 建3 | [400 / 216](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini) | 1000 / steel / 6 / — / 0 / 2×2 | `YACNST` | **基础可用** 进驻 1 辆车，射程加 2 | 就位期间禁止开火 |
-| `YAGGUN` [盖特机炮](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 建4 | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 810 / steel / 10 / —·10 / -50 / 1×1 | `HasBarracks` | **基础可用** 地空独立冷却，三档盖特机炮，普通阈值 200/400/600，精英减半 | 失去目标或断电逐帧降档 |
-| `INIT` [尤里新兵](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 步1 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 100 / none / 9 / 4·— | `YABRCK` | **基础可用** 近距心灵燃烧直击（25 伤/4.5 格 `SAFlame`）、`YRCrawl` | — |
+| `YAGGUN` [盖特机炮](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 建4 | [1000 / 594](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 810 / steel / 10 / —·10 / -50 / 1×1 | `Technology_HasBarracks` | **基础可用** 地空独立冷却，三档盖特机炮，普通阈值 200/400/600，精英减半 | 失去目标或断电逐帧降档 |
+| `INIT` [尤里新兵](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 步1 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 100 / none / 9 / 4·— | `YABRCK` | **基础可用** 近距心灵燃烧直击（25 伤/4.5 格 `SAFlame`）、`YRProneInfantry` | — |
 | `YURIPR` [尤里改](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) 步10 | [1500 / 918](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) | 150 / flak / 9 / 6·— | YABRCK、YATECH，限 1 | **基础可用** 单控含合法建筑，五格震波 | 限额一名 |
 | `YURI` [尤里复制人](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) 步10 | [800 / 486](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) | 100 / none / 12 / 4·— | YABRCK、NAPSIS | **基础可用** 单控与三格震波 | 可用秘密实验室临时授权 |
 | `YENGINEER` [尤里工程师](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 步1 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | 75 / none / 4 / 4·— | `Barracks`，尤里 | **基础可用** 占领、修满建筑、修桥与拆弹 | 己方目标优先拆弹，成功后工程师保留 |
 | `VIRUS` [病毒狙击手](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 步1 | [700 / 432](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 100 / none / 9 / 4·— | `YABRCK`、`RADAR` | **基础可用** 射程 10 格，125 伤害，隐蔽开火 | 毒云接触按实际支承面与同格目标结算 |
 | `YADOG` [盟军警犬](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 步2 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 100 / none / 9 / 8·— | 占领 `GAPILE`，尤里 | **基础可用** 近战撕咬步兵（30 伤） | 自行识破伪装，不向周围射手共享 |
 | `YDOG` [苏军警犬](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 步2 | [200 / 108](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 100 / none / 9 / 8·— | 占领 `NAHAND`，尤里 | **基础可用** 近战撕咬步兵（30 伤） | 自行识破伪装，不向周围射手共享 |
-| `BRUTE` [狂兽人](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 步5 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 200 / plate / 8 / 6·— | `YABRCK` | **基础可用** 步兵与载具分别使用两种近战武器 | 有自愈，未挂 `Crushable` 和 `Susceptible` |
+| `BRUTE` [狂兽人](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 步5 | [500 / 270](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 200 / plate / 8 / 6·— | `YABRCK` | **基础可用** 步兵与载具分别使用两种近战武器 | 有自愈，未挂 `Combat_Crushable` 和 `Control_Susceptible` |
 | `SMIN` [机动奴隶矿场](../../crates/engine-client/scenarios/skirmish-pack/rules/economy/mining.ini) 车1 | [1750 / 864](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 2000 / medium / 4 / 3·5 | `YAWEAP` | **基础可用** 寻矿、抵达后展开并派出矿工 | — |
 | `LTNK` [狂风坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 车2 | [700 / 648](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 300 / heavy / 8 / 7·5 | `YAWEAP` | **基础可用** 抛射主炮、独立炮塔与碾压 | — |
 | `MIND` [精神控制车](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) 车2 | [1750 / 1080](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) | 500 / heavy / 9 / 4·5 | YAWEAP、YATECH | **基础可用** 维持多目标控制，超过 3 个后按档过载 | 过载及上限详见[协作与心控验收](../milestones/m10-ability-acceptance.md) |
@@ -243,17 +243,17 @@
 | 注册名或模板 | 对象 | 进入地图后的行为 |
 | --- | --- | --- |
 | `CAOILD` | 科技油井 | 首占 +1000，每 100 帧 +20。详见[经济规则](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) |
-| `MapNAPSIS`、`NAPSYB` | 心灵探测器、心灵信标 | 前者有供电雷达、探测与主动揭幕，后者有预置、供电与环境表现，无有效半径时不绘制范围圈 |
+| `NAPSIS_OnMap`、`NAPSYB` | 心灵探测器、心灵信标 | 前者有供电雷达、探测与主动揭幕，后者有预置、供电与环境表现，无有效半径时不绘制范围圈 |
 | `TREE01..36`、路灯、路牌、交通灯、电杆、墓碑、扬声器 | 60 种单格地形 | 占格、可破坏，受击不会自动起火 |
 | `TIBTRE01..03` | 3 种矿柱 | 周期挑选有产矿空间的邻格 |
-| `MapGAWALL` 等 8 种墙，`MapCRATE`、`MapWCRATE` | 实体覆盖物 | [墙体连接与损伤](../milestones/m09-map-and-naval-acceptance.md#m9-2)和[箱子与奖励](../milestones/m10-02-economy-and-garrisons-acceptance.md)分别验收 |
-| **`CAPOWR`** | 秘密发电厂（+200 电力） | `support.ini` 供电 200，占领转手/售出/摧毁同步 `PowerSupply`，并登记 `RetailStructure` 与视觉 |
-| **`CAHOSP` / `CATHOSP`** | 科技医院（占领使己方步兵持续自动回血） | 共享 `TechHospital` 来源标签与 `InfantryTechAccess`，50 帧脉冲治疗 20，失去最后医院撤销，保留 `RetailStructure` 与视觉 |
-| **`CAMACH`** | 科技机械商店（占领使己方载具持续自动回血） | `TechMachineShop` 来源授予 `MachineTechAccess`，75 帧脉冲治疗 5，视觉与地图登记已接 |
+| `GAWALL_OnMap` 等 8 种墙，`CRATE`、`WCRATE` | 实体覆盖物 | [墙体连接与损伤](../milestones/m09-map-and-naval-acceptance.md#m9-2)和[箱子与奖励](../milestones/m10-02-economy-and-garrisons-acceptance.md)分别验收 |
+| **`CAPOWR`** | 秘密发电厂（+200 电力） | `support.ini` 供电 200，占领转手/售出/摧毁同步 `Power_Supply`，并登记 `RetailStructure` 与视觉 |
+| **`CAHOSP` / `CATHOSP`** | 科技医院（占领使己方步兵持续自动回血） | 共享 `Support_TechHospital` 来源标签与 `Support_InfantryTechAccess`，50 帧脉冲治疗 20，失去最后医院撤销，保留 `RetailStructure` 与视觉 |
+| **`CAMACH`** | 科技机械商店（占领使己方载具持续自动回血） | `Support_TechMachineShop` 来源授予 `Support_MachineTechAccess`，75 帧脉冲治疗 5，视觉与地图登记已接 |
 | **`CAOUTP`** | 科技前哨站（防空武器 + 入坪修车） | 占领后接敌，来车预约、入坪，到位后按实际维修扣费 |
 | **`CAAIRP`** | 科技机场（占领提供地图空降增援） | 多来源共享伞降充能，最后一座丢失撤权，三方分别投送 6 / 9 / 6 人 |
 | **`CASLAB`** | 秘密实验室（生成时绑定一项奖励） | 夺回不重抽。八种奖励及固定配置见[授予规则](../manual/09-presets-and-examples.md#lab-grant)，不改变渗透取得的永久科技 |
-| `CABHUT` | 桥头维修小屋 | 三方工程师可使用 [RestorePassage](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 修复关联通道 |
+| `CABHUT` | 桥头维修小屋 | 三方工程师可使用 [Engineer_RestoreBridge](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 修复关联通道 |
 
 <a id="derived-forms"></a>
 
@@ -263,33 +263,33 @@
 
 | 原版宿主 | 原版关系 → 对象 | 类型 | 实战包处理 |
 | --- | --- | --- | --- |
-| `Building GAREFN` | `FreeUnit` → `CMIN` | 载具 | 矿厂落成触发 `FreeCMIN` |
-| `Building NAREFN` | `FreeUnit` → `HARV` | 载具 | 矿厂落成触发 `FreeHARV` |
-| `Building YAREFN` | `UndeploysInto` → `SMIN` | 载具 | `PackHub` 打包切换回移动车，保留奴隶关联 |
-| `Building YAREFN` | `Enslaves` → `SLAV` | 步兵 | `StaffHub` 维持最多 5 名矿奴，采矿交货回所属矿厂 |
-| `Infantry DESO` | `DeployFire` → `DESO` | 模式 | 变为 `DESO_Deployed` 并维持辐射场，收起后已有场继续衰减 |
-| `Infantry E1` | `DeployFire` → `E1` | 模式 | `GIDeploy`/`GIUndeploy` 沙袋形态，继承 `CombatXP` |
-| `Infantry GGI` | `DeployFire` → `GGI` | 模式 | `GGIDeploy`/`GGIUndeploy` 防空飞弹炮台，继承 `CombatXP` |
+| `Building GAREFN` | `FreeUnit` → `CMIN` | 载具 | 矿厂落成触发 `Ability_FreeCMIN` |
+| `Building NAREFN` | `FreeUnit` → `HARV` | 载具 | 矿厂落成触发 `Ability_FreeHARV` |
+| `Building YAREFN` | `UndeploysInto` → `SMIN` | 载具 | `Ability_PackHub` 打包切换回移动车，保留奴隶关联 |
+| `Building YAREFN` | `Enslaves` → `SLAV` | 步兵 | `Ability_StaffHub` 维持最多 5 名矿奴，采矿交货回所属矿厂 |
+| `Infantry DESO` | `DeployFire` → `DESO` | 模式 | 变为 `DESO_FormDeployed` 并维持辐射场，收起后已有场继续衰减 |
+| `Infantry E1` | `DeployFire` → `E1` | 模式 | `E1_Deploy`/`E1_Undeploy` 沙袋形态，继承 `Rank_Experience` |
+| `Infantry GGI` | `DeployFire` → `GGI` | 模式 | `GGI_Deploy`/`GGI_Undeploy` 防空飞弹炮台，继承 `Rank_Experience` |
 | `Infantry YURI` | `DeployFire` → `YURI` | 模式 | 使用主动技能释放震波 |
 | `Infantry YURIPR` | `DeployFire` → `YURIPR` | 模式 | 使用主动技能释放震波 |
-| `Vehicle AMCV` | `DeploysInto` → `GACNST` | 建筑 | `Deploy` 变身为 4×4 建造厂（可 `RepackAllied`） |
-| `Vehicle BSUB` | `Spawns` → `CMISL` | 飞机 | `RoundCMISL` 和精英变体，见[发射配置](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini) |
+| `Vehicle AMCV` | `DeploysInto` → `GACNST` | 建筑 | `AMCV_Deploy` 变身为 4×4 建造厂（可 `GACNST_Repack`） |
+| `Vehicle BSUB` | `Spawns` → `CMISL` | 飞机 | `CMISL_Projectile` 和精英变体，见[发射配置](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini) |
 | `Vehicle CAOS` | `DeployFire` → `CAOS` | 模式 | 部署主动喷放混乱毒气 |
 | `Vehicle CARRIER` | `Spawns` → `HORNET` | 飞机 | 三槽服务机位、单次扫射支付、分次放行、返航维护与 600 帧战损替补 |
 | `Vehicle CMIN` | `UnloadingClass` → `CMON` | 载具 | 卸矿时仅替换车身图像 |
 | `Vehicle DEST` | `Spawns` → `ASW` | 飞机 | 单槽服务机位、反潜投弹与 400 帧战损替补 |
-| `Vehicle DRED` | `Spawns` → `DMISL` | 飞机 | `RoundDREDPrimary` 和精英变体，见[发射配置](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini) |
+| `Vehicle DRED` | `Spawns` → `DMISL` | 飞机 | `DredLauncher_Projectile` 和精英变体，见[发射配置](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini) |
 | `Vehicle HARV` | `UnloadingClass` → `HORV` | 载具 | 卸矿时仅替换车身图像 |
-| `Vehicle PCV` | `DeploysInto` → `YACNST` | 建筑 | `DeployYard` 变身为 4×4 建造厂（可 `RepackYard`） |
+| `Vehicle PCV` | `DeploysInto` → `YACNST` | 建筑 | `PCV_Deploy` 变身为 4×4 建造厂（可 `YACNST_Repack`） |
 | `Vehicle SCHP` | `UnloadingClass` → `SCHD` | 载具 | 降落后切换 `SCHD`，折叠动画可正逆播 |
 | `Vehicle SCHP` | `DeployFire` → `SCHP` | 模式 | 同一实体展开为 160 mm 重炮，收起后复飞 |
-| `Vehicle SMCV` | `DeploysInto` → `NACNST` | 建筑 | `DeploySoviet` 变身为 4×4 建造厂（可 `RepackSoviet`） |
-| `Vehicle SMIN` | `DeploysInto` → `YAREFN` | 建筑 | `UnpackHub` / 抵矿触发展开为矿厂 |
+| `Vehicle SMCV` | `DeploysInto` → `NACNST` | 建筑 | `SMCV_Deploy` 变身为 4×4 建造厂（可 `NACNST_Repack`） |
+| `Vehicle SMIN` | `DeploysInto` → `YAREFN` | 建筑 | `Ability_UnpackHub` / 抵矿触发展开为矿厂 |
 | `Vehicle SMIN` | `Enslaves` → `SLAV` | 步兵 | `SMIN` 与 `YAREFN` 共用奴隶关联 (`FollowTransform`) |
-| `Vehicle V3` | `Spawns` → `V3ROCKET` | 飞机 | `RoundV3Primary` 和精英变体，见[发射配置](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini) |
+| `Vehicle V3` | `Spawns` → `V3ROCKET` | 飞机 | `V3Launcher_Projectile` 和精英变体，见[发射配置](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini) |
 
 ### 维护与核对
 
 - [生产清单测试](../../crates/engine-client/tests/yr_core_equivalence/pack_layout.rs)对照编译后的生产宿主、按钮、开放状态和总数。保留 `playable-roster`、`locked-roster` 和 `neutral-and-forms` 三个分区以及首列原版 ID。
 - [静态登记脚本](../../scripts/check-yr-roster.py)检查登记、附属关系和素材来源。生产入口、素材解码、真实操作分别验收，不能由其中一项推出其他项。
-- 明文模板中直接挂载 `YRCrawl()` 的有 `GGI`、`GHOST`、`SNIPE`、`TANY`、`GI`、`E2`、`SPY`、`CCOMAND`、`CIVAN`、`PTROOP`、`CLEG`、`SHK`、`INIT`、`VIRUS`。其他预设也可组合伏地行为，素材帧覆盖须单独核验。
+- 明文模板中直接挂载 `YRProneInfantry()` 的有 `GGI`、`GHOST`、`SNIPE`、`TANY`、`E1`、`E2`、`SPY`、`CCOMAND`、`CIVAN`、`PTROOP`、`CLEG`、`SHK`、`INIT`、`VIRUS`。其他预设也可组合伏地行为，素材帧覆盖须单独核验。

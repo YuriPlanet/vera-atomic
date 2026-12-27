@@ -45,8 +45,8 @@ fn skirmish_oil_capture_button_footprint_income_and_replay() {
             .len(),
         4
     );
-    let ability = symbols.ability("CaptureBuilding").unwrap();
-    let money = symbols.counter("Money").unwrap();
+    let ability = symbols.ability("Engineer_Capture").unwrap();
+    let money = symbols.counter("Economy_Credits").unwrap();
     let oil = host
         .sim()
         .entities()
@@ -89,7 +89,7 @@ fn skirmish_oil_capture_button_footprint_income_and_replay() {
     let mut sidebar = Sidebar::new(
         SidebarConfig::compile("sidebar.ini", &sidebar_text, host.rules(), host.symbols()).unwrap(),
     );
-    assert!(sidebar.set_active_panel(sidebar.panel_id("Orders").unwrap()));
+    assert!(sidebar.set_active_panel(sidebar.panel_id("Panel_Orders").unwrap()));
     let request = sidebar
         .ui_request(HouseId(0), &[engineer], Some(engineer))
         .unwrap();
@@ -103,7 +103,7 @@ fn skirmish_oil_capture_button_footprint_income_and_replay() {
     );
     let id = symbols
         .iter()
-        .find(|s| s.kind == engine_schema::RuleKind::UiButton && s.name == "CaptureBuilding")
+        .find(|s| s.kind == engine_schema::RuleKind::UiButton && s.name == "Engineer_Capture")
         .unwrap()
         .id;
     let button = layout

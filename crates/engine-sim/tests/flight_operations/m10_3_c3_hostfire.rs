@@ -17,32 +17,32 @@ const LAYER: &str = r#"
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=1
-Tags=Combatant,MatchAsset
+Tags=Combat_Unit,Match_Asset
 
 [Entity:C3Outer]
 Vitality.MaxHP=100000
 Vitality.Armor=Heavy
 Vision.Radius=12
-@Preset=YRMotorUnit(Motion=Drive4Turn5),YRVehiclePassenger(Size=6)
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5),YRVehicleSlot(Size=6)
 Container.Capacity=10
 Container.SizeLimit=6
 Container.FireFromHost=yes
 Container.NestedFire=yes
 Container.RangeBonus=4
-Tags=Machine,TroopCarrier,OpenCarrier
-Abilities=ExitCarrier
+Tags=Combat_Machine,Transport_TroopCarrier,Garrison_OpenCarrier
+Abilities=Ability_ExitCarrier
 
 [Entity:C3ClosedOuter]
 Vitality.MaxHP=100000
 Vitality.Armor=Heavy
 Vision.Radius=12
-@Preset=YRMotorUnit(Motion=Drive4Turn5),YRVehiclePassenger(Size=6)
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5),YRVehicleSlot(Size=6)
 Container.Capacity=10
 Container.SizeLimit=6
 Container.FireFromHost=yes
 Container.RangeBonus=4
-Tags=Machine,TroopCarrier,OpenCarrier
-Abilities=ExitCarrier
+Tags=Combat_Machine,Transport_TroopCarrier,Garrison_OpenCarrier
+Abilities=Ability_ExitCarrier
 "#;
 
 fn position_cells(x: f64, y: f64) -> Position {
@@ -232,7 +232,7 @@ fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
         );
         let gi = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             CellCoord { x: 11, y: 10 },
         );
@@ -260,19 +260,15 @@ fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
             100_000 - 29,
             "25 scaled once by 1.2 with fixed-point truncation"
         );
-        assert!(fired(
-            &sim,
-            bfrt,
-            symbols.ability("GIDeployedPrimary").unwrap()
-        ));
-        assert!(!fired(&sim, bfrt, symbols.ability("GIPrimary").unwrap()));
+        assert!(fired(&sim, bfrt, symbols.ability("Para").unwrap()));
+        assert!(!fired(&sim, bfrt, symbols.ability("E1_Primary").unwrap()));
     }
     // Standalone GI without the host bonus cannot reach 5.75.
     {
         let (mut sim, symbols) = scenario();
         let gi = spawn_at(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             position_cells(10.5, 10.5),
         );
@@ -286,7 +282,7 @@ fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
             sim.step(&[]).unwrap();
         }
         assert_eq!(sim.health(target), Some((100_000, 100_000)));
-        assert!(!fired(&sim, gi, symbols.ability("GIPrimary").unwrap()));
+        assert!(!fired(&sim, gi, symbols.ability("E1_Primary").unwrap()));
     }
     // Nested outer with +4 only passes through the direct BFRT: no double bonus.
     for (nested, target_x, expect_hit) in [(true, 16, true), (true, 19, false), (false, 16, false)]
@@ -308,7 +304,7 @@ fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
         );
         let gi = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             CellCoord { x: 13, y: 10 },
         );
@@ -329,7 +325,7 @@ fn gi_fires_only_through_a_direct_authorized_carrier_and_bonuses_apply_once() {
             assert_eq!(sim.health(target), Some((start, 100_000)));
         }
         assert!(
-            !fired(&sim, bfrt, symbols.ability("BFRTPrimary").unwrap()),
+            !fired(&sim, bfrt, symbols.ability("BFRT_Primary").unwrap()),
             "a container body does not borrow its host port"
         );
     }
@@ -355,7 +351,7 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         );
         let gi = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             CellCoord { x: 9, y: 12 },
         );
@@ -379,8 +375,8 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         let mut saw_body = false;
         for _ in 0..60 {
             sim.step(&[]).unwrap();
-            saw_gi |= fired(&sim, bfrt, symbols.ability("GIDeployedPrimary").unwrap());
-            saw_body |= fired(&sim, bfrt, symbols.ability("BFRTPrimary").unwrap());
+            saw_gi |= fired(&sim, bfrt, symbols.ability("Para").unwrap());
+            saw_body |= fired(&sim, bfrt, symbols.ability("BFRT_Primary").unwrap());
         }
         assert!(
             saw_gi,
@@ -389,7 +385,7 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         );
         assert!(
             !saw_body,
-            "BFRT's own BFRTPrimary must not fire while slung"
+            "BFRT's own BFRT_Primary must not fire while slung"
         );
     }
     // GI directly aboard HIND: HIND has no FireFromHost.
@@ -404,7 +400,7 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         );
         let gi = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             CellCoord { x: 7, y: 12 },
         );
@@ -421,12 +417,8 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         );
         for _ in 0..40 {
             sim.step(&[]).unwrap();
-            assert!(!fired(&sim, gi, symbols.ability("GIPrimary").unwrap()));
-            assert!(!fired(
-                &sim,
-                hind,
-                symbols.ability("GIDeployedPrimary").unwrap()
-            ));
+            assert!(!fired(&sim, gi, symbols.ability("E1_Primary").unwrap()));
+            assert!(!fired(&sim, hind, symbols.ability("Para").unwrap()));
         }
     }
     // Empty FV and crewed FV inside BFRT: vehicle gun never uses the outer port.
@@ -448,7 +440,7 @@ fn nested_hind_sling_allows_inner_gi_but_direct_hind_passengers_and_vehicle_gunn
         if crew {
             let gi = spawn(
                 &mut sim,
-                symbols.template("GI").unwrap(),
+                symbols.template("E1").unwrap(),
                 0,
                 CellCoord { x: 12, y: 10 },
             );
@@ -489,9 +481,9 @@ fn five_alternate_ports_follow_eight_host_facings_and_altitude() {
     let (mut sim, symbols) = scenario();
     let house = HouseId(0);
     let bfrt_t = symbols.template("BFRT").unwrap();
-    let gi_t = symbols.template("GI").unwrap();
+    let gi_t = symbols.template("E1").unwrap();
     let target_t = symbols.template("C3Target").unwrap();
-    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
+    let gi_ability = symbols.ability("Para").unwrap();
     let bfrt = spawn(&mut sim, bfrt_t, 0, CellCoord { x: 12, y: 12 });
     let mut gunners = Vec::new();
     for at in [
@@ -636,7 +628,7 @@ fn five_alternate_ports_follow_eight_host_facings_and_altitude() {
     );
     let gi = spawn(
         &mut sim,
-        symbols.template("GI").unwrap(),
+        symbols.template("E1").unwrap(),
         0,
         CellCoord { x: 9, y: 12 },
     );
@@ -656,7 +648,7 @@ fn five_alternate_ports_follow_eight_host_facings_and_altitude() {
         "{:?}",
         sim.ability_diagnostics()
     );
-    let gi_ability = symbols.ability("GIDeployedPrimary").unwrap();
+    let gi_ability = symbols.ability("Para").unwrap();
     let mut airborne = false;
     sim.step(&[Command::Move {
         house,

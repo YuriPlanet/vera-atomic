@@ -28,12 +28,12 @@ fn with_players(side: u32, houses: u32, setup: impl Fn(&mut Sim, &Symbols)) -> (
 
 fn shield(sim: &mut Sim, s: &Symbols) {
     sim.step(&[spawn(s, PLAYER, "SMCV", 11, 11)]).unwrap();
-    request(sim, s, unit(sim, s, "SMCV"), "DeploySoviet");
+    request(sim, s, unit(sim, s, "SMCV"), "SMCV_Deploy");
     sim.step(&[
         spawn(s, PLAYER, "NAIRON", 2, 2),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("PowerSupply").unwrap(),
+            counter: s.counter("Power_Supply").unwrap(),
             delta: 200,
         },
     ])
@@ -92,7 +92,7 @@ fn final_overload_band_does_not_wrap_at_fifty_and_releases_every_survivor() {
 
 fn twins(sim: &mut Sim, s: &Symbols) {
     sim.step(&[spawn(s, PLAYER, "AMCV", 11, 11)]).unwrap();
-    request(sim, s, unit(sim, s, "AMCV"), "Deploy");
+    request(sim, s, unit(sim, s, "AMCV"), "AMCV_Deploy");
     for (name, x, y) in [("GAPOWR", 15, 10), ("GAWEAP", 10, 5), ("GAWEAP", 10, 15)] {
         sim.step(&[spawn(s, PLAYER, name, 2, 2)]).unwrap();
         let id = find(sim, s, name)
@@ -138,7 +138,7 @@ fn single_line_finish(
 fn money(m: &Match, s: &Symbols) -> [i64; 2] {
     [PLAYER, OTHER].map(|h| {
         m.sims[0]
-            .counter(ScopeTarget::House(h), s.counter("Money").unwrap())
+            .counter(ScopeTarget::House(h), s.counter("Economy_Credits").unwrap())
             .unwrap()
     })
 }
@@ -146,7 +146,7 @@ fn request_order(m: &mut Match, s: &Symbols, id: EntityId) {
     m.step(&[Command::RequestAbility {
         house: PLAYER,
         caster: id.into(),
-        ability: s.ability("TrainGTNK").unwrap(),
+        ability: s.ability("MTNK_Train").unwrap(),
     }]);
 }
 fn take(m: &mut Match, s: &Symbols, factory: EntityId) -> EntityId {
@@ -186,7 +186,7 @@ fn only_the_paid_exit_moves_between_two_house_queues() {
     assert_eq!(q.len(), 2);
     let finish = q[0].due_frame.unwrap();
     advance(&mut m, finish);
-    assert_eq!(m.sims[0].releasing_product(a), s.template("GTNK"));
+    assert_eq!(m.sims[0].releasing_product(a), s.template("MTNK"));
     let source = take(&mut m, &s, a);
     let incoming = m.sims[0].production_queue(a);
     let original = m.sims[0].production_queue(b);
@@ -230,7 +230,7 @@ fn advance(m: &mut Match, frame: u64) {
 fn tanks(m: &Match, s: &Symbols) -> Vec<HouseId> {
     let sim = &m.sims[0];
     sim.entities()
-        .filter(|&id| sim.template(id) == s.template("GTNK"))
+        .filter(|&id| sim.template(id) == s.template("MTNK"))
         .map(|id| sim.owner(id).unwrap())
         .collect()
 }
@@ -387,7 +387,7 @@ fn four_contenders_cannot_duplicate_a_paid_release() {
     assert_eq!(tanks(&m, &s), [HouseId(2)]);
     let product = sim
         .entities()
-        .find(|&id| sim.template(id) == s.template("GTNK"))
+        .find(|&id| sim.template(id) == s.template("MTNK"))
         .unwrap();
     let Some(engine_sim::OwnerBinding::Temporary { source, since }) = sim.owner_binding(product)
     else {
@@ -409,7 +409,10 @@ fn four_contenders_cannot_duplicate_a_paid_release() {
     assert_eq!(m.sims[0].owner(product), Some(winner));
     for i in 0..=4 {
         assert_eq!(
-            m.sims[0].counter(ScopeTarget::House(HouseId(i)), s.counter("Money").unwrap()),
+            m.sims[0].counter(
+                ScopeTarget::House(HouseId(i)),
+                s.counter("Economy_Credits").unwrap()
+            ),
             Some(if i == 0 { old - 700 } else { 0 })
         );
     }

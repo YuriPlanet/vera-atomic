@@ -89,13 +89,28 @@ pub(super) fn check(gpu: &TestRenderer, state: &mut CanvasState, mut ctx: FrameC
         assert_eq!(spec.frame, index);
         assert_eq!(state.assets.image_size(spec), Some([436, 112]));
     }
-    let menu = id(state, "SettingsOverlay");
+    let menu = id(state, "Widget_SettingsOverlay");
     state.toggle(menu);
     state.invalidate_presented();
     for (button, page, child, label) in [
-        ("PlayPage", "PlayPane", "Orders", "单位指令"),
-        ("AudioPage", "AudioPane", "ScoreVolume", "音乐"),
-        ("DisplayPage", "DisplayPane", "UiScale", "界面大小"),
+        (
+            "Widget_PlayPage",
+            "Widget_PlayPane",
+            "Widget_Orders",
+            "单位指令",
+        ),
+        (
+            "Widget_AudioPage",
+            "Widget_AudioPane",
+            "Widget_ScoreVolume",
+            "音乐",
+        ),
+        (
+            "Widget_DisplayPage",
+            "Widget_DisplayPane",
+            "Widget_UiScale",
+            "界面大小",
+        ),
     ] {
         let render = |state: &mut CanvasState, ctx: &mut FrameContext<'_>| {
             draw_for_frame(
@@ -126,11 +141,11 @@ pub(super) fn check(gpu: &TestRenderer, state: &mut CanvasState, mut ctx: FrameC
                 "{name}"
             );
         };
-        if page != "PlayPane" && !state.open.contains(&id(state, "PlayPane")) {
-            state.toggle(id(state, "PlayPane"))
+        if page != "Widget_PlayPane" && !state.open.contains(&id(state, "Widget_PlayPane")) {
+            state.toggle(id(state, "Widget_PlayPane"))
         }
         let previous = render(state, &mut ctx);
-        if page == "PlayPane" {
+        if page == "Widget_PlayPane" {
             let face = state
                 .layout
                 .as_ref()
@@ -139,7 +154,7 @@ pub(super) fn check(gpu: &TestRenderer, state: &mut CanvasState, mut ctx: FrameC
                 .unwrap()
                 .rect;
             capture_page(gpu, &ctx, &previous, "options", Some(face));
-            for disabled in ["SaveGame", "LoadGame", "DeleteGame"] {
+            for disabled in ["Widget_SaveGame", "Widget_LoadGame", "Widget_DeleteGame"] {
                 let node = id(state, disabled);
                 assert!(state.disabled.contains(&node));
                 assert!(!state.eligible_now(ctx.host, ctx.selection, node, ctx.sidebar.as_deref()));
@@ -167,6 +182,6 @@ pub(super) fn check(gpu: &TestRenderer, state: &mut CanvasState, mut ctx: FrameC
         assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { text, .. } | SidebarDraw::Text { text, .. } if text.contains(label))),"{label}");
         state.toggle(pane);
     }
-    state.toggle(id(state, "PlayPane"));
+    state.toggle(id(state, "Widget_PlayPane"));
     state.toggle(menu);
 }

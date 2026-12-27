@@ -45,7 +45,7 @@ fn world() -> (SessionHost, AudioConfig, AudioFeedback) {
 fn power(host: &SessionHost, house: HouseId, delta: i64) -> Command {
     Command::AddCounter {
         target: ScopeTarget::House(house),
-        counter: host.symbols().counter("PowerSupply").unwrap(),
+        counter: host.symbols().counter("Power_Supply").unwrap(),
         delta,
     }
 }
@@ -79,7 +79,7 @@ fn destroyer_sonar_distinguishes_new_contacts_from_continuous_observation() {
     };
     let commands = [
         power(&host, LOCAL_HOUSE, 600),
-        spawn(&host, LOCAL_HOUSE, "MapNAPSIS", 4, 6),
+        spawn(&host, LOCAL_HOUSE, "NAPSIS_OnMap", 4, 6),
         spawn(&host, RIVAL, "SUB", 32, 10),
     ];
     tick(&mut host, &commands, LOCAL_HOUSE, true, false);
@@ -110,17 +110,17 @@ fn destroyer_sonar_distinguishes_new_contacts_from_continuous_observation() {
 fn intelligence_voices_select_the_listener_and_the_actual_result() {
     let (host, cfg, _) = world();
     for (tag, expected) in [
-        ("SiteAcquired", "072"),
-        ("SiteLost", "072"),
-        ("Infiltrated", "073"),
-        ("ResearchCopied", "074"),
-        ("GridDisabled", "075"),
-        ("RadarDisabled", "089"),
-        ("ReserveSeized", "090"),
-        ("ResearchLost", "092"),
-        ("RadarSabotaged", "093"),
-        ("ReserveStolen", "094"),
-        ("GridSabotaged", "095"),
+        ("Economy_SiteAcquired", "072"),
+        ("Economy_SiteLost", "072"),
+        ("Specialist_Infiltrated", "073"),
+        ("Specialist_ResearchCopied", "074"),
+        ("Specialist_GridDisabled", "075"),
+        ("Specialist_RadarDisabled", "089"),
+        ("Specialist_ReserveSeized", "090"),
+        ("Specialist_ResearchLost", "092"),
+        ("Specialist_RadarSabotaged", "093"),
+        ("Specialist_ReserveStolen", "094"),
+        ("Specialist_GridSabotaged", "095"),
     ] {
         let event = AudioEvent::Notice(host.symbols().tag(tag).unwrap().0);
         for (side, stem) in [(0, "ceva"), (5, "csof"), (9, "cyur")] {
@@ -161,7 +161,7 @@ fn site(host: &mut SessionHost, house: HouseId, name: &str, x: i32, y: i32) -> E
     }
     host.step(&[spawn(host, house, name, 2, 2)]).unwrap();
     let building = actor(host, name);
-    host.step(&[request(host, house, building, "PlaceBuilding")])
+    host.step(&[request(host, house, building, "Ability_PlaceBuilding")])
         .unwrap();
     host.step(&[choose(
         host,
@@ -181,7 +181,7 @@ fn site(host: &mut SessionHost, house: HouseId, name: &str, x: i32, y: i32) -> E
 fn commission(host: &mut SessionHost, house: HouseId) {
     host.step(&[power(host, house, 600), spawn(host, house, "SMCV", 11, 11)])
         .unwrap();
-    host.step(&[request(host, house, actor(host, "SMCV"), "DeploySoviet")])
+    host.step(&[request(host, house, actor(host, "SMCV"), "SMCV_Deploy")])
         .unwrap();
 }
 
@@ -211,9 +211,9 @@ fn submitted_entry_and_transfer_only_notify_the_two_participants_on_success() {
             host.step(&[spawn(&host, attacker, agent, x, 10)]).unwrap();
             let entering = actor(&host, agent);
             let action = if agent == "SPY" {
-                "Infiltrate"
+                "Ability_Infiltrate"
             } else {
-                "CaptureBuilding"
+                "Engineer_Capture"
             };
             let start = request(&host, attacker, entering, action);
             let expected = format!(
@@ -388,7 +388,7 @@ fn aborted_or_blocked_ingress_never_announces_radar_loss() {
         }
         host.step(&[spawn(&host, RIVAL, "SPY", 20, 10)]).unwrap();
         let spy = actor(&host, "SPY");
-        host.step(&[request(&host, RIVAL, spy, "Infiltrate")])
+        host.step(&[request(&host, RIVAL, spy, "Ability_Infiltrate")])
             .unwrap();
         host.step(&[choose(&host, RIVAL, spy, AbilityTarget::Entity(radar))])
             .unwrap();
@@ -403,7 +403,7 @@ fn aborted_or_blocked_ingress_never_announces_radar_loss() {
             assert!(!heard.iter().any(|s| s == "cyur093"));
         }
         assert!(!host.sim().is_alive(spy));
-        let location = host.symbols().tag("IntrusionLocated").unwrap();
+        let location = host.symbols().tag("Specialist_IntrusionLocated").unwrap();
         for side in [LOCAL_HOUSE, RIVAL] {
             let notices: Vec<_> = host.sim().notices(side).map(|n| n.tag).collect();
             assert_eq!(notices, if cancel { vec![] } else { vec![location] });

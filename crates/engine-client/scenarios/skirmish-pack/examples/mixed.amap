@@ -6,71 +6,71 @@ Default=Temperate.Clear
 Start.0=3,3
 Start.1=26,15
 
-[Fill:TemperateLake]
+[Fill:Ground_TemperateLake]
 Rect=0,15,5,5
 Tile=Temperate.Water
 Subtile=0
 
-[Biome:Temperate]
+[Biome:Region_Temperate]
 TileSet=Temperate
 Rect=0,0,5,20
 
-[Fill:SnowLake]
+[Fill:Ground_SnowLake]
 Rect=5,15,5,5
 Tile=Snow.Water
 Subtile=0
 
-[Biome:Snow]
+[Biome:Region_Snow]
 TileSet=Snow
 Rect=5,0,5,20
 
-[Fill:Snow]
+[Fill:Ground_Snow]
 Rect=5,0,5,15
 Tile=Snow.Clear
 LandType=Clear
 
-[Biome:Urban]
+[Biome:Region_Urban]
 TileSet=Urban
 Rect=10,0,5,20
 
-[Fill:Urban]
+[Fill:Ground_Urban]
 Rect=10,0,5,20
 Tile=Urban.Clear
 LandType=Clear
 
-[Fill:NewUrbanLake]
+[Fill:Ground_NewUrbanLake]
 Rect=15,15,5,5
 Tile=NewUrban.Water
 Subtile=0
 
-[Biome:NewUrban]
+[Biome:Region_NewUrban]
 TileSet=NewUrban
 Rect=15,0,5,20
 
-[Fill:NewUrban]
+[Fill:Ground_NewUrban]
 Rect=15,0,5,15
 Tile=NewUrban.Clear
 LandType=Clear
 
-[Fill:DesertLake]
+[Fill:Ground_DesertLake]
 Rect=20,15,5,5
 Tile=Desert.Water
 Subtile=0
 
-[Biome:Desert]
+[Biome:Region_Desert]
 TileSet=Desert
 Rect=20,0,5,20
 
-[Fill:Desert]
+[Fill:Ground_Desert]
 Rect=20,0,5,15
 Tile=Desert.Clear
 LandType=Clear
 
-[Biome:Lunar]
+[Biome:Region_Lunar]
 TileSet=Lunar
 Rect=25,0,5,20
 
-[Fill:Lunar]
+[Fill:Ground_Lunar]
 Rect=25,0,5,20
 Tile=Lunar.Clear
 LandType=Clear
@@ -83,7 +83,7 @@ LandType=Road
 Tile=Temperate.Bridge
 
 [Paint:22,6]
-Tile=Garden.Path
+Tile=Tiles_Garden.Road_Path
 Subtile=0
 
 [Terrain]

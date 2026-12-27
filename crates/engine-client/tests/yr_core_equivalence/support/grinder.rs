@@ -83,12 +83,12 @@ fn grinder_tallies_the_vehicle_and_each_passenger_exactly_once() {
         let plant = site(&mut sim, &s, "YAGRND", 15, 10);
         sim.step(&[
             spawn(&s, PLAYER, "HTK", 16, 13),
-            spawn(&s, PLAYER, "GI", 16, 14),
+            spawn(&s, PLAYER, "E1", 16, 14),
             spawn(&s, PLAYER, "GGI", 17, 14),
         ])
         .unwrap();
         let truck = unit(&sim, &s, "HTK");
-        let crew = ["GI", "GGI"].map(|name| unit(&sim, &s, name));
+        let crew = ["E1", "GGI"].map(|name| unit(&sim, &s, name));
         for rider in crew {
             super::super::super::naval::embark(&mut sim, &s, rider, truck);
         }
@@ -104,9 +104,9 @@ fn grinder_tallies_the_vehicle_and_each_passenger_exactly_once() {
             tick(&mut sim, 1);
         }
         assert!(!sim.is_alive(truck), "{:?}", sim.diagnostics());
-        let entered = sim
-            .notices(PLAYER)
-            .filter(|notice| Some(notice.tag) == s.tag("GrinderStarted") && notice.anchor == plant);
+        let entered = sim.notices(PLAYER).filter(|notice| {
+            Some(notice.tag) == s.tag("Combat_GrinderStarted") && notice.anchor == plant
+        });
         assert_eq!(entered.count(), 1);
         assert!(!sim.notices(AGENT).any(|notice| notice.anchor == plant));
         for rider in crew {
@@ -124,24 +124,24 @@ fn grinder_distinguishes_local_shutdown_from_a_brownout() {
     let plant = site(&mut sim, &s, "YAGRND", 15, 10);
     sim.step(&[
         spawn(&s, PLAYER, "HTNK", 16, 13),
-        spawn(&s, PLAYER, "GI", 15, 13),
+        spawn(&s, PLAYER, "E1", 15, 13),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("PowerSupply").unwrap(),
+            counter: s.counter("Power_Supply").unwrap(),
             delta: -600,
         },
     ])
     .unwrap();
     let tank = unit(&sim, &s, "HTNK");
-    let gi = unit(&sim, &s, "GI");
-    let recycle = s.ability("RecycleUnit");
+    let gi = unit(&sim, &s, "E1");
+    let recycle = s.ability("Recycling_Enter");
     assert!(recycle.is_some());
-    assert!(charge(&sim, &s, PLAYER, "PowerSupply") < charge(&sim, &s, PLAYER, "PowerDemand"));
+    assert!(charge(&sim, &s, PLAYER, "Power_Supply") < charge(&sim, &s, PLAYER, "Power_Demand"));
     assert_eq!(sim.context_cast(PLAYER, tank, plant), recycle);
     assert_eq!(sim.context_cast(PLAYER, gi, plant), recycle);
     let before = funds(&sim, &s);
     approach(&mut sim, plant, tank);
-    request(&mut sim, &s, plant, "TogglePower");
+    request(&mut sim, &s, plant, "Structure_TogglePower");
     tick(&mut sim, 30);
     assert!(sim.is_alive(tank));
     assert_eq!(funds(&sim, &s), before);
@@ -150,7 +150,7 @@ fn grinder_distinguishes_local_shutdown_from_a_brownout() {
     approach(&mut sim, plant, gi);
     wait_for_entry(&mut sim, gi);
     assert_eq!(funds(&sim, &s) - before, 100);
-    request(&mut sim, &s, plant, "TogglePower");
+    request(&mut sim, &s, plant, "Structure_TogglePower");
     assert_eq!(sim.context_cast(PLAYER, tank, plant), recycle);
 }
 
@@ -192,7 +192,7 @@ fn grinder_credits_the_plant_once_for_an_allied_nested_delivery() {
         let (mut sim, s) = match_roster(input, 5, 10001, &[], 3);
         sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
         let yard = unit(&sim, &s, "SMCV");
-        request(&mut sim, &s, yard, "DeploySoviet");
+        request(&mut sim, &s, yard, "SMCV_Deploy");
         let plant = site(&mut sim, &s, "YAGRND", 15, 10);
         sim.step(&[
             Command::SetAlliance {
@@ -201,7 +201,7 @@ fn grinder_credits_the_plant_once_for_an_allied_nested_delivery() {
             },
             spawn(&s, AGENT, "LCRF", 16, 13),
             spawn(&s, AGENT, "FV", 16, 14),
-            spawn(&s, AGENT, "GI", 16, 15),
+            spawn(&s, AGENT, "E1", 16, 15),
             spawn(&s, AGENT, "AMCV", 36, 25),
         ])
         .unwrap();
@@ -212,16 +212,16 @@ fn grinder_credits_the_plant_once_for_an_allied_nested_delivery() {
         };
         let craft = guest("LCRF");
         let car = guest("FV");
-        let crew = guest("GI");
+        let crew = guest("E1");
         assert_eq!(sim.allied_houses_mask(AGENT), Some(3));
         assert!(
-            sim.observe_ability(AGENT, craft, s.ability("RecycleUnit").unwrap())
+            sim.observe_ability(AGENT, craft, s.ability("Recycling_Enter").unwrap())
                 .is_ok()
         );
         assert_eq!(sim.visible_to(AGENT, plant, &mut 50_000), Ok(true));
         assert_eq!(
             sim.context_cast(AGENT, craft, plant),
-            s.ability("RecycleUnit"),
+            s.ability("Recycling_Enter"),
             "empty allied delivery {:?}",
             sim.spatial_pose(craft)
         );
@@ -229,23 +229,23 @@ fn grinder_credits_the_plant_once_for_an_allied_nested_delivery() {
         assert_eq!(sim.context_cast(AGENT, car, plant), None);
         assert_eq!(
             sim.context_cast(AGENT, crew, car),
-            s.ability("EmbarkCarrier"),
+            s.ability("Ability_EmbarkCarrier"),
             "infantry boarding"
         );
         approach(&mut sim, car, crew);
         assert_eq!(
             sim.context_cast(AGENT, car, craft),
-            s.ability("EmbarkCarrier"),
+            s.ability("Ability_EmbarkCarrier"),
             "IFV boarding"
         );
         approach(&mut sim, craft, car);
         assert_eq!(sim.container_slots(car).count(), 1);
         assert_eq!(sim.container_slots(craft).count(), 3);
         let before = funds(&sim, &s);
-        let other = charge(&sim, &s, AGENT, "Money");
+        let other = charge(&sim, &s, AGENT, "Economy_Credits");
         assert_eq!(
             sim.context_cast(AGENT, craft, plant),
-            s.ability("RecycleUnit"),
+            s.ability("Recycling_Enter"),
             "allied processor"
         );
         approach(&mut sim, plant, craft);
@@ -253,7 +253,7 @@ fn grinder_credits_the_plant_once_for_an_allied_nested_delivery() {
         assert!(!sim.is_alive(car));
         assert!(!sim.is_alive(crew));
         assert_eq!(funds(&sim, &s) - before, 900 + 600 + 100);
-        assert_eq!(charge(&sim, &s, AGENT, "Money"), other);
+        assert_eq!(charge(&sim, &s, AGENT, "Economy_Credits"), other);
     }
 }
 
@@ -264,7 +264,8 @@ fn opposing_plant(sim: &mut Sim, s: &Symbols) {
         .entities()
         .find(|&id| sim.template(id) == s.template("NAINDP"))
         .unwrap();
-    sim.step(&[issue(s, plant, "PlaceBuilding")]).unwrap();
+    sim.step(&[issue(s, plant, "Ability_PlaceBuilding")])
+        .unwrap();
     sim.step(&[Command::SelectAbilityTarget {
         house: AGENT,
         caster: plant.into(),
@@ -319,7 +320,7 @@ fn grinder_pays_for_the_host_and_suppressed_land_parasite_once() {
             "{industrial_owner:?}"
         );
         let before = funds(&m.sims[0], &s);
-        let other = charge(&m.sims[0], &s, AGENT, "Money");
+        let other = charge(&m.sims[0], &s, AGENT, "Economy_Credits");
         for sim in &mut m.sims {
             approach(sim, plant, host);
         }
@@ -334,6 +335,6 @@ fn grinder_pays_for_the_host_and_suppressed_land_parasite_once() {
         assert_eq!(funds(&m.sims[0], &s) - before, reimbursement);
         m.until(m.frame + 60);
         assert_eq!(funds(&m.sims[0], &s) - before, reimbursement);
-        assert_eq!(charge(&m.sims[0], &s, AGENT, "Money"), other);
+        assert_eq!(charge(&m.sims[0], &s, AGENT, "Economy_Credits"), other);
     }
 }

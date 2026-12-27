@@ -122,7 +122,7 @@ fn retail_displacement_finishes_with_one_warp_and_no_body_or_link() {
     let handle = Handle(target.to_wire());
     let source = spawn(&mut w, "CLEG", OPPONENT, [7, 4]);
     let second = spawn(&mut w, "CLEG", OPPONENT, [7, 5]);
-    let away = w.host.symbols().template("WarpAway").unwrap().0;
+    let away = w.host.symbols().template("Specialist_WarpAway").unwrap().0;
     let commands = [aim(source, target), aim(second, target)];
     let mut destroys = 0;
     let mut effects = 0;

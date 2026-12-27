@@ -18,14 +18,14 @@ fn pack() -> (PathBuf, engine_schema::Compilation) {
 fn schp_pack_keeps_authored_muzzles_and_shared_identity_fields() {
     let (root, compiled) = pack();
     let schp = compiled.symbols.template("SCHP").unwrap();
-    let ground = compiled.symbols.template("SCHPDEPL").unwrap();
+    let ground = compiled.symbols.template("SCHP_FormDeployed").unwrap();
     let air = &compiled.rules.templates()[schp.0 as usize];
     let deployed = &compiled.rules.templates()[ground.0 as usize];
     assert_eq!(air.muzzle, MuzzleOffset::Body((0, 0, 50 * LEPTON)));
     // The deployed cannon rotates on its aim axis. Adding a hull offset here
     // would apply the siege muzzle twice.
     assert_eq!(deployed.muzzle, MuzzleOffset::Center);
-    for shell in ["Round160mm", "Round160mmE"] {
+    for shell in ["160mm_Projectile", "160mmE_Projectile"] {
         let id = compiled.symbols.template(shell).unwrap();
         let motion = compiled.rules.templates()[id.0 as usize].locomotor.unwrap();
         let launch = compiled.rules.locomotors[motion.0 as usize]
@@ -41,15 +41,18 @@ fn schp_pack_keeps_authored_muzzles_and_shared_identity_fields() {
     assert_eq!(air.armor, deployed.armor);
     // The trainable product receives the salvage ledger. Its stationary
     // form shares the authored price and rank fields, not the cargo quote.
-    let price = compiled.symbols.counter("StandardPrice").unwrap();
-    let rank = compiled.symbols.counter("CombatXP").unwrap();
+    let price = compiled.symbols.counter("Economy_StandardPrice").unwrap();
+    let rank = compiled.symbols.counter("Rank_Experience").unwrap();
     assert_eq!(deployed.counters, [price, rank]);
     assert_eq!(
         air.counters,
         [
             price,
-            compiled.symbols.counter("CargoValue").unwrap(),
-            compiled.symbols.counter("IndustrialCargo").unwrap(),
+            compiled.symbols.counter("Transport_CargoValue").unwrap(),
+            compiled
+                .symbols
+                .counter("Transport_IndustrialCargo")
+                .unwrap(),
             rank,
         ]
     );

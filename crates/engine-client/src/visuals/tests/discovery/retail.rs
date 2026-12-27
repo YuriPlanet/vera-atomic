@@ -27,7 +27,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             || source
                 .mount_warnings()
                 .iter()
-                .any(|w| w.contains("[Mix:ExpansionArt]"))
+                .any(|w| w.contains("[Mix:Archive_ExpansionArt]"))
     );
     eprintln!("Expansion health digits present={digits_present}");
     let raw = engine_assets::ArchiveSource::read(&source, "nukedie.shp", 8000000)
@@ -87,8 +87,8 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .any(|p| p[3] != 0),
                 "{name} {theater}"
             );
-            for key in ["DamagedBody", "Occupied"] {
-                if name == "CAWASH16" && key == "Occupied" {
+            for key in ["Layer_DamagedBody", "Layer_Occupied"] {
+                if name == "CAWASH16" && key == "Layer_Occupied" {
                     assert!(!config.layers(id.0).iter().any(|l| l.name == key));
                     continue;
                 }
@@ -145,7 +145,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     }
                 }
             }
-            if ["AMCV", "HTNK", "GTNK", "GI", "HTK", "NARADR"].contains(name) {
+            if ["AMCV", "HTNK", "MTNK", "E1", "HTK", "NARADR"].contains(name) {
                 let shadow = visual
                     .shadow
                     .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
@@ -186,9 +186,12 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 .filter(|(_, l)| {
                     matches!(l.visual.depth_mode, ShpDepthMode::Mounted(..))
                         || l.state.exit_ability.is_some()
-                        || l.name.starts_with("Crane")
+                        || l.name.starts_with("Layer_Crane")
                         || l.state.variant.is_some()
-                        || matches!(l.name.as_str(), "RepairIcon" | "BuildUp" | "DamagedBody")
+                        || matches!(
+                            l.name.as_str(),
+                            "Layer_RepairIcon" | "Layer_BuildUp" | "Layer_DamagedBody"
+                        )
                 })
             {
                 let layout = l.visual.idle;
@@ -216,7 +219,10 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                         let f = &v.frame;
                         assert!(!f.writes_depth());
                         audit_building_slot(name, &l.name, l.visual.depth_bias, f, &host);
-                        if name == "YAGGUN" && l.name == "Turret" && matches!(direction, 12 | 28) {
+                        if name == "YAGGUN"
+                            && l.name == "Layer_Turret"
+                            && matches!(direction, 12 | 28)
+                        {
                             check_housing_axis(f, theater, direction);
                         }
                         for (j, &z) in f.depth().iter().enumerate() {
@@ -243,7 +249,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             }
         }
         let radar = entity(compiled.symbols.template("NARADR").unwrap().0, false);
-        for (name, start) in [("Activity", 0), ("ActivityDamaged", 46)] {
+        for (name, start) in [("Layer_Activity", 0), ("Layer_ActivityDamaged", 46)] {
             let layers = config.layers(compiled.symbols.template("NARADR").unwrap().0);
             let index = layers.iter().position(|l| l.name == name).unwrap();
             let idle = layers[index].visual.idle;
@@ -261,7 +267,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 );
             }
         }
-        for name in ["GrizzlyShell", "RhinoShell"] {
+        for name in ["105mm_Projectile", "120mm_Projectile"] {
             let mut shell = entity(compiled.symbols.template(name).unwrap().0, false);
             shell.layer = engine_render_proto::Layer::Air;
             let shadow = assets
@@ -292,16 +298,16 @@ fn audit_building_slot(
 ) {
     let layer = layer.strip_suffix("Damaged").unwrap_or(layer);
     let (z, sort) = match (name, layer) {
-        ("CAAIRP", "Activity") => (-3, -15),
-        ("CAAIRP", "Flag") => (102, 6),
-        ("CASLAB", "Flag") => (52, 6),
-        ("YAPSYT", "Active" | "DamagedActive") => (52, -15),
-        ("NAIRON", "Ready" | "Standby") => (9, -15),
-        ("GACSPH", "Ready" | "Standby") => (22, 27),
-        ("YAGNTC", "Standby") => (202, -15),
-        ("YAGNTC", "Ready") => (52, -15),
-        ("YAPPET" | "GAWEAT", "Ready" | "Standby") => (22, 17),
-        ("NAMISL", "Ready") => (6, 17),
+        ("CAAIRP", "Layer_Activity") => (-3, -15),
+        ("CAAIRP", "Layer_Flag") => (102, 6),
+        ("CASLAB", "Layer_Flag") => (52, 6),
+        ("YAPSYT", "Layer_Active" | "Layer_DamagedActive") => (52, -15),
+        ("NAIRON", "Layer_Ready" | "Layer_Standby") => (9, -15),
+        ("GACSPH", "Layer_Ready" | "Layer_Standby") => (22, 27),
+        ("YAGNTC", "Layer_Standby") => (202, -15),
+        ("YAGNTC", "Layer_Ready") => (52, -15),
+        ("YAPPET" | "GAWEAT", "Layer_Ready" | "Layer_Standby") => (22, 17),
+        ("NAMISL", "Layer_Ready") => (6, 17),
         _ => return,
     };
     assert_eq!((bias, f.sort_adjust()), (z, sort as f32), "{name} {layer}");
@@ -415,7 +421,7 @@ fn retail_storage_profile_light_tiers() {
             let e = entity(compiled.symbols.template(name).unwrap().0, false);
             let mut total = 0;
             for (index, layer) in cfg.layers(e.template_id).iter().enumerate() {
-                if !layer.name.starts_with("Lights") {
+                if !layer.name.starts_with("Layer_Lights") {
                     continue;
                 }
                 total += 1;

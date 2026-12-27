@@ -89,7 +89,7 @@
 
 - **[M9-2 地图生态](milestones/m09-map-and-naval-acceptance.md#m9-2)**。地图基底持有固有通行属性，资源只写入分页瓦片，可毁障碍、矿柱和预置箱使用原生实体。包声明地形映射时，离线工具报告未映射项并跳过，不将缺失的对象固化为阻挡。天然岩石或桥位上的地形物消失时保留基底限制。围墙按可见快照维护相邻四格，队色和帧选择不参与仿真。矿柱的周期、延迟、筛格和箱子的接触奖励均由 INI 组合。
 - **[M9-3 桥隧](milestones/m09-map-and-naval-acceptance.md#m9-3)**。地图保存分段表面、控制位置及有向连接。仿真复用现有占位事务，定时通过仅持有出口租约，途中退出空间观察。通行时间、开闭与延后命令影响后续状态，地形阴影和洞口遮光仅在客户端采样。
-- **[M9-5 基础海军与两栖运输](milestones/m09-map-and-naval-acceptance.md#m9-5)**。待放蓝图保留生产者临时锚点。预览和落位以 `Footprint.Adjacent`、`Footprint.Surfaces` 与基地邻接条件判断临岸水域。出口以 `ExitSurfaces` 与产物通行条件取交集。三阵营船厂共用 `YRShipyard`、`QueueManager` 和通用运动器。船厂交付动画由 `UnitProduced` 驱动，建筑落位与单位交付分别判断。装卸事务按 `CargoSize` 消耗容器容量，并检查可选的 `Container.SizeLimit`。沉没水线、水花/航迹和 `When.WaterType` 图层切换只保存在客户端表现态，按实体代际记录水线，不进入状态哈希或回放。
+- **[M9-5 基础海军与两栖运输](milestones/m09-map-and-naval-acceptance.md#m9-5)**。待放蓝图保留生产者临时锚点。预览和落位以 `Footprint.Adjacent`、`Footprint.Surfaces` 与基地邻接条件判断临岸水域。出口以 `ExitSurfaces` 与产物通行条件取交集。三阵营船厂共用 `YRNavalFactory`、`QueueManager` 和通用运动器。船厂交付动画由 `UnitProduced` 驱动，建筑落位与单位交付分别判断。装卸事务按 `CargoSize` 消耗容器容量，并检查可选的 `Container.SizeLimit`。沉没水线、水花/航迹和 `When.WaterType` 图层切换只保存在客户端表现态，按实体代际记录水线，不进入状态哈希或回放。
 
 **关系与生命周期**。`DataLink.OnSourceLost` 显式选择 `Keep`、`Detach` 或 `Transfer`，转移同时指定 `TransferFilter`。`Forward` 通过已有反向索引从来源向成员传播一跳，同一输入对接收者去重。`Eff_LinkEntities` 可从派遣出生事件的来源建立关联，沿用代际校验和失效策略。
 
@@ -197,5 +197,7 @@
 **M10 与 M11 的设计边界。** [L3 通用触发](reference/triggers-and-ai.md#l3)由仿真依据世界事实或获准的观察结果驱动，复用事件桶、计时器和技能提交。受理、扣费、产生效果和实际放行分别取证。[现代 AI](reference/triggers-and-ai.md#modern-ai)和导入战术只读本方可知状态，经受信的玩家入口发令。地图任务脱离电脑控制器也能运行，客户端提示不能代替真实操作回执。 [M10.5](roadmap.md#m10-5-gap) 单列本次冻结后的实战差异，按[同一张表](reference/skirmish-behavior-audit.md#priority-checks)留存来源、复现条件和验收证据。
 
 **局内交互与观察。** [M10.5](milestones/m10-5-in-game.md) 用最近提交的视口解释指针输入。按下、移动与释放由同一捕获方消费。命令按发出时的成员和目标入队。仅受信任的开局配置选择黑幕或动态雾，回放记录相同取值。观察权限由仿真决定。客户端只对已获准显示的地表做边缘和光照插值，按可见体素材质做抗锯齿。样式、相机、字形、阴影与动画时钟留在表现层。必需素材在进局和重载提交前检查，无头入口保留纯规则路径。
+
+**原生包与预设。** [遭遇战包](../crates/engine-client/scenarios/skirmish-pack/README.md#命名与查找)按用途划分清单。明文入口按包含顺序装配预设和宿主。外部挂载预设时只加载宿主。原版对象以注册名查找，资产名由表现配置独立指定。调整同类标识符可能重排编号，[改名核验](milestones/m10-5-in-game.md#pack)分别比较编译结果和录像。
 
 **恢复与发布。** 影响后续仿真的任务进度进入规范态。影响后续发令的 AI 状态由会话保存。快放消费已记录的合并命令，恢复实时对局才继续决策。M12 负责存档，M13 验证唯一发令与跨端重连，M14 补齐整包转换与分发。正式首发在 [M15 复验](roadmap.md#m15)通过后进行。当前实现与待验项见[路线图](roadmap.md#开发顺序)。

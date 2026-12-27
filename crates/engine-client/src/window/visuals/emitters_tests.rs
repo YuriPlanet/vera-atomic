@@ -391,11 +391,12 @@ fn skirmish_emitters_follow_real_health_and_aim_observations() {
     let mut session = feedback_session();
     let host = &mut session.host;
     let config = feedback_visuals(host);
-    let tank_template = host.symbols().template("GTNK").unwrap().0;
+    let tank_template = host.symbols().template("MTNK").unwrap().0;
     let beam_template = host.symbols().template("HTNK").unwrap().0;
-    let tank = entity(host, "GTNK");
+    let tank = entity(host, "MTNK");
     let beam = entity(host, "HTNK");
-    host.step(&[request(host, tank, "TestHit")]).unwrap();
+    host.step(&[request(host, tank, "Ability_TestHit")])
+        .unwrap();
     let target = spawn_at(host, "SMCV", HouseId(1), map_cell(11, 7));
     let mut emitters = Emitters::default();
     let mut effects = Vec::new();
@@ -449,7 +450,7 @@ fn skirmish_emitters_follow_real_health_and_aim_observations() {
         host.sim().health(tank).unwrap().0 < 150,
         "the hit should leave the tank below half health"
     );
-    assert!(saw_smoke, "damaged GTNK never emitted smoke");
+    assert!(saw_smoke, "damaged MTNK never emitted smoke");
     assert!(
         stream_observations >= 4,
         "HTNK did not sustain the stream (aim: {observed_aims}, stream: {stream_observations})"

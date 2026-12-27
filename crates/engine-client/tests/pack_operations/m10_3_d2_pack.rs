@@ -67,7 +67,7 @@ fn d2_fixed_airfield_keeps_its_existing_service_policy() {
     let (_, compiled) = pack();
     let symbols = &compiled.symbols;
     let queue = symbols
-        .ability("TrainORCA")
+        .ability("ORCA_Train")
         .and_then(|ability| compiled.rules.abilities[ability.0 as usize].queue_manager)
         .expect("fixed airfield queue");
     let manager = &compiled.rules.queue_managers[queue.0 as usize];
@@ -78,7 +78,7 @@ fn d2_fixed_airfield_keeps_its_existing_service_policy() {
     assert_eq!(service.vacancy_delay, None);
     assert!(!service.off_map && !service.dependent && !service.maintain_full);
     assert_eq!(manager.exit_offsets.len(), 4);
-    assert!(symbols.ability("TrainCARRIER").is_some());
+    assert!(symbols.ability("CARRIER_Train").is_some());
 }
 
 #[test]

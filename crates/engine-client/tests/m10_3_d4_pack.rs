@@ -107,16 +107,16 @@ fn d4_bsub_cruise_config_uses_staged_slots_and_separate_clocks() {
     let bsub = template("BSUB");
     for name in [
         "BoomerTorpedo",
-        "BoomerTorpedoElite",
-        "CruiseMissile",
-        "CruiseMissileElite",
+        "BoomerTorpedoE",
+        "Ability_CruiseMissile",
+        "Ability_CruiseMissileElite",
     ] {
         assert!(
             bsub.abilities.contains(&symbols.ability(name).unwrap()),
             "{name}"
         );
     }
-    for name in ["CruiseMissile", "CruiseMissileElite"] {
+    for name in ["Ability_CruiseMissile", "Ability_CruiseMissileElite"] {
         let cruise = ability(name);
         assert_eq!(cruise.burst, 2, "{name}");
         assert_eq!(cruise.cooldown.frames(), 50, "{name}");
@@ -125,12 +125,15 @@ fn d4_bsub_cruise_config_uses_staged_slots_and_separate_clocks() {
         let filter = &rules.filters[area.target_filter.unwrap().0 as usize];
         assert!(!filter.require_tags.is_empty());
     }
-    let cmisl = template("RoundCMISL");
+    let cmisl = template("CMISL_Projectile");
     assert_eq!(cmisl.max_hp, Some(50));
-    for name in ["RoundCMISL", "RoundCMISLElite"] {
+    for name in ["CMISL_Projectile", "CMISLElite_Projectile"] {
         let def = template(name);
-        assert!(def.tags.contains(&symbols.tag("Interceptable").unwrap()));
-        assert!(def.tags.contains(&symbols.tag("AirTarget").unwrap()));
+        assert!(
+            def.tags
+                .contains(&symbols.tag("Match_Interceptable").unwrap())
+        );
+        assert!(def.tags.contains(&symbols.tag("Combat_AirTarget").unwrap()));
         let motion = &rules.locomotors[def.locomotor.unwrap().0 as usize];
         let vector = motion.vector_motion.as_ref().unwrap();
         assert!(!vector.launch.mirror);
@@ -159,7 +162,7 @@ fn bsub_cruise_accepts_only_dry_land_targets_within_8_to_20_cells() {
         let (mut sim, _) = new_sim(compiled, 36, 16, 11);
         let bsub = symbols.template("BSUB").unwrap();
         let amcv = symbols.template("AMCV").unwrap();
-        let round = symbols.template("RoundCMISL").unwrap();
+        let round = symbols.template("CMISL_Projectile").unwrap();
         let target_x = 5 + distance;
         sim.step(&[
             spawn(bsub, HouseId(0), 5, 8),
@@ -193,7 +196,7 @@ fn bsub_cruise_accepts_only_dry_land_targets_within_8_to_20_cells() {
     let (mut sim, _) = new_sim(compiled, 36, 16, 25);
     let bsub = symbols.template("BSUB").unwrap();
     let sapc = symbols.template("SAPC").unwrap();
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.step(&[
         spawn(bsub, HouseId(0), 5, 8),
         spawn(sapc, HouseId(1), 20, 8),
@@ -254,7 +257,7 @@ fn bsub_cruise_accepts_a_dry_ground_target_on_a_bridge_over_water() {
     );
     let bsub = symbols.template("BSUB").unwrap();
     let amcv = symbols.template("AMCV").unwrap();
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     let mut sim = Sim::try_new_on_map(
         compiled.rules,
         vec![
@@ -321,7 +324,7 @@ fn cmisl_waits_twenty_frames_rises_one_lepton_for_hundred_then_propels() {
     let (_, compiled) = pack();
     let symbols = compiled.symbols.clone();
     let (mut sim, _) = new_sim(compiled, 36, 16, 11);
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.set_presentation_enabled(true);
     let (host, target, _) = spawn_bsub_scene(&mut sim, &symbols);
     sim.step(&[Command::ForceAttack {
@@ -423,15 +426,15 @@ fn cmisl_normal_and_elite_warheads_deliver_200_and_250_base_damage() {
         let symbols = compiled.symbols.clone();
         let (mut sim, _) = new_sim(compiled, 36, 16, 11);
         let round_name = if elite {
-            "RoundCMISLElite"
+            "CMISLElite_Projectile"
         } else {
-            "RoundCMISL"
+            "CMISL_Projectile"
         };
         let expected_round = symbols.template(round_name).unwrap();
         let bsub = symbols.template("BSUB").unwrap();
         let amcv = symbols.template("AMCV").unwrap();
-        let combat_xp = symbols.counter("CombatXP").unwrap();
-        let elite_tag = symbols.tag("Elite").unwrap();
+        let combat_xp = symbols.counter("Rank_Experience").unwrap();
+        let elite_tag = symbols.tag("Rank_Elite").unwrap();
         sim.set_presentation_enabled(true);
         sim.step(&[spawn(bsub, HouseId(0), 5, 8)]).unwrap();
         let host = first_of(&sim, bsub, HouseId(0));
@@ -495,7 +498,7 @@ fn bsub_salvo_is_capped_at_two_slots_without_multiplying_burst() {
     let (_, compiled) = pack();
     let symbols = compiled.symbols.clone();
     let (mut sim, _) = new_sim(compiled, 36, 16, 11);
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.set_presentation_enabled(true);
     let (host, target, _) = spawn_bsub_scene(&mut sim, &symbols);
     sim.step(&[Command::ForceAttack {
@@ -535,7 +538,7 @@ fn bsub_cruise_requires_visible_target_and_cancel_stops_uncommitted_order() {
         let (mut sim, _) = new_sim(compiled, 36, 16, 11);
         let bsub = symbols.template("BSUB").unwrap();
         let amcv = symbols.template("AMCV").unwrap();
-        let round = symbols.template("RoundCMISL").unwrap();
+        let round = symbols.template("CMISL_Projectile").unwrap();
         sim.step(&[
             spawn(bsub, HouseId(0), 5, 8),
             spawn(amcv, HouseId(1), 20, 8),
@@ -574,7 +577,7 @@ fn bsub_cruise_requires_visible_target_and_cancel_stops_uncommitted_order() {
     let symbols = compiled.symbols.clone();
     let (mut sim, _) = new_sim(compiled, 36, 16, 11);
     let bsub = symbols.template("BSUB").unwrap();
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.step(&[spawn(bsub, HouseId(0), 5, 8)]).unwrap();
     let host = first_of(&sim, bsub, HouseId(0));
     sim.step(&[
@@ -605,7 +608,7 @@ fn cmisl_empty_cell_order_flies_to_commanded_cell_without_hidden_binding() {
     let (mut sim, _) = new_sim(compiled, 36, 16, 11);
     let bsub = symbols.template("BSUB").unwrap();
     let amcv = symbols.template("AMCV").unwrap();
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     sim.set_presentation_enabled(true);
     sim.step(&[
         spawn(bsub, HouseId(0), 5, 8),
@@ -660,7 +663,7 @@ fn cmisl_keeps_valid_target_cell_when_target_dies_during_hold() {
     let (_, compiled) = pack();
     let symbols = compiled.symbols.clone();
     let (mut sim, _) = new_sim(compiled, 36, 16, 11);
-    let round = symbols.template("RoundCMISL").unwrap();
+    let round = symbols.template("CMISL_Projectile").unwrap();
     let amcv = symbols.template("AMCV").unwrap();
     sim.set_presentation_enabled(true);
     let (host, target, _) = spawn_bsub_scene(&mut sim, &symbols);

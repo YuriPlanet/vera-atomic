@@ -140,7 +140,7 @@ fn retail_pure_ini_units_individual_gifs() {
         "xmp03t4.map",
         "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
         |_| {},
     );
@@ -439,13 +439,13 @@ fn retail_pure_ini_units_individual_gifs() {
     assert!(v3_hit, "V3 rocket never hit");
     assert!(w.host.sim().health(v3_target).unwrap().0 < hp0);
 
-    // 6. IVAN: real cast, real IvanBomb status on Rhino, countdown then explosion.
+    // 6. IVAN: real cast, real State_IvanBomb status on Rhino, countdown then explosion.
     clear_except(&mut w, &initial);
     w.anchor = base_anchor;
     let ivan = beams::spawn(&mut w, "IVAN", PLAYER, [4, 2]);
     let rhino = beams::spawn(&mut w, "HTNK", OPPONENT, [7, 2]);
     snap(&mut w);
-    let bomb_ability = w.host.symbols().ability("IVANBomber").unwrap();
+    let bomb_ability = w.host.symbols().ability("IVAN_Bomber").unwrap();
     w.host
         .step(&[Command::RequestAbility {
             house: PLAYER,
@@ -468,7 +468,7 @@ fn retail_pure_ini_units_individual_gifs() {
         w.host
             .symbols()
             .iter()
-            .find(|s| s.kind == engine_schema::RuleKind::Status && s.name == "IvanBomb")
+            .find(|s| s.kind == engine_schema::RuleKind::Status && s.name == "State_IvanBomb")
             .unwrap()
             .id,
     );
@@ -506,7 +506,10 @@ fn retail_pure_ini_units_individual_gifs() {
             break;
         }
     }
-    assert!(planted, "IvanBomb status was never applied to the Rhino");
-    assert!(exploded, "IvanBomb never exploded for damage");
+    assert!(
+        planted,
+        "State_IvanBomb status was never applied to the Rhino"
+    );
+    assert!(exploded, "State_IvanBomb never exploded for damage");
     assert!(w.host.sim().health(rhino).map(|h| h.0).unwrap_or(0) < hp0);
 }
