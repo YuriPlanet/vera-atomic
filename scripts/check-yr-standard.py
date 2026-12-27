@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "target" / "m10-completion" / "yr-standard"
-ROSTER = ROOT / "docs/reference/m8-roster.csv"
+ROSTER = ROOT / "docs/reference/unit-registry.csv"
 PACK = ROOT / "crates/engine-client/scenarios/skirmish-pack"
 TECH = ("Building", "Infantry", "Vehicle", "Aircraft")
 ROOTS = {"rules": "rulesmd.ini", "art": "artmd.ini", "sound": "soundmd.ini", "ui": "uimd.ini"}

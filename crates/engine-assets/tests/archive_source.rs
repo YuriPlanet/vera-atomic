@@ -166,7 +166,7 @@ fn skips_junctions_and_rejects_replaced_components() {
     fs::create_dir(dir.0.join("inner")).unwrap();
     fs::write(dir.0.join("inner/item"), b"safe").unwrap();
     let make_junction = |name: &str| {
-        let output = Command::new("powershell.exe")
+        let output = Command::new("pwsh")
             .args([
                 "-NoLogo",
                 "-NoProfile",

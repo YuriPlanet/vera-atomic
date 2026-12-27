@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use std::sync::LazyLock;
 
 #[path = "battle.rs"]
 mod battle;
@@ -43,19 +44,28 @@ mod storage;
 #[path = "support.rs"]
 mod support;
 const PLAYER: HouseId = HouseId(0);
-fn switchable_factories() -> Compilation {
+
+// Single-input fixtures keep independent simulations without launching the
+// three-path export checks when running one filtered scenario.
+static PLAIN: LazyLock<Compilation> = LazyLock::new(|| compile_plain(None));
+
+fn compile_plain(extra: Option<IniLayer<'_>>) -> Compilation {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let mut layers = source.layers().collect::<Vec<_>>();
-    layers.push(IniLayer {
-        name: "switchable-factories.ini",
-        text: include_str!("../../scenarios/skirmish-pack/testing/switchable-factories.ini"),
-    });
-    compile_layers(&layers).unwrap()
+    compile_layers(&source.layers().chain(extra).collect::<Vec<_>>()).unwrap()
 }
+
+fn switchable_factories() -> Compilation {
+    static INPUT: LazyLock<Compilation> = LazyLock::new(|| {
+        compile_plain(Some(IniLayer {
+            name: "switchable-factories.ini",
+            text: include_str!("../../scenarios/skirmish-pack/testing/switchable-factories.ini"),
+        }))
+    });
+    INPUT.clone()
+}
+
 fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
-    let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
-    match_with(input, side, cash, ore)
+    match_with(PLAIN.clone(), side, cash, ore)
 }
 fn match_with(
     input: Compilation,
@@ -494,9 +504,7 @@ fn profile_inputs(names: &[&str]) -> [Compilation; 3] {
 mod supply;
 
 fn blocked_migration(manual: bool) -> (Sim, Symbols, EntityId, EntityId, CellCoord) {
-    let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let mut layers = source.layers().collect::<Vec<_>>();
-    layers.push(IniLayer {
+    const CAPTURE: IniLayer<'static> = IniLayer {
         name: "capture.ini",
         text: "
 [Entity:ProbeCaptor]
@@ -514,13 +522,9 @@ Effect=Eff_SearchArea(Self,CloseMobile,TakeNow)
 [Effect:TakeNow]
 Op=Eff_TransferOwner(Target,OwnerHouse)
 ",
-    });
-    let (mut sim, s) = match_with(
-        compile_layers(&layers).unwrap(),
-        9,
-        5200,
-        &[(38, 14, "GemField")],
-    );
+    };
+    static INPUT: LazyLock<Compilation> = LazyLock::new(|| compile_plain(Some(CAPTURE)));
+    let (mut sim, s) = match_with(INPUT.clone(), 9, 5200, &[(38, 14, "GemField")]);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let pcv = unit(&sim, &s, "PCV");
     request(&mut sim, &s, pcv, "DeployYard");

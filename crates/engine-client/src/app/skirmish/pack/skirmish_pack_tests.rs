@@ -7,13 +7,10 @@ mod ecology;
 mod secret_lab;
 use super::*;
 use crate::sidebar::{TacticalAbility, TacticalTab};
-use engine_schema::{RuleSources, compile_layers};
 
 #[test]
 fn skirmish_pack_sidebar_uses_resolved_rules_and_explicit_tactical_bindings() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
-    let sources = RuleSources::read(&path.join("rules.ini")).unwrap();
-    let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let (compiled, path) = compile_skirmish_pack();
     let mut sidebar = Sidebar::new(
         SidebarConfig::compile(
             "sidebar.ini",
@@ -95,9 +92,7 @@ fn named_id(symbols: &engine_schema::Symbols, kind: RuleKind, name: &str) -> u32
 fn skirmish_pack_runtime_rules_retain_presentation_bindings() {
     use engine_schema::vrules::{StripMode, export_runtime_rules, read_runtime_rules};
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
-    let sources = RuleSources::read(&path.join("rules.ini")).unwrap();
-    let plain = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let (plain, path) = compile_skirmish_pack();
     let runtime =
         read_runtime_rules(&export_runtime_rules(&plain, StripMode::Bindings).unwrap()).unwrap();
     assert_eq!(plain.rules.fingerprint(), runtime.rules.fingerprint());
@@ -124,9 +119,7 @@ fn skirmish_pack_audio_binds_mobile_unit_commands_and_weapons() {
     use engine_render_proto::fx::{Cue, CueKind, Point, Pose};
     use engine_render_proto::{Handle, Layer as RenderLayer};
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
-    let sources = RuleSources::read(&path.join("rules.ini")).unwrap();
-    let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let (compiled, path) = compile_skirmish_pack();
     let audio = AudioConfig::compile(
         "audio.ini",
         &crate::ini::read_bundle(&path.join("audio.ini"), 1024 * 1024).unwrap(),
@@ -257,10 +250,7 @@ fn skirmish_pack_schp_and_hind_bind_deploy_and_weapon_audio() {
 }
 
 fn compile_skirmish_pack() -> (engine_schema::Compilation, PathBuf) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
-    let sources = RuleSources::read(&path.join("rules.ini")).unwrap();
-    let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
-    (compiled, path)
+    (compiled_pack(), scenario_file(""))
 }
 
 fn flat_skirmish_sim(compiled: &engine_schema::Compilation, houses: u32) -> engine_sim::Sim {

@@ -59,13 +59,6 @@ fn retail_anytown_raw_records() {
         largest = largest.max(count);
     }
     assert!(largest >= 1000, "largest component {largest}");
-    let dir = DirectorySource::open(root).unwrap();
-    let mix = MixArchive::from_shared(
-        dir.read("multimd.mix", 1024 * 1024 * 1024)
-            .unwrap()
-            .unwrap(),
-    )
-    .unwrap();
     let bytes = mix.read("XMP03T4.MAP", 16 * 1024 * 1024).unwrap().unwrap();
     let temp = std::env::temp_dir().join(format!("vera-map-smoke-{}.map", std::process::id()));
     std::fs::write(&temp, &*bytes).unwrap();

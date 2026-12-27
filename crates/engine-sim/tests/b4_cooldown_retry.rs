@@ -4,7 +4,7 @@
 //! B4 regression: cooldown keys, burst interval writes and uncommitted deferral.
 //!
 //! Pure INI, deterministic, no external assets. The plan table
-//! (`docs/milestones/m10-ability-plan.md` B4) is covered as follows:
+//! (`docs/milestones/m10-ability-design.md` B4) is covered as follows:
 //! - SCHP shared `CooldownKey`: the siege clock blocks the air weapon until the
 //!   earliest shared deadline; an independent key lets the air weapon fire while
 //!   the original cannon still waits for its own deadline.

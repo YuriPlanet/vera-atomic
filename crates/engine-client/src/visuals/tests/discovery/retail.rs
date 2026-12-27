@@ -60,7 +60,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             );
         }
         assert_eq!(glyphs, 3 * 11, "three sets of digits and separators");
-        let registry = include_str!("../../../../../../docs/reference/m10-2-garrisons.csv");
+        let registry = include_str!("../../../../../../docs/reference/garrison-buildings.csv");
         let mapped = registry.lines().skip(1).filter_map(|line| {
             let mut fields = line.split(',');
             let name = fields.next().unwrap();

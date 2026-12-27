@@ -12,9 +12,7 @@ mod sonar;
 #[path = "naval/waves.rs"]
 mod waves;
 fn coast(side: u32) -> (Sim, Symbols) {
-    let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
-    coast_input(side, input)
+    coast_input(side, PLAIN.clone())
 }
 pub(super) fn coast_input(side: u32, input: Compilation) -> (Sim, Symbols) {
     let cells = (0..56)

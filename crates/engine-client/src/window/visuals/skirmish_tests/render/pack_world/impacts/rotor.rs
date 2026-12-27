@@ -93,7 +93,7 @@ fn retail_skirmish_sweeping_laser_rotates_through_acquisition_charge_and_dischar
                 .iter()
                 .any(|e| e.start && e.name == "ArtXGRYMED1")
         );
-        if (recording && i < 95) || i < 32 || fired || charging.is_some() {
+        if (recording && i < 95) || i < 32 || fired || charging == Some(0) {
             let pixels = w.render_scene();
             if recording && i < 95 {
                 capture::png("disk", &format!("{i:03}"), [800, 568], &pixels);
@@ -119,6 +119,8 @@ fn retail_skirmish_sweeping_laser_rotates_through_acquisition_charge_and_dischar
                 w.visuals.effects = effects;
                 assert!(hit_pixels > 100);
             }
+        } else if charging.is_some() {
+            w.observe_view();
         }
     }
     samples.sort_unstable();

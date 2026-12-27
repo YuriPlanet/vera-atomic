@@ -146,7 +146,7 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
 ];
 
 pub(super) fn check_pip_coverage(config: &super::VisualConfig, symbols: &engine_schema::Symbols) {
-    let official = include_str!("../../../../../../docs/reference/m10-2-garrisons.csv");
+    let official = include_str!("../../../../../../docs/reference/garrison-buildings.csv");
     let sites = official
         .lines()
         .skip(1)

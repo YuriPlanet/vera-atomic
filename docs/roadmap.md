@@ -1,238 +1,50 @@
 # VERA Atomic 路线图
 
-[文档目录](README.md) · [M10–M15](#开发顺序) · [本地验收与后续](milestones/m10-completion-plan.md#batch-g) · [待验与待做](#pending) · [差异总表](reference/vera-base-differences.md) · [旧编号](#renumber)
+[文档目录](README.md) · [开发顺序](#开发顺序) · [当前差异](reference/skirmish-behavior-audit.md#priority-checks) · [集中复测](#playtest-batch) · [旧编号](#renumber)
 
 > **规则与回放格式** · 首个正式 Release 前只读写当前布局，按源码提交和内容指纹复验。
 
 ## 里程碑总览
 
-**M10 冻结范围，转入 [M10.5 差异收尾](#m10-5-gap)。** `skirmish-pack` 是实战和自动化共用的唯一内置包。[A–F 批](milestones/m10-completion-plan.md#steps)覆盖只读素材、两种模式开局与胜负、身份权限、L3 触发、设施、武器和战场反馈。[G 批](milestones/m10-completion-plan.md#batch-g)记录联合回归、自审及待验范围。后续 M11 做现代 AI，M12 做存档，M13 做联机，M14 做整包迁移和作者工具。**M15 完成后首次公开发布。**
+**M10 已冻结本地实现，下一阶段为 [M10.5 实战差异复核](#m10-5-gap)。** 唯一内置包 `skirmish-pack` 覆盖标准遭遇战和自由交战。十国开局、三方经济与基础战斗可用。具体对象能做什么查[生产名录](reference/skirmish-roster.md#summary)，真人复测和远端规模另计。首个公开版本在 [M15](#m15) 验收后发布。
 
-**M10 前期基线。** [40 项核查](milestones/m10-foundations-plan.md#closeout)列出每个用例的实际范围、未覆盖组合和测试位置。十国已有开局，三阵营具备经济、生产和常规作战链。实战开放程度看[当前名录](reference/skirmish-pack-roster.md#summary)，不能用生产条目数推导完整还原率。
-
-| 阶段 | 已有基础 | 复查入口 |
+| 里程碑 | 已建立的能力 | 验收依据 |
 | --- | --- | --- |
-| [M0–M5](#m0) | 编译、仿真、窗口、回放与规模约束 | [运行契约](reference/primitive-contracts.md) |
-| [M6](#m6) | 原生规则包、YR-Core、盟苏遭遇战与离线前端 | [M6 分项记录](milestones/m6-acceptance.md) |
-| [M7](#m7-client) | 选择反馈、雷达、HUD、下令与音频 | [M7 分项记录](milestones/m7-acceptance.md) |
-| [M8](#m8-world) | 三阵营基础、战场画面、战斗反馈 | [本地自动化与性能](milestones/m8-acceptance.md#m8-f) |
-| [M9](#m9-map) | 统一战区、地图生态、桥隧、驾驶与海军 | [地图专项](milestones/m9-plan.md) |
-| [M10](#m10) | 载员、空海战、战略技能、特殊作战、房间条件与科技 | [战略技能](milestones/m10-ability-acceptance.md) · [后续实战入口](milestones/m10-foundations-plan.md#entry-checks) |
+| <a id="m0"></a><a id="m4"></a><a id="m5"></a>M0–M5 | 八个 crate、强类型 INI、战斗与技能、客户端、回放、32 玩家与 20,000 实体规模 | [架构](reference/engine-architecture.md) · [运行契约](reference/primitive-contracts.md) · [规模摘要](../.github/baselines/scale-hashes.json) |
+| <a id="m6"></a><a id="m6-3"></a><a id="m6-3a"></a><a id="m6-3b"></a><a id="m6-4"></a><a id="m6-5"></a><a id="m6-5g"></a><a id="m6-5h"></a><a id="m6-6"></a><a id="m6-6a"></a><a id="m6-6b"></a><a id="m6-6c"></a><a id="client-feedback"></a><a id="m6-6d"></a><a id="m6-7a"></a><a id="m6-7b"></a><a id="m6-7c"></a><a id="m6-8a"></a><a id="pillar-policy"></a>M6 | 三大支柱、明文 YR-Core、遭遇战包、局内画面与音频、离线转换入口 | [规则与客户端验收](milestones/m06-skirmish-acceptance.md) · [编译器边界](manual/10-yr-compiler.md) |
+| <a id="m7"></a><a id="m7-client"></a><a id="m7-1"></a><a id="m7-2"></a><a id="m7-3"></a><a id="m7-4"></a><a id="m7-5"></a><a id="m7-6"></a>M7 | 选框与血条、雷达告警、语音、生产侧栏、操控和范围提示 | [客户端验收](milestones/m07-interface-acceptance.md) |
+| <a id="m6-7d--依赖仿真或地图底座的高阶表现独立评估"></a><a id="m8-world"></a><a id="m8-tech"></a><a id="m8-1"></a><a id="m8-2"></a><a id="m8-3"></a><a id="m8-4"></a><a id="m8-5"></a><a id="m8-pixels"></a><a id="m8-6"></a><a id="m8-7"></a><a id="m8-8"></a>M8 | 十国开局、科技树和经济、姿态与光影、瞄准与协作、出厂和开火视野 | [战斗与表现验收](milestones/m08-combat-acceptance.md#m8-f) · [开放矩阵](reference/production-access.csv) |
+| <a id="m6-5i--地图生态桥隧海军与寻路深化计划"></a><a id="m9-map"></a><a id="m9--地图生态桥隧海军与寻路深化计划"></a>M9 | 统一战区、地图对象、桥隧、寻路与驾驶、船厂和海军 | [地图与海军验收](milestones/m09-map-and-naval-acceptance.md) · [地图普查](reference/map-inventory.csv) |
+| <a id="m10"></a>M10 | 三方高阶玩法、战略技能、设施交互、通用触发与标准包联验 | [专题索引](#m10-topics) · [冻结范围与未验项](milestones/m10-skirmish-acceptance.md#g20) |
 
-前半部按里程碑查已有实现和证据。后半部集中列出[手测与规模](#playtest-batch)、[历史缺口](#carryover)、[M10 验收范围](#m10-remaining)、[M10.5 接续事项](#m10-5-gap)及 [M11 以后](#m11)的工作。各阶段本地结果只覆盖记录中的输入、构建和断言。
+<a id="m10-topics"></a>
 
-### M0–M5 · 引擎基础
+### M10 已交付专题
 
-<a id="m0"></a>
-
-- **M0–M3**。八个 crate、分层 INI、强类型规则、实体句柄、事件预算、战斗与技能提交。查[架构](reference/architecture.md)与[仿真契约](reference/primitive-contracts.md)。
-
-<a id="m4"></a>
-
-- **M4**。窗口客户端、画布、控制与拾取。地面和自由空间运动共用运动器，技能和生产共用准入与结算。
-
-<a id="m5"></a>
-
-- **M5**。稀疏状态、分层通行、迷雾、观察投影和确定性并行。规模上限为 32 个玩家槽、20,000 个存活实体。复验用[测试流程](reference/cncnet-and-testing.md#test-flow)及[当前固定摘要](../.github/baselines/scale-hashes.json)。
-
-<a id="m6"></a>
-
-### M6 · 规则、遭遇战与局内表现
-
-<a id="m6-3"></a>
-<a id="m6-3a"></a>
-<a id="m6-3b"></a>
-
-- **M6-1 至 M6-3b**。收拢对象、技能、运动与编译接口。并发由 `Concurrency` 声明，子格容量由实体持有，寻路固定 `ExpandOnce`。原生规则、预设和测试入口分别见[规格](atomic-engine-spec.md)、[手册](manual/README.md)和[门禁](reference/cncnet-and-testing.md)。
-
-<a id="m6-4"></a>
-
-- **M6-4**。遭遇战包从[明文 YR-Core](manual/07-presets-cookbook.md#yr-core)复用基础预设。分别编译明文、挂载预设包和直接加载运行包，用同一命令流进行[逐帧比对](../crates/engine-client/tests/yr_core_equivalence.rs)。
-
-<a id="m6-5"></a>
-<a id="m6-5g"></a>
-<a id="m6-5h"></a>
-
-- **M6-5**。盟苏基础经济、生产与驾驶。M6-5h 补齐建造邻接、维修、工程师、晋升、采矿与机场。保留[规则核对](milestones/m6-acceptance.md#m65h)和[F9 现场](milestones/m6-acceptance.md#field)。
-
-<a id="m6-6"></a>
-<a id="m6-6a"></a>
-<a id="m6-6b"></a>
-<a id="m6-6c"></a>
-<a id="client-feedback"></a>
-<a id="m6-6d"></a>
-
-- **M6-6**。地表与战斗绘制、[建筑动画](milestones/m6-acceptance.md#m66c)、[枪火、线尾与碎片](milestones/m6-acceptance.md#m66d)。后续动态阴影和逐像素雾见 [M8](#m8-pixels)。
-
-<a id="m6-7a"></a>
-<a id="m6-7b"></a>
-<a id="m6-7c"></a>
-
-- **M6-7**。战术光标、集结点、音乐播放列表、声像和阵营播报。参见[局内音频](manual/audio.md)和[指令反馈](milestones/m6-acceptance.md#m67c)。
-
-<a id="m6-8a"></a>
-<a id="pillar-policy"></a>
-
-- **M6-8a**。[离线前端](manual/yr-compiler.md)把支持的 YR 写法编译为原生包。运行时只处理 Atomic 配置和受检的二进制包。对象持有占位与表面许可，技能持有工时和提交，运动器持有速度积分、制动与落位策略。扩充迁移范围见[离线迁移](#offline-migration)。
-
-<a id="m7"></a>
-<a id="m7-client"></a>
-
-### M7 · 局内 HUD、操控与音频
-
-[M7 验收记录](milestones/m7-acceptance.md)保留测试输入与实测范围。后续变化见[操作](reference/vera-base-differences.md#input)、[侧栏](reference/vera-base-differences.md#hud-ui)、[雷达](reference/vera-base-differences.md#radar)和[音频](reference/vera-base-differences.md#audio)。
-
-<a id="m7-1"></a>
-
-**M7-1 选框、血条与编队号**。已接入步兵 8 格、载具和战机 17 格、建筑斜排血条。悬停与选中分别决定血条和括号，实战包使用白色拖框与十组编号。横排复用预合成贴图。
-
-<a id="m7-2"></a>
-
-**M7-2 雷达告警与事件轮巡**。按观察权限筛选本方开火、受击、出厂、损失、落位。区分基地、矿车与普通受击，按位置和时间抑制重复提示。雷达按实际占地投影，Space 轮巡最近 8 项，间隔达到 1600 ms 重新从最新项开始。
-
-<a id="m7-3"></a>
-
-**M7-3 EVA 与声音生命周期**。EVA 采用混音播放回执和半秒间隔。单位语音区分对象代次，已有飞行循环、电台前后缀、局部声源和镜头衰减。
-
-<a id="m7-4"></a>
-
-**M7-4 字体与侧栏**。经典布局使用单侧栏、每行两枚生产图标。接入 `GAME.FNT`、PCX、备用图标、生产时钟、禁用遮罩、资金跳字音效、电力动画、就绪闪动与控件提示。
-
-<a id="m7-5"></a>
-
-**M7-5 下令与局内菜单**。六槽命令栏默认保留禁用的规划位置。M/N 前后选单位，Tab 看外交，P/Y/U 按战斗资格、军衔和血量筛选，V 跟随。四个书签与用户按键覆盖独立于包内配置。小地图、禁滚和射程外指针沿用命令判定。[维修、出售与单建筑供电](milestones/m8-acceptance.md#m8-e23-tools)对点选的己方对象发起技能。
-
-<a id="m7-6"></a>
-
-**M7-6 战场提示与范围预览**。收支仅取成功提交且可归因的差额，实战绑定混矿卸货和油井周期收入。范围圈共用选中、放置、瞄准配置，GAGAP 10 格、NAPSIS 15 格。NAPSYB 无正半径，不画圈。`NAPSIS` 后续接入尤里生产线，`NAPSYB` 保留地图预置资格。
-
-<a id="m6-7d--依赖仿真或地图底座的高阶表现独立评估"></a>
-<a id="m8-world"></a>
-
-### M8 · 三阵营科技树基础、战场画面与战斗反馈
-
-[本地收口与自审](milestones/m8-acceptance.md#m8-f) · [逐项开放状态](reference/m8-access.csv) · [按类别核对的 125 项原版登记表](reference/m8-roster.csv)
-
-<a id="m8-tech"></a>
-
-**M8-0 十国开局**。国家、实际工厂、前置组和正限额共用准入。尤里 `Side=9` 接入独立初始基地车、五人矿场、收放迁矿、交货和补员，以及生产、HUD 与 EVA。M8 验收时 125 项原版登记中有 84 项基础可用、6 项前置可用、35 项仅预览。这组数字只描述当时的基线。
-
-<a id="m8-1"></a>
-<a id="m8-2"></a>
-<a id="m8-3"></a>
-<a id="m8-4"></a>
-<a id="m8-5"></a>
-<a id="m8-pixels"></a>
-
-**M8-1 至 M8-5 画面和战斗**。依据[战场画面差异](reference/vera-base-differences.md#visuals-world)与[M8 核实对照](reference/vera-base-differences.md#m8-audit)。[战斗记录](milestones/m8-acceptance.md#m8-d)核对真实结算，[画面记录](milestones/m8-acceptance.md#m8-e)区分实战触发、独立夹具和暂缓项。
-
-| 编号 | 工作与边界 | 验收重点 |
+| 专题 | 已核对的范围 | 证据 |
 | --- | --- | --- |
-| M8-1 光影与残影 | 已统一逐像素雾权重，冻结最后获准的建筑组合层。逐套核对零售素材的活动层影帧，主体与阴影共享 HVA 采样 | 对照未探索、临时雾和重新揭雾。含深度、裁切和运输机飞越建造厂的逐帧拾取 |
-| M8-2 姿态与打击反馈 | 保留自身后坐与起停摇晃。已接同表面连续贴坡和飞行速度门槛。已按实际来源接入受击方向摇摆，有界双轴震屏使用独立 INI 验证 | 连续帧检查坡缝、转弯、起降和命中衰减。HUD、拾取和命令坐标保持稳定 |
-| M8-3 光束与粒子 | 已接电弧、双芯光束、支援、弹着光、烟火、毒云片段、反弹碎片与有界弹痕。三种 DRAGON 保留渐变线尾 | [真实触发与独立配置](milestones/m8-acceptance.md#m8-e21)分列。粒子伤害与实时合成见 [M10-12](#m10-12) |
-| M8-4 地表动效 | 已接水面和矿区微光、开局矿格闪烁及实战包选用的岸波。探照灯与 `AlphaImage` 扩展归 [M10-12](#m10-12) | [四相位水岸和矿量往返](milestones/m8-acceptance.md#m8-e22)已验。`XMP20T6` 初始落位由 [M9-1](milestones/m9-plan.md#m9-1) 修复。水线、船体航迹与沉没遮挡见 [M9-5](milestones/m9-plan.md#m9-5) |
-| M8-5 瞄准与蓄能 | 仿真推进独立瞄准轴，两塔按 28 帧蓄能驱动动作和声音。光棱转发和磁暴充能共用有界来源网络 | 已验中断、重新蓄能、同源竞争、断链和预算续查，见 [D 批次](milestones/m8-acceptance.md#m8-d) |
-
-<a id="m8-6"></a>
-
-**M8-6 步兵与出厂**。`YRCrawl` 复用恐惧、卧倒、匍匐和起身。`C` 触发己方空闲步兵欢呼。三阵营车厂按完工、开门 39 帧、放行、关门推进，覆盖堵塞、暂停、取消和易主。兵营出口验过首帧遮挡与拾取。
-
-<a id="m8-7"></a>
-
-**M8-7 开火暴露**。`OnFire` 接入[受益方揭雾](../crates/engine-sim/tests/fog_targets.rs)。有效实体受害方在中心不可见时获得 3 格、1 帧视野。按实战武器排除不开图者，区分探索、隐形、重盖和盟友授权。[D 批回归](milestones/m8-acceptance.md#m8-d)另验纯 INI、预算和逐帧确定性。
-
-<a id="m8-8"></a>
-
-**M8-8 本地验收**。[验收记录与五维自审](milestones/m8-acceptance.md#m8-f)包括完整本地门禁、两套黄金录像、明文与两种规则包路径的逐帧对照，以及同机 20,000 实体离屏复测。[动态 VXL 与阴影缓存](milestones/m8-acceptance.md#m8-vxl-gpu)将新姿态交给 GPU，保留车身颠簸、后坐和贴坡。固定镜头与模拟平移缩放分别复跑，精确拾取与坡面支撑按需采样。
-
-<a id="m6-5i--地图生态桥隧海军与寻路深化计划"></a>
-<a id="m9-map"></a>
-
-<a id="m9--地图生态桥隧海军与寻路深化计划"></a>
-
-### M9 · 统一战区、地图生态、桥隧、寻路与基础海军
-
-[三大支柱交叉回归](milestones/m9-plan.md#shared-admission)检查同一套判定从命令、自动技能到在途移动和实际占位的一致性。地图的素材覆盖、开局装配与逐桥通行分别计证。
-
-| 阶段 | 交付与判定依据 |
-| --- | --- |
-| [M9-1 地图普查与转换](milestones/m9-plan.md#m9-1) | 本地已接入。两个 `XMP20T6` 样本可装配。270 条官方记录中 266 条通过单人探测，4 条明确拒绝。[逐图结果](reference/m9-map-audit.csv)与真人复测分列 |
-| [M9-1b 统一战区](milestones/m9-plan.md#m9-1b) | 本地已接入[地图层、地貌组与区域外观](manual/02-entities-and-world.md#mixed-tiles)。混排图与单一地块集对照图共享一套通行规则，按锚点选择对象外观。桥头仅验证地块，动态桥面归 M9-3 |
-| [M9-2 地形与覆盖物](milestones/m9-plan.md#m9-2) | 本地已接入。78 种地形登记中 63 种有零售图像，覆盖官方图出现的 62 种。验证复产、障碍打通、围墙连接和损伤、队色与一次拾取。随机箱与奖励见 [M10-2](#m10-2) |
-| [M9-3 桥隧](milestones/m9-plan.md#m9-3) | 已接入高低桥转换、分层移动、`BridgeDestroy`、`CABHUT` 断修、双向定时通行与出口预约。实战包样图验证交会及洞口遮挡 |
-| [M9-4 寻路与驾驶](milestones/m9-plan.md#m9-4) | 本地接入三级 Zone、局部剪边与恢复、远途分段及提前改道。覆盖移动集群斜穿、步行连接让格、贴岸、切弧及矿车倒车。工作量对照见分项记录 |
-| [M9-5 海军实战](milestones/m9-plan.md#m9-5) | 本地已接入三阵营船厂、驱逐舰、海蝎、神盾巡洋舰、无畏舰与三种两栖运输船。火箭的分段飞行与拦截见 [M10-1](milestones/m10-1-acceptance.md)。已测临岸落位、水域出港、桥下航行、按尺寸装卸和乘员 Pip。零售离屏另测航迹和沉没水线 |
-
-<a id="m10"></a>
-
-### M10 · 高阶玩法与三阵营科技
-
-以下是已有记录。空海战、技能架构、十批联验和[收尾计划](#m10-remaining)各有独立批号，引用时带上专题。
-
-<a id="后续独立候选"></a>
-<a id="m10-1"></a>
-
-**M10-1 架构与实战**。[七个领域](milestones/m10-1-acceptance.md)校验值条件、地格查询、到期队列、技能上下文和临时支承。实战覆盖单座载员换装与共享冷却、悬浮水陆支撑、V3 和无畏舰的待发、离架、逐槽补充、拦截及母体失效。
-
-<a id="m10-2"></a>
-
-**M10-2 经济与载员**。[分项验收](milestones/m10-2-acceptance.md)覆盖仓储与支付、民用驻军和射口、坦克碉堡、载具交互、房间箱子开关及随机奖励。默认遭遇战保持直接入账，完整仓储等扩展通过[可选包](reference/cncnet-and-testing.md#pack-options)验证。
-
-<a id="m10-3"></a>
-
-**M10-3 运动与空海战**。[A/B](reference/skirmish-pack-yr-parity.md#m10-3-ab)统一运动、支承与跨层强攻。[C](reference/skirmish-pack-yr-parity.md#m10-3-c1)接入直升机部署、双载、嵌套射击与损失归因。[D](reference/skirmish-pack-yr-parity.md#m10-3-d)覆盖固定翼扫射、舰载机、反潜与双槽潜射导弹。[C/D 实测](reference/skirmish-pack-yr-parity.md#m10-3-cd-check)与[空援任务](milestones/m10-3-plan.md#support)分列。
-
-**战略技能 A–H 批**。[共用操作与结算](milestones/m10-ability-plan.md)覆盖实体和玩家主体、授权、多选回执、费用、冷却及机位补充。[空援](milestones/m10-ability-acceptance.md#air-support)覆盖侦察、伞降和离场。[战略案例](milestones/m10-ability-acceptance.md#strategic-cases)记录六种战略技能、心控与房间开关。[核弹时序](milestones/m10-ability-acceptance.md#nuke-timing)按实际输入区分合入记录和后续复核。
-
-<a id="m10-4"></a>
-<a id="m10-5"></a>
-
-**M10-4 至 M10-11 十批联验**。按[40 项核查](milestones/m10-foundations-plan.md#closeout)查测试名，按[分项记录](milestones/m10-foundations-plan.md#evidence)查实战与夹具的边界。
-
-| 范围 | 已接入和核对的场景 |
-| --- | --- |
-| M10-4 弹道 | 命中前态、表面隔离、失锁、分裂与随机补发。连续反弹只作可选扩展。实战分裂按命中资格触发。 |
-| M10-5 特殊状态 | 异主独占挂接、海战解缠、协作抹除、手动磁力牵引、狂暴和拆弹。辐射场区分即时伤害与持续残留。 |
-
-<a id="m10-tech"></a>
-<a id="m10-6"></a>
-<a id="m10-7"></a>
-<a id="m10-8"></a>
-
-| 范围 | 已接入和核对的场景 |
-| --- | --- |
-| M10-6 房间 | 房间科技等级、基地车收起、多工程师与开局条件。桥梁、箱子和战略开关沿用对应机制。 |
-| M10-7 科技准入 | 国家、实际工厂、跨厂生产与授权撤销。占领、同帧换厂和争用已付款出口有专门回归。 |
-| M10-8 生产结算 | 正限额与累计占用、开工锁价、工厂组倍率、分批转移和成功出厂通知。 |
-
-<a id="m10-rosters"></a>
-<a id="m10-9"></a>
-<a id="m10-10"></a>
-<a id="m10-11"></a>
-
-| 范围 | 已接入和核对的场景 |
-| --- | --- |
-| M10-9 盟苏 | 工业工厂、矿石精炼器、间谍卫星和局部遮蔽。工程师拆弹优先于修理。鲍里斯按来源独立恢复普通与精英机群。 |
-| M10-10 尤里 | 驻军发电、克隆、分类回收、飞碟近距断电与转账、分档武器。见[特种作战](milestones/m10-foundations-plan.md#special-ops)。 |
-| M10-11 中立与渗透 | 科技医院、机械商店、前哨站入坪后付费维修、间谍停电与窃取、重盖、单设施重置、被盗科技生产。秘密实验室覆盖固定与加权授权、八种跨厂生产及末来源失效后撤单退款，占领提示及语音见 [F 批](milestones/m10-completion-plan.md#batch-f)。 |
-
-[真实生产入口](milestones/m10-foundations-plan.md#entry-checks) · [J38 本地门禁与首差](milestones/m10-foundations-plan.md#verification) · [J39 连续帧与性能](milestones/m10-foundations-plan.md#captures) · [J40 自审](milestones/m10-foundations-plan.md#review)
+| <a id="后续独立候选"></a><a id="m10-1"></a>M10-1 原语 | 操作上下文、IFV 换装、悬浮支承、分段飞行与独立弹架 | [七领域验收](milestones/m10-01-architecture-acceptance.md) |
+| <a id="m10-2"></a>M10-2 经济与载员 | 默认直接入账，仓储作为可选包。驻军、碉堡、载具交互与工具箱 | [分项验收](milestones/m10-02-economy-and-garrisons-acceptance.md) · [可选包](reference/testing-and-replays.md#pack-options) |
+| <a id="m10-3"></a>M10-3 运动与空海战 | 运动校准、支承面、内载与外吊、舰载机与潜艇 | [设计判据](milestones/m10-03-movement-and-payload-design.md) · [实战参数](reference/skirmish-parameters.md#m10-3-ab) |
+| 战略技能 | 实体与玩家主体、授权、冷却、费用、空援、战略技能与控制权 | [设计](milestones/m10-ability-design.md) · [验收](milestones/m10-ability-acceptance.md) |
+| <a id="m10-4"></a><a id="m10-5"></a>M10-4、5 战斗 | 失锁、分裂、挂接与解缠、抹除、牵引、辐射、拆弹。连续反弹限可选扩展 | [40 项行为核查](milestones/m10-04-11-combat-and-production-audit.md#closeout) |
+| <a id="m10-tech"></a><a id="m10-6"></a><a id="m10-7"></a><a id="m10-8"></a>M10-6 至 8 生产 | 房间条件、科技准入、跨厂授权、开工锁价与出厂 | [生产入口](milestones/m10-04-11-combat-and-production-audit.md#entry-checks) |
+| <a id="m10-rosters"></a><a id="m10-9"></a><a id="m10-10"></a><a id="m10-11"></a>M10-9 至 11 设施 | 阵营经济、机群、科技地标、间谍、秘密实验室与撤权退款 | [特种作战](milestones/m10-04-11-combat-and-production-audit.md#special-ops) |
+| <a id="m10-12"></a>M10-12 战斗效果 | 毒云与伤害碎片按规则结算。火流、轨道和投影光斑的独立夹具与默认包分开验收 | [命中](milestones/m10-skirmish-acceptance.md#batch-e) · [表现](milestones/m10-skirmish-acceptance.md#batch-f) |
+| <a id="m10-13"></a>M10-13 通用触发 | 条件订阅、观察方授权、跨帧任务及操作回执。桥上、桥下与识别结果分离 | [触发契约](reference/triggers-and-ai.md#l3) · [场景证据](milestones/m10-skirmish-acceptance.md#watch-evidence) |
+| <a id="m10-remaining"></a>标准包联验 | 标准化主表和三份正式扩展、只读 MIX、两种模式、身份权限、设施、战斗和音画 | [分项记录](milestones/m10-skirmish-acceptance.md#steps) · [自动化范围](milestones/m10-skirmish-acceptance.md#batch-g) |
 
 <a id="pending"></a>
 
-## 未完成工作与后续里程碑
+## 后续里程碑
 
-**配置基线。** 默认遭遇战以[标准化 YR INI 主表及全部正式扩展](milestones/m10-completion-plan.md#sources)为权威。测试内容与未选组件隔离，明确关闭的功能保持关闭。保留已确认的 Atomic 扩展并单列来源。玩法与表现的源码行为只查 `ra2-decomp`，扩展查对应说明，词典辅助定位。旧零售表用于历史对照和离线迁移。
-
-**交付边界。** 运行时只新增 Atomic 原生入口。局内规则与表现用原语和 YR-Core 组合。局外房间和选图交给 CnCNet。M10 至 M14 使用内部构建，各阶段分别留自动化、真人和规模证据，M15 用同一发布候选复验。
+M10.5 至 M14 使用内部构建。默认玩法遵循[标准包及源码核对规则](milestones/m10-skirmish-acceptance.md#sources)，可选扩展、独立夹具和默认局分别验收。各阶段分别保留行为、性能和真人证据，M15 以同一发布候选复验。
 
 ### 开发顺序
 
 | 阶段 | 要做的工作 | 阶段完成的判断 |
 | --- | --- | --- |
-| [M10 · 两种对战模式、表现与通用触发](#m10-remaining) | 沿用只读素材挂载，按标准化配置补齐玩法、房间规则、战场表现和反馈。建立通用事件订阅、观察权限、持续条件与跨帧任务 | 同名素材按声明命中且不影响仿真。从命令到胜负可追溯。条件中断、同帧竞争、一次性奖励、延期复核都能确定性重放 |
-| [M10.5 · 既有差异收尾](#m10-5-gap) | 按[差异总表](reference/vera-base-differences.md#priority-checks)复现、裁决和修正标准包与实战的剩余偏差 | 逐项记录依据、可观察结果和复验边界。经确认保留的差异列明原因 |
+| [M10.5 · 既有差异收尾](#m10-5-gap) | 按[差异总表](reference/skirmish-behavior-audit.md#priority-checks)复现、裁决和修正标准包与实战的剩余偏差 | 逐项记录依据、可观察结果和复验边界。经确认保留的差异列明原因 |
 | [M11 · 现代 AI 与战术导入](#m11) | 接通 CnCNet 电脑槽位，完善经营、侦察、反制、多队协同与跨海作战。离线编译 `aimd.ini` 四张主表，用标准化输入验收 | 原生策略与导入战术都能完成有雾实战。核对条件、动作和双队结果，隐藏情报不改变决策 |
 | [M12 · 存档与对局恢复](#m12) | 保存分配器、预约、在途命令、待触发事件、编组进度及影响后续发令的 AI 状态 | 比较连续运行、读档和录像快进。读档后让 AI 继续决策，核对新命令、奖励次数与逐帧哈希 |
 | [M13 · 联机](#m13) | 双端握手、锁步、失步定位、重连、Tunnel、外交和观察权限。约定 AI 发令方，校验最终规则、地图、任务和房间配置 | 双端重连后只派兵一次。规则或地图不一致时拒绝开局。完成 32 槽、2 万实体、1,200 帧跨平台验收 |
@@ -241,59 +53,11 @@
 
 [跨阶段验收场景](#joint-scenario) · [复测与规模验证](#playtest-batch) · [遗留项](#carryover) · [发布后候选](#after-release)
 
-<a id="m10-remaining"></a>
-
-### M10 收尾 · 两种模式、实战表现与 L3 通用触发
-
-**只覆盖标准遭遇战（Battle）与自由交战（FreeForAll）。** 保留 M10-1 至 M10-11 已有证据。本轮按 G20 冻结，已知偏差由 [M10.5](#m10-5-gap) 接续。两种模式的玩法以玩家实际触发为准，关闭项和模式禁令还须验证直接发令。独立夹具、生产按钮、素材命中各自只能证明对应的环节。整包 AI、完整迁移工具和其他对战模式单列。
-
-[七批 20 步](milestones/m10-completion-plan.md#steps)按依赖排序。先用[六个场景](milestones/m10-completion-plan.md#first-six)固定规则解释，再按[对象清单](milestones/m10-completion-plan.md#roster)和[正式扩展](milestones/m10-completion-plan.md#extensions)双向查漏。
-
-| 先后 | 交付 | 代表性验收 |
-| --- | --- | --- |
-| [A · 输入、素材、开局与胜负](milestones/m10-completion-plan.md#batch-a) | 校准主表与正式扩展，隔离测试内容，交付只读 MIX 挂载。核对两种模式的地图资格、初始单位、开关与同盟约束 | 改素材不影响地图与回放。仅余一辆犀牛时，短局判败，长局继续。标准局验证同盟胜利，自由交战禁止同盟。覆盖同帧淘汰 |
-| [B · 身份与权限](milestones/m10-completion-plan.md#batch-b) | 间谍伪装、幻影拟态、军犬识破与探测。按观察者给出可见身份 | 原主、盟友、敌方、探测范围内外分别核对索敌、拾取、光标、声音、雷达和提示 |
-| [C · L3 通用触发](milestones/m10-completion-plan.md#batch-c) | [原生订阅和回执](manual/04-combat-and-status.md#watch)复用条件、效果、技能及到期索引。按支承面、观察授权和真实操作代际关联结果 | [桥头预警](milestones/m10-completion-plan.md#watch-evidence)要求桥面连续识别 45 帧，放行成功才计次。覆盖断电、护送失败和同帧竞争。传统地图脚本离线迁移归 M14 |
-| [D · 单位与设施交互](milestones/m10-completion-plan.md#batch-d) | 车载心控和抹除、冻结与工厂保护、磁力牵引与跌落、寄生清理、维修厂和前哨站入坪。按名录补余项 | 同时验证进入、占用、取消、易主、毁厂、释放、计费和动画。复核回收、克隆、被盗科技、生产限制和超武联动 |
-| [E · 武器与效果](milestones/m10-completion-plan.md#batch-e) | 先核实哪些火流、毒气和碎片确有伤害。仿真持有接触、作用范围和结算，表现复用粒子、动画和碎片运动 | 对照静音或无画面、正常播放、耗尽特效预算三种运行条件。命中、伤害和哈希一致，落水及桥面接触各结算一次 |
-| [F · 光照与连续画面](milestones/m10-completion-plan.md#batch-f) | 扩展 AlphaImage，探照灯作为同一套投影的预设。核查折射、光束、战略天色、音效、超武独立栏和提示 | 用真实 MIX 和散装覆盖分别验证画面、声音与重载。连续帧核对坡面、屋顶、雾边、断电、销毁与视口恢复。照明不泄露隐藏情报 |
-| [G · 联合验收](milestones/m10-completion-plan.md#batch-g) | 按扩展声明和实际对象双向查漏，验收上述两种模式，执行回归和五维自审 | 实战触发、独立夹具、人工复测分别留证。三路逐帧等价，记录 2 万实体开销、峰值和丢弃数 |
-
-#### 组合验证与后续手测
-
-- **移动平台与设施**。自动化覆盖了 IFV 换装、持续抹除和独立弹架的离架、拦截、失效及补充。仓储、外吊、移动平台和坠落的实地组合仍按[空海战验收条件](milestones/m10-3-plan.md#acceptance)核对。
-- **战斗与权限**。验证了牵引着陆、抹除中断、伪装、识别和占领。手测复核坡面、墙桥、分裂组合及迷雾中的信息边界，禁止借隐藏命令伪造心灵探测。
-- **反馈**。已用连续帧区分空袭标定线和建筑染色，已验证计时公开权限、驻军口闪光和炸弹图标。声音、画面、独立夹具和可选素材的范围见 [F 批](milestones/m10-completion-plan.md#batch-f)。战役专属信标另随战役评估。
-- **生产资格和速度**。已核对七种国家订单、八种实验室奖励和三种地标授权。前置由房主满足，兼容工厂接单，撤权后检查未放行订单的退款。两座兵营与低电倍率叠加已做[三路回归](milestones/m10-completion-plan.md#batch-g)。手测复核按钮变灰、隐藏和拒绝原因。标准包未声明的 `FactoryOwners`、反向前置、插队及 AI 例外独立评估。
-- **中立与科技**。前哨站按实际入坪服务扣款，实验室占领按实际易主发提示和 EVA。继续在真人局交叉核对工业折扣、回收、被盗科技、临时工厂和仓储。独立充能只重置被渗透的设施。
-
-<a id="m10-12"></a>
-
-#### M10-12 · 伤害、粒子、碎片与投影光效
-
-[M8 的粒子与碎片](milestones/m8-acceptance.md#m8-e21)只验证了画面。M10 在武器接触和地格场的基础上补齐有战果的毒云和碎片。[E 批](milestones/m10-completion-plan.md#batch-e)核实命中与结算，[F 批](milestones/m10-completion-plan.md#batch-f)验证表现。
-
-- [x] **区分命中与绘制**。毒云按支承面同格接触，火流按在途伤害窗口、轨道武器按有限线段检查。后二者是独立 INI 覆盖层。规则侧的来源、有效期和命中与客户端粒子预算独立。
-- [x] **碎片**。可伤人的碎片通过 `YRShatter` 与 `YRThrownPiece` 走权重抽取、向量运动、首次碰撞和弹头结算。纯装饰仍可用 `FragmentMotion`。水面、桥面、同帧命中及画面预算的边界见 [E 批](milestones/m10-completion-plan.md#batch-e)。
-- **作者预设**。已有[烟气、火流和螺旋光迹](manual/06-visuals-audio-ui.md)的发射、运动、颜色、固定尺寸、反弹、触地和 SHP 片段配置。实战与独立夹具的范围分别见 E、F 批。连续尺寸曲线、更多实时合成方式及按瓶颈增加 GPU 批次作为后续创作扩展保留。
-- [x] **投影**。`AlphaImage` 与摆扫光斑共用光照遮罩，已用夹具检查朝向、坡面、桥面、屋顶、断电、销毁及迷雾。不向未声明投影的实战对象附加探照灯。真实素材可用性见 [F 批](milestones/m10-completion-plan.md#batch-f)。
-- [ ] **远端规模与真人画面**。[本机 2 万实体离屏结果](milestones/m10-completion-plan.md#g20)已记录帧耗时、批次、峰值和预算丢弃量。远端另验 32 玩家规模哈希及仿真开销。坡面、雾边、前景遮挡及视口恢复仍需真人复核。
-
-<a id="m10-13"></a>
-
-#### M10-13 · L3 现代化通用触发
-
-**触发器让作者描述何时发生、谁有权知道、按谁记录、执行什么、何时算成功。** 普通情况直接使用现有事件和效果。持续占点、观察者各自首次发现、任务超时等需要跨帧记忆时才保存进度。完整触发能力在 M10 验收，战役内容另排。
-
-[底层设计](reference/triggers-and-ai.md#l3)规定世界事实与观察方权限的边界。以同一座桥验证桥上进入、桥下通过、目标原地被发现、伪装被识破、失联和死亡确认。连续识别 45 帧后复核资格，请求增援，只有关联订单实际放行才发奖。地图任务在没有 AI 的无头会话也要成立。
-
-沿用事件、条件、信号、计时器与技能结算。[C 批](milestones/m10-completion-plan.md#watch-evidence)按订阅与到期时间推进，验证同帧竞争、预算耗尽、代际复用、取消、启停与操作回执。地图触发的原始语法由 [M14 离线编译](reference/triggers-and-ai.md#map-import)处理。
-
 <a id="m10-5-gap"></a>
 
 ### M10.5 · 既有差异收尾
 
-M10 在 [G 批](milestones/m10-completion-plan.md#batch-g)冻结本轮范围。M10.5 的具体批次另行安排，沿用[差异总表](reference/vera-base-differences.md#priority-checks)作为唯一待办清单。优先级是复核建议，静态发现须先用实战包复现。已修部分只追[尚未覆盖的组合](reference/vera-base-differences.md#freeze-evidence)。
+M10 在 [G 批](milestones/m10-skirmish-acceptance.md#batch-g)冻结本轮范围。M10.5 的具体批次另行安排，沿用[差异总表](reference/skirmish-behavior-audit.md#priority-checks)作为唯一待办清单。优先级是复核建议，静态发现须先用实战包复现。已修部分只追[尚未覆盖的组合](reference/skirmish-behavior-audit.md#freeze-evidence)。
 
 先核对会影响生死、结算和情报权限的行为，再处理设施、武器与操作反馈，最后对照连续帧和实际声音。每项在同一行留下标准配置、源码路径、重现条件、修前修后差异及对应回归。明确保留的配置选择单列。已排期的 AI、存档、联机和传统 Mod 迁移仍分别归 M11–M14。
 
@@ -340,7 +104,7 @@ M10 在 [G 批](milestones/m10-completion-plan.md#batch-g)冻结本轮范围。M
 
 ### M14 · 传统 Mod 整包迁移与创作分发
 
-目标是尽可能完整地迁移传统 Mod。以[现有增量前端](manual/yr-compiler.md)、[统一战区](milestones/m9-plan.md#m9-1b)、M10 的只读素材挂载与 M11 的 AI 编译为起点。保留可读明文与 YR-Core，作者全程可以只写 INI。
+目标是尽可能完整地迁移传统 Mod。以[现有增量前端](manual/10-yr-compiler.md)、[统一战区](milestones/m09-map-and-naval-acceptance.md#m9-1b)、M10 的只读素材挂载与 M11 的 AI 编译为起点。保留可读明文与 YR-Core，作者全程可以只写 INI。
 
 | 分批 | 交付给作者的能力 | 验收重点 |
 | --- | --- | --- |
@@ -370,7 +134,7 @@ M10 在 [G 批](milestones/m10-completion-plan.md#batch-g)冻结本轮范围。M
 | 可公开说明的差异 | 不影响核心玩法的视觉或音频差别逐项记录影响、复现方式和后续安排。样本通过的结论只适用于实测范围 |
 | 最终复验 | 用同一候选复验默认包和样本。核对安装、资源发现、三路独立编译与运行、完整对局、存读档和双端重连。真人结果与自动化记录分列 |
 
-沿用[编译器](manual/yr-compiler.md)的补丁层、`report.md` 和 `report.json`，逐项列出补丁数量、来源、影响和复现步骤。同类缺口反复出现时，回到通用映射或预设修正。对同一候选保留 Windows / Linux、真实地图、双端重连、性能及[真人复测](#playtest-batch)的独立结论。
+沿用[编译器](manual/10-yr-compiler.md)的补丁层、`report.md` 和 `report.json`，逐项列出补丁数量、来源、影响和复现步骤。同类缺口反复出现时，回到通用映射或预设修正。对同一候选保留 Windows / Linux、真实地图、双端重连、性能及[真人复测](#playtest-batch)的独立结论。
 
 <a id="joint-scenario"></a>
 
@@ -395,7 +159,7 @@ M10 在 [G 批](milestones/m10-completion-plan.md#batch-g)冻结本轮范围。M
 
 ### M16 · 辅助显示与可访问性
 
-[VERA 独有增强](reference/vera-base-differences.md#origin-vera)在首发后按需评估。局内可访问性设置和可选提示均遵守观察授权。常规生产侧栏保持单列。
+[VERA 独有增强](reference/skirmish-behavior-audit.md#origin-vera)在首发后按需评估。局内可访问性设置和可选提示均遵守观察授权。常规生产侧栏保持单列。
 
 - [ ] 比较现有缩放与 1:1 合成后放大的清晰度和开销。`SmoothSidebar`、`HdRadar` 分别评估，文字、时钟、指针热点和拾取边界保持一致。
 - [ ] 评估红弱、绿弱、蓝弱三种 `ColorVisionMode` 及 `HouseColorStrength`。检查战场、侧栏、指针与敌我识别，关闭后逐像素回到基线。
@@ -416,41 +180,44 @@ M10 在 [G 批](milestones/m10-completion-plan.md#batch-g)冻结本轮范围。M
 
 ### 差异如何排期
 
-[差异总表](reference/vera-base-differences.md)维护现象、证据和待验条件。下表只分配工作范围。同一差异不再跨文档重复登记。
+[差异总表](reference/skirmish-behavior-audit.md)维护现象、证据和待验条件。下表只分配工作范围。同一差异不再跨文档重复登记。
 
 | 差异来源 | 归属与判定 |
 | --- | --- |
-| [操控、HUD 与声音](reference/vera-base-differences.md#hud-ui) | 先核对 [M8-E23](milestones/m8-acceptance.md#m8-e23)和[集中手测](#playtest-batch)。局内同盟资格归 M10，跨端外交、通信和观察席归 [M13](#m13)。 |
-| [画面与渲染](reference/vera-base-differences.md#visuals-world) | 先分辨素材、触发与深度问题。地表、桥隧和沉没看 M9，命中和战略效果看 M10。 |
-| [三阵营科技](reference/vera-base-differences.md#tech-gaps) | 对比实际房间、国家、工厂、准入、工时、退款与实战用途。AI 与离线前端复用相同规则。 |
-| [参考来源](reference/vera-base-differences.md#origin-classification) | [Ares 行为](reference/vera-base-differences.md#origin-ares)按声明验证。VERA 独有增强见 [M16](#m16)。 |
+| [操控、HUD 与声音](reference/skirmish-behavior-audit.md#hud-ui) | 先核对 [M8-E23](milestones/m08-combat-acceptance.md#m8-e23)和[集中手测](#playtest-batch)。局内同盟资格归 M10，跨端外交、通信和观察席归 [M13](#m13)。 |
+| [画面与渲染](reference/skirmish-behavior-audit.md#visuals-world) | 先分辨素材、触发与深度问题。地表、桥隧和沉没看 M9，命中和战略效果看 M10。 |
+| [三阵营科技](reference/skirmish-behavior-audit.md#tech-gaps) | 对比实际房间、国家、工厂、准入、工时、退款与实战用途。AI 与离线前端复用相同规则。 |
+| [参考来源](reference/skirmish-behavior-audit.md#origin-classification) | [Ares 行为](reference/skirmish-behavior-audit.md#origin-ares)按声明验证。VERA 独有增强见 [M16](#m16)。 |
 
 <a id="当前基线与集中复测"></a>
 <a id="playtest-batch"></a>
 
 ### 集中复测与发布验证
 
-沿用 [CnCNet 手测清单](reference/cncnet-and-testing.md#playtest)，累积一批表现改动后统一进行。使用明文遭遇战包，通过 CnCNet `-SPAWN` 在《The Alamo》分别开普通盟军、韩国、苏军，每局至少两分钟。记录地图、地块素材集、构建和结果。异常用 `F9` 留档，动画与闪烁另留连续帧证据。
+沿用 [CnCNet 手测清单](reference/testing-and-replays.md#playtest)，累积一批表现改动后统一进行。使用明文遭遇战包，通过 CnCNet `-SPAWN` 在《The Alamo》分别开普通盟军、韩国、苏军，每局至少两分钟。记录地图、地块素材集、构建和结果。异常用 `F9` 留档，动画与闪烁另留连续帧证据。
 
 - [ ] **M4a–M4b**。核对基本操控、设备音频与 GPU 画面流畅度。
-- [ ] **[M6-5h](#m6-5h)**。复验[现场问题](milestones/m6-acceptance.md#field)，重点看高地机场与密集停机坪的出击、返航姿态、断电补弹时机及矿厂高负载排队。现场地图与《The Alamo》分开记录。
+- [ ] **[M6-5h](#m6-5h)**。复验[现场问题](milestones/m06-skirmish-acceptance.md#field)，重点看高地机场与密集停机坪的出击、返航姿态、断电补弹时机及矿厂高负载排队。现场地图与《The Alamo》分开记录。
 - [ ] **[M6-6c](#client-feedback)**。检查建筑落位吊臂、半血火点、维修恢复、变卖逆播、战损碎片、步兵死亡与遮挡。
 - [ ] **[M6-6d](#m6-6d)**。检查不同朝向的机枪火点、IFV 连射、导弹线尾和多人交战时的烟团能见度。
 - [ ] **[M6-7c](#m6-7c)**。复查两种下令键位、Shift 追加、目标消失、编队、名称、消息、矿货和战机发射与补弹。
 - [ ] **M7**。三阵营各查读数、缩放和坡面上的军衔、载荷、编队号，维修跨越红黄阈值。检查暂停、断电、滚动、READY、小分辨率遮挡、菜单焦点、密集播报、移动声源和连续起降。
 - [ ] **M8**。十国开局、三方经济与战斗节拍。用连续画面检查雾边、重见残影、左裁切、坡面矿格、部件与阴影同步、起降、战损恢复和导弹线尾深度。分开记录实际触发和夹具结果。
-- [ ] **M9**。按[官方图普查](reference/m9-map-audit.csv)选图检查桥上桥下、断桥维修、隧道双向拥堵、矿柱、船厂和登陆，另跑原生混排图与《The Alamo》。
-- [ ] **M10**。分别验证默认与可选包下的仓储、驻军、外吊、空援、移动母舰、潜艇、战略技能、易主、间谍与实验室。对照按钮、订单、费用和实际产物。测试方不能代替十国准入。按 [G 批](milestones/m10-completion-plan.md#batch-g)分别开标准局与自由交战，记录地图、构建、表现素材来源及结果。检查工程师入楼、心控变形、飞碟蓄能、鲍里斯标定和改令、范围圈、超武栏及播报。
-- [ ] **远端与性能**。对实际候选提交执行 Windows / Linux 门禁与 `standard`、`full`。[M9 专项](milestones/m9-plan.md#acceptance)按同机同配置复跑 32 玩家、20,000 实体、500 帧各三轮，步进 P95 中位数退化超过 5% 时排查并复测。导航工作量、混排成本、GPU 帧耗时与仿真规模分别记录。
+- [ ] **M9**。按[官方图普查](reference/map-inventory.csv)选图检查桥上桥下、断桥维修、隧道双向拥堵、矿柱、船厂和登陆，另跑原生混排图与《The Alamo》。
+- [ ] **M10**。分别验证默认与可选包下的仓储、驻军、外吊、空援、移动母舰、潜艇、战略技能、易主、间谍与实验室。对照按钮、订单、费用和实际产物。测试方不能代替十国准入。按 [G 批](milestones/m10-skirmish-acceptance.md#batch-g)分别开标准局与自由交战，记录地图、构建、表现素材来源及结果。检查工程师入楼、心控变形、飞碟蓄能、鲍里斯标定和改令、范围圈、超武栏及播报。
+
+- [ ] **M10 组合复测**。按[空海战边界](milestones/m10-03-movement-and-payload-design.md#acceptance)交叉核对仓储、外吊、移动平台与坠落。复验坡面、墙桥、分裂和迷雾权限，以及生产按钮变灰、隐藏、拒绝原因、开工折扣、回收和单设施充能重置。
+- [ ] **效果与遮挡**。复核光斑在坡面、雾边、屋顶和视口恢复后的遮挡。对照[本机离屏样本](milestones/m10-skirmish-acceptance.md#g20)记录预算与丢弃。
+- [ ] **远端与性能**。对实际候选提交执行 Windows / Linux 门禁与 `standard`、`full`。[M9 专项](milestones/m09-map-and-naval-acceptance.md#acceptance)按同机同配置复跑 32 玩家、20,000 实体、500 帧各三轮，步进 P95 中位数退化超过 5% 时排查并复测。导航工作量、混排成本、GPU 帧耗时与仿真规模分别记录。
 
 <a id="carryover"></a>
 
 ### 早期里程碑遗留工作
 
-- [x] **M4c 区域监听**。实际位姿提交后产生进出观察。[M10-13](#m10-13) 已验证桥上进入、桥下隔离、未移动目标及失联，规模峰值仍见[专项待验](#playtest-batch)。
 - [ ] **M4c-3 性能剖析**。对 20,000 实体混战采集火焰图，量化实体标签堆分配、`EffectiveModifiers` 与热路径开销，优化后复验逐帧哈希。
 - [ ] **M7**。自定义雷达轮廓与实际足迹对照，缺真实源的信标、修桥、渗透、坠落及触地提示逐项验收。观察席底板、旗帜与耗时目前是独立夹具，正式准入归 [M13](#m13)。
 - [ ] **M9**。按地图普查保留拒绝原因，逐图装配不能代替逐桥通行。补足混战路径、桥隧压力和航行边界测试。
+- [ ] **作者扩展**。`FactoryOwners`、反向前置、插队、AI 例外、连续尺寸曲线和更多实时合成按需求单独评估。新增 GPU 批次先提供性能证据。
 
 <a id="renumber"></a>
 
@@ -464,7 +231,7 @@ M0–M6 保留已落地的编号，便于查找提交、测试夹具和现场记
 | M6-7d 高阶表现 | [M8](#m8-world) 负责战斗、姿态与环境，[M9](#m9-map) 负责桥隧和船只，[M10](#m10) 负责特殊状态与超武 |
 | M6-5i 地图与寻路 | [M9](#m9-map) 保留整个专题。Schema 重叠评估单列 [M10-1](#m10-1) |
 | M6-8 单机闭环 | [M6-8a](#m6-8a) 记录前端 v0 和同期原语工作。AI 归 [M11](#m11)，存档归 [M12](#m12)，整包迁移归 [M14](#m14) |
-| M10-1 至 M10-11、M10-12 | 既有记录保留原编号，余项并入 [M10 收尾](#m10-remaining)。效果仍为 [M10-12](#m10-12)，新增 [M10-13](#m10-13) 通用触发 |
+| M10-1 至 M10-11、M10-12 | 既有记录保留原编号，联验见 [M10 标准包](#m10-remaining)。效果仍为 [M10-12](#m10-12)，新增 [M10-13](#m10-13) 通用触发 |
 | 旧 M11-1 与旧 M11-3 的 AI 编译 | [M11 现代 AI 与战术导入](#m11) |
 | 旧 M11-2 | [M12 存档与恢复](#m12) |
 | 旧 M12 联机（早期 M7） | [M13 联机](#cncnet-l2) |

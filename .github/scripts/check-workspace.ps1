@@ -1,3 +1,7 @@
+# Copyright (c) 2026 VERA Atomic Contributors
+# SPDX-License-Identifier: GPL-3.0-only
+
+#requires -Version 7.0
 $ErrorActionPreference = 'Stop'
 $metadata = cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
@@ -98,47 +102,52 @@ if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed' }
 $removed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 git -C $workspaceRoot -c core.quotepath=false ls-files --deleted -- '*.rs' | ForEach-Object { $null = $removed.Add($_) }
 if ($LASTEXITCODE -ne 0) { throw 'git ls-files --deleted failed' }
-foreach ($path in $rustSources) {
-    if ($removed.Contains($path)) { continue }
-    $header = [IO.File]::ReadLines((Join-Path $workspaceRoot $path)) | Select-Object -First 12
-    if ($header -cnotcontains '// SPDX-License-Identifier: GPL-3.0-only') {
-        throw "Rust source needs a GPL-3.0-only SPDX header: $path"
-    }
-}
-Write-Host 'Workspace Rust SPDX headers verified.'
-
 $forbiddenSimNames = '\b(String|BTreeMap|BTreeSet|HashMap|HashSet|f32|f64|unsafe|rand|rand_core)\b'
 $forbiddenSimTime = '\bstd\s*::\s*time\b|\buse\s+std\s*::\s*\{[^;]*\btime\b[^;]*\}'
 
-# Read every source on disk, including new files not yet tracked by Git.
-foreach ($package in $members) {
-    $sourceRoot = Join-Path (Split-Path $package.manifest_path -Parent) 'src'
-    if (!(Test-Path -LiteralPath $sourceRoot)) { continue }
-    foreach ($file in Get-ChildItem -LiteralPath $sourceRoot -Filter '*.rs' -File -Recurse) {
-        $lines = [IO.File]::ReadAllLines($file.FullName)
-        if ($lines.Count -gt 1000) { throw "Rust source exceeds 1000 lines: $($file.FullName) ($($lines.Count))" }
-        if ($package.name -eq 'engine-client') {
-            $relativePath = $file.FullName.Substring($sourceRoot.Length + 1).Replace('\', '/')
-            # Application INI, session and visual asset adapters require the app feature.
-            # Canvas geometry remains independent; its INI integration tests use schema symbols.
-            $applicationSource = $relativePath -ceq 'main.rs' -or $relativePath.StartsWith('bin/') -or $relativePath.StartsWith('app/') -or $relativePath.StartsWith('window/') -or
-                $relativePath -cmatch '^(ini|session|sidebar|visuals)(\.rs$|/)' -or
-                $relativePath -cmatch '^ui_canvas/(model\.rs|context\.rs|assets(_tests)?\.rs|config/|layout/tests\.rs)'
-            if (!$applicationSource -and
-                ($lines -cmatch '\bengine_(assets|map|net|schema|sim)\b')) {
-                throw "engine-client presentation depends on application assembly: $($file.FullName)"
-            }
-        }
-        if ($package.name -eq 'engine-sim') {
-            $source = @(foreach ($line in $lines) {
-                if ($line -cmatch '^\s*(//|/\*|\*|\*/)') { '' } else { $line }
-            }) -join "`n"
-            $match = [regex]::Match($source, "$forbiddenSimNames|$forbiddenSimTime")
-            if ($match.Success) {
-                $lineNumber = 1 + [regex]::Matches($source.Substring(0, $match.Index), "`n").Count
-                throw "engine-sim prohibited construct at $($file.FullName):${lineNumber}: $($match.Value.Trim())"
+# Read each file once. Integration tests, build scripts and examples
+# have the same license and size limits as production modules.
+foreach ($path in $rustSources) {
+    if ($removed.Contains($path)) { continue }
+    $full = Join-Path $workspaceRoot $path
+    $lines = [IO.File]::ReadAllLines($full)
+    if (!$lines.Count -or $lines[0..([Math]::Min(11, $lines.Count - 1))] -cnotcontains '// SPDX-License-Identifier: GPL-3.0-only') {
+        throw "Rust source needs a GPL-3.0-only SPDX header: $path"
+    }
+    if ($lines.Count -gt 1000) { throw "Rust source exceeds 1000 lines: $path ($($lines.Count))" }
+    if ($lines.Count -gt 800) { Write-Warning "Split before extending: $path ($($lines.Count) lines)" }
+
+    if ($path -cmatch '^crates/[^/]+/tests/[^/]+/main\.rs$') {
+        # Cargo discovers main.rs but silently skips unregistered siblings.
+        foreach ($file in Get-ChildItem -LiteralPath (Split-Path -Parent $full) -Filter '*.rs' -File) {
+            $module = [regex]::Escape($file.BaseName)
+            if ($file.Name -cne 'main.rs' -and !($lines -cmatch "^\s*(?:pub(?:\(.+?\))?\s+)?mod\s+$module\s*;")) {
+                throw "Unregistered integration test module $($file.Name) in $path"
             }
         }
     }
+    if ($path -cnotmatch '^crates/([^/]+)/src/(.+)$') { continue }
+    $crate, $relativePath = $Matches[1], $Matches[2]
+    if ($crate -eq 'engine-client') {
+        # Application INI, session and visual asset adapters require the app feature.
+        # Canvas geometry remains independent; its INI integration tests use schema symbols.
+        $applicationSource = $relativePath -ceq 'main.rs' -or $relativePath.StartsWith('bin/') -or $relativePath.StartsWith('app/') -or $relativePath.StartsWith('window/') -or
+            $relativePath -cmatch '^(ini|session|sidebar|visuals)(\.rs$|/)' -or
+            $relativePath -cmatch '^ui_canvas/(model\.rs|context\.rs|assets(_tests)?\.rs|config/|layout/tests\.rs)'
+        if (!$applicationSource -and
+            ($lines -cmatch '\bengine_(assets|map|net|schema|sim)\b')) {
+            throw "engine-client presentation depends on application assembly: $path"
+        }
+    }
+    if ($crate -eq 'engine-sim') {
+        $source = @(foreach ($line in $lines) {
+            if ($line -cmatch '^\s*(//|/\*|\*|\*/)') { '' } else { $line }
+        }) -join "`n"
+        $match = [regex]::Match($source, "$forbiddenSimNames|$forbiddenSimTime")
+        if ($match.Success) {
+            $lineNumber = 1 + [regex]::Matches($source.Substring(0, $match.Index), "`n").Count
+            throw "engine-sim prohibited construct at ${path}:${lineNumber}: $($match.Value.Trim())"
+        }
+    }
 }
-Write-Host 'Rust source size and engine-sim lexical boundaries verified.'
+Write-Host 'Rust licenses, size, test modules and source boundaries verified.'

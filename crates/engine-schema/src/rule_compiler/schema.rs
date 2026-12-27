@@ -335,7 +335,7 @@ pub(super) fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
 #[test]
 fn native_host_field_inventory_covers_each_active_name_once() {
     let inventory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/milestones/m10-native-fields.md");
+        .join("../../docs/reference/native-fields.md");
     let text = std::fs::read_to_string(inventory).unwrap();
     let mut expected = ["Entity", "Ability", "Locomotor", "Effect", "Event"]
         .into_iter()

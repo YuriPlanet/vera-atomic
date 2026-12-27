@@ -1,6 +1,6 @@
 # 原语运行契约与编码
 
-[文档目录](../README.md) · [引擎规格](../atomic-engine-spec.md#runtime) · [架构与数据流](architecture.md) · [INI 说明书](../manual/README.md) · [回放验证](cncnet-and-testing.md#test-flow)
+[文档目录](../README.md) · [引擎规格](../atomic-engine-spec.md#runtime) · [架构与数据流](engine-architecture.md) · [INI 说明书](../manual/README.md) · [回放验证](testing-and-replays.md#test-flow)
 
 [编译和初始化](#load) · [单帧顺序](#step) · [仲裁与预算](#budgets) · [视野开销](#fog) · [哈希和编码](#encoding)
 
@@ -9,7 +9,7 @@
 ## 编译和初始化
 
 1. [编译器](../../crates/engine-schema/src/rule_compiler/compile.rs)合并 Atomic INI，展开预设并校验类型、引用和同步环。`compile_ini` 与 `compile_layers` 共用这条路径。名字在类型对应的命名空间中分配 ID。启用 `AutoNameTag` 时，自动标签与显式同名标签冲突会编译失败。
-2. [规则类型](../../crates/engine-schema/src/rule_compiler/typed.rs)与[操作定义](../../crates/engine-schema/src/rule_compiler/ops.rs)记录最终语义。`Rules` 与用于源位置和名称查询的 `Symbols` 分开。可用宿主和组合约束见[原生字段清单](../milestones/m10-native-fields.md)及[跨节回归](../../crates/engine-schema/tests/preset_cross_section.rs)。
+2. [规则类型](../../crates/engine-schema/src/rule_compiler/typed.rs)与[操作定义](../../crates/engine-schema/src/rule_compiler/ops.rs)记录最终语义。`Rules` 与用于源位置和名称查询的 `Symbols` 分开。可用宿主和组合约束见[原生字段清单](../reference/native-fields.md)及[跨节回归](../../crates/engine-schema/tests/compilation/preset_cross_section.rs)。
 3. `Sim::try_new` 和带地图的入口各自检查实际运行条件。[RuntimeUnsupported](../../crates/engine-sim/src/core/runtime_support.rs)可定位技能、事件、实体、计数器、状态、瓦片资源和落位定义的类型化 ID，也报告寻路或视野能力限制。保留符号时可反查源位置。
 
 ### 开局、落位与同盟的四步检视
@@ -117,4 +117,4 @@
 
 `PackKind` 取 `PresetPack=1` 或 `RuntimeRules=2`。`StripMode` 取 `Bindings=0` 或 `All=1`，还须满足对应载荷约束。按名引用的入口应验证剥离后仍能装配。
 
-纯表现或内部重构应保持逐帧哈希。规则或仿真变更导致差异时，先定位首差帧，区分输入指纹变化与实际行为变化，再按[回归流程](cncnet-and-testing.md#test-flow)更新受影响的原场景。历史录像按对应源码提交复验。
+纯表现或内部重构应保持逐帧哈希。规则或仿真变更导致差异时，先定位首差帧，区分输入指纹变化与实际行为变化，再按[回归流程](testing-and-replays.md#test-flow)更新受影响的原场景。历史录像按对应源码提交复验。

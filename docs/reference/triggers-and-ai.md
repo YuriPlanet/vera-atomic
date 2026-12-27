@@ -3,11 +3,11 @@
 
 # M10–M11 技术设计 · 通用触发与现代 AI
 
-[路线图](../roadmap.md#开发顺序) · [M10 七批计划](../milestones/m10-completion-plan.md#batch-c) · [L3 触发](#l3) · [现代 AI](#modern-ai) · [四表编译](#aimd) · [双队用例](#anti-nuke) · [验收](#acceptance)
+[路线图](../roadmap.md#开发顺序) · [M10 七批计划](../milestones/m10-skirmish-acceptance.md#batch-c) · [L3 触发](#l3) · [现代 AI](#modern-ai) · [四表编译](#aimd) · [双队用例](#anti-nuke) · [验收](#acceptance)
 
 **M10 负责判断事实和结算规则，M11 负责在已知信息下做选择。** 以桥头预警和盟军反核弹战术为贯穿用例。原生 INI 作者和从 `aimd.ini` 迁入的作者共用编组、任务与命令执行。
 
-**进度。** M10-C 已在原生 INI 接入[条件订阅与操作回执](../manual/04-combat-and-status.md#watch)。M11 的现代 AI 与 `aimd.ini` 离线编译仍为规划。默认配置按[标准化主表及正式扩展](../milestones/m10-completion-plan.md#sources)核对。当前脚本语法见[遭遇战 AI](../manual/05-abilities-and-econ.md#遭遇战-ai)。
+**进度。** M10-C 已在原生 INI 接入[条件订阅与操作回执](../manual/04-combat-and-events.md#watch)。M11 的现代 AI 与 `aimd.ini` 离线编译仍为规划。默认配置按[标准化主表及正式扩展](../milestones/m10-skirmish-acceptance.md#sources)核对。当前脚本语法见[遭遇战 AI](../manual/05-abilities-production-and-economy.md#遭遇战-ai)。
 
 <a id="roles"></a>
 
@@ -88,7 +88,7 @@ flowchart TD
 | 带上下文的延期 | 同一来源的多个对象可能共用信号到期键。发信时的授权不能证明到期时仍获授权 | 复用到期索引，按有界实例键与代际取消，服务定时增援、延时警告、护送超时。简单延时沿用原计时器 |
 | 请求与结果的关联 | 同一个工厂可能并行执行无关订单，甚至先放行同类产物 | 按真实操作代际订阅受理、有效提交、放行或失败，服务生产放行、技能中断、跨步任务。保留原费用与退款所有者 |
 
-原版 `src/scenario.cpp`、`src/trigtype.cpp` 和 `src/tagtype.cpp` 装配场景与标签，`src/tag.cpp`、`src/trigger.cpp` 处理触发和重复方式，`src/foot.cpp` 与 `src/techno.cpp` 区分入格、发现和死亡。`src/tevent.cpp` 的最近产物类型不足以辨别并行同类订单。Atomic 从 `src/taction.cpp` 和 `src/reinf.cpp` 核对可观察行为，另用有代际的实际操作建立因果关联。原生层只有条件订阅和回执两种新增事件，时序、目标与结果仍组合[现有原语](../../AGENTS.md#规则与玩法)。
+原版 `src/scenario.cpp`、`src/trigtype.cpp` 和 `src/tagtype.cpp` 装配场景与标签，`src/tag.cpp`、`src/trigger.cpp` 处理触发和重复方式，`src/foot.cpp` 与 `src/techno.cpp` 区分入格、发现和死亡。`src/tevent.cpp` 的最近产物类型不足以辨别并行同类订单。Atomic 从 `src/taction.cpp` 和 `src/reinf.cpp` 核对可观察行为，另用有代际的实际操作建立因果关联。原生层只有条件订阅和回执两种新增事件，时序、目标与结果仍组合[现有原语](../../AGENTS.md#三大支柱与伤害边界)。
 
 **具体复用点。** [YR-Core 电网预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/grid.ini) 里既有依靠供需计数变化的触发，也有每 15 帧检查一次的设施。可以共用条件依赖提取和到期索引，但必须保留声明的响应时点。先做逐帧差分，再删除等价的轮询分支。`Cond_TriggeredTimesGTE` 表示信号次数，不能拿来证明奖励已到账。
 
@@ -269,6 +269,6 @@ flowchart TD
 | --- | --- |
 | Atomic 规则 | [规则编译器](../../crates/engine-schema/src/rule_compiler/)下的 `typed.rs`、`preset.rs`、`cycles.rs`。核对事件、预设宿主和静态环 |
 | Atomic 仿真 | [仿真](../../crates/engine-sim/src/)下的 `events/events.rs`、`events/events/index.rs`、`events/events/dispatch.rs`、`events/events/writes/enqueue.rs`、`rules_eval/timers.rs`、`abilities/auto_production.rs`、`core/frame.rs`、`world/visibility.rs`。核对派发、入队、时序与权限 |
-| 现有 AI | [会话](../../crates/engine-client/src/session.rs)、[AI](../../crates/engine-client/src/session/ai/) 下的 `config.rs`、`economy.rs`、`tactics.rs`。核对真实命令、调度预算、观察和战术进度。作者入口见 [脚本手册](../manual/05-abilities-and-econ.md#遭遇战-ai) |
+| 现有 AI | [会话](../../crates/engine-client/src/session.rs)、[AI](../../crates/engine-client/src/session/ai/) 下的 `config.rs`、`economy.rs`、`tactics.rs`。核对真实命令、调度预算、观察和战术进度。作者入口见 [脚本手册](../manual/05-abilities-production-and-economy.md#遭遇战-ai) |
 | 原版行为 | `ra2-decomp` 的 `src/foot.cpp`、`src/techno.cpp`、`src/trigger.cpp`、`include/aitrig.h`、`src/aitrig.cpp`、`src/teamtype.cpp`、`src/team.cpp`、`src/house.cpp`。核对事件、条件、选队与成败调权 |
 | 词典与数据 | 标准化提交 `6b2d0ad` 的 `aimd.ini` 四表、`rulesmd.ini` AI 参数与对象表，LH_Mouse 和 Madman_M 的 AI 词典。反核弹用例回查编制 216、226 行，脚本 1044、1178 行，队伍 3142、4759 行和触发 7234 行。行号仅指本次输入 |

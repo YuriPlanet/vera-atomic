@@ -1,6 +1,7 @@
 # Copyright (c) 2026 VERA Atomic Contributors
 # SPDX-License-Identifier: GPL-3.0-only
 
+#requires -Version 7.0
 param([Parameter(Mandatory)][string]$Headless)
 $ErrorActionPreference = 'Stop'
 $assemble = Join-Path $PSScriptRoot '../../scripts/assemble-profile.ps1'

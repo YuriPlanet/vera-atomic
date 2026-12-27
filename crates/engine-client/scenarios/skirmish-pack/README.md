@@ -1,10 +1,10 @@
 # 遭遇战包维护指南
 
-[项目主页](../../../../README.md) · [Mod 手册](../../../../docs/manual/README.md) · [生产名录](../../../../docs/reference/skirmish-pack-roster.md) · [同步与选包](../../../../docs/reference/cncnet-and-testing.md#pack-options) · [验证规则包](../../../../docs/reference/cncnet-and-testing.md#rule-pack-tests)
+[项目主页](../../../../README.md) · [Mod 手册](../../../../docs/manual/README.md) · [生产名录](../../../../docs/reference/skirmish-roster.md) · [同步与选包](../../../../docs/reference/testing-and-replays.md#pack-options) · [验证规则包](../../../../docs/reference/testing-and-replays.md#rule-pack-tests)
 
 这里是实战包的明文源。先确定要改的是一个对象，还是一组对象共用的默认行为。前者从对象的注册名和实际挂载技能查起，后者沿 `@Preset` 或裸键映射回到 `yr-core/`。每个入口的 `[#include]` 决定加载顺序。
 
-后续默认包以[标准化 YR 主表与正式扩展](../../../../docs/milestones/m10-completion-plan.md#sources)为核对依据。保留 `HIND` 等已确认的 Atomic 选择。`TestDeliverSpecial` 等测试内容不得进入默认技能授权。外部表仅供离线核对，不覆盖本包原稿。先查[六个优先场景](../../../../docs/milestones/m10-completion-plan.md#first-six)再调整回归预期。
+后续默认包以[标准化 YR 主表与正式扩展](../../../../docs/milestones/m10-skirmish-acceptance.md#sources)为核对依据。保留 `HIND` 等已确认的 Atomic 选择。`TestDeliverSpecial` 等测试内容不得进入默认技能授权。外部表仅供离线核对，不覆盖本包原稿。先查[六个优先场景](../../../../docs/milestones/m10-skirmish-acceptance.md#first-six)再调整回归预期。
 
 ## 先选入口
 
@@ -16,7 +16,7 @@
 | 调整外观与反馈 | [visuals.ini](visuals.ini) 组织 `structures/` 建筑、`units/` 单位、`effects/` 特效、`hud/` 战术标识、`world/` 地图与 `naval/` 海军。 |
 | 绑定声音 | [audio.ini](audio.ini) 按用途和阵营装配音效、语音、音乐与事件路由。 |
 | 改按钮、布局与按键 | [sidebar.ini](sidebar.ini) 绑定面板和生产卡，[ui-layout.ini](ui-layout.ini) 布局与主题，[hotkeys.ini](hotkeys.ini) 包内默认键。能否下单由规则判定。 |
-| 挂载只读素材 | [assets.ini](assets.ini) 控制附加 MIX 及优先级。只对客户端表现生效，详见[挂载规则](../../../../docs/manual/06-visuals-audio-ui.md#mix)。 |
+| 挂载只读素材 | [assets.ini](assets.ini) 控制附加 MIX 及优先级。只对客户端表现生效，详见[挂载规则](../../../../docs/manual/06-battlefield-visuals.md#mix)。 |
 | 自动化与本地练习 | [scene.ini](scene.ini) 与 [scenario.map](scenario.map) 配成三方场景。`--scenario skirmish-pack` 从这里启动，复用实战规则与表现。[专题配置](testing/)由各自的[测试入口](../../src/app/skirmish/pack/)显式追加。 |
 | 切换测试范围 | [全科技映射](testing/all-tech.ini) 与[可选玩法](rules/profiles/)由同步脚本加入部署副本。普通实战包、测试方和可选包分开验收。 |
 
@@ -51,12 +51,12 @@ flowchart LR
 
 | 从哪里查 | 再跟到哪里 |
 | --- | --- |
-| [秘密科技实验室](rules/support.ini)的候选、授权与奖励技能 | [YR-Core 抽选绑定](yr-core/support.ini)及[授权撤销用例](../../../../docs/manual/07-presets-cookbook.md#lab-grant)。多来源时检查失去最后一个来源。 |
-| [鲍里斯空袭](rules/soviet/weapons.ini)的派遣和补机 | 沿出生事件的 `Source` 查数据链。普通与精英按各自来源恢复，不能混用机群。见[订单与来源关联](../../../../docs/manual/05-abilities-and-econ.md#order-revoke)。 |
+| [秘密科技实验室](rules/support.ini)的候选、授权与奖励技能 | [YR-Core 抽选绑定](yr-core/support.ini)及[授权撤销用例](../../../../docs/manual/09-presets-and-examples.md#lab-grant)。多来源时检查失去最后一个来源。 |
+| [鲍里斯空袭](rules/soviet/weapons.ini)的派遣和补机 | 沿出生事件的 `Source` 查数据链。普通与精英按各自来源恢复，不能混用机群。见[订单与来源关联](../../../../docs/manual/05-abilities-production-and-economy.md#order-revoke)。 |
 | [战略设施](rules/grid.ini)的技能与时序 | 分别核对[设施画面](visuals/structures/grid.ini)、[指令音效](audio/orders.ini)和[公开播报](audio/alerts.ini)。自身就绪、设施落位和技能首次生效各自独立。原始输入与时序证据见[战略验收](../../../../docs/milestones/m10-ability-acceptance.md#nuke-timing)。 |
 
 ## 修改后怎么验证
 
 - 新文件以相对路径在所属清单登记一次。挂载 `PresetPack` 时只编译 `rules/rules.ini` 宿主，避免再次引入明文预设库。同步部署时保留入口和子目录。
-- 生产状态改变时同步[开放矩阵](../../../../docs/reference/m8-access.csv)和[名录](../../../../docs/reference/skirmish-pack-roster.md)。[原始登记](../../../../docs/reference/m8-roster.csv)与[附属关系](../../../../docs/reference/m8-forms.csv)按参考数据维护。未开放条目不能有可扣款的生产入口。
-- 从仓库根运行 `cargo test --locked -p engine-client --test yr_core_equivalence`，核对目录、生产挂载、按钮和三路逐帧等价。零售画面、声音与真人操作分别走[对应门禁](../../../../docs/reference/cncnet-and-testing.md#test-flow)。
+- 生产状态改变时同步[开放矩阵](../../../../docs/reference/production-access.csv)和[名录](../../../../docs/reference/skirmish-roster.md)。[原始登记](../../../../docs/reference/unit-registry.csv)与[附属关系](../../../../docs/reference/unit-forms.csv)按参考数据维护。未开放条目不能有可扣款的生产入口。
+- 从仓库根运行 `cargo test --locked -p engine-client --test yr_core_equivalence`，核对目录、生产挂载、按钮和三路逐帧等价。零售画面、声音与真人操作分别走[对应门禁](../../../../docs/reference/testing-and-replays.md#test-flow)。

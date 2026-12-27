@@ -40,6 +40,14 @@ fn try_compile_extra(extra: &[(&str, &str)]) -> Result<engine_schema::Compilatio
     compile_layers(&layers).map_err(|d| format!("{d:?}"))
 }
 
+// Only the unmodified pack is shared. Tests with patches or alternate inputs
+// must still read and compile their own complete set of layers.
+pub(crate) fn compiled_pack() -> engine_schema::Compilation {
+    static PACK: std::sync::LazyLock<engine_schema::Compilation> =
+        std::sync::LazyLock::new(|| compile_extra(&[]));
+    PACK.clone()
+}
+
 pub(crate) fn compile_extra(extra: &[(&str, &str)]) -> engine_schema::Compilation {
     try_compile_extra(extra).expect("variant pack must compile")
 }

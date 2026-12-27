@@ -5,16 +5,10 @@ use super::{
     Source, entity, rules, shp,
     voxel::{voxel_bytes, voxel_hva},
 };
+use crate::app::skirmish::pack::compiled_pack as skirmish_pack;
 use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
-use engine_schema::{Compilation, RuleSources, compile_ini, compile_layers};
+use engine_schema::{RuleSources, compile_ini, compile_layers};
 use std::{collections::BTreeMap, sync::Arc};
-
-fn skirmish_pack() -> Compilation {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/rules.ini");
-    let sources = RuleSources::read(&path).unwrap();
-    compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap()
-}
 
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
 mod cursors;

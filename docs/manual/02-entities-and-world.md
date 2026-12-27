@@ -8,7 +8,7 @@
 
 ## 同一地图使用多套地块
 
-从外部启动器加载旧图或预转换的原生场景，见[地图转换与排错](../reference/cncnet-and-testing.md#map-conversion)。预置静态物可在原图标明的位置保留阻挡基底。普通单位移动、动态建造和部署仍需通过地表与租约校验。
+从外部启动器加载旧图或预转换的原生场景，见[地图转换与排错](../reference/testing-and-replays.md#map-conversion)。预置静态物可在原图标明的位置保留阻挡基底。普通单位移动、动态建造和部署仍需通过地表与租约校验。
 
 **统一战区（Theater）**。一张地图共用同一套逻辑地格和通行规则。`TileSet` 选择地块集合，`Profile` 指定素材查找规则，`Biome` 决定区域外观。集合可以复用同一个素材预设，例如 `Garden` 和 `Temperate` 都引用 `TEMPERATE`。原版的温带、雪地、城市、新城市、沙漠和月球是随包提供的素材预设，作者可以另外注册集合。导入旧图时，原图的 Theater 只提供缺省外观。
 
@@ -19,7 +19,7 @@ $pack = 'crates/engine-client/scenarios/skirmish-pack'
 ./target/debug/vera-yr map --input "$pack/examples/mixed.amap" --assets $env:VERA_ASSET_ROOT --pack $pack --output target/maps
 ```
 
-使用[地图转换与排错](../reference/cncnet-and-testing.md#map-conversion)中的构建与启动步骤。地图文本用 UTF-8，坐标按逻辑格 X,Y 书写，矩形按左上格 X,Y、宽、高书写。
+使用[地图转换与排错](../reference/testing-and-replays.md#map-conversion)中的构建与启动步骤。地图文本用 UTF-8，坐标按逻辑格 X,Y 书写，矩形按左上格 X,Y、宽、高书写。
 
 ### 地块注册与铺设
 
@@ -48,7 +48,7 @@ Fill 与 Paint 可用 `Height` 设置绝对高度，`LandType` 覆盖集合默�
 ### 生命值和护甲
 
 - `Vitality.MaxHP` 指定最大生命值。没有生命值的对象不会受到伤害。
-- `Vitality.Armor` 引用一种[护甲](04-combat-and-status.md#护甲和弹头)。下例中的单位有 400 点生命值，并带有 `ExerciseTarget` 标签。
+- `Vitality.Armor` 引用一种[护甲](04-combat-and-events.md#护甲和弹头)。下例中的单位有 400 点生命值，并带有 `ExerciseTarget` 标签。
 - 要让该单位出现在地图上，还需要在 [场景](#初始单位) 中放置它。
 
 **在 `rules.ini` 中** · 静态编译
@@ -76,7 +76,7 @@ Tags=ExerciseTarget         ; 标签列表
 | `Vitality.MaxHP` | 正整数 | 无（无 `Vitality` 组件时不可受伤） | 最大生命值 |
 | `Vitality.Armor` | `Armor` 名 | 无 | 须有 `Vitality.MaxHP`，引用 `[Armor:名称]` |
 | `Vision.Radius` | 整数 `0..64` | `0` | 启用 `[FogOfWar]` 时每逻辑帧提供的迷雾实时视野半径（格） |
-| `Locomotor` | `Locomotor` 名 | 无 | 唯一移动器引用（见 [移动、寻路与桥梁](03-movement-and-map.md)） |
+| `Locomotor` | `Locomotor` 名 | 无 | 唯一移动器引用（见 [移动、寻路与桥梁](03-movement-and-pathfinding.md)） |
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 实体独立声明共享容量，静止部署态也适用。共享子格禁止多格占地、蓝图和整格弯道，包括状态覆写 |
 | `OccupiesCell` | `yes \| no` | `yes` | `no` 表示非排他占格实体（工具箱、地雷等），不参与排他阻挡，通过 `OnCellContact` 交互 |
 | `Footprint` | `Rect(w,h)` / `Offset(x,y)` 列表 | 单格 `(0,0)` | 静态多格占地；`Offset` 坐标 `-64..64`，`Rect` 最大 `65` 且总格数 ≤ 256，必须含 `Offset(0,0)` |
@@ -103,9 +103,9 @@ Tags=ExerciseTarget         ; 标签列表
 | `Vision.Public` | 布尔 | no | 共享该来源的常规视野，要求正 `Vision.Radius`。不会把反隐和身份识别能力公开给所有玩家 |
 | `Vision.IntentRadius` / `Visibility.Intent` | 0–64 格 / 信号声明 | 0 / 无 | 接收端可用 `Vision.ActiveCondition` 控制。源端用 `Orders(标签)` 或 `Impact(标签)` 指定合格命令或落点。见[信号回归](../../crates/engine-client/tests/yr_core_equivalence/identity/signals.rs) |
 | `Muzzle.FireFLH` / `Muzzle.WorldOffset` | 三轴偏移 | 实体原点 | 两者互斥。`FireFLH` 随载体旋转，`WorldOffset` 固定于世界轴。两者都接受 `Offset3(x,y,z)`（定点格，每轴 ±64 以内）。只有 `FireFLH` 还接受三个整数的 leptons 写法。旋转炮口另由运动器 `LaunchOffset` 给出，不能重复加同一偏移 |
-| `Visibility.IdentityDetectorTag` / `ExposedTag` / `BlinkTag` | 标签 | 无 | 识破来源、解除伪装与短时闪现，见[观察身份](04-combat-and-status.md#observable-identity) |
+| `Visibility.IdentityDetectorTag` / `ExposedTag` / `BlinkTag` | 标签 | 无 | 识破来源、解除伪装与短时闪现，见[观察身份](04-combat-and-events.md#observable-identity) |
 | `Visibility.StationaryOnly` / `ManualAttack` | 布尔 | no / no | 仅停稳时使用替身，允许手动攻击未识破的目标。两项独立 |
-| `RouteCycle.*` | 复合字段 | 无 | 采集/补给循环路线（见 [泛技能、生产、经济与 AI](05-abilities-and-econ.md)） |
+| `RouteCycle.*` | 复合字段 | 无 | 采集/补给循环路线（见 [泛技能、生产、经济与 AI](05-abilities-production-and-economy.md)） |
 
 ### 自动添加同名标签
 
@@ -135,7 +135,7 @@ AutoNameTag=no  ; 布尔值，默认 yes
 
 ### 标签
 
-- 在 `[Tag:名称]` 中声明标签即可，不需要额外的键。标签可用于[筛选对象](04-combat-and-status.md#搜索目标)或判断事件条件。
+- 在 `[Tag:名称]` 中声明标签即可，不需要额外的键。标签可用于[筛选对象](04-combat-and-events.md#搜索目标)或判断事件条件。
 - 标签可以属于单位、玩家、同盟、阵营或全局。分别用 `Self` 或 `Target`、`OwnerHouse`、`OwnerAlliance`、`OwnerSide` 和 `Global` 指定。
 - 同一批效果对同一个对象同时添加和移除同一标签时，移除优先。
 
@@ -174,7 +174,7 @@ Counters=ShieldCharge  ; 计数器列表
 
 - 如需让乘员进入载具后从地图上消失，请在载具上指定 `Container.Capacity`。
 - 如需让部件随宿主转动且仍可单独受击，请在部件上指定 `Attachment.Offset`。若挂载的是有乘员的载具，须在宿主声明[外吊位](#外吊与嵌套)。
-- 使用 `Blueprint=yes` 可以让建筑在建造完毕后等待玩家选择位置。`Footprint` 指定实际占地。预览图由[建筑外观](06-visuals-audio-ui.md#建筑主体地基与状态槽)控制。
+- 使用 `Blueprint=yes` 可以让建筑在建造完毕后等待玩家选择位置。`Footprint` 指定实际占地。预览图由[建筑外观](06-battlefield-visuals.md#建筑主体地基与状态槽)控制。
 
 **在 `rules.ini` 中** · 静态编译
 
@@ -199,7 +199,7 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | **在图挂点 `Attachment`** | `Eff_AttachEntity(部件,宿主)` 释放独立占位但**保留地图空间索引与受击资格**，按宿主朝向旋转 `Attachment.Offset`；若移动会导致部件出图则宿主停止。`Eff_DetachEntity(部件)` 释放至邻近空格。普通挂点只接收没有子体的部件。宿主销毁会一并清理直接成员与挂点部件，宿主 `OnDeath` 事件可先用 `Eff_VisitAttachments` 解除子体再让宿主销毁（无出口时子体随宿主销毁）。挂接期间子体不能申请主动技能，所属不变。外吊位宿主默认要求子体同属，`Attachment.Foreign=yes` 放行他方子体；无外吊位宿主沿用他方挂接资格。宿主 `Attachment.Exclusive=yes` 拒绝第二个子体。 |
 | **蓝图落位 `Blueprint`** | `Eff_PlaceBlueprint(Self)` 或 `Eff_PlaceBlueprintAt(Self,TargetCell)` 在提交前原子校验整块 `Footprint` 与 `Footprint.Surfaces`，通过后落位并扣除相关费用。 |
 | **容器成员选择** | `Eff_VisitContents(宿主,效果名)` 在同一前态枚举该代际宿主的实际乘员，按现有舱位顺序绑定 `Target`，不含挂点。成员不在空间索引中，相对距离为零。枚举计入效果预算，静态环及嵌套上限与区域搜索一致。可向乘员逐一发送延迟信号，由下一帧各自申请下车，避免同桶出口互相阻塞。参见[双宿主与释放用例](../../crates/engine-sim/tests/production/gather/passengers.rs)。 |
-| **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。取消的订单按原付款方结算。保留已完成产品须显式声明[完工交接](05-abilities-and-econ.md#product-handoff)。 |
+| **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。取消的订单按原付款方结算。保留已完成产品须显式声明[完工交接](05-abilities-production-and-economy.md#product-handoff)。 |
 
 > 拓扑操作共用每帧 **65,536** 单位工作预算与每桶最多 **4,096** 条限制；同桶冲突或超限触发 `TopologyWorkLimit` 并回滚整桶。
 
@@ -240,7 +240,7 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 ### 矿石生长和扩散
 
 - `Capacity` 指定每格的最大储量。`Interval` 是默认的补充、扩散和采集信号周期。下例每 150 帧补充 10 单位矿石，允许向邻格扩散。
-- 需要采矿时，可用 `Pulse` 指定信号事件。参见[矿车与精炼厂](05-abilities-and-econ.md#采矿和卸货)。
+- 需要采矿时，可用 `Pulse` 指定信号事件。参见[矿车与精炼厂](05-abilities-production-and-economy.md#采矿和卸货)。
 
 **在 `rules.ini` 中** · 静态编译
 
@@ -301,7 +301,7 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 | 预算 | `MaxCandidates` 1–65,536，`MaxTargets` 1–256 |
 | 顺序 | `Order` 取 `RowMajor` 或 `DeterministicRandom`，另填 `Seed` |
 
-`Site.Template` 等选址字段是可选扩展。启用时须用 `Present(名)` 或 `PresentAny`、`Order=RowMajor`、`MaxTargets=1` 和 `Site.Radius` 1–8 格。`Site.KeepWithin` 和 `Site.MinGain` 必须小于查询的 `Radius`。实战见[从属采集与迁矿](05-abilities-and-econ.md#从属采集与迁矿)。
+`Site.Template` 等选址字段是可选扩展。启用时须用 `Present(名)` 或 `PresentAny`、`Order=RowMajor`、`MaxTargets=1` 和 `Site.Radius` 1–8 格。`Site.KeepWithin` 和 `Site.MinGain` 必须小于查询的 `Radius`。实战见[从属采集与迁矿](05-abilities-production-and-economy.md#从属采集与迁矿)。
 
 **直接在地图上投放对象。** `Eff_PlaceEntity(配置名)` 引用 `[CellPlacement:名称]`。填写 `Template`、`House`（0–31、`OwnerHouse` 或 `CasterHouse`）、`LandTypes`、模板持有的 `CountTag`、`MaxExisting`（0–20,000，0 停止生成）、`MaxCandidates`（1–65,536）、`Order` 和 `Seed`。排序支持上述两种顺序及下文两种邻近顺序。
 
@@ -322,7 +322,7 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 ### 初始单位
 
 - `House` 是玩家槽号。`Side` 指定所属国家或阵营，`Alliance` 指定同盟。两个玩家可使用相同的阵营而互为敌人。
-- 在同一位置放置两辆车时，若一辆在桥上、另一辆在桥下，分别填写对应的 `SurfaceId`。详见[桥面与出入口](03-movement-and-map.md#桥梁和隧道)。
+- 在同一位置放置两辆车时，若一辆在桥上、另一辆在桥下，分别填写对应的 `SurfaceId`。详见[桥面与出入口](03-movement-and-pathfinding.md#桥梁和隧道)。
 
 **在 [surface.scene.ini](../../crates/engine-client/scenarios/skirmish-pack/testing/surface.scene.ini) 中** · 原稿节选
 
@@ -358,7 +358,7 @@ SurfaceId=7         ; 表面编号，默认 0
 ## 战争迷雾和雷达条件
 
 - 在具有明确地图边界的场景中，设置 `Enabled=yes` 启用视野。单位的 `Vision.Radius` 决定可见距离。
-- `RadarCondition` 决定玩家能否使用雷达。要修改黑幕图像或雾的明暗程度，请使用 [visuals.ini](06-visuals-audio-ui.md#战争迷雾建筑残影与雷达) 中的同名节。
+- `RadarCondition` 决定玩家能否使用雷达。要修改黑幕图像或雾的明暗程度，请使用 [visuals.ini](06-battlefield-visuals.md#战争迷雾建筑残影与雷达) 中的同名节。
 
 **在 `rules.ini` 中** · 静态编译
 
@@ -382,10 +382,10 @@ Vision.Radius=6          ; 整数，单位为格
 
 `[Entity:名称]` 可填写 `Vision.Radius`。半径范围为 `0..64` 格，默认 `0` 表示该模板不产生视野。地图上的视野来源以所在格为中心覆盖整数圆盘。移动、归属变化和进出容器会更新贡献。多个来源重叠时，最后一个有效来源离开后才结束实时视野。
 
-`Eff_RevealArea` 可永久探索或限时提供实时视野。`Eff_ShroudArea` 可按施法方与其他 House 的关系重盖探索。同一事件桶同时提交两种效果时，先重盖再揭幕。重盖影响探索记录，活动视野仍提供观测。`Eff_SetMapSight` 按实体增删持续全图实时视野源，`Eff_SetMapShroud` 按实体增删局部遮蔽源；两类来源都按计数管理，来源实体销毁或易主时清理或转移，解除实时源不会抹掉探索记录。临时来源到期后，已有的探索记录可继续保留地形轮廓。敌方超出实时视野时，实体、弹体、计量条和配套提示会从该观察方的实时快照中移除。 [区域视野原语](04-combat-and-status.md#效果列表)
+`Eff_RevealArea` 可永久探索或限时提供实时视野。`Eff_ShroudArea` 可按施法方与其他 House 的关系重盖探索。同一事件桶同时提交两种效果时，先重盖再揭幕。重盖影响探索记录，活动视野仍提供观测。`Eff_SetMapSight` 按实体增删持续全图实时视野源，`Eff_SetMapShroud` 按实体增删局部遮蔽源；两类来源都按计数管理，来源实体销毁或易主时清理或转移，解除实时源不会抹掉探索记录。临时来源到期后，已有的探索记录可继续保留地形轮廓。敌方超出实时视野时，实体、弹体、计量条和配套提示会从该观察方的实时快照中移除。 [区域视野原语](04-combat-and-events.md#效果列表)
 
 ### 探索与实时视野
 
 `Eff_ExploreMap(角色,true)` 写入探索记忆，`false` 仅清除当前不可见格的探索记录。实时视野与遮蔽仍由各自的来源负责。
 
-[← 入门与配置文件](01-quickstart.md) · [说明书目录](README.md) · [移动与寻路 →](03-movement-and-map.md)
+[← 入门与配置文件](01-getting-started.md) · [说明书目录](README.md) · [移动与寻路 →](03-movement-and-pathfinding.md)

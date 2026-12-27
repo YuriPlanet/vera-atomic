@@ -4,7 +4,7 @@
 //! M10-B3 shared-payment regression suite.
 //!
 //! Pure-INI black-box coverage for the payment-point guarantees called out in
-//! `docs/milestones/m10-ability-plan.md` B3:
+//! `docs/milestones/m10-ability-design.md` B3:
 //!
 //! * one payment point merges debits by account + counter and checks the total
 //!   against the counter minimum before any write is committed;

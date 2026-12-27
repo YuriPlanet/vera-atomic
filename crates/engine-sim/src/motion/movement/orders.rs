@@ -395,7 +395,6 @@ impl Sim {
         }
     }
     /// Read-only active order override for threat snapshot and path workers.
-    #[allow(dead_code, reason = "Consumed by threat snapshot and path integration")]
     pub(crate) fn movement_threat_avoidance(&self, entity: SlotHandle) -> u32 {
         self.movement
             .units

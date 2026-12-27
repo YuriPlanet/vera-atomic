@@ -42,6 +42,8 @@ mod mirage;
 mod motion;
 #[path = "yr_core_equivalence/overlays.rs"]
 mod overlays;
+#[path = "yr_core_equivalence/production.rs"]
+mod production;
 #[path = "yr_core_equivalence/profile.rs"]
 mod profile;
 #[path = "yr_core_equivalence/scenario.rs"]

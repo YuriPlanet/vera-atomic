@@ -183,7 +183,7 @@ fn retail_pure_ini_units_individual_gifs() {
     w.camera.size = [OUT_W, OUT_H];
     w.camera.zoom = 1.9;
     w.camera.center[1] += 8.;
-    let mut saw_blueprint = false;
+    let mut first_yard = None;
     for i in 0..70u32 {
         w.frame.frame += 2;
         w.frame.transient_fx.cues.clear();
@@ -199,15 +199,16 @@ fn retail_pure_ini_units_individual_gifs() {
                 },
             });
         }
-        saw_blueprint |= w
-            .frame
-            .transient_fx
-            .cues
-            .iter()
-            .any(|c| matches!(c.kind, CueKind::BlueprintPlaced { .. }));
-        w.draw("yayard", &format!("{i:03}"));
+        let pixels = w.draw_sample("yayard", &format!("{i:03}"), matches!(i, 0 | 15 | 69));
+        if i == 0 {
+            first_yard = pixels;
+        } else if i == 69 {
+            assert!(
+                first_yard.take().unwrap() != pixels.unwrap(),
+                "shipyard build-up did not change the image"
+            );
+        }
     }
-    assert!(saw_blueprint, "shipyard build-up cue missing");
 
     // 2. YHVR: real Move order across water, diagonal path, real wake and facing.
     let (start, goal) = find_water_path(&w).expect("diagonal water track");
@@ -229,7 +230,7 @@ fn retail_pure_ini_units_individual_gifs() {
             snap(&mut w);
         }
         cam(&mut w, Some(hover), 1.9, -2.);
-        w.draw("yhvr", &format!("{i:03}"));
+        w.draw_sample("yhvr", &format!("{i:03}"), i.is_multiple_of(15) || i == 59);
     }
     let after = w.host.sim().position(hover).unwrap();
     assert_ne!(after.x, before.x);
@@ -291,6 +292,7 @@ fn retail_pure_ini_units_individual_gifs() {
             w.host.step(&[]).unwrap();
             snap(&mut w);
         }
+        let was_hit = aegis_hit;
         aegis_hit |= w
             .frame
             .transient_fx
@@ -299,7 +301,11 @@ fn retail_pure_ini_units_individual_gifs() {
             .any(|c| matches!(c.kind, CueKind::ProjectileArrived { .. }))
             || w.host.sim().health(beag).map(|h| h.0).unwrap_or(0) < hp0;
         cam_pair(&mut w, aegis, beag, 1.3, -4.);
-        w.draw("aegis", &format!("{i:03}"));
+        w.draw_sample(
+            "aegis",
+            &format!("{i:03}"),
+            i.is_multiple_of(15) || was_hit != aegis_hit,
+        );
         if aegis_hit && i > 20 {
             break;
         }
@@ -384,10 +390,7 @@ fn retail_pure_ini_units_individual_gifs() {
             dred_hit = true;
         }
         cam_pair(&mut w, dred, tank, 0.83, -18.);
-        if std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some() || i.is_multiple_of(15) || dred_hit
-        {
-            w.draw("dred", &format!("{i:03}"));
-        }
+        w.draw_sample("dred", &format!("{i:03}"), i.is_multiple_of(15) || dred_hit);
         if dred_hit && dred_fired >= 2 && i > 15 {
             break;
         }
@@ -428,9 +431,7 @@ fn retail_pure_ini_units_individual_gifs() {
         }
         v3_hit |= w.host.sim().health(v3_target).unwrap().0 < hp0;
         cam_pair(&mut w, v3, v3_target, 1.15, -2.);
-        if std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some() || i.is_multiple_of(15) || v3_hit {
-            w.draw("v3", &format!("{i:03}"));
-        }
+        w.draw_sample("v3", &format!("{i:03}"), i.is_multiple_of(15) || v3_hit);
         if v3_hit && i > 15 {
             break;
         }
@@ -475,7 +476,7 @@ fn retail_pure_ini_units_individual_gifs() {
     let mut planted = false;
     let mut exploded = false;
     let mut frame_no = 0u32;
-    let mut shot_count = 0u32;
+    let mut last_phase = None;
     for i in 0..520u32 {
         w.host.step(&[]).unwrap();
         snap(&mut w);
@@ -493,17 +494,15 @@ fn retail_pure_ini_units_individual_gifs() {
         // Capture plant, periodic countdown frames, and every explosion frame.
         let capture = (!planted && i % 3 == 0)
             || (planted && !exploded && i % 24 == 0)
-            || (exploded && i % 2 == 0 && shot_count < 120);
+            || (exploded && i % 2 == 0 && frame_no < 120);
         if capture {
             cam(&mut w, Some(rhino), 1.85, -2.);
-            w.draw("ivan", &format!("{frame_no:03}"));
+            let phase = (planted, exploded);
+            w.draw_sample("ivan", &format!("{frame_no:03}"), last_phase != Some(phase));
+            last_phase = Some(phase);
             frame_no += 1;
-            shot_count += 1;
         }
-        if exploded && frame_no > 12 && i + 1 >= 520 {
-            break;
-        }
-        if exploded && shot_count > 20 {
+        if exploded && frame_no > 20 {
             break;
         }
     }

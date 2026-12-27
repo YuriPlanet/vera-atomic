@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use std::collections::BTreeSet;
 
 const NEUTRAL: HouseId = HouseId(2);
 
@@ -172,7 +173,7 @@ fn alternative_sites_bypass_research_but_still_need_a_real_factory() {
 
 #[test]
 fn all_official_shelters_can_be_entered_and_vacated_with_their_other_events() {
-    let roster = include_str!("../../../../../docs/reference/m10-2-garrisons.csv");
+    let roster = include_str!("../../../../../docs/reference/garrison-buildings.csv");
     let names: Vec<_> = roster
         .lines()
         .skip(1)
