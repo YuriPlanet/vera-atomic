@@ -478,13 +478,12 @@ fn independent_loop_ticks_use_local_age_and_a_stable_interval() {
     ] {
         assert!(build(&text.replace("Idle.Frames=8", bad)).is_err());
     }
-    assert!(
-        build(&INI.replace(
-            "Idle.Start=1\n",
-            "Idle.Start=1\nIdle.Frames=2\nIdle.TicksMax=4\n"
-        ))
-        .is_err()
+    let invalid_layer = INI.replacen(
+        "Idle.Facings=8",
+        "Idle.Facings=8\nIdle.Frames=2\nIdle.TicksMax=4",
+        1,
     );
+    assert!(build(&invalid_layer).is_err());
     let mut view = SceneVisuals::load(build(&text).unwrap(), &Practice, bounds).unwrap();
     let mut units = (1..=20)
         .map(|id| entity(id, tank, 0, 0))

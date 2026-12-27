@@ -49,7 +49,8 @@ jobs:
           cargo test --locked -p engine-schema --lib native_host_field_inventory_covers_each_active_name_once
       - name: Verify production roster without desktop dependencies
         if: runner.os == 'Linux' && steps.scope.outputs.tier == 'roster'
-        run: cargo test --locked -p engine-client --no-default-features --features app --test yr_core_equivalence pack_layout::
+        run: |
+          cargo test --locked -p engine-client --no-default-features --features app --test yr_core_equivalence pack_layout::
       - name: Install Linux desktop audio headers
         if: steps.scope.outputs.tier == 'full' && runner.os == 'Linux'
         run: |
