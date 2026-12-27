@@ -146,7 +146,7 @@ fn repair_passenger_actually_restores_a_friendly_vehicle() {
 
 #[test]
 fn compact_motion_and_gunner_fields_match_native_declarations() {
-    let src = RuleSources::read(&pack().join("yr-core/library.ini")).unwrap();
+    let src = RuleSources::read(&pack().join("yr-core/rules.ini")).unwrap();
     let base = "[Tag:AttachedToSource]\n[Tag:Operator]\n[Condition:Occupied]\nOp=Cond_ContentTag(Self,0,Operator)\n[Ability:Clock]\nCooldown=10\n";
     let compile = |text: &str| {
         let mut layers = src.layers().collect::<Vec<_>>();

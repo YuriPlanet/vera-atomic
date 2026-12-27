@@ -36,7 +36,7 @@
 
 ## 阵营、覆盖设施与服务
 
-[十国开局与测试侧](skirmish-roster.md#summary)由 [skirmish.ini](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini) 声明。下表按 [盟军建筑与预置模板](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)、[尤里设施](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/base.ini)及[战略与供电规则](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)核对。四者均为木甲，预置模板不进入待放蓝图状态。
+[十国开局与测试侧](skirmish-roster.md#summary)由 [skirmish.ini](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini) 声明。下表按 [盟军建筑与预置模板](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)、[尤里设施](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini)及[战略与供电规则](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini)核对。四者均为木甲，预置模板不进入待放蓝图状态。
 
 | 注册名 | 造价 / 生命 | 电力 / 视野 | 占地 | 当前入口与效果 |
 | --- | --- | --- | --- | --- |
@@ -49,7 +49,7 @@
 
 ## YR-Core 规则来源
 
-[宿主规则](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)给出每个模板的参数，[yr-core](../manual/09-presets-and-examples.md#yr-core)负责展开。原版词典中的部署、供电、工厂、仓储、周期收益、晋升和围墙概念仅用于核对职责。延续原包的 15 TPS 工时、低电分档，返厂方式按路线声明，晋升按目标价值计算，未引入零售 INI 运行时读取。载具弧线及炮口位置见[运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
+[宿主规则](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)给出每个模板的参数，[yr-core](../manual/09-presets-and-examples.md#yr-core)负责展开。原版词典中的部署、供电、工厂、仓储、周期收益、晋升和围墙概念仅用于核对职责。延续原包的 15 TPS 工时、低电分档，返厂方式按路线声明，晋升按目标价值计算，未引入零售 INI 运行时读取。载具弧线及炮口位置见[运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)。
 
 [三路回归](../../crates/engine-client/tests/yr_core_equivalence.rs)在同一提交上对照明文、挂载库和运行规则包。
 
@@ -113,7 +113,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 
 ## M10-3 C2 HIND 内载与外吊
 
-对照 YR 1.001 `src/airctype.cpp:171`、`src/aircraft.cpp:1007–1174,1515–1522`、`src/unit.cpp:762–778`，以及包内 `rules/passengers.ini`、`rules/soviet/roster.ini`、`sidebar/commands.ini`。以下区分规则配置、仿真约束与本次实测。
+对照 YR 1.001 `src/airctype.cpp:171`、`src/aircraft.cpp:1007–1174,1515–1522`、`src/unit.cpp:762–778`，以及包内 `rules/passengers.ini`、`rules/units/soviet.ini`、`sidebar/commands.ini`。以下区分规则配置、仿真约束与本次实测。
 
 - **双载与带载起降**。`HIND` 内舱容量 10、单体尺寸上限 2，外吊容量 1、尺寸上限 6、范围 2 且要求 `VehiclePassenger`，两套名额独立计数。`PickUpSling` 通过 `Context=yes` 选定目标、`Approach=Adjacent` 接近复验后执行 `Eff_AttachEntity`；飞行中的 HIND 先飞至目标邻近格并落地再挂接。带内载或外吊的 HIND 可起飞与降落，挂载子级的位置和朝向由母机实际姿态与挂点派生，允许被吊车辆保留车内乘员。挂接期间不保留旧地面占格与视野，且拒绝独立移动、主动技能和独立火控选择。
 - **拓扑与延迟关系**。新增 `Cond_Contains(host, child)` 并用于 `[Event:Disembark]` 条件，延迟卸货只退出仍在原宿主中的乘员；同槽新成员不会因旧计时被误卸。Attach 保存原朝向、Detach 后恢复；预检拒绝重复父级、已有外吊子级的宿主再次被吊、过深或成环以及同桶内宿主/子级争用，宿主销毁时递归清理全链。新 Move 指令只取消尚未完成的接近，已完成挂载随母机保留。
@@ -123,7 +123,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 
 ## M10-3 C3 嵌套射击与命令权限
 
-对照 YR 1.001 `src/techno.cpp:590–630,1524,3180–3189,3847–3848,10009–10030`、`src/infantry.cpp:4070–4078`，以及包内 `rules/passengers.ini`、`rules/garrisons.ini`、`yr-core/combat.ini`、`sidebar/commands.ini`。以下区分规则配置、仿真约束与本次实测。
+对照 YR 1.001 `src/techno.cpp:590–630,1524,3180–3189,3847–3848,10009–10030`、`src/infantry.cpp:4070–4078`，以及包内 `rules/passengers.ini`、`rules/garrisons.ini`、`yr-core/rules/combat.ini`、`sidebar/commands.ini`。以下区分规则配置、仿真约束与本次实测。
 
 - **授权边界**。只有直接载车 `Container.FireFromHost=yes` 且所有外层载位同时允许，乘客才能从直接载车射击孔开火；母机机炮独立，内舱、外吊车体与 IFV 换装炮不自动获得射击权。射手、直接宿主、命令所有者与观察对象分开记录；盟友不继承母机命令，普通攻击不会被升格为强攻。乘客的地面与防空炮独立选敌与冷却，冷却耗尽或候选失效时不轮换、不扣费、不撤销母机命令。
 - **炮口与增益**。按母机姿态、挂点、车体和五个 `AlternateFLH` 合成真实三维炮口，`Muzzle.FireFLH` 与轮射时钟归直接载车；射程 +2 与伤害 ×1.2 各只应用一次。`WeaponTrigger` 保存 `origin/port` 并在执行前复验；宿主带子级、容器或外吊时 `fire_port` 拒绝借孔发射。非立即武器施法在执行时快照火力倍率，开放载位蓄力嵌套射击使用同一 ×1.2 规则。
@@ -134,7 +134,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 
 ## M10-3 C4 失主、击落与经验
 
-对照 YR 1.001 `src/techno.cpp:5159–5192,6605–6615`、`src/bullet.cpp:700–709,1015–1019`、`src/rocket.cpp:350–372`，以及包内 `yr-core/veterancy.ini`、`rules/veterancy.ini`、`rules/passengers.ini`。以下区分规则配置、仿真约束与本次实测。
+对照 YR 1.001 `src/techno.cpp:5159–5192,6605–6615`、`src/bullet.cpp:700–709,1015–1019`、`src/rocket.cpp:350–372`，以及包内 `yr-core/rules/veterancy.ini`、`rules/veterancy.ini`、`rules/passengers.ini`。以下区分规则配置、仿真约束与本次实测。
 
 - **共享销毁集合与逐层归因**。`topology_subtree` 沿容器与外吊子边生成稳定排序的销毁闭包，退役清理与经验归因共用同一集合；`Phase::Death` 先提交 `RescueContents` 等救援结果，再对仍存活的真实损失逐个补一次归因。每个损失只触发一次 `Phase::PostDeal` 到既有晋升逻辑，不伪造二次伤害、不重复触发弹头，也不以清舱数替代损失数。
 - **收件优先级**。先验证来源/代际/宿主存活、敌我与可计价值；开放载位中可晋升的直接载车优先于合格射手，无晋升响应的导弹子机沿 `VectorBody.launcher.source` 或拓扑宿主回退到有效可晋升平台。宿主与乘客逐层校验敌我：敌方母机内的盟友乘客不加分，敌方乘客仍独立计分。经验归因不通过 `Source=Source` 重读当前火力；不存在的旧伤害保持丢弃语义。
@@ -216,7 +216,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 
 盟军矿车容量 20，苏军矿车容量 40。普通矿每份 25，宝石每份 50，两种货物共用车容量。矿厂放置后免费出对应矿车。中立油井首次占领奖励 1000，之后每 100 逻辑帧收入 20。占领收入参考 `src/sim/credit_income.rs`。
 
-尤里矿场由 `YAREFN` 与 `SMIN` 共用五名矿工。每人可携带 4 份，交矿后等待 25 帧，战损补员间隔 500 帧。收放时保留从属关系。详见[尤里矿业原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/mining.ini)。以下泊位和卸矿车型专指盟苏矿车。
+尤里矿场由 `YAREFN` 与 `SMIN` 共用五名矿工。每人可携带 4 份，交矿后等待 25 帧，战损补员间隔 500 帧。收放时保留从属关系。详见[尤里矿业原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/economy/mining.ini)。以下泊位和卸矿车型专指盟苏矿车。
 
 - **采集**。对照 `src/sim/miner/miner_system.rs` 的采集阶段，抵达目标矿格后每 19 逻辑帧采一份。路过矿格不采。地图每格初始最多 12 份。采完一格，半载车在曼哈顿距离 6 格内继续找矿，满载或找不到余矿便返厂。搜索从近到远，同格优先当前矿种。出生与交货后允许自动找宝石。普通矿每 660 帧尝试生长、2200 帧尝试扩散，候选率 6%，宝石关闭两项。
 - **泊位**。对照 `src/sim/miner/miner_dock.rs`、`src/sim/miner/refinery_dock.rs` 和 `src/app/input/context_order_retail_entry_tests.rs`。CMIN 离入口 50 格以内尝试占位传送，超距先驶近。HARV 地面驶回。选中有货的矿车，指向己方可接收矿厂会显示进入光标，可以提前交货。自动调度使用同一入口的占格与重试，未实现严格先到先服务。入口在矿厂锚点偏移 `(4,1)`，车头朝外，车身用 10 帧倒至 `(3,1)`，逻辑占格留在入口，卸货后向前驶出让出泊位。
@@ -237,7 +237,7 @@ A4 留存轨迹与修正结果逐行对比，去除哈希字段后 11 组中 10 
 <a id="identity"></a>
 ## 伪装、幻影与识破
 
-M10 收尾 B5 的配置取自[标准化主表及正式扩展](../milestones/m10-skirmish-acceptance.md#sources)。下表源码路径相对 `ra2-decomp`，实战配置见 [YR-Core 身份预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/identity.ini)和[伪装规则](../../crates/engine-client/scenarios/skirmish-pack/rules/identity.ini)。外观只改变观察结果和索敌许可，原实体保留所有权、占位、生命与控制权。
+M10 收尾 B5 的配置取自[标准化主表及正式扩展](../milestones/m10-skirmish-acceptance.md#sources)。下表源码路径相对 `ra2-decomp`，实战配置见 [YR-Core 身份预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/identity.ini)和[伪装规则](../../crates/engine-client/scenarios/skirmish-pack/rules/identity.ini)。外观只改变观察结果和索敌许可，原实体保留所有权、占位、生命与控制权。
 
 | 行为 | 标准化 INI 与源码 | 实战口径 |
 | --- | --- | --- |
@@ -247,7 +247,7 @@ M10 收尾 B5 的配置取自[标准化主表及正式扩展](../milestones/m10-
 | 范围侦测 | `NAPSIS` 的 `SensorArray` 与 `SensorsSight` 对应反隐，`DetectDisguise` 与 `DetectDisguiseRange` 对应识破。见 `src/building.cpp:3324–3329,8120–8139,8163–8181`。移动传感器见 `src/foot.cpp:1662–1673,3798–3849` | `NAPSIS` 和 `MapNAPSIS` 在落位、接通且供电正常时分别以 `Vision.Sensors` 和 `Vision.IdentityRadius` 查询。两者均从建筑中心格按距离严格小于 15 格计算。视野仍为 10 格。失电或关机停止探测，重叠区保留其他有效来源。主动技能 `PsychicRevealSpecial` 另行选点，不周期免费揭雾。意图信号独立使用 15 格三维含边界判断，见[行动线与落点](../../crates/engine-client/tests/yr_core_equivalence/identity/signals.rs)。 |
 | 幻影坦克 | `DefaultMirageDisguises`、`InfantryBlinkDisguiseTime`、`DisguiseFakeBlinkTime`。见 `src/unit.cpp:3829–3831,5316–5358`、`src/techno.cpp:4986–4991,9401–9418` | 静止时从 TREE01–04 等权选树，移动时显示真身。普通和精英武器开火分别闪现 15 和 5 帧，闪现本身不开放自动索敌。同一表面相邻的敌方地面步兵使其暴露，最后一次接触后维持 20 帧。非致死命中按实际损血量的两倍计暴露帧数，邻接与受伤复用一只可重置计时器，恢复时重抽树形。 |
 
-[武器原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/allied/weapons.ini)中，`MirageGun` 和 `MirageGunE` 的基础伤害为 100 / 150，射程 7 / 9，基础间隔 70 / 80 帧。两者都使用 `MirageWH`，按 `InvisibleLow` 直接结算地面命中。普通、老兵和精英对 PCV 实测单发损血 100、110、165，连续两发间隔 70、70、48 帧。精英间隔已计入 `VeteranROF=0.6`。晋升换武器沿用同一个冷却键，击杀当帧仍按实际发射的武器闪现。
+[武器原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/allied.ini)中，`MirageGun` 和 `MirageGunE` 的基础伤害为 100 / 150，射程 7 / 9，基础间隔 70 / 80 帧。两者都使用 `MirageWH`，按 `InvisibleLow` 直接结算地面命中。普通、老兵和精英对 PCV 实测单发损血 100、110、165，连续两发间隔 70、70、48 帧。精英间隔已计入 `VeteranROF=0.6`。晋升换武器沿用同一个冷却键，击杀当帧仍按实际发射的武器闪现。
 
 **验收边界。** [身份用例](../../crates/engine-client/tests/yr_core_equivalence/identity.rs)、[幻影武器用例](../../crates/engine-client/tests/yr_core_equivalence/mirage.rs)和[潜艇探测用例](../../crates/engine-client/tests/yr_core_equivalence/naval.rs)按观察方检查授权、换装、战斗与舰船跨格识别。行为用例逐帧比较明文、挂载预设、运行包三路哈希。资格清单和剥离后的技能、音效与炮口另做静态绑定检查。伪装光标取 `extenginerules.ini` 的 `Disguise` 首帧 199，`src/mouse.cpp:179–187,572` 中速率为零时停在首帧。换装成功才触发 `soundmd.ini` 的 `SpyAttack`。本批不以这些测试代替窗口手测。己方及同盟稳定显示真身，不复刻原有周期闪烁和个别跳帧检查。幻影武器的上述伤害和射程证据仅覆盖平地，未据此认定高差与遮挡等价。
 
@@ -281,7 +281,7 @@ M10 收尾 B5 的配置取自[标准化主表及正式扩展](../milestones/m10-
 
 灰熊、犀牛的零售 `Cannon` 和防空履带车对地的 `FlakTProj` 都启用 `Arcing`。两种坦克的 `PrimaryFireFLH` 为 `170,0,100`（标准表 `artmd.ini:826,899`），防空履带车的两套 FLH 为 `65,0,220`，IFV 基础导弹用 `Weapon1FLH=64,48,180`。Atomic 按 256 leptons/格换算并以瞄准方向旋转炮口偏移。原版 `Gravity=6` 换算为每帧每格 `0.0234375`；地面炮弹用距离求解定点弧线，沿用地形碰撞和范围衰减。坦克炮弹以本体 SHP 遮罩绘制地面阴影，对地防空炮沿用原版 `Shadow=no`。导弹使用制导运动，透明的对空防空弹保持直线，M60 和 Vulcan 等即击武器沿用固定 ROF。
 
-发射坐标按 `ra2-decomp` 的 `src/techno.cpp:590–636`、`src/building.cpp:161–164,7452–7475` 核对。固定挂点用 [YRFixedMount](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini) 换算，只有炮管偏移随瞄准方向旋转。Atomic 的自动弧线支持飞行时间倍率、移动目标提前量和陡坎容差。HTK 两套发射点先沿车身移动 −80 lepton，再按瞄准方向叠加 FLH。FV 两发横向交替。散布与地形阻挡采用可调的近似。详见[实测与边界](../milestones/m06-skirmish-acceptance.md)。
+发射坐标按 `ra2-decomp` 的 `src/techno.cpp:590–636`、`src/building.cpp:161–164,7452–7475` 核对。固定挂点用 [YRFixedMount](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini) 换算，只有炮管偏移随瞄准方向旋转。Atomic 的自动弧线支持飞行时间倍率、移动目标提前量和陡坎容差。HTK 两套发射点先沿车身移动 −80 lepton，再按瞄准方向叠加 FLH。FV 两发横向交替。散布与地形阻挡采用可调的近似。详见[实测与边界](../milestones/m06-skirmish-acceptance.md)。
 
 <a id="eva"></a>
 
@@ -327,7 +327,7 @@ M10 收尾 B5 的配置取自[标准化主表及正式扩展](../milestones/m10-
 
 - 在 `vera20k` 主分支 `41076a0f` 与 `vera-mod-base` `2b49b6823` 核对本地阵营到布局的选择路径。`sidebar_layout_spec` 先选阵营主题和构件尺寸，再应用 `veraui.ini` 与玩家列数。一个阵营可以选择自己的边缘、命令栏位置与额外生产网格。 [主题与布局选择](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_render.rs#L244) · [阵营布局示例](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/docs/examples/veraui.ini)
 - `sidebar_chrome` 解析阵营档案中的雷达、页签和框体纹理。`sidebar_build` 组装生产槽背景、图标、表盘和电力条，输入分派独立处理页签、生产和滚动。上游实验六页还要求选项打开、匹配的美术与横向页签。本遭遇战包的验收范围为四个基础生产分类。 [阵营素材查找](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/render/sidebar_chrome.rs#L133) · [侧栏绘制](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/presentation/sidebar_build.rs#L48) · [侧栏输入](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/app/input/dispatch/sidebar.rs#L872)
-- 早期验收记录的六槽底栏已被标准包 `uimd.ini:31–38` 替代。[当前配置](../../crates/engine-client/scenarios/skirmish-pack/ui/commands.ini)依次是编队一至三、空位、警戒、部署、攻击移动、停止、空位、规划、空位、同类选择、欢呼。规划保留禁用提示，多人布局末尾另加信标。单机信标可按 J。信标上限和操作证据见 [F 批](../milestones/m10-skirmish-acceptance.md#batch-f)。
+- 早期验收记录的六槽底栏已被标准包 `uimd.ini:31–38` 替代。[当前配置](../../crates/engine-client/scenarios/skirmish-pack/ui/command-bar.ini)依次是编队一至三、空位、警戒、部署、攻击移动、停止、空位、规划、空位、同类选择、欢呼。规划保留禁用提示，多人布局末尾另加信标。单机信标可按 J。信标上限和操作证据见 [F 批](../milestones/m10-skirmish-acceptance.md#batch-f)。
 - `-SPAWN` 自动发现包内画布，按 CnCNet 国家编号选盟军、苏联或尤里主题。底栏展开时从左端收起，收起后从右端展开。常驻右栏和底栏只显示对应的局内命令，顶栏外交图标打开关系面板，设置按钮打开 Atomic 设置；Atomic 专有单位技能从 `Esc` 菜单进入。手测同时检查页签选中、低电雷达、生产进度、滚动与点击位置。 [启动入口](../../crates/engine-client/src/window/launch.rs) · [画布配置说明](../manual/08-interface-and-controls.md#阵营布局)
 - 生产项的科技前置条件决定入栏时机。失去前置后，普通已接单项目仍可暂停、取消或完成。配置了 [AbandonWhen](../manual/05-abilities-production-and-economy.md#order-revoke) 的项目在最后一条有效授权消失后撤销未放行订单，退回实付金额。已放行蓝图仍可放置。新下单按当前前置重新检查，资金不足的已接单项目保留进度。离线雷达徽记使用完整外框，在线地图的绘制与拖动使用同一个缩进后的内容区。 [生产项目成员规则](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/sim/production/construction_options_tests.rs) · [生产视图](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
 - 生产槽按可用窗口高度排满整行。整数缩放下，`640 × 480`、`1160 × 620` 和 `1920 × 1080` 分别可见 `4`、`7` 和 `16` 行。空生产页签保持原位并禁用；当项目出现或仍关联订单、待放蓝图时可切换进入。 [窗口布局源码](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/mod.rs) · [生产页签来源](https://github.com/YuriPlanet/vera20k/blob/41076a0f5a5878a3ad69d18cbacad4d7757187fb/src/ui/sidebar/sidebar_view.rs)
@@ -357,7 +357,7 @@ M10 收尾 B5 的配置取自[标准化主表及正式扩展](../milestones/m10-
 
 ## 辐射光束、部署与核爆残留
 
-实战入口为 `rules/soviet/fields.ini`、`weapons.ini` 与 `yr-core/combat.ini` 的 YRResidue。改变场强、刷新条件、免疫或倍率只改规则包。受害者每次采样合计场强，友军同样受伤。环境脉冲不携带攻击者或击杀归属，不触发遇袭播报。直接爆炸仍走战斗链。
+实战入口为 `rules/weapons/radiation.ini`、`weapons.ini` 与 `yr-core/rules/combat.ini` 的 YRResidue。改变场强、刷新条件、免疫或倍率只改规则包。受害者每次采样合计场强，友军同样受伤。环境脉冲不携带攻击者或击杀归属，不触发遇袭播报。直接爆炸仍走战斗链。
 
 | 对象 | 已接行为 | 参考与边界 |
 |---|---|---|
@@ -380,7 +380,7 @@ M10 收尾 B5 的配置取自[标准化主表及正式扩展](../milestones/m10-
 
 ## 战略技能与在场控制
 
-原始定位、时序与验证范围统一查[分项记录](../milestones/m10-ability-acceptance.md)。[控制原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/control.ini)通过 `YRLease` 配置替换、容量与获取半径。获取后距离不作为解除条件。两种震波按原弹头护甲表分别处理，普通版对载具无效。[战略设施](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)共享供电，六座超武建筑（`NAIRON`/`GACSPH`/`YAGNTC`/`YAPPET`/`GAWEAT`/`NAMISL`）经 `YRUnitGrant` 各自持有实体级充能计数器、计时器与就绪标签，独立充能、各自暂停并在发射时只重置自身；空援设施（`AMRADR`/`NARADR`/`CAAIRP`）的库存与 3600 帧冷却仍为 House 级共享。11 个支援/超武 cameo 统一挂在侧栏 Defense 页（`sidebar/support.ini`），有在线设施即显示、未就绪/低电/全局忙时置灰，超武点击由侧栏自动选择已就绪建筑，空援点击从己方对应设施派发；`ui/support.ini` 的浮动控件保留不挂。启用战略房间规则仍须满足正常科技、放置和供电条件。风暴的预告、活动和余云清理分开。控制器先结算伤害，再对核心区仍合法的目标永久交接。发射井与无源投射分别验证，发射后不依赖建筑继续存活。
+原始定位、时序与验证范围统一查[分项记录](../milestones/m10-ability-acceptance.md)。[控制原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini)通过 `YRLease` 配置替换、容量与获取半径。获取后距离不作为解除条件。两种震波按原弹头护甲表分别处理，普通版对载具无效。[战略设施](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini)共享供电，六座超武建筑（`NAIRON`/`GACSPH`/`YAGNTC`/`YAPPET`/`GAWEAT`/`NAMISL`）经 `YRUnitGrant` 各自持有实体级充能计数器、计时器与就绪标签，独立充能、各自暂停并在发射时只重置自身；空援设施（`AMRADR`/`NARADR`/`CAAIRP`）的库存与 3600 帧冷却仍为 House 级共享。11 个支援/超武 cameo 统一挂在侧栏 Defense 页（`sidebar/support.ini`），有在线设施即显示、未就绪/低电/全局忙时置灰，超武点击由侧栏自动选择已就绪建筑，空援点击从己方对应设施派发；`ui/support.ini` 的浮动控件保留不挂。启用战略房间规则仍须满足正常科技、放置和供电条件。风暴的预告、活动和余云清理分开。控制器先结算伤害，再对核心区仍合法的目标永久交接。发射井与无源投射分别验证，发射后不依赖建筑继续存活。
 
 ## 实验室与机群
 

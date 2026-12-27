@@ -9,7 +9,7 @@ extenginerules.ini,23,default,战败时归还中立设施,engine-sim,rules,room/
 extenginerules.ini,25,external,组队反击,M11,-,队伍编译与应变，不改变玩家逐个下令
 extenginerules.ini,27,dependency,有空投舱来源才发射,engine-client,-,烟迹动画引用
 extenginerules.ini,29,off,同类选择不自动合并部署态,engine-client,-,独立分组声明另见 828–853
-extenginerules.ini,31,conditional,仅允许主动断电的建筑,yr-core,yr-core/power.ini,field.rs 手动拉闸与全局低电分开校验
+extenginerules.ini,31,conditional,仅允许主动断电的建筑,yr-core,yr-core/rules/power.ini,field.rs 手动拉闸与全局低电分开校验
 extenginerules.ini,"33,186",external,AI 的断电决策周期和门槛,M11,-,不作为玩家按钮冷却
 extenginerules.ini,35,dependency,离地状态与隐形,engine-sim,-,仅作用于隐形发生器。标准开局没有 CloakGenerator=yes，独立隐形潜艇不套用此阈值
 extenginerules.ini,"37,39",dependency,隐形及地下目标播报,engine-client,Event:Detected,在线雷达实际发现隐形目标才允许按模板播报。可用声音冷却 900/270 帧，未提供对应播报或地下单位时静默
@@ -48,7 +48,7 @@ extenginerules.ini,147,off,被动阵营不取得自愈,engine-sim,-,不隐式授
 extenginerules.ini,149,external,战役控制方自愈,M12,-,标准对战不映射战役控制方
 extenginerules.ini,151,default,同盟自愈,engine-sim,医疗设施,medical_pulses_read_live_alliances_and_each_staffed_provider_once 按当前联盟生效
 extenginerules.ini,153,default,载员掩体状态更新,engine-sim,rules/garrisons.ini,ports.rs，出入和失去宿主后按帧复核实际载位
-extenginerules.ini,"155,159,161",conditional,单机聊天与信标,engine-client,ui/commands.ini,本地实时对局 J 放信标，第四个替换最早者。聊天只验证本地输入，不提供联网收发
+extenginerules.ini,"155,159,161",conditional,单机聊天与信标,engine-client,ui/command-bar.ini,本地实时对局 J 放信标，第四个替换最早者。聊天只验证本地输入，不提供联网收发
 extenginerules.ini,157,off,副武器动画不限定在陆地,engine-client,-,还需合法的动作段
 extenginerules.ini,"163,165",default,空降首尾延迟,engine-sim,SendFlight,support/airdrop.rs，按 5 帧间隔实投，清空后走出图航线，不附加等待
 extenginerules.ini,167,external,解放后的 AI 招募资格,M11,-,随队伍编译核对
@@ -57,8 +57,8 @@ extenginerules.ini,"171,175",off,关闭随机朝向和默认区域警戒,engine-
 extenginerules.ini,182,default,DISK 自身爬升覆盖,engine-sim,DISK,移动高度忽略建筑，保留其他飞行器使用建筑高度的正反例
 extenginerules.ini,190,off,刷箱不限定陆地,engine-sim,-,仍受有效落位约束
 extenginerules.ini,"192,194,196",conditional,工具箱上限与补基地车,skirmish-pack,工具箱,supply.rs，按车辆资格及 1499、1500、1501 边界验证基地车补发，房间开关独立
-extenginerules.ini,"200,202",conditional,双向变形仅继承剩余期限,engine-sim+skirmish-pack,rules/grid.ini,standard.rs 部署和还原共用截止帧
-extenginerules.ini,"204,206",conditional,有生目标受铁幕保护，力场忽略,skirmish-pack,rules/grid.ini,standard.rs 同区域步兵和车辆受击
+extenginerules.ini,"200,202",conditional,双向变形仅继承剩余期限,engine-sim+skirmish-pack,rules/superweapons.ini,standard.rs 部署和还原共用截止帧
+extenginerules.ini,"204,206",conditional,有生目标受铁幕保护，力场忽略,skirmish-pack,rules/superweapons.ini,standard.rs 同区域步兵和车辆受击
 extenginerules.ini,"208,245",default,无隐式射速抖动,engine-sim,Ability.Cooldown,mirage.rs 逐帧冷却，两个不同节的声明分别保留
 extenginerules.ini,210,off,不启用针对围墙的武器切换,engine-sim,-,E 另核正常命中
 extenginerules.ini,212,default,定时炸弹附着点,engine-client,Badge:TimedCharge,授权状态周期驱动六段动画，FootprintCenter 与建筑占地同心

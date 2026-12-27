@@ -40,7 +40,7 @@ Required=no
 - `[Visual:单位名称]` 指定主体。`[Layer:单位名称:部件名]` 定义炮塔、地基、天线等附加图像。`[Sequence:名称]` 指定各动作使用的帧。
 - 视觉、音频、生产侧栏和界面布局均支持相对路径 `[#include]` 清单。目录与修改流程见[遭遇战包说明](../../crates/engine-client/scenarios/skirmish-pack/README.md)。
 - 伤害动画可用 `Trigger=DamageApplied`、`Subject=*` 和指定的 `Warhead` 匹配任意可见受害者。该写法按每个受害者触发，不能同时使用占地连爆。
-- 使用 YR-Core 时，在视觉入口中包含 [`yr-core/visuals.ini`](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)。使用共享碎片资源时，同时包含 [`yr-core/fragments.ini`](../../crates/engine-client/scenarios/skirmish-pack/yr-core/fragments.ini)。若使用 `--visuals` 指定其他入口，路径仍相对于该入口。入口及所含文件合计不能超过 1 MiB。实战包的海军视觉在 [舰船文件](../../crates/engine-client/scenarios/skirmish-pack/visuals/naval/fleet.ini)，共享水面航迹 `ArtWAKE1` 定义在 [武器效果](../../crates/engine-client/scenarios/skirmish-pack/visuals/effects/weapons.ini)。
+- 使用 YR-Core 时，在视觉入口中包含 [`yr-core/visuals.ini`](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)。使用共享碎片资源时，同时包含 [`yr-core/visuals/fragments.ini`](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/fragments.ini)。若使用 `--visuals` 指定其他入口，路径仍相对于该入口。入口及所含文件合计不能超过 1 MiB。实战包的海军视觉在 [舰船文件](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/fleet.ini)，共享水面航迹 `ArtWAKE1` 定义在 [武器效果](../../crates/engine-client/scenarios/skirmish-pack/visuals/effects/weapons.ini)。
 
 **在 [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) 中** · 原稿节选
 
@@ -48,7 +48,7 @@ Required=no
 ```ini
 [#include]
 yr_core_visuals=yr-core/visuals.ini
-yr_core_fragments=yr-core/fragments.ini
+yr_core_fragments=yr-core/visuals/fragments.ini
 ```
 
 - `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer`、`Sequence`、`HealthBar`、`Pips`、`Cursor`、`Emitter`、`BeamVisual`、`Animation` 或 `VisualEffects`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
@@ -134,9 +134,9 @@ When.Replaces=GI_Deployed  ; 变形前的单位名称
 - `TurretOffset3D` 在车身的模型坐标中移动炮塔图层。炮管另有图层时，请同时检查它的偏移。
 - `FirePivot` 指定转轴沿车身前向的偏移。`FireFLH.<技能名>` 指定相对于瞄准方向的前、左、高偏移。这两项使用 lepton，1 格为 256 lepton。 `FireOrigin` 在转动前平移世界坐标原点，`FirePixelOffset.<技能名>` 把屏幕像素偏移投回世界平面，`FireFacing.<技能名>=Aim` 使用已观察的瞄准方向。
 - `FireMirrorBurst=yes` 按本轮已经提交的连射序号交替左右枪口，第一发使用 `FireFLH` 的原始左偏移，每轮重新计数。至少需要一项连射武器具有非零左偏移。驻军从实际射孔发射，观察方看不到的射孔不能从美术配置推断。
-- 步兵的 `ChargeAction` 列出已挂载的蓄力技能，逗号分隔且不能重复。按声明顺序选取首个正在蓄力的技能，提交时按动作进度续播。工时可以与片段一样长，末阶出手仍显示末帧。条件跳过蓄力时从第 0 帧开火。规则包用 `Strike.Stage` 调用 [YRStandingAttack](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)，同一件武器站立时蓄力，卧倒时直接出手。
-- `SecondaryAction` 绑定使用 `Action.SecondaryFire` 的技能名列表，同一列表内不能重复。卧倒时有 `Action.SecondaryProne` 则优先用该片段，水中也可选副动作。升空后优先使用 `Action.FireFly`、`Action.Fly`、`Action.Hover`，已部署则用 `Action.DeployedFire`。实际绑定见[步兵序列](../../crates/engine-client/scenarios/skirmish-pack/visuals/allied/units.ini)。
-- `ActionNotice.<动作名>=标签名` 在已识别主体收到 `Eff_Notify` 时播放一次对应序列。每个标签限绑一个已声明的主体动作。部署替换层尚在播放时，动作等到主体再次出现才起播。失去观察权、主体切换或被其他常驻替换层遮住时清除。参见[辐射工兵原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini)，`ActionNotice.DeployedFire=RadEruptionWeapon` 只在[辐射场实际投放](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/fields.ini)后生效。
+- 步兵的 `ChargeAction` 列出已挂载的蓄力技能，逗号分隔且不能重复。按声明顺序选取首个正在蓄力的技能，提交时按动作进度续播。工时可以与片段一样长，末阶出手仍显示末帧。条件跳过蓄力时从第 0 帧开火。规则包用 `Strike.Stage` 调用 [YRStandingAttack](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/combat.ini)，同一件武器站立时蓄力，卧倒时直接出手。
+- `SecondaryAction` 绑定使用 `Action.SecondaryFire` 的技能名列表，同一列表内不能重复。卧倒时有 `Action.SecondaryProne` 则优先用该片段，水中也可选副动作。升空后优先使用 `Action.FireFly`、`Action.Fly`、`Action.Hover`，已部署则用 `Action.DeployedFire`。实际绑定见[步兵序列](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/allied.ini)。
+- `ActionNotice.<动作名>=标签名` 在已识别主体收到 `Eff_Notify` 时播放一次对应序列。每个标签限绑一个已声明的主体动作。部署替换层尚在播放时，动作等到主体再次出现才起播。失去观察权、主体切换或被其他常驻替换层遮住时清除。参见[辐射工兵原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/soviet.ini)，`ActionNotice.DeployedFire=RadEruptionWeapon` 只在[辐射场实际投放](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/radiation.ini)后生效。
 
 ### 入局前素材检查
 
@@ -183,7 +183,7 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 
 `When.Condition` 只向获准的观察方求值。多功能步兵车用同一炮塔槽的基础图层与三个优先图层表达四种选择。无权读取乘员时保留基础图层。`When.LaunchExhausted` 引用公开弹体模板，用其保留队列的可用名额选择空载本体。动画绑定可订阅实际离架的 `ProjectileLaunched`，受击绑定可用 `LethalOnly` 限制为致死伤害。取消待发不能产生离架喷焰。
 
-`FloatHeight`、`FloatAmplitude` 为视觉基准偏移与振幅（leptons），`FloatPeriod` 为周期帧数。运动器已经提供 `RideHeight` 时只写振幅与周期，避免再次抬高主体。可用 `FloatCondition` 关联公开条件。装饰起伏不改变占格、命中或阴影接收面。见[车辆挂点](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini)与[海军配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/naval/fleet.ini)。
+`FloatHeight`、`FloatAmplitude` 为视觉基准偏移与振幅（leptons），`FloatPeriod` 为周期帧数。运动器已经提供 `RideHeight` 时只写振幅与周期，避免再次抬高主体。可用 `FloatCondition` 关联公开条件。装饰起伏不改变占格、命中或阴影接收面。见[车辆挂点](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini)与[海军配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/fleet.ini)。
 
 ### 素材发现
 
@@ -224,7 +224,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
 - `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、`When.WaterType`（`Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving` 或 `Land` 表示任意非水面）、健康百分比和所属阵营的计数器比较；水陆换图可分别声明 `Water` 与 `Land` 两层，离水自动恢复。
 - `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，用 `ReverseOnAbility` 表达销毁后变卖逆播。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
-- `Playback=OnceThenHide` 选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主，`When.Event=UnitProduced` 匹配实际交付单位的工厂。`When.Event=Notice(标签名)` 只匹配观察者已收到的 `Eff_Notify` 锚点、模板和标签。见[研磨厂开门与收门](../../crates/engine-client/scenarios/skirmish-pack/visuals/yuri/facilities.ini)。
+- `Playback=OnceThenHide` 选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主，`When.Event=UnitProduced` 匹配实际交付单位的工厂。`When.Event=Notice(标签名)` 只匹配观察者已收到的 `Eff_Notify` 锚点、模板和标签。见[研磨厂开门与收门](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/yuri.ini)。
 - 一次事件令符合触发条件的各血量片段同时起算。可见片段随血量切换并延续原有进度。可在同一个 `Slot` 用更高 `Priority` 临时替代闲置层，再次触发会重新起播。替换主体时暂隐其他附层。见[遭遇战绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)。
 
 - 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。切换速度档时，图层和独立动画从当前画面和帧内进度继续播放。已落地的碎片也沿用落地片段的进度。
@@ -248,7 +248,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 可见车位与射口
 
-[坦克碉堡的完整声明](../../crates/engine-client/scenarios/skirmish-pack/visuals/yuri/defenses.ini)与[对应状态](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini)由零售离屏场景直接读取。单人容器的主体可以用 `VisibleSeat` 声明相对宿主的 X、Y、Z 偏移（每格 256）和局部深度偏移（像素）。示例的 `128,128,64,64` 将车放在 2×2 平台中心。座位和宿主共用拾取目标。
+[坦克碉堡的完整声明](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/yuri-defenses.ini)与[对应状态](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini)由零售离屏场景直接读取。单人容器的主体可以用 `VisibleSeat` 声明相对宿主的 X、Y、Z 偏移（每格 256）和局部深度偏移（像素）。示例的 `128,128,64,64` 将车放在 2×2 平台中心。座位和宿主共用拾取目标。
 
 - `VisibleSeat.Facing` 为停稳时的车身朝向，0–65535 一周，8192 为屏幕向下。省略沿用进驻朝向。独立炮塔仍使用实际瞄准方向。
 - `VisibleSeat.EntryStatus` 引用宿主的有限时长公开状态。入位时钟来自这个状态。前后各四分之一时间用于转向，中段从入堡前的世界坐标驶向座位。省略时直接展示停稳姿态。
@@ -336,16 +336,16 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 **碎片运动与素材**
 
-- [运动与金属碎片原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/fragments.ini) 中，`[FragmentMotion:名称]` 是独立的运动参数组。`Spread=Axes` 分别抽取 X、Y 整数初速，范围为 `[-Horizontal, Horizontal)`，零表示无水平速度。`Spread=Radial` 以 `Horizontal` 为速率取随机方向。`Vertical` 为有序的最小、最大初速，按轴分布时须为整数。初速单位为 leptons/帧。`Lift` 为离地偏移，`Gravity` 为每帧下落加速度，每拍先更新速度再推进。以上数值在 0–600 内，`Ticks` 为飞行寿命上限，1–600 帧。
+- [运动与金属碎片原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/fragments.ini) 中，`[FragmentMotion:名称]` 是独立的运动参数组。`Spread=Axes` 分别抽取 X、Y 整数初速，范围为 `[-Horizontal, Horizontal)`，零表示无水平速度。`Spread=Radial` 以 `Horizontal` 为速率取随机方向。`Vertical` 为有序的最小、最大初速，按轴分布时须为整数。初速单位为 leptons/帧。`Lift` 为离地偏移，`Gravity` 为每帧下落加速度，每拍先更新速度再推进。以上数值在 0–600 内，`Ticks` 为飞行寿命上限，1–600 帧。
 - SHP 在 `Debris.Set` 引用 `[FragmentSet:名称]`，组名无需注册规则实体。每行以动画名为键，值依次为运动组、每图最短与最长驻留帧数、落地动画（`-` 表示渐隐），可再附尾烟动画与正间隔。`Debris.AnimList` 可从组中选择子集。
 - VXL 用 `Debris.Voxel` 引用独立的 `[FragmentVoxel:名称]`，指定 `Image`、`HVA`、`Palette`，可配 `VPL`、`Anchor` 和 `DepthBias`。若已有 `Remap=None` 的体素模板，可改用 `Debris.Visual`，两者互斥。`Debris.Motion` 引用同一类运动组。可选 `Debris.Trail` 填动画名和间隔，`Debris.Landing` 指定落地动画，与 `Debris.SettleTicks` 和 `Debris.SettleVisual` 互斥。
 - 两种素材共用 256 个碎片名额。`Debris.MinCount` 含下界，`Debris.Count` 为排他上界，两者相同或省略下界时为固定数量。离地期间按逻辑帧号整除间隔在移动后的位置发出独立尾烟。落地片段首次触地时派发一次 `AnimationSound.Start`，重复绘制不会重播。落地片段使用动画透明度与节拍，所有速档的落地时长均不得超过 600 帧。
 
 - 瞬时攻击的 `Trigger=WeaponFired` 缺省使用发射点。`Origin=Aim` 读取同一事件的瞄准点，和 `Follow=yes`、`Selection=Facing` 互斥。枪口和命中分别写两条绑定。飞行弹体仍在 `ProjectileArrived` 播命中动画。
 - [烟尾夹具](../../crates/engine-client/src/window/visuals/animation_pool/tests/smoke.ini) 的 `Trigger=FlightTrail` 配合模板 `Subject`、`AnimList`、`Interval`（1–600）和 `Offset`（三轴 leptons）。在连续可见的移动帧，按全局帧号整除间隔从前一位置发射。以句柄错开起点，按帧号整除 `Interval` 得到的发射序号轮换候选图，即使间隔与候选数有公因数也能轮换。丢失观察时停止生成，已生成片段独立到期。观察方改变时清空。
-- [分段尾迹预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/units.ini)可把 `Phase` 从缺省的 `Movement` 改为 `Mounted` 或 `Released`，后两项要求有待发关联的弹体。实战以 `YRMountPlume` 在架时每 24 帧产生起飞片段，`YRStagedTrail` 在离架后每 3 帧产生尾迹。`ProjectileArrived` 可用 `ContactLand` 列出允许地类，按实际接触面筛选，不能通过弹体最后所在的空中层判断水花。见[落地分流](../../crates/engine-client/scenarios/skirmish-pack/yr-core/fragments.ini)。
+- [分段尾迹预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/units.ini)可把 `Phase` 从缺省的 `Movement` 改为 `Mounted` 或 `Released`，后两项要求有待发关联的弹体。实战以 `YRMountPlume` 在架时每 24 帧产生起飞片段，`YRStagedTrail` 在离架后每 3 帧产生尾迹。`ProjectileArrived` 可用 `ContactLand` 列出允许地类，按实际接触面筛选，不能通过弹体最后所在的空中层判断水花。见[落地分流](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/fragments.ini)。
 - `Trigger=TagEntered` 的 `Subject` 为公开标签，只在连续观察到同一实体从无到有时播放。首次看见、换观察者和复用槽位都不补发。可选 `FlashTicks`（0–3,600 帧）控制闪烁，`Follow=yes` 让片段跟随实体。见[军衔片段](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini)。
-- `Trigger=Attached` 可用 `Subject=*` 和 `When.Status` 选择带有效状态的实体。`Anchors` 可组合 `Center` 与 `OccupiedPorts`。是否有权看到已占端口仍按观察包判定，`PortDepthOffset` 只作用于端口图层。见[冻结附着原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/allied/units.ini)。
+- `Trigger=Attached` 可用 `Subject=*` 和 `When.Status` 选择带有效状态的实体。`Anchors` 可组合 `Center` 与 `OccupiedPorts`。是否有权看到已占端口仍按观察包判定，`PortDepthOffset` 只作用于端口图层。见[冻结附着原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/allied.ini)。
 
 ### 体素姿态和发射者色盘
 
@@ -354,9 +354,9 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 状态染色、亮度与闪烁
 
-- `[StateTint:模板:名称]` 可匹配 `When.Tag`、`When.Status` 和所属阵营的计数器比较。`When.OwnerCounter` 可搭配 `When.OwnerBelow` 检查小于，或搭配 `When.OwnerAtLeast` 检查大于等于。配置多项条件时需要同时满足。每模板最多 16 组状态。匹配状态时可用 `Brightness.Start`、`Brightness.Loop` 和 `Brightness.End` 按状态的逻辑帧插值，见[铁幕配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini)。
-- `PauseAnimations=yes` 要求 `When.Status`，不可搭配间歇 `Pulse`。在连续可见期间冻结主体及附层播放时钟和朝向。重复续期不会重置亮度曲线，最后解除时从暂停阶段恢复。`PauseOpacity` 范围为 0–1，默认 1，主体或单独图层可覆盖。独立附着动画继续按各自的时钟播放。参见[超时空冻结](../../crates/engine-client/scenarios/skirmish-pack/visuals/allied/units.ini)。
-- `BrightnessOffset` 对匹配对象加亮或压暗，范围 −2 至 2，默认 0。要给另一端标记目标，使用[空袭标定原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini)中的 `LinkedEffect.技能`。后缀指定发射点，是否绘制由有效的 `DataLink` 决定。普通和精英共用同一关联和发射点时，只绑定一次，否则两条光束会叠绘。`BeamVisual` 的 `TargetMask` 对可见目标的颜色通道按位取或，`TargetBrightness.Loop` 为循环亮度曲线。可先配置 `TargetBrightness.Start`，此时须同时提供循环曲线。线色、目标遮罩和目标亮度各自配置。最后一条关联解除或任一端失去观察权，停止对应标记。
+- `[StateTint:模板:名称]` 可匹配 `When.Tag`、`When.Status` 和所属阵营的计数器比较。`When.OwnerCounter` 可搭配 `When.OwnerBelow` 检查小于，或搭配 `When.OwnerAtLeast` 检查大于等于。配置多项条件时需要同时满足。每模板最多 16 组状态。匹配状态时可用 `Brightness.Start`、`Brightness.Loop` 和 `Brightness.End` 按状态的逻辑帧插值，见[铁幕配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/superweapons.ini)。
+- `PauseAnimations=yes` 要求 `When.Status`，不可搭配间歇 `Pulse`。在连续可见期间冻结主体及附层播放时钟和朝向。重复续期不会重置亮度曲线，最后解除时从暂停阶段恢复。`PauseOpacity` 范围为 0–1，默认 1，主体或单独图层可覆盖。独立附着动画继续按各自的时钟播放。参见[超时空冻结](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/allied.ini)。
+- `BrightnessOffset` 对匹配对象加亮或压暗，范围 −2 至 2，默认 0。要给另一端标记目标，使用[空袭标定原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/soviet.ini)中的 `LinkedEffect.技能`。后缀指定发射点，是否绘制由有效的 `DataLink` 决定。普通和精英共用同一关联和发射点时，只绑定一次，否则两条光束会叠绘。`BeamVisual` 的 `TargetMask` 对可见目标的颜色通道按位取或，`TargetBrightness.Loop` 为循环亮度曲线。可先配置 `TargetBrightness.Start`，此时须同时提供循环曲线。线色、目标遮罩和目标亮度各自配置。最后一条关联解除或任一端失去观察权，停止对应标记。
 - `Color` 接受六位十六进制 RGB，`Brightness` 接受 `0..2`。同时生效的样式分别累乘 RGB 和亮度，再把亮度作用到地图和对象光照上。两项默认值分别为白色和 `1`。
 - 可成对设置 `Pulse.Period` 与 `Pulse.On`，用逻辑帧定义周期及每周期启用帧数。周期最多 600 帧，启用帧数至少为 1 并小于周期。按当前逻辑帧对周期取余决定开关，多个脉冲可以与持续状态同时生效。
 - [调色测试](../../crates/engine-client/src/window/visuals/state_tints_tests.rs)在同一辆车上叠加保护、加速和低电样式，跨越各自的脉冲与状态到期边界，检查亮度、透明度和拾取。参阅[表现覆盖层](../../crates/engine-client/scenarios/skirmish-pack/testing/feedback.visuals.ini)。
@@ -373,7 +373,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `Electric` 用 `Strands` 设置 1–8 股，缺省 3 股。`Color` 和 `CoreColor` 分别控制外股和光芯。 `SpacingLeptons`、`Displacement` 和 `Coupling` 控制折线细分、侧移和股间联动，替代 `Segments` 与 `Amplitude`。`AlternateWhen` 与 `AlternateColor` 配对选择条件色。
 - `Laser` 用 `InnerColor` 和 `OuterColor` 设置双芯与外晕。可用 `OuterSpread` 设置外晕每通道的亮色波动范围。分段折点按表现事件确定，光束随寿命收窄和淡出。 `HouseColor` 可使用来源阵营色，`SupportedWidth` 可指定受支援时的宽度。
 - `Refraction` 对已获准展示的背景作屏幕偏移。宽度 1 至 128、振幅 1 至 48，用 `Cycles`、`Tint` 和 `Tapered` 控制波数、着色与收尖。遮挡和未探索区域不允许跨边界采样。
-- `Radiation` 的 `CoreColor` 缺省跟随 `Color`。两端固定，振幅在 `Ticks` 期间逐步增大。`WavelengthLeptons` 取 16–4096，默认 180。`Cycles` 指定最少波数，取 1–32，默认 2。`SpacingLeptons` 取 8–1024，默认 10，和固定 `Segments` 二选一。每束最多取 512 段。可选 `GroundRadius`（1–8 格）、`GroundTicks`（1–3600 帧）、`GroundColor` 与 `GroundOpacity`（1–100%）在目标附近逐格染色，颜色按距离和寿命衰减，受坡面和观察者迷雾遮罩约束。省略半径时只有波束。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini)
+- `Radiation` 的 `CoreColor` 缺省跟随 `Color`。两端固定，振幅在 `Ticks` 期间逐步增大。`WavelengthLeptons` 取 16–4096，默认 180。`Cycles` 指定最少波数，取 1–32，默认 2。`SpacingLeptons` 取 8–1024，默认 10，和固定 `Segments` 二选一。每束最多取 512 段。可选 `GroundRadius`（1–8 格）、`GroundTicks`（1–3600 帧）、`GroundColor` 与 `GroundOpacity`（1–100%）在目标附近逐格染色，颜色按距离和寿命衰减，受坡面和观察者迷雾遮罩约束。省略半径时只有波束。 [遭遇战包配置原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/soviet.ini)
 - `Selection=Facing` 按屏幕正北起顺时针选用八张方向动画。
 
 ### 协作表现
@@ -384,7 +384,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 在 `[FieldVisual:场名]` 绑定公开的 CellField。Color 为六位 RGB，默认白色。Tint 和 Light 均为 0–100，默认 0，独立调节染色与亮度，按可见格当前强度与上限之比缩放。已探索但当前不可见的格不接收实时场信息。解除部署后显示仍跟随场强，归零时清除光源。该层不改变仿真。遭遇战包使用绿色、Tint 42、Light 10。Radiation 光束的 Amplitude 按世界高度 leptons 投影。
 
-`Eff_EmitAt` 成功生成非弹体对象时，表现层可用 `Emitted` 触发效果，音频用 `[Cue:Emitted:模板]`。事件只含生成物、模板和落点，当前观察方必须同时看见匹配的实体和地格。`Source=Global` 只取消距离衰减，不绕过观察权限。直接生成、生产出厂、过期句柄及弹体发射不会产生这个事件。实战绑定见[落雷](../../crates/engine-client/scenarios/skirmish-pack/audio/allied.ini)和[心灵控制器](../../crates/engine-client/scenarios/skirmish-pack/audio/yuri.ini)。
+`Eff_EmitAt` 成功生成非弹体对象时，表现层可用 `Emitted` 触发效果，音频用 `[Cue:Emitted:模板]`。事件只含生成物、模板和落点，当前观察方必须同时看见匹配的实体和地格。`Source=Global` 只取消距离衰减，不绕过观察权限。直接生成、生产出厂、过期句柄及弹体发射不会产生这个事件。实战绑定见[落雷](../../crates/engine-client/scenarios/skirmish-pack/audio/units.ini)和[心灵控制器](../../crates/engine-client/scenarios/skirmish-pack/audio/units.ini)。
 
 音频 `[Cue:Transformed:目标模板]` 在变形成功后按新模板选音。实战的 DESO_Deployed 使用该入口播放部署声。
 
@@ -512,7 +512,7 @@ Hotspot=Center,Center  ; 鼠标热点，X,Y
 | `[CursorAssets]` | 共用 `Image` 和 `Palette`。单个光标也可成对指定这两个字段。 |
 | `[Cursor:状态]` | `Start` 为零基帧号，`Frames` 为 1–256，`Ticks` 为每帧持续的 16 ms 单位数，后两项默认 1。切换状态从首帧开始。`Hotspot=x,y` 每轴可填非负像素、`Center` 或 `Far`（画布远边）。热点按窗口物理像素计算。未绑定、资源缺失、帧或热点无效时显示系统指针。 |
 | `[Badge:名称]` | `When.Tag` 指定公开标签，`Image`、`Palette`、`Frame` 指定图像。最多 32 个不同标签，多个命中徽章同时绘制，须各自留出偏移。`Offset=x,y` 默认以血条上沿中心为原点，填写 `HealthBar.BadgeAnchor` 后以单位中心加该偏移为原点，定位图像中心。 |
-| 周期徽标 | 用 `When.Status` 读取实际状态周期，`Stages` 把整段时长等分，`Frames` 和 `Ticks` 配置每阶段内的图像数量与帧间隔。建筑可用 `Anchor=FootprintCenter`。见[伊文计时徽标](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini)。 |
+| 周期徽标 | 用 `When.Status` 读取实际状态周期，`Stages` 把整段时长等分，`Frames` 和 `Ticks` 配置每阶段内的图像数量与帧间隔。建筑可用 `Anchor=FootprintCenter`。见[伊文计时徽标](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/soviet.ini)。 |
 | `[HealthDigits]` | 使用独立图像与色盘，`Green`、`Yellow` 和 `Red` 各指定数字起帧和分隔符帧。`Offset`、`Spacing` 和 `EdgeSpacing` 控制起点和数字步长。实战包需玩家启用数字血量，且仅在本方选中或悬停时显示。已有扩展 MIX 可直接使用。需要单独补图时，将 [Phobos 补充仓库的 digits.shp](https://github.com/Phobos-developers/PhobosSupplementaries/tree/develop/DigitalDisplayFont) 放入包内 `assets/`。缺图退回分格血条，见[真实配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini)。 |
 | `[Pips:模板]` | `Image`、`Palette` 同上，`Offset` 从实体投影中心量到首格中心。`Slots` 为 1–64，默认 5。`Columns` 为每行上限，默认一行。`Spacing=x,y` 指定正数列距和行距。`EmptyFrame` 默认 0，填 `None` 时跳过空格。`FullFrames` 按模板采集循环的计数器顺序逐一列出满格帧号，也可用 `Counter` 指定单个已挂载的实体计数器。按各自上下限四舍五入，后列通道优先填充，合计不超过格数。默认只展示本方选中单位。`ShowOnHover=yes` 允许悬停，`IncludeAllies=yes` 包含可见盟友，敌方载荷始终隐藏。 |
 | `[RallyLine]` | `Color=House` 或十六进制 RGB，另有 `FallbackColor` 和 `OutlineColor`。`DashLength`、`GapLength`、`LineWidth`、`OutlineWidth`、`FlagHeight`、`FlagWidth`、`PoleWidth` 使用投影像素，`PhaseStep` 控制每逻辑帧的相位步长。只有选中的本方工厂显示，起终点须可见。优先读取已设置的集结点，缺省时使用明确执行出厂集结的队列共有的 `RallyOffset`。 |
@@ -603,17 +603,17 @@ PlaceWithPreviewOpacity=25
 
 ## 全局光照、关联标记与计时
 
-[实战光照原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini)按 `[Lighting:优先级]` 声明活动配置，数值越大越优先。`When.GlobalTag` 与 `When.GlobalCounter` 二选一，后者要求全局计数大于零。每个配置独立解析，未填分量使用普通光照缺省值。最高优先级失效后立即采用下一项，全部失效时恢复 `[Lighting]` 或地图原色。重复优先级、越界、错误作用域和缺失符号都拒绝加载。逻辑只发布公共状态，视觉变化不触发伤害。
+[实战光照原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/superweapons.ini)按 `[Lighting:优先级]` 声明活动配置，数值越大越优先。`When.GlobalTag` 与 `When.GlobalCounter` 二选一，后者要求全局计数大于零。每个配置独立解析，未填分量使用普通光照缺省值。最高优先级失效后立即采用下一项，全部失效时恢复 `[Lighting]` 或地图原色。重复优先级、越界、错误作用域和缺失符号都拒绝加载。逻辑只发布公共状态，视觉变化不触发伤害。
 
 [战术反馈原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini)用 `LinkTicks` 和 `LinkColor` 配置关系线。关系线要求两个端点均在观察包内。`When.Binding=Temporary` 和 `When.Binding=Permanent` 区分在场关联与永久标记。`OwnerLinkFrame` 与 `ExcessFrame` 在[容量格原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/health.ini)中分别表示有效名额和额外关联。
 
-`LinkRemap` 可采用阵营色，`LinkHeight`、`LinkLift`、`LinkSegments` 和 `LinkFlow` 控制终点高度、弧高、分段数和流动。`LinkFLH` 可在实体视觉上声明一个或多个局部挂点，参见[控制线原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/yuri/units.ini)。`RangeVisibility` 约束范围提示的观察对象，`RangeDisabledTag` 在标签存在时关闭提示。`SelectionFlashTicks` 只设置选中反馈时长，不能改变选中和指令权限。
+`LinkRemap` 可采用阵营色，`LinkHeight`、`LinkLift`、`LinkSegments` 和 `LinkFlow` 控制终点高度、弧高、分段数和流动。`LinkFLH` 可在实体视觉上声明一个或多个局部挂点，参见[控制线原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/yuri.ini)。`RangeVisibility` 约束范围提示的观察对象，`RangeDisabledTag` 在标签存在时关闭提示。`SelectionFlashTicks` 只设置选中反馈时长，不能改变选中和指令权限。
 
 ### 公开计时
 
-在[规则](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)公开剩余时间，无需公开设施坐标。以下为已通过明文、挂载预设包、直接加载运行包测试的节选。
+在[规则](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini)公开剩余时间，无需公开设施坐标。以下为已通过明文、挂载预设包、直接加载运行包测试的节选。
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini -->
 ```ini
 [UiBinding:NukeClock]
 @PublicBinding=yes

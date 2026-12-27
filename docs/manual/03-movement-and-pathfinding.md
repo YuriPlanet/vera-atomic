@@ -15,7 +15,7 @@
 - `TurnSpeed` 直接使用圈/逻辑帧，`TurnSpeed=0.01953125` 表示每帧最多转动 5/256 圈。`MoveWhileTurningAngle` 使用角度。下例允许单位在偏角不超过 60 度时边走边转。旧原生键 `Speed`、`MinSpeed`、`Acceleration`、`Deceleration`、`TurnRate`、`AngularTurns` 已退役，填写会明确报错。
 - `SpeedByLand` 设置不同地面的速度倍率。下例在道路上提速 50%，在崎岖地面上减速 25%。
 
-同一个数写在原生字段与预设参数中，可能代表不同单位。请先选定一种写法，再核对[预设换算](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
+同一个数写在原生字段与预设参数中，可能代表不同单位。请先选定一种写法，再核对[预设换算](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)。
 
 | 写法 | 速度 | 转向与加速 |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ DownhillSpeedFactor=1.2            ; 下坡倍率，默认 1
 - `Mode=Teleport` 允许一次到达目标位置。`MoveSpeed=0` 可暂停瞬移，恢复为正值后允许整跳。此模式拒绝 `SpeedPerTick`、`MinSpeedPerTick`、`TurnSpeed`、`SteeringGain` 和 `SpeedByLand`；只使用 `Surfaces` 与 `NavClearance` 判定通行。
 - `RecoveryDistancePerTick` 取 (0,64] 格/帧。成功搬移后按三维距离除以该值向下取整，至少等待 `MinimumRecovery` 帧，期间限制移动与开火。未配置恢复速率时不等待，不能单独配置下限。`YRTimedShift` 使用 48 leptons/帧和 16 帧下限，采矿返厂使用无等待的 `ReturnShift`。
 - `Ground` 的 `RideHeight`（0 至 16 格，不含 0）、`RideAcceleration`（正且不超过目标高度，格/帧²）和 `RideDamping`（大于 0 且小于 1）成组配置。高度相对当前占用的地表计算，移动倍率归零后下沉，恢复后回升。附带的 `StraightFactor` 取 (0,16]，只调整直线路段随高度恢复的速度上限，不能突破额定速度。
-- `Flight` 的 `ClearanceAhead` 前瞻 1–16 格，按有效支承面与占用物碰撞高度调整净空。`DepartureFraction` 取 (0,1]，达到指定升空比例后才推进水平航程。两项要求正的升力和目标高度。见 [YR-Core 运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
+- `Flight` 的 `ClearanceAhead` 前瞻 1–16 格，按有效支承面与占用物碰撞高度调整净空。`DepartureFraction` 取 (0,1]，达到指定升空比例后才推进水平航程。两项要求正的升力和目标高度。见 [YR-Core 运动预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)。
 - 要让步兵共用一个地格，请在单位上设置 `SubCellSlots=3` 或 `5`。单位必须占用单格且不能是蓝图，移动器不能启用整格转弯。使用状态更换移动器时也要符合这些要求。
 - 地面 `TurnSpeed` 以圈/帧 Q32.32 保存，运行时按 1/65536 圈归一化为角步长。向量模式选择一个指向式的 `TurnSpeed` 时，正值不得小于 1/65536 圈/帧。
 
@@ -345,7 +345,7 @@ Lifetime=15               ; 正整数，逻辑帧
 
 省略 `GroundContact` 时，编译器仅对 `Mode=Flight` 且 `MinSpeedPerTick=0`、`LiftRate>0`、`PreferredHeight>0` 的配置选择 `HoverClamp`，其余选择 `LandToGrid`。显式填写覆盖默认值；运行时读取已编译策略。静态编译用例同时覆盖显式值、缺省值与预设绑定。 [原稿](../../crates/engine-schema/tests/motion_rules/vector_contact_lifetime.rs)
 
-**空闲着陆**。显式 `GroundContact=LandWhenIdle` 用于能垂直起降的 `Flight`。要求 `LiftRate` 和 `PreferredHeight` 为正，`MinSpeedPerTick` 和 `CirclingRadius` 为零，不与服务槽返航共用。出生先取得地面占位，飞行指令生效后起飞。空闲时尝试在下方最高承载面降落，受阻则悬停等待，不穿过桥面寻找下层空位。参见[夜鹰配置](../../crates/engine-client/scenarios/skirmish-pack/rules/allied/roster.ini#L428-L435)及[受阻恢复与非法配置回归](../../crates/engine-sim/tests/topology_and_objects/shared_admission.rs)。
+**空闲着陆**。显式 `GroundContact=LandWhenIdle` 用于能垂直起降的 `Flight`。要求 `LiftRate` 和 `PreferredHeight` 为正，`MinSpeedPerTick` 和 `CirclingRadius` 为零，不与服务槽返航共用。出生先取得地面占位，飞行指令生效后起飞。空闲时尝试在下方最高承载面降落，受阻则悬停等待，不穿过桥面寻找下层空位。参见[夜鹰配置](../../crates/engine-client/scenarios/skirmish-pack/rules/units/allied.ini#L448-L455)及[受阻恢复与非法配置回归](../../crates/engine-sim/tests/topology_and_objects/shared_admission.rs)。
 
 - **冲击与抛飞**：`Eff_ApplyImpulse(目标, 原点, x, y, z, 径向量[, 移动器])`。向实体施加三维世界偏移与径向冲量（正推开、负拉近）。
 - **状态覆写移动器**：`[Status:名称]` 配 `OverrideLocomotor=移动器名` 与可选 `OverridePriority=<整数>`（默认 `0`，高优先级胜出；同最高优先级指向不同移动器时暂停推进并报冲突）。地面实体获得 `Flight` 覆写后可自动离地，无须另加冲量；覆写结束后安全降落。原生飞行实体可通过 `Ballistic` 或 `Ground` 覆写下降，`Ground` 落地后可按地面移动器行驶；覆写移除时恢复飞行。没有基础移动器的实体结束临时飞行后也可落地。无地图仿真不接受 `Flight` 状态覆写。 [运行时回归原稿](../../crates/engine-sim/tests/fixtures/vector-override.ini) · [测试](../../crates/engine-sim/tests/traversal/vector_override_transitions.rs)
@@ -355,16 +355,16 @@ Lifetime=15               ; 正整数，逻辑帧
 
 ## 悬浮与待发阶段
 
-地面运动器选择可走表面、地表速度与制动。条件 `Cond_OnLand(Self,Water)` 按当前支撑层取地表，多种地表为任选其一。只在水面失去支撑的对象使用此条件，桥上与桥下不能按同一个底图水格处理。读[断电条件与脉冲](../../crates/engine-client/scenarios/skirmish-pack/rules/power.ini)和[通行表](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/roster.ini)。仅希望画面起伏时使用视觉配置。
+地面运动器选择可走表面、地表速度与制动。条件 `Cond_OnLand(Self,Water)` 按当前支撑层取地表，多种地表为任选其一。只在水面失去支撑的对象使用此条件，桥上与桥下不能按同一个底图水格处理。读[断电条件与脉冲](../../crates/engine-client/scenarios/skirmish-pack/rules/power.ini)和[通行表](../../crates/engine-client/scenarios/skirmish-pack/rules/units/fleet.ini)。仅希望画面起伏时使用视觉配置。
 
 弹道运动器可成对声明 `LaunchLink`、`LaunchDelay`。关联须以 Detach 断开并占用实体作用域的保留队列。待发帧数须大于零且小于 Lifetime。释放时归还名额，按关联的 `ReuseDelay` 延迟可用。多发镜像由 `MirrorBurst` 控制，奇数序号反转横向偏移，序号从 0 起算。
 
-当每根炮管的位置都不同时，使用 `FollowupOffsets` 列出 1–255 个 `Vector3`。按第二发起的顺序查表，坐标以发射者为原点，覆盖该发次的镜像。首发使用 `LaunchOffset`，没有对应项的后续发次沿用原有回退。发射者在待发期间旋转时，未脱离的载荷按当前朝向换算。见[交错挂点预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)与[雷鸣潜艇原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini)。
+当每根炮管的位置都不同时，使用 `FollowupOffsets` 列出 1–255 个 `Vector3`。按第二发起的顺序查表，坐标以发射者为原点，覆盖该发次的镜像。首发使用 `LaunchOffset`，没有对应项的后续发次沿用原有回退。发射者在待发期间旋转时，未脱离的载荷按当前朝向换算。见[交错挂点预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)与[雷鸣潜艇原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini)。
 
 分段爬升使用 `InitialAim=None`、正 `SpeedPerTick` 和正 `Thrust`。显式给出 `ClimbHeight`、`ClimbPitch`。有待发关联时，挂点与起竖方向跟随来源的瞄准轴，未配置独立轴时跟随来源朝向。离架后保持该航向爬升，转入巡航或俯冲时才朝目标转向。角度模式下，水平转向和三维转角共用 `TurnSpeed` 上限。近距横向转弯时，单帧步长还受转弯剩余空间约束，避免绕目标打转。可用 `TiltDelay` 留出起竖前的静止期，`RestPitch` 和 `ClimbPitch` 分别指定初始和爬升姿态。角度尺度为四分之一圈等于 1，0.5 表示仰角 45°。俯冲系数 `DescentRatio` 默认 1。完整原稿与实测见[两类发射平台](../milestones/m10-01-architecture-acceptance.md#launch)。
 
 - `BlendDescent=yes` 进入下降段时记下剩余水平距离，随后按距离混合俯冲姿态，不能同时指定固定的 `DescentRatio`。`DescentProbe` 是向前探测的长度（0–16 格），为零时使用轴心。下降追踪时探针前端也参与连续碰撞。`Stage.BodyLength`、`Stage.LazyCurve`、`Stage.RaiseRate` 分别设置预设的弹体长度、俯冲曲线和起竖抬升速度。见[连发、起竖及拦截验收](../milestones/m10-skirmish-acceptance.md#batch-e)。
-- 需要抛洒时使用 `VelocitySpread` 的三轴初速扰动，同一模板可独立抽取多次。需要在途漂移时成组配置 `Drift.Step`、`Drift.Interval` 与 `Drift.Chance`，分别表示每次位移格数、正帧周期和触发概率。`LifetimeMax` 为含端点的寿命上限，不能低于 `Lifetime`。移动检查、脉冲和可见动画各按自己的时钟推进。可直接查看[实体碎片](../../crates/engine-client/scenarios/skirmish-pack/rules/fragments.ini)和[漂移气体](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/clouds.ini)的完整原稿。
+- 需要抛洒时使用 `VelocitySpread` 的三轴初速扰动，同一模板可独立抽取多次。需要在途漂移时成组配置 `Drift.Step`、`Drift.Interval` 与 `Drift.Chance`，分别表示每次位移格数、正帧周期和触发概率。`LifetimeMax` 为含端点的寿命上限，不能低于 `Lifetime`。移动检查、脉冲和可见动画各按自己的时钟推进。可直接查看[实体碎片](../../crates/engine-client/scenarios/skirmish-pack/rules/fragments.ini)和[漂移气体](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/spores.ini)的完整原稿。
 
 ## 独立资源时钟与返厂
 

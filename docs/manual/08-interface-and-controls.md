@@ -21,9 +21,9 @@ Label=Build
 TacticalTab=Structure  ; 对应的战术页签
 ```
 
-**在 [sidebar/allied.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini) 中** · 原稿节选
+**在 [sidebar/production.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar/production.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/production.ini -->
 ```ini
 [Button:BuildGAPOWR]
 Panel=Construction     ; 面板名称
@@ -59,7 +59,7 @@ SortName=Allied Power Plant
 
 ### 生产提示与额定收支
 
-[侧栏设置](../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini)与[盟军生产按钮](../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini)共同决定提示内容。以下节选已通过遭遇战包编译和运行测试。
+[侧栏设置](../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini)与[盟军生产按钮](../../crates/engine-client/scenarios/skirmish-pack/sidebar/production.ini)共同决定提示内容。以下节选已通过遭遇战包编译和运行测试。
 
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini -->
 ```ini
@@ -242,9 +242,9 @@ H=110
 - 在显示计数器的 `CounterText` 上用 `CreditTicker=yes` 开启资金跳字。分段电力柱按墙钟逐格移动，`TransitionTicks` 仅用于小地图开合。交易仍按玩家实际余额结算。
 - `PulseTicks` 指定闪烁时每隔多少帧改变一次显示。下例的原生分段电力表每 16 ms 追一格，闪动间隔 48 ms，共 10 步。未选中的生产页签也可以用它提示有可放置的建筑。两项都默认关闭。
 
-**在 [ui/allied.ini](../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini) 中** · 原稿节选
+**在 [ui/sidebar.ini](../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini -->
 ```ini
 [UiWidget:AlliedPowerBar]
 Type=CounterBar
@@ -272,7 +272,7 @@ Orientation=Vertical
 - 选择 `Preference=RouteActivity` 或 `Preference=PowerBalance` 后，CnCNet 入口会尊重用户关闭 `ShowHarvesterCounter` 或 `ShowPowerDelta` 的偏好。只影响本方展示。
 - 为生产页签按钮填写 `ProgressImageRef` 指向包内 `UiImage`。离开该页签后仍显示正在工作的工位进度，未开工的排队项不参与。标准包 `uiext.ini` 开启了这一项。本机安装未提供 `tab00pp.shp` 至 `tab03pp.shp`，画布用页签内的细条和 `FallbackColor` 反馈进度。
 
-[盟军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini)与[苏军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/soviet.ini)分别引用页签图片，尤里用布局变体。读数阈值和可选页签图取自 `uiext.ini` 的 `[Sidebar]` 及 Phobos `docs/User-Interface.md`。点击页签不改变生产进度。
+[盟军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini)与[苏军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini)分别引用页签图片，尤里用布局变体。读数阈值和可选页签图取自 `uiext.ini` 的 `[Sidebar]` 及 Phobos `docs/User-Interface.md`。点击页签不改变生产进度。
 
 ### 控件
 
@@ -299,7 +299,7 @@ Orientation=Vertical
 
 ### 局内设置和用户覆盖
 
-[单机命令栏](../../crates/engine-client/scenarios/skirmish-pack/ui/commands.ini)依次放置编队 1–3、空格、警戒、部署、攻击移动、停止、空格、规划、空格、选择同类和欢呼。规划使用 `Action=Unavailable` 并附禁用说明。对战布局在末尾加 `MultiplayerOnly=yes` 的信标按钮。排布依据标准 `uimd.ini` 的 `[AdvancedCommandBar]` 和 `[MultiplayerAdvancedCommandBar]`，对应 `src/tab.cpp`。小尺寸布局按可见区域裁剪，不把空白位置当成可点击按钮。暂停界面用浮动 `SettingsOverlay` 和 `Anchor=Center` 居中。
+[单机命令栏](../../crates/engine-client/scenarios/skirmish-pack/ui/command-bar.ini)依次放置编队 1–3、空格、警戒、部署、攻击移动、停止、空格、规划、空格、选择同类和欢呼。规划使用 `Action=Unavailable` 并附禁用说明。对战布局在末尾加 `MultiplayerOnly=yes` 的信标按钮。排布依据标准 `uimd.ini` 的 `[AdvancedCommandBar]` 和 `[MultiplayerAdvancedCommandBar]`，对应 `src/tab.cpp`。小尺寸布局按可见区域裁剪，不把空白位置当成可点击按钮。暂停界面用浮动 `SettingsOverlay` 和 `Anchor=Center` 居中。
 
 **本地输入与信标。** [局内设置原稿](../../crates/engine-client/scenarios/skirmish-pack/ui/themes.ini)在 `[UiLayouts]` 开启 `LocalChat=yes`，设 `BeaconLimit=3` 和 `ReplaceOldestBeacon=yes`。用 `BeaconImage` 与 `RadarBeaconImage` 指向主图和雷达图。只在本地实时对局且本方仍在场时，按 `J` 进入标记模式，选中信标后按 Enter 注记、Delete 删除。没有选中标记时 Enter 输入本地消息，反斜杠键直接输入消息。Enter 确认，Esc 放弃。最多 127 个 UTF-16 码元，消息区保留最近 4 条，每条显示 10 秒。观察席和回放不接收这类输入，消息和信标不会发给其他玩家。零售素材验证覆盖 `pbeacon.shp` 20 帧和 `rdrbeacn.shp` 8 帧。
 
@@ -340,7 +340,7 @@ Select.Controlled=Binding.Temporary,MSG:SelectCaptured,MSG:NothingSelected
 ```
 
 - `TacticalAction=ClickSelf` 将再次左击已选对象绑定到无额外目标的技能。它优先于 `Deploy` 的自身点击，部署快捷键仍使用 `Deploy`。实战包选择主厂后，再点这座主厂不会取消指定。切换时请选另一座同类工厂，再左击自身。
-- `PreferredProducer=条件,文字键,备用文字` 用同一公开条件决定主厂文字和生产者的优先级。只有通过当前产品准入的本方工厂才会被优先采用。按 `Producer.Group` 区分步兵、陆上载具、舰船、飞机和建筑。指定结果保存在本方和工厂的计数器中。选择其他单位、切页后仍然有效。停用时由可用工厂接替，复电后新订单恢复优先。易主和重建时清除指定。参见[实战包配置](../../crates/engine-client/scenarios/skirmish-pack/rules/production-choice.ini)、[预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production-choice.ini)和[点击、集结点与回放测试](../../crates/engine-client/src/window/sidebar/tests/production_visibility/primary.rs)。
+- `PreferredProducer=条件,文字键,备用文字` 用同一公开条件决定主厂文字和生产者的优先级。只有通过当前产品准入的本方工厂才会被优先采用。按 `Producer.Group` 区分步兵、陆上载具、舰船、飞机和建筑。指定结果保存在本方和工厂的计数器中。选择其他单位、切页后仍然有效。停用时由可用工厂接替，复电后新订单恢复优先。易主和重建时清除指定。参见[实战包配置](../../crates/engine-client/scenarios/skirmish-pack/rules/production/factory-selection.ini)、[预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/factory-selection.ini)和[点击、集结点与回放测试](../../crates/engine-client/src/window/sidebar/tests/production_visibility/primary.rs)。
 - `GroupAs.组名` 把多个模板视为一类。`Stances.组名` 按移动和部署顺序写两个模板，也自动视为同类。一个模板不能重复入组。两种形态同时选中并执行部署时，优先处理移动形态，避免同时展开与收起。
 - `Modes.模板名` 按顺序检查公开条件，首次成立的一项用于细分同类。例如实战包以乘员状态区分多功能步兵车。按 `T` 先选屏内同类，多种选中对象均可作为起点。再次选取时可扩至全图。
 - `LowBoxPriority` 只在本次拖框含普通单位时滤掉低优先级对象，单独框选矿车仍可选中。`LowDeployPriority` 在混合部署时略过基地车与移动矿场，单选仍可操作。

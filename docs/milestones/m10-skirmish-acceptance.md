@@ -143,7 +143,7 @@ python -B scripts/check-yr-standard.py "<源目录>" --annotations docs/referenc
 | 场景与规则 | [独立录制](../../crates/engine-client/tests/yr_core_equivalence/scenario.rs)从明文、独立挂载预设库和直接加载规则包各录制并复验 40 帧。三方 11 个实体，三份录像逐字节一致。另有[实战经济与生产](../../crates/engine-client/tests/yr_core_equivalence.rs)的逐帧对照 | 专题覆盖层仅参加指定测试。无头场景不证明画面 |
 | 保护与变形 | [实战回归](../../crates/engine-client/tests/yr_core_equivalence/standard.rs)验证步兵和坦克获得 750 帧铁幕。部署剩 745 帧，收起剩 734 帧，保护没有延期。原有机目标致死分支只保留在超时空迁移。力场排除有生目标 | [状态测试](../../crates/engine-sim/tests/status_and_events/status.rs)另验周期与原期限。[保护效果](#batch-f)另有光照与状态到期回归，设备听感待真人复测 |
 | 前置与供电 | [三路规则](../../crates/engine-client/tests/yr_core_equivalence/standard.rs)验证核电站单独供电 2,000 仍不能解锁兵营。三种基础电厂分别经历落位、被夺、收回及出售。资格随实际控制权改变。`YAREFN` 收放成 `SMIN` 期间保留 `PROC` 资格 | 矿场在最后来源被移除时撤销资格。此例没有验证矿场易主 |
-| 手动开关 | [服务与选择](../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/switch.rs)检查默认禁切、合法切换和手停恢复。可选的[工厂开关](../../crates/engine-client/scenarios/skirmish-pack/testing/switchable-factories.ini)显式授予 `YRPowerSwitch` | 全局低电与多厂加速仍走 [YRLowPower](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)。断电标记随技能资格配置 |
+| 手动开关 | [服务与选择](../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/switch.rs)检查默认禁切、合法切换和手停恢复。可选的[工厂开关](../../crates/engine-client/scenarios/skirmish-pack/testing/switchable-factories.ini)显式授予 `YRPowerSwitch` | 全局低电与多厂加速仍走 [YRLowPower](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/power.ini)。断电标记随技能资格配置 |
 | 多工程师 | [房间测试](../../crates/engine-client/tests/yr_core_equivalence/room.rs)验证受击前 33% 边界、非整除、保留至少 1 HP、关闭开关、原始中立例外、同帧连续处理和 1,000→670→340→10→占领 | `src/infantry.cpp` 2257 行给出基础调用，正式扩展 43–47 行决定有效比例 |
 | 磁暴支援 | `src/foot.cpp` 693 行与 `src/bullet.cpp` 927 行限制有效来源。[混编对照](../../crates/engine-client/tests/yr_core_equivalence/standard.rs)中一辆 `TTNK` 加一名 `SHK` 只有一份贡献。再加入和移除一名步兵，计数为 2、1 | 不按武器名或单位注册名追加例外 |
 | 素材 | [合成及真实档案](../../crates/engine-client/src/app/retail/mount_tests.rs)验证按序覆盖、缓存、受限查找与失败保留。[成对音频](../../crates/engine-client/src/session/audio_bank.rs)拒绝拼接跨档案索引和数据。附加档案可读到 `animts.pal`、`digits.shp` 和 `FLHAEANIM.SHP`。未安装可选扩展时能回退读取基础资源 | 实际读到 768 字节调色板、5×9 的 36 帧与 1025×1025 的 2 帧。解码不等于局内已经播放 |
@@ -206,7 +206,7 @@ python -B scripts/check-yr-standard.py "<源目录>" --annotations docs/referenc
 - [条件与授权](../../crates/engine-sim/tests/watch.rs)覆盖区域进入、传送端点、变形、蓝图、断电与恢复、资金迟滞、护送最后一人失去、观察者看到伪装与真实身份的差别。撤出对象和雾中战死均不得发出击毁回执。预算不足时，不将缺少的观察当成连续达标。
 - [操作关联](../../crates/engine-sim/tests/watch_receipts.rs)检查付费、未受理重试、首次提交、取消退款、放行、同名竞争、易主和代际复用。开发追踪与表现采集同时启用后，16 帧状态哈希仍逐帧相同。
 - [实战桥头](../../crates/engine-client/tests/yr_core_equivalence/watch.rs)使用独立[测试覆盖层](../../crates/engine-client/scenarios/skirmish-pack/testing/bridge-watch.ini)。核对同格桥上桥下、识别起点、最后采样和执行前失效、满线与受阻出口。真实进度属于触发器与订单，显示提示不代替放行证据。
-- 本地定向通过 17 个触发行为用例、13 个操作回执用例和 1 个预算耗尽用例。桥头 5 个场景（G 批补至 6 个）均从明文、挂载预设包和直接加载运行包独立运行。`yr-core/events.ini` 来自正式库，桥头规则仅由测试覆盖层安装。C 批另跑 `ci` 通过，10 帧启动验证与两条 500 帧回放分别复验到 `2c3faeb166057c67`、`4f569db827af42ef`、`1cc22281f0f3d31f`。
+- 本地定向通过 17 个触发行为用例、13 个操作回执用例和 1 个预算耗尽用例。桥头 5 个场景（G 批补至 6 个）均从明文、挂载预设包和直接加载运行包独立运行。`yr-core/rules/events.ini` 来自正式库，桥头规则仅由测试覆盖层安装。C 批另跑 `ci` 通过，10 帧启动验证与两条 500 帧回放分别复验到 `2c3faeb166057c67`、`4f569db827af42ef`、`1cc22281f0f3d31f`。
 
 <a id="batch-d"></a>
 
@@ -306,7 +306,7 @@ python -B scripts/check-yr-standard.py "<源目录>" --annotations docs/referenc
 
 第 14–15 步追溯发射、飞行、接触、伤害与死亡。毒云、火流、轨道效果与碎片中的实际伤害由仿真提交，纯视觉部分交给表现池。关闭画面、正常显示和特效预算耗尽时，命中次数、生命、经验与逐帧哈希应一致。
 
-**逐发发射点。** [潜射导弹](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini) 的发次列表与[弹体发射](../../crates/engine-sim/src/combat/projectile.rs)共用。挂载、升起与离架全程按当发局部坐标转换，普通与精英未另声明时取同一偏移。参数和实测见下表。
+**逐发发射点。** [潜射导弹](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini) 的发次列表与[弹体发射](../../crates/engine-sim/src/combat/projectile.rs)共用。挂载、升起与离架全程按当发局部坐标转换，普通与精英未另声明时取同一偏移。参数和实测见下表。
 
 **独立的发射时钟。** 按 V3、无畏、雷鸣分别验证静置、转向、点火、升起、离架、补弹、拦截及平台失效。`CMISL` 的 `Missile.Custom=false` 关闭自定义导引，起飞动画间隔 24 与尾迹间隔 3 仍要分别核对。雷鸣潜艇保留每枚实际离架后才开始 80 帧补弹的既定行为。逐帧记录相对宿主位置、朝向、碰撞、弹数和音画，禁止仅移动渲染原点。
 
@@ -348,9 +348,9 @@ python -B scripts/check-yr-standard.py "<源目录>" --annotations docs/referenc
 | `extenginerules.ini:65,210–218,789–792,821–822` 与 `src/techno.cpp:438,4934–4952,5058–5062,7216–7288,8636–8666`、`src/foot.cpp:693,1204,3883`、`src/bullet.cpp:927–930`、`src/bomb.cpp:95–126,283–297` | 狂乱按队友关系选敌，不转移归属。直接破坏围墙不连锁，CABHUT 保持桥头专用受击资格。核对死亡事件、倍率、保护、炸弹、部署与易主边界。见 `field/` 及 `control.rs` |
 | `extengineart.ini:29,33–34`、`artmd.ini:707,709` 与 `src/techtype.cpp:614–620,842–844,1040–1059`、`src/techno.cpp:590–636` | TELE 主副武器共用炮塔偏移 −100 和挂点 (20,0,135)，验证旋转后的发射点。雷鸣首发 (0,0,−40)、次发 (−70,0,−40) 走 `YRStagedLaunch` 和 `YRSecondMount`。`alternate_mount_is_absolute_for_both_ranks_through_release_and_reload` 覆盖挂载、离架和两级武器 |
 | `extenginerules.ini:911–953`、`src/spawnmanager.cpp:185–248`、`src/rocket.cpp:70–130,146–330,348–395` | V3 静置与转向 0+60 帧，无畏 20+60。自定义导引关闭的雷鸣保留巡航，离架才各计 80 帧。升起、离架特效按 `Phase` 分段，起飞和尾迹各自计时。`launches.rs` 与 `naval/` 验证平台失效、战损、拦截和普通、精英弹头。首段动画不决定拦截资格 |
-| 上述持续接触检视与 `rules/yuri/clouds.ini` | 有延迟的播种体存留 17 帧。主体寿命 1,000–1,999 帧、每 30 帧一次脉冲，末段 50–99 帧、每 60 帧一次。按当前支承面同格占用计算，命中先取 5 点再套弹头。三路检查桥层、免疫、伤害与独立寿命。零售采样在第 1,830 帧仍有一个载体，第 1,935 帧为零 |
+| 上述持续接触检视与 `rules/weapons/spores.ini` | 有延迟的播种体存留 17 帧。主体寿命 1,000–1,999 帧、每 30 帧一次脉冲，末段 50–99 帧、每 60 帧一次。按当前支承面同格占用计算，命中先取 5 点再套弹头。三路检查桥层、免疫、伤害与独立寿命。零售采样在第 1,830 帧仍有一个载体，第 1,935 帧为零 |
 | `testing/contact-weapons.ini`，`src/techno.cpp:8286–8368` | 轨迹终止于实际瞄准点，多格去重，保留友伤。火流以 28/256 格每帧运动，存续 108 帧，伤害窗口 84 帧，每 3 帧一次。`field/contact.rs` 只验证独立覆盖层，默认遭遇战不凭空安装武器 |
-| `yr-core/shatter.ini`、`rules/fragments.ini` 及上述多抽检视 | `YRShatter` 在实际死亡足迹中心发射。`YRThrownPiece` 走同一向量运动和表面碰撞。固体、桥面和水面按首触分流，`ProjectileArrived` 单列实际接触地类，保留真实位置以便命中与销毁去重。`field/fragments.rs` 验证独立轨迹及一次结算。零售陆地、水面各追踪 5 片、5 次接触、61 次烟迹，检查水花与爆炸互斥、表现池释放及预算耗尽 |
+| `yr-core/rules/debris.ini`、`rules/fragments.ini` 及上述多抽检视 | `YRShatter` 在实际死亡足迹中心发射。`YRThrownPiece` 走同一向量运动和表面碰撞。固体、桥面和水面按首触分流，`ProjectileArrived` 单列实际接触地类，保留真实位置以便命中与销毁去重。`field/fragments.rs` 验证独立轨迹及一次结算。零售陆地、水面各追踪 5 片、5 次接触、61 次烟迹，检查水花与爆炸互斥、表现池释放及预算耗尽 |
 
 <a id="batch-f"></a>
 
@@ -416,7 +416,7 @@ python -B scripts/check-yr-standard.py "<源目录>" --annotations docs/referenc
 
 **局内实测。** `retail_support_rail_real_capture` 在真实遭遇战会话由夹具供电、落位 GATECH、GAWEAT、GACSPH、AMRADR 并加入 CAAIRP，推进至支援计时阶段。侧栏沿用本方获准的五项支援，展开为 3+2，收起时按钮数为零。全局仅公示 Chronosphere 58% 与 Lightning Storm 41%。`rail_three_profiles_share_defense_art_and_timers_without_selecting_a_building` 另测三阵营。画面使用真实地形、单位和 UI 批次，设施由测试布置，未模拟完整生产过程。
 
-**元逻辑检视。** 公开计时是现有技能重置项与库存的只读投影。标准包只在 `rules/grid.ini` 选择技能、重置序号、库存和可选供应标签。多个设施、玩家库存、受电力暂停的充能都复用同一读取逻辑。通用私有按钮投影无法授权向其他玩家公开数字，故单独约束公开数据形状，只给进度和状态，不给来源句柄、位置或订单。动态价格复用开工报价，查看侧栏不创建账单、不修改当前订单。新增选择、提示、信标与排序均留在客户端。
+**元逻辑检视。** 公开计时是现有技能重置项与库存的只读投影。标准包只在 `rules/superweapons.ini` 选择技能、重置序号、库存和可选供应标签。多个设施、玩家库存、受电力暂停的充能都复用同一读取逻辑。通用私有按钮投影无法授权向其他玩家公开数字，故单独约束公开数据形状，只给进度和状态，不给来源句柄、位置或订单。动态价格复用开工报价，查看侧栏不创建账单、不修改当前订单。新增选择、提示、信标与排序均留在客户端。
 
 **标准表核对明细**
 
@@ -427,12 +427,12 @@ E 为 `extenginerules.ini`，U 为 `uiext.ini`。路径从 `skirmish-pack/` 起�
 | E8、10 | `hotkeys.ini` 与 `sidebar/commands.ini`。支援栏开关、十个槽、屏内临时受控对象均可绑定，默认未绑。编辑器与按钮复用同一筛选，保留可见、本方、存活及控制类型约束。实测 YURI 控制和解除、永久控制排除、无权限与无目标。见 `named_screen_shortcuts_can_be_unbound_and_share_the_command_bar`、`rail_overrides_handle_partial_files_clear_and_keypad_conflict`、`screen_selectors_apply_visibility_control_type_and_live_ownership`、`permanent_control_is_unavailable_to_the_temporary_filter`。 |
 | E29、81、828–853 | `sidebar/commands.ini`。不自动推导部署等价关系。显式关联三组基地车与矿场的收放，另声明 GI、GGI、DESO、SCHP 姿态，步兵自动部署 E79 由玩法项另验。FV 按十六个乘员条件细分，不读取炮塔图像。混选部署保留高优先级候选，单选仍可部署。见 `transport_classes_use_live_passenger_weapon_conditions_not_turret_art`、`priority_applies_to_the_new_drag_and_only_to_owned_objects`、`class_selection_includes_all_seeds_and_only_unseen_matches_on_the_second_tap`、`rejects_unknown_templates_modes_duplicate_group_and_invalid_deploy_eligibility`。 |
 | E53、55、57 | `sidebar/panels.ini`、`sidebar/commands.ini`。建筑同类选择及实际订单的页签进度已验。普通格同权重再比较本国组、类别、等级、当前价格、英文原名、显示名与稳定按钮 ID，固定槽不动。NAINDP 生效和失效时 HTNK 的新报价为 900→675→900，看报价不改状态哈希，已开工账单不重定价。见 `ordinary_grid_orders_by_origin_class_level_price_then_name_without_moving_explicit_slots`、`industrial_price_tracks_real_sites_without_touching_the_bill_or_world`、`observing_a_new_order_is_bounded_owner_scoped_and_does_not_reprice_work_in_progress`。E53 另见 [G 批双厂共用建筑队列](#batch-g)的满额、扣款和撤单实测。 |
-| E155、159、161 及 `uimd.ini` 31–38 | `ui/commands.ini`、`ui/themes.ini`。保持单机和对战排布的三个空位，规划禁用，对战多一个信标。单机可用 J，第四个信标替换最早者，仅本地实时对局允许输入，不模拟他人发言。实测 PBEACON 20 帧，RDRBEACN 8 帧。见 `chat_is_local_and_permissions_expire`、`marker_labels_are_bounded_and_newest_wins_overlap`、`beacon_halves_and_radar_pulse_period`、`skirmish_pack_group_buttons_compile_and_are_hittable`。 |
+| E155、159、161 及 `uimd.ini` 31–38 | `ui/command-bar.ini`、`ui/themes.ini`。保持单机和对战排布的三个空位，规划禁用，对战多一个信标。单机可用 J，第四个信标替换最早者，仅本地实时对局允许输入，不模拟他人发言。实测 PBEACON 20 帧，RDRBEACN 8 帧。见 `chat_is_local_and_permissions_expire`、`marker_labels_are_bounded_and_newest_wins_overlap`、`beacon_halves_and_radar_pulse_period`、`skirmish_pack_group_buttons_compile_and_are_hittable`。 |
 | E247、249、251、253 | `visuals/hud/tactical.ini`。使用建造末帧，预览和两种放置格均把 75% 透明度换算为 25% 不透明度。零售帧验证格网最大 alpha 为 64、预览穿透拾取，另验合法与非法预览、地形高度。见 `retail_support_rail_real_capture`、`append_blueprint_preview_draws_translucent_non_pickable_valid_and_invalid_ghost`、`blueprint_preview_sets_ignore_fog_and_uses_elevated_terrain_height`。 |
 | E269、271 和 U27、29–30 | `visuals/hud/tactical.ini` 与 `sidebar/`。浮动提示不固定到侧栏，零宽度按可见区约束。底板不透明度 40%、模糊 0.80，GPU 只在提示区域且文字之前合成。额定电力增减与实际电力投影分离。见 `gpu_tooltip_composites_only_inside_the_box_and_before_foreground`、`extended_tips_resolve_queue_duration_and_match_all_rated_deltas`、`retail_support_rail_real_capture`。 |
 | E293、445–521 和 U19–23 | `ui/support.ini`。不默认收录。11 项许可在包内对应 13 个按钮，普通伞兵按三方实现拆分。按本方真实技能、国家、优先级排序，力场取第二个重置项。左距 6、列间距 12、纵距 50、首列 3 个，第二列仍可点击。普通生产仍为单列。见 `rail_late_columns_and_reordered_hotkeys_use_presented_authority`、`capture_moves_timer_visibility_and_button_authority_to_the_new_owner`、`rail_rejects_invalid_data_before_first_draw`、`retail_rail_mounted_art_and_shared_cameos` 与上方离屏图。实际安装缺 `swside01*`、`swside02*` 两组共 10 个 PCX，使用各阵营配置的背景色及普通栏已解码的真实图标，不能宣称这些背景已解码。 |
 | E301 | `sidebar/panels.ini`。零售 `XXICON.SHP` 60×48 有非透明像素。缺图复用缓存并保留失图诊断，正常图不替换。后备本身缺失才显示文字。见 `retail_missing_cameo_prefers_real_shared_art_and_preserves_diagnostics`、`cameo_uses_read_only_shp_palette_and_missing_art_falls_back`。 |
-| E313 | `rules/grid.ini`、`visuals/hud/tactical.ini`。六个战略技能公示向下取整百分比。每玩家每项取运行优先、其后最近就绪，排除未放蓝图、已销毁和被动玩家，不暴露来源。文本与二进制均拒绝错误序号、主体、库存及提供者组合。见 `public_timer_checks_index_actor_charge_and_provider_in_text_and_bytes`、三路 `public_timer_follows_next_installed_source_and_hides_stale_receivers`、`public_clock_reports_progress_without_early_completion`。 |
+| E313 | `rules/superweapons.ini`、`visuals/hud/tactical.ini`。六个战略技能公示向下取整百分比。每玩家每项取运行优先、其后最近就绪，排除未放蓝图、已销毁和被动玩家，不暴露来源。文本与二进制均拒绝错误序号、主体、库存及提供者组合。见 `public_timer_checks_index_actor_charge_and_provider_in_text_and_bytes`、三路 `public_timer_follows_next_installed_source_and_hides_stale_receivers`、`public_clock_reports_progress_without_early_completion`。 |
 | U3 | `external`。Ares `ui-features/exit.html` 限于主菜单 Exit Game 确认，不能取消局内退出确认，未验外部启动器。 |
 | U7–9、11–13 | `ui/radar.ini`。实际工作矿车 / 总数按 ≤99% 黄、≤50% 红。只统计本方，宿主及其矿工按一处，未放蓝图排除。供电减用电按用量占比 >75% 黄、>100% 红，用户开关只影响可见性。见 `active_routes_count_own_assigned_miners_and_dedupe_hosts`、`linked_routes_count_a_working_hub_once_and_exclude_unplaced_plans`、`balance_thresholds_use_raw_house_values_and_user_preferences_only_hide`、`readout_band_comparisons_retain_subpercent_resolution`。 |
 | U15、17 | `ui/menus.ini` 中设置层按 `Anchor=Center` 居中，未验零售暂停背景图。页签读取已开工订单，切页持续显示，排队未开工的不计。本机缺 `tab00pp.shp` 至 `tab03pp.shp`，按 `FallbackColor` 绘制进度。见 `production_progress_uses_observed_orders_and_survives_page_changes`。 |
@@ -469,8 +469,8 @@ F 批当时的 `retail_skirmish_pack_audio_decodes_without_opening_a_device` 在
 | 用例 | 检查结果 |
 | --- | --- |
 | [桥面同时发现三名间谍](../../crates/engine-client/tests/yr_core_equivalence/watch.rs) | 第 100 帧同时识别，第 145 帧只派一单，第 886 帧实际放行，再观察 60 帧。仅消耗 900，受理、提交与放行各一次。三路状态及诊断逐帧相同。单帧峰值为 3 个活跃键、3 个到期项、6 次采样和 271 个工作量单位，超预算丢弃 0。使用独立桥头覆盖层，仅代表第 100–946 帧的这组用例 |
-| [两座建造厂](../../crates/engine-client/tests/yr_core_equivalence/econ_entry.rs) | 扩展第 53 行由 [YRYard](../../crates/engine-client/scenarios/skirmish-pack/yr-core/yards.ini) 组合。两座建造厂同帧交替请求五座电厂，房主共用四个名额，只有队首计费。两个入口均报告满队。第 32 帧仍只支付首单的部分费用，取消全部订单并重复取消首单后，余额与四个名额恢复。另一场景实测兵营、建筑和防御三条线并行 |
-| [驻军与地标授权](../../crates/engine-client/tests/yr_core_equivalence/econ_entry/landmarks.rs) | [官方地图清单](../reference/garrison-buildings.csv)的 145 种可驻军建筑，加上 `CAWA2A`、`CAWA2B`、`CARUS03` 共 148 种。逐一实际进驻、易主、撤离、恢复中立和空位。原有 81 种带碎片的建筑会漏掉驻军监听，现由 [YRShelter](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini) 显式追加事件和操作。三路逐帧一致 |
+| [两座建造厂](../../crates/engine-client/tests/yr_core_equivalence/econ_entry.rs) | 扩展第 53 行由 [YRYard](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/construction.ini) 组合。两座建造厂同帧交替请求五座电厂，房主共用四个名额，只有队首计费。两个入口均报告满队。第 32 帧仍只支付首单的部分费用，取消全部订单并重复取消首单后，余额与四个名额恢复。另一场景实测兵营、建筑和防御三条线并行 |
+| [驻军与地标授权](../../crates/engine-client/tests/yr_core_equivalence/econ_entry/landmarks.rs) | [官方地图清单](../reference/garrison-buildings.csv)的 145 种可驻军建筑，加上 `CAWA2A`、`CAWA2B`、`CARUS03` 共 148 种。逐一实际进驻、易主、撤离、恢复中立和空位。原有 81 种带碎片的建筑会漏掉驻军监听，现由 [YRShelter](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/buildings.ini) 显式追加事件和操作。三路逐帧一致 |
 | [地标与工厂分工](../../crates/engine-client/scenarios/skirmish-pack/rules/requirements.ini) | 主表 `rulesmd.ini:3997,4108,5184` 及 `src/house.cpp:844–858,966–1000`。科技等级 1 时，驻军五角大楼任一分区或克里姆林宫能分别授权海豹部队或尤里复制人。两区同时驻军时撤掉一处仍可继续，最后一处撤出才撤单并退回实付金额。史密森尼博物馆按已有归属授权超时空军团兵，未给中立博物馆增设占领入口。三种生产实际花费 1,000、800、1,500 |
 | [国家与实际生产者](../../crates/engine-client/tests/yr_core_equivalence/nations.rs) | `src/techtype.cpp:501–506,875`、`src/objtype.cpp:244–284` 按所有者掩码选取兼容工厂，`src/house.cpp:862–877,966–996` 对房主另查国家及前置。七种特色订单均验证两套设施齐全时可跨厂下单，撤掉指定前置后退还实付、拒绝新单并保持余额。另验[实验室八种授权](../../crates/engine-client/tests/yr_core_equivalence/lab_production.rs)，有授权时允许绕过常规前置 |
 | [供电与多厂](../../crates/engine-client/tests/yr_core_equivalence/field.rs) | 两座已接通兵营各为正常单厂速度的 1.25 倍。把总需求调至供给两倍后，两座兵营各为 5/8，建造厂为 1/2，恢复供电后分别回到 1.25 与 1。三路正式输入及单独的开关覆盖层均检查倍率 |
@@ -505,7 +505,7 @@ F 批当时的 `retail_skirmish_pack_audio_decodes_without_opening_a_device` 在
 
 **最终实战包首差。** 对照第 19 步的录制，两次启动的三方初始资金、11 个出生位置与归属相同。新增观察授权、固定炮座和实战武器及晋升配置改变规则字节，8 条出生指令的模板编号也随之变化。指纹 `070c519ea0b2ddb6` → `efc5429427940f1a`，旧输入按 `RulesMismatch` 拒绝。第 1 帧 `c2d04ba7a30d1489` → `3e83dc1db34e7aaf`。新录制 10 帧均复验通过，末帧 `d85a8e0a7ced48d7`。此项只覆盖开局。两套独立 500 帧黄金命令流沿用原基准。
 
-**Release 三路录制。** 使用[相同的三种独立入口](../../crates/engine-client/tests/yr_core_equivalence/scenario.rs)，本地把每段从 40 帧延长至 500 帧。按 `yr-core/library.ini` 导出预设包，以 `rules/rules.ini` 单独挂载，再与完整目录独立导出的运行包比较。两份运行规则均为 285,008 字节，逐字节相同。明文、挂载和直接加载三路分别录制、复验，末帧均为 `813bbbbe0f5f31c9`，三份 6,400 字节的录像逐字节相同，SHA-256 均为 `18accc973d582325002774ecfec6549a9e786992405364094090e15ce854486e`。场景保留 11 个开局对象，未追加玩家命令。实战技能和命令拒绝另见[逐项回归](#batch-g)。
+**Release 三路录制。** 使用[相同的三种独立入口](../../crates/engine-client/tests/yr_core_equivalence/scenario.rs)，本地把每段从 40 帧延长至 500 帧。按 `yr-core/rules.ini` 导出预设包，以 `rules/rules.ini` 单独挂载，再与完整目录独立导出的运行包比较。两份运行规则均为 285,008 字节，逐字节相同。明文、挂载和直接加载三路分别录制、复验，末帧均为 `813bbbbe0f5f31c9`，三份 6,400 字节的录像逐字节相同，SHA-256 均为 `18accc973d582325002774ecfec6549a9e786992405364094090e15ce854486e`。场景保留 11 个开局对象，未追加玩家命令。实战技能和命令拒绝另见[逐项回归](#batch-g)。
 
 **本地回归。** 工作区 3,756 项、GPU 61 项和字体 1 项通过。锁定依赖的格式、严格 Clippy、无头依赖隔离和文档检查通过。原版安装与扩展 MIX 分别核对血条回退和数字显示。零售全套结果以本次 PR 的验收记录为准。
 

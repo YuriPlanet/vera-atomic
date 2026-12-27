@@ -144,7 +144,7 @@ fn retail_map_conversion_cache_three_pack_routes_and_standalone_scene() {
         fs::create_dir_all(destination.parent().unwrap()).unwrap();
         fs::copy(source.join(relative), destination).unwrap();
     }
-    let src = RuleSources::read(&pack.join("yr-core/library.ini")).unwrap();
+    let src = RuleSources::read(&pack.join("yr-core/rules.ini")).unwrap();
     let library = vrules::compile_preset_library(&src.layers().collect::<Vec<_>>()).unwrap();
     fs::write(
         dir.join("presets.vrules"),

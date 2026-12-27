@@ -13,7 +13,7 @@ pub(super) fn compile_scenario(extra: IniLayer<'static>) -> [Compilation; 3] {
     let out = Exports::new();
     let file = out.export(
         "preset",
-        &pack().join("yr-core/library.ini"),
+        &pack().join("yr-core/rules.ini"),
         "yr-core.vrules",
         None,
     );

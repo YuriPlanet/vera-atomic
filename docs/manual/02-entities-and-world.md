@@ -86,7 +86,7 @@ Tags=ExerciseTarget         ; 标签列表
 | `Container.Capacity` | `1..256` | 无 | 声明离图容器的总容量 |
 | `CargoSize` | `1..256` | 1 | 乘员装载时占用的容量，默认按此值计量。`Container.CountBySize=no` 按人数计量，单体尺寸检查仍生效 |
 | `Container.SizeLimit` | `1..256` | 无 | 需要 `Container.Capacity`。设置后额外限制单体尺寸，省略时只检查剩余容量 |
-| `Container.MaxDepth` | `1..3` | 2 | 需要 `Container.Capacity`。从该宿主到后代的每条容器或挂接关系算一层，装入时同时检查所有祖先。例见[研磨厂](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/base.ini)接收载有步兵战车的登陆艇 |
+| `Container.MaxDepth` | `1..3` | 2 | 需要 `Container.Capacity`。从该宿主到后代的每条容器或挂接关系算一层，装入时同时检查所有祖先。例见[研磨厂](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini)接收载有步兵战车的登陆艇 |
 | `ExitSurfaces` | 地表集合 | 不额外限制 | 生产者对出口候选的限制，与产物自身通行资格同时生效。船厂使用 `Water`，两栖产物也只能从水域出港 |
 | `Attachment.Offset` | `Offset3(x,y,z)` | 无 | 在图挂点相对宿主的局部 Q32.32 偏移，每轴 `-64..64` |
 | `Attachment.Foreign` | 布尔值 | `no` | 宿主带外吊位时允许异主挂接子体（寄生关系）；无外吊位宿主沿用异主挂接资格。需同时声明 `Attachment.Offset` |
@@ -128,7 +128,7 @@ AutoNameTag=no  ; 布尔值，默认 yes
 
 例如[遭遇战落位筛选](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)允许本方有效基地提供范围，开启盟友建造后也允许当前同盟的建造厂提供范围。盟友的普通电厂不提供范围。预览通过后若解盟，正式落位会重验并拒绝，蓝图保留。待放蓝图不揭雾，也不能扩展建造区。
 
-[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini)将 `Adjacent` 加一后传给范围，提供者挂 `BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
+[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/buildings.ini)将 `Adjacent` 加一后传给范围，提供者挂 `BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
 
 `OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；需要临岸的建筑同时声明 `Footprint.Adjacent=Ground`。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
 
@@ -217,7 +217,7 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | `Container.NestedFire` | 设置嵌套成员的射击资格，与直接乘员的 `FireFromHost` 分开声明 |
 | `Container.PlatformFire` | 默认关闭。需启用 `FireFromHost`。允许直接入座的载具使用自身武器，包括受所载乘员影响的换装武器。车内乘员独立开火仍须每层允许 `NestedFire` |
 
-对照[直升机的外吊位](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/roster.ini)与[装卸技能](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。`Eff_VisitAttachments` 枚举挂点，`Eff_VisitContents` 枚举直接乘员。放下车辆不会同时卸掉车内乘员。
+对照[直升机的外吊位](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini)与[装卸技能](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。`Eff_VisitAttachments` 枚举挂点，`Eff_VisitContents` 枚举直接乘员。放下车辆不会同时卸掉车内乘员。
 
 ### 宿主射击与离场
 
@@ -235,7 +235,7 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | `Counter=名称` | 继承一项指定的实体计数器，例如步兵部署时保留经验 |
 | `Inherit=标志` | 多个标志用竖线连接，不能重复。`HealthRatio` 保留生命比例，`Contents` 携带容器成员，`TargetCell` 将本次事件的目标格和表面传给出生事件，`InPlace` 保留实体身份并原位替换模板 |
 
-有乘员时须声明 `Contents`，新容器应能容纳原成员。成功携带不重新派发进入事件。对照[矿场收放](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/mining.ini)和[直升机原位部署](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/weapons.ini)。
+有乘员时须声明 `Contents`，新容器应能容纳原成员。成功携带不重新派发进入事件。对照[矿场收放](../../crates/engine-client/scenarios/skirmish-pack/rules/economy/mining.ini)和[直升机原位部署](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/soviet.ini)。
 
 ## 地图资源
 
@@ -273,7 +273,7 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 
 ### 具有连续强度的地格场
 
-按格倒计时用 `TileEffect`，合计多个来源的强度用 `CellField`，记录可采库存用 `TileResource`。对照[运行测试](../../crates/engine-sim/tests/status_and_events/cell_fields.rs)和[实战辐射场](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/fields.ini)。
+按格倒计时用 `TileEffect`，合计多个来源的强度用 `CellField`，记录可采库存用 `TileResource`。对照[运行测试](../../crates/engine-sim/tests/status_and_events/cell_fields.rs)和[实战辐射场](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/radiation.ini)。
 
 | [CellField:名称] 键 | 约束与用途 |
 |---|---|
@@ -311,7 +311,7 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 
 ### 按目标落位
 
-`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)。
+`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)。
 
 ### 地格投放与区段
 
@@ -355,7 +355,7 @@ SurfaceId=7         ; 表面编号，默认 0
   - `[RetailCrate:原名]`：`Template`、`House`、`Surface=Land|Water|Tile`。前两种严格检查箱址，`Tile` 服从实际地格。实体足迹也须允许对应表面，箱子不会把陆地改成水面。
   - `[RetailWall:原名]`、`[RetailTerrain:原名]`、`[RetailStructure:原名]`、`[RetailOwner:原名]`；建筑占地和玩法字段须在 Atomic 规则 INI 中显式配置。
 
-[YR-Core 地图预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/ecology.ini)复用单格足迹和生命绑定。`YRVegetation` 可传 `Strength`、`Armor`。`YRMineralSource` 绑定起始与释放事件。`YRSupplyBox` 以 `Reward` 指定接触事件。参见[实战事件与地格筛选原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)，更改金额时同步调整收款条件，避免超出计数器上限。矿柱完成动画后重新选格，失败不积存待产数量。地图转换时，若包声明了地形映射，未登记地形只计入离线诊断。
+[YR-Core 地图预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/terrain.ini)复用单格足迹和生命绑定。`YRVegetation` 可传 `Strength`、`Armor`。`YRMineralSource` 绑定起始与释放事件。`YRSupplyBox` 以 `Reward` 指定接触事件。参见[实战事件与地格筛选原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)，更改金额时同步调整收款条件，避免超出计数器上限。矿柱完成动画后重新选格，失败不积存待产数量。地图转换时，若包声明了地形映射，未登记地形只计入离线诊断。
 
 ## 战争迷雾和雷达条件
 

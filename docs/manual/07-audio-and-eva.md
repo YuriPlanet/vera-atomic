@@ -11,12 +11,12 @@
 - `[Sound:名称]` 定义声音。`Asset` 指定单个素材，`Sounds` 可以指定多个候选素材。`Channel` 选择效果音 `Effect`（默认）、播报 `EVA` 或背景音乐 `Music`。
 - 在 `[Cue:Weapon:技能名]` 中指定 `Sound`，即可在武器实际发射时播放。选择单位和下达命令的语音使用 `[Event:事件:单位名]`。
 
-- `[Event:ControlLost:模板名]` 和 `[Event:ControlRestored:模板名]` 按同一玩家连续观察到的己方实体控制权变化播放。首次看见、重新揭雾、切换观察方、易主和代际复用均不补播。尝试选择暂时不能下令的己方对象可绑定 `SelectDisabled`。参见[遥控坦克](../../crates/engine-client/scenarios/skirmish-pack/audio/allied.ini)。
+- `[Event:ControlLost:模板名]` 和 `[Event:ControlRestored:模板名]` 按同一玩家连续观察到的己方实体控制权变化播放。首次看见、重新揭雾、切换观察方、易主和代际复用均不补播。尝试选择暂时不能下令的己方对象可绑定 `SelectDisabled`。参见[遥控坦克](../../crates/engine-client/scenarios/skirmish-pack/audio/units.ini)。
 - [工厂播报](../../crates/engine-client/scenarios/skirmish-pack/audio/eva.ini)用 `[Event:Notice:ProducerChosen]` 响应实际指定主厂，用 `[Event:RallyPoint]` 响应已接受的集结点命令。后者要求至少有一种生产技能的 `EjectEffect` 使用 `Eff_MoveTo(Child,RallyPoint)`。建造场和矿石精炼厂不会误报。
 
-**在 [audio/library.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini) 中** · 原稿节选
+**在 [audio/voices.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/voices.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/voices.ini -->
 ```ini
 [Sound:ConscriptAttack]
 Sounds=iconatta iconattb iconattc iconattd iconatte iconatte iconattc  ; 素材列表
@@ -35,9 +35,9 @@ Sound=ConscriptAttack  ; 声音名称
 
 ### 播放设置
 
-**在 [audio/library.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini) 中** · 原稿节选
+**在 [audio/settings.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/settings.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/settings.ini -->
 ```ini
 [Audio]
 SampleCacheMiB=96               ; 效果音和 EVA 共用的解码缓存
@@ -81,7 +81,7 @@ PanLimit=85                     ; 远侧声道最大衰减百分比，默认 85
 | `[Event:事件:模板]` | 载具模板 | `PassengerEntered`、`PassengerExited`、`PassengerReleased` 分别表示载员增加、减少和空中释放 |
 | `[AnimationSound:动画]` | 动画 | `Start`、`Stop` 指向声音 |
 
-`Emitted` 引用[表现效果](04-combat-and-events.md#效果列表)使用的模板，见[雷暴与传送样例](../../crates/engine-client/scenarios/skirmish-pack/audio/allied.ini)。使用剥离名称的规则包时，声音配置引用的规则符号须保留 `@PublicBinding=yes`。
+`Emitted` 引用[表现效果](04-combat-and-events.md#效果列表)使用的模板，见[雷暴与传送样例](../../crates/engine-client/scenarios/skirmish-pack/audio/units.ini)。使用剥离名称的规则包时，声音配置引用的规则符号须保留 `@PublicBinding=yes`。
 
 - 蓄能和协作分别绑定 `[Cue:Charge:技能名]`、`[Cue:Assist:技能名]`。开始蓄能、发起支援和实际提交是三个独立时点。协作两端都须可见，打断不补播发射音。欢呼用 `[Event:Cheer]`，本方一次信号仅播放一次。见[示例](../../crates/engine-client/scenarios/skirmish-pack/audio.ini)。
 - `[AnimationSound:动画名]` 在动画首次出现和结束时用 `Start`、`Stop` 触发已有的 `[Sound:名]`。两个字段可以只配置其一。碎片落地片段仅派发 `Start`，同一逻辑帧重绘不会重播。
@@ -194,7 +194,7 @@ Side.9=YuriEVALowPower
 
 [实战音频](../../crates/engine-client/scenarios/skirmish-pack/audio.ini)中的 `FlightEngine`、`BeaconHum` 和战机语音分别演示飞行、环境和电台。按事件与模板绑定 `MoveLoop`、`Ambient` 或 `TurretLoop`。声音使用 `Control=loop` 时，`Attack` 与 `Decay` 表示开头、结尾各占多少候选素材，中间须至少保留一项。电台 `Control=radio` 以相同方式划分前缀、应答、后缀。
 
-- `[Event:MoveStart:模板]` 在连续可见且可插值的水平移动开始时播放一次。`[Event:MoveLoop:模板]` 跟随连续位移，包括飞行高度变化。`[Event:Ambient:模板]` 无需移动。`[Event:TurretLoop:模板]` 只在连续观察到炮塔独立朝向发生变化时循环播放，停转时收尾。三种循环均要求 `Channel=Effect`、`Control=loop`，同一对象的不同循环独立启停。参见[巨炮转动声](../../crates/engine-client/scenarios/skirmish-pack/audio/allied.ini)。
+- `[Event:MoveStart:模板]` 在连续可见且可插值的水平移动开始时播放一次。`[Event:MoveLoop:模板]` 跟随连续位移，包括飞行高度变化。`[Event:Ambient:模板]` 无需移动。`[Event:TurretLoop:模板]` 只在连续观察到炮塔独立朝向发生变化时循环播放，停转时收尾。三种循环均要求 `Channel=Effect`、`Control=loop`，同一对象的不同循环独立启停。参见[巨炮转动声](../../crates/engine-client/scenarios/skirmish-pack/audio/units.ini)。
 - `[Audio] MoveHoldFrames` 控制短暂停顿后是否重新起音，范围 0–65,535 逻辑帧，默认 0。实战包设为 3，连续三个静止帧内重新移动不重复起音。失去观察权限时立即撤销声源，宽限不延后失效。
 - 带位置的效果音用 `Source=Screen` 按视口边缘衰减，`Local` 从中心衰减，`Global` 不随镜头变化。单条 `Range` 为 0–512，0 沿用全局范围。`MinVolume`、`PanLimit` 为 0–100 的百分值，作用半径外不播放。
 - `[Audio]` 的 `SpatialRange` 取 1–1024，默认 10，单位为投影瓦片宽度。默认 `Source=Screen` 的效果音在战术视口内不做距离衰减。超出后以水平越界距离和两倍垂直越界距离的较大值线性衰减，增益低于 5% 即裁切。声像按水平偏移除以视口全宽计算，远侧声道最多降低 `PanLimit`（百分数 0–99，默认 85）。移动镜头会更新在播音效。EVA、音乐与无坐标提示始终保持原声像。
@@ -207,9 +207,9 @@ Side.9=YuriEVALowPower
 
 开局只播一首时，在 `[Audio]` 里填 `StartupMusic=声音名`。需要顺序播放或循环时，改用 `[MusicPlaylist]`。两个入口互斥。
 
-**在 [audio/library.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini) 中** · 原稿节选
+**在 [audio/playlist.ini](../../crates/engine-client/scenarios/skirmish-pack/audio/playlist.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/library.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/audio/playlist.ini -->
 ```ini
 [MusicPlaylist]
 Tracks=Music,Drok,BrainFre,HM2  ; 声音名称列表

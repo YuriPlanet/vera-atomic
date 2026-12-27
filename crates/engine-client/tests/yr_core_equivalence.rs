@@ -116,7 +116,7 @@ fn compile_directory(dir: &Path) -> [Compilation; 3] {
     // B. The host's include root is confined to rules/. The library is a sibling.
     let library = out.export(
         "preset",
-        &dir.join("yr-core/library.ini"),
+        &dir.join("yr-core/rules.ini"),
         "yr-core.vrules",
         None,
     );
@@ -591,7 +591,7 @@ fn exercise(inputs: [Compilation; 3]) {
 // Exercise the library with names and values absent from the shipped scenario.
 #[test]
 fn dispatch_preset_binds_the_same_link_to_the_product_and_its_order() {
-    let src = RuleSources::read(&pack().join("yr-core/library.ini")).unwrap();
+    let src = RuleSources::read(&pack().join("yr-core/rules.ini")).unwrap();
     let input = r#"
 [Counter:Cargo]
 Scope=Entity
@@ -662,7 +662,7 @@ RouteCycle.AutoStart=yes
 
 #[test]
 fn yr_core_sugar_and_explicit_presets_have_the_same_typed_expansion() {
-    let src = RuleSources::read(&pack().join("yr-core/library.ini")).unwrap();
+    let src = RuleSources::read(&pack().join("yr-core/rules.ini")).unwrap();
     let layers = src.layers().collect::<Vec<_>>();
     let native = r#"
 [Locomotor:Scout]

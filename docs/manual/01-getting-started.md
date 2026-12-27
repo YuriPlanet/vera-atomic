@@ -75,7 +75,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/rules.ini -->
 ```ini
 [#include]
-core=yr-core/library.ini  ; 预设库
+core=yr-core/rules.ini  ; 预设库
 host=rules/rules.ini      ; 使用这些预设的规则
 ```
 
@@ -139,7 +139,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 
 ```powershell
 $pack = 'crates/engine-client/scenarios/skirmish-pack'
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export preset "$pack/yr-core/library.ini" target/yr-core.vrules
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export preset "$pack/yr-core/rules.ini" target/yr-core.vrules
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export skirmish $pack target/skirmish.vrules
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record --scenario skirmish-pack --rules target/skirmish.vrules target/example.vareplay 40
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify --scenario skirmish-pack --rules target/skirmish.vrules target/example.vareplay

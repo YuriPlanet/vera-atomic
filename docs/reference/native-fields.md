@@ -339,6 +339,6 @@
 
 ## 供电与演出
 
-- `Eff_SetTimerPaused(OwnerHouse,IronReady,true)` 挂起已有计时器。传 `false` 从剩余时长恢复，重复设置同值不重计。暂停中追加时长累加到余量，重置建立新的活动截止帧，取消清除整个键。见 [YRGridGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/grid.ini)。
-- [铁幕着色](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini)按状态剩余帧选用 `Brightness.Start`、`Brightness.Loop`、`Brightness.End`，各曲线从第 0 帧起，支持 2–32 个节点，亮度 0–2。
-- [坠落碎片](../../crates/engine-client/scenarios/skirmish-pack/yr-core/fragments.ini)可声明 `MaxFallSpeed`，单位为 leptons/帧。视觉落地不结算第二次伤害。
+- `Eff_SetTimerPaused(OwnerHouse,IronReady,true)` 挂起已有计时器。传 `false` 从剩余时长恢复，重复设置同值不重计。暂停中追加时长累加到余量，重置建立新的活动截止帧，取消清除整个键。见 [YRGridGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/infiltration.ini)。
+- [铁幕着色](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/superweapons.ini)按状态剩余帧选用 `Brightness.Start`、`Brightness.Loop`、`Brightness.End`，各曲线从第 0 帧起，支持 2–32 个节点，亮度 0–2。
+- [坠落碎片](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/fragments.ini)可声明 `MaxFallSpeed`，单位为 leptons/帧。视觉落地不结算第二次伤害。

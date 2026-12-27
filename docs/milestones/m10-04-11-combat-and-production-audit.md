@@ -84,7 +84,7 @@
 
 ### A、B · 命中与子武器
 
-[YRStrike 与 YRLaunch](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 共用物理爆点和受击前态。目标被父伤害击杀时，分裂资格取命中瞬间的占用。连续表面约束直达、沿途和局部溅射。接触、越界、超时、拦截只能产生一次终止。`ExpireOnTargetLoss` 走超时终止，缺省冻结落点。分层命令另由 `b2_surface_targets.rs` 检验伪造点和失效面。两座设施充能与叠加天色见[核弹时序](m10-ability-acceptance.md#nuke-timing)。
+[YRStrike 与 YRLaunch](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/combat.ini) 共用物理爆点和受击前态。目标被父伤害击杀时，分裂资格取命中瞬间的占用。连续表面约束直达、沿途和局部溅射。接触、越界、超时、拦截只能产生一次终止。`ExpireOnTargetLoss` 走超时终止，缺省冻结落点。分层命令另由 `b2_surface_targets.rs` 检验伪造点和失效面。两座设施充能与叠加天色见[核弹时序](m10-ability-acceptance.md#nuke-timing)。
 
 **反弹扩展**。原版 `rulesmd.ini` 中 Grenade 引用 Lobbed，未找到装备它的实战单位。`src/bullettype.cpp` 读入 Bouncy，`src/bullet.cpp` 仅在无 Payback 时变速，接触时强制引爆。Electricbounce 用 ShrapnelWeapon 和数量 2。Atomic 的 `Bounce.Count/Restitution/Loss/MinSpeed` 控制法向反射、损耗与速度下限，沿法向微移避免重复接触，总 Lifetime 不重置。零次数不编码系数，默认包关闭。坡面连续接触和多面角落未单独压测。
 
@@ -105,7 +105,7 @@
 
 ### F、G · 经济与实战入口
 
-- **锁价**。首笔正工作量冻结各费用行，零速不锁，暂停、缺款、换厂和失去折扣不重报价。两笔 900 先后开工，第二笔按 75% 为 675，退款限原实付额。[供电预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)将不足时的供需比限到 0.5–0.8，满电 1，限时停电 0.5。价格提示待真人复验。
+- **锁价**。首笔正工作量冻结各费用行，零速不锁，暂停、缺款、换厂和失去折扣不重报价。两笔 900 先后开工，第二笔按 75% 为 675，退款限原实付额。[供电预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/power.ini)将不足时的供需比限到 0.5–0.8，满电 1，限时停电 0.5。价格提示待真人复验。
 - **工时**。`src/techno.cpp:842–875`、`src/factory.cpp:201–209`。每多一座同类有效厂工时乘 0.8，纯 INI 对照 100、80、64 帧及第 20 帧变速。实战每 15 帧采样，GAOREP、NAINDP 为 1566 帧，GASPYSAT 为 918，CAOS 计入 1.1 倍为 648。已付出厂另需 39 帧。各国独立工时和海陆并行另验。
 - **成交**。`Eff_TransferCounterScaled` 用 Scale 和 Remainder 按收款方与渠道结转，四份单价 25 的货按 1.25 倍分交、合交均得 125。[实战生产](../../crates/engine-client/tests/yr_core_equivalence/econ_entry.rs)对照 `src/unit.cpp:2712–2715`、`src/infantry.cpp:3978–3995`、`src/house.cpp:7821–7833`、`src/building.cpp:3277,3988,4078`。NAINDP 按 `PowInt(0.75,OwnedCount)` 进入载具和舰船报价。GAOREP 按实际交矿量每座乘 1.25，矿石和宝石分计余数。多矿物与成交飘字未联验。
 - **放行**。`OnProducedFromFactory` 只在成功放行时绑定产物、完工厂和付款方。直接生成、变形、召唤、OnSpawn 同帧死亡不触发，堵门或 SetOperationHold 恢复后一次。见 `production.rs` 和 `b1_birth_emit.rs`，克隆和训练见 H30、I36。

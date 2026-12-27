@@ -271,7 +271,7 @@ fn yr_core_watch_combinations_are_inert_until_a_map_mounts_them() {
     };
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../engine-client/scenarios/skirmish-pack");
-    let source = RuleSources::read(&root.join("yr-core/library.ini")).unwrap();
+    let source = RuleSources::read(&root.join("yr-core/rules.ini")).unwrap();
     let mut defs = source.layers().collect::<Vec<_>>();
     let idle = compile_layers(&defs).unwrap();
     assert!(idle.rules.events.is_empty());

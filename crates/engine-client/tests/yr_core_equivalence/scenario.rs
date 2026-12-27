@@ -10,7 +10,7 @@ fn three_independent_scenario_routes_record_identical_replays() {
     let out = Exports::new();
     let library = out.export(
         "preset",
-        &root.join("yr-core/library.ini"),
+        &root.join("yr-core/rules.ini"),
         "yr-core.vrules",
         None,
     );

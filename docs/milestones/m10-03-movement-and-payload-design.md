@@ -19,7 +19,7 @@
 
 [运动手册](../manual/03-movement-and-pathfinding.md)与[原生字段清单](../reference/native-fields.md#locomotor)说明当前接口。对照起点见 [M10-2](m10-02-economy-and-garrisons-acceptance.md)。本节的轨迹 A/B/C 指旧参数、仅换接口、再校速三组输入，与本文件的依赖批次分开。
 
-字段声明以 [Schema 运动器编译](../../crates/engine-schema/src/rule_compiler/compile/locomotor.rs)为准。步进见 [vector_motion](../../crates/engine-sim/src/motion/vector_motion.rs)，原版单位换算见 [YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
+字段声明以 [Schema 运动器编译](../../crates/engine-schema/src/rule_compiler/compile/locomotor.rs)为准。步进见 [vector_motion](../../crates/engine-sim/src/motion/vector_motion.rs)，原版单位换算见 [YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)。
 
 - 仅换接口时，HTNK 的 `Drive.Speed=6` 仍为 0.09375 格/帧，原 StrikeFlight 的 14 和 1.4 对应 0.21875 与 0.021875。校速后的 HTNK 见下表。
 - `Drive.TurnRate=5` 与 `Hover.TurnRate=5` 对应 5/256 圈，角步长 1280。原 `rules/air.ini` 为 3/256，`rules/passengers.ini` 为 60/256。`Guided.TurnRate=0.125` 是转向增益，换成 45 度会改变轨迹。
@@ -101,7 +101,7 @@
 | NARADR → SpyPlaneSpecial | 苏军侦察机 SPYP | 无地面落点也可侦察 |
 | CAAIRP → ParaDropSpecial | 占领后按获得方派盟军 6 GI、苏军 9 E2、尤里 6 INIT | 换主后资格重算，已出动编队不跟随易主 |
 
-- **授权**。`src/house.cpp:427–428,7395–7525`、`src/super.cpp:170–217,249–297`、`src/suprtype.cpp:220,252–254`、`rulesmd.ini:241–251,30952–30980,30999–31013`。E1 对应 GI。[YRFacilityGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/support.ini) 按所属方合并来源，每项 4 分钟即 3600 帧，低电不停，无全局倒计时。最后来源失效撤销待选与就绪权。
+- **授权**。`src/house.cpp:427–428,7395–7525`、`src/super.cpp:170–217,249–297`、`src/suprtype.cpp:220,252–254`、`rulesmd.ini:241–251,30952–30980,30999–31013`。E1 对应 GI。[YRFacilityGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/support.ini) 按所属方合并来源，每项 4 分钟即 3600 帧，低电不停，无全局倒计时。最后来源失效撤销待选与就绪权。
 - **选点**。`src/super.cpp:782–787,834–839`。只按己方已知地形和公开通行资格判断。附近全为已知无效地形才拒绝，保留充能并提示“附近没有可供伞兵降落的地形”。未知候选仍可选，预算不足只延期。相同探索记录改变隐藏占格或未知桥况，不应改变光标、提示和消费。
 - **整队出动**。`src/super.cpp:777–872`、`src/reinf.cpp:478–525,588–621`。`cell-placement-ability-diagnostic.ini` 的普通放置请求两次、MaxExisting=2、费用 1，可用格 2/1/0 对应生成 2/1/0、付 1/1/0。美国伞兵则须同时容纳飞机和 8 人，只余 8 位时整队拒绝。出动后遭拦截不退款。
 - **侦察**。`src/aircraft.cpp:648–693`、`src/techno.cpp:7762–7792`、`src/map.cpp:888–922`。SPYP 视野 0，在距目标 20 格范围内按机位揭雾半径 6，接近调度 16、近至 3 格进入直飞、飞越调度 3。边界刷新额外 3 格不计入揭雾。自然离场撤去视野与机内成员，无击杀、经验或撞击。
