@@ -26,7 +26,18 @@ pub(super) fn parse(
     {
         return Err(fail(source, section, at, "invalid image source"));
     }
-    if image.is_some() != palette.is_some() {
+    let embedded = image
+        .as_ref()
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".pcx"));
+    if embedded && palette.is_some() {
+        return Err(fail(
+            source,
+            section,
+            at,
+            "PCX images use their embedded palette",
+        ));
+    }
+    if !embedded && image.is_some() != palette.is_some() {
         return Err(fail(
             source,
             section,
@@ -43,6 +54,9 @@ pub(super) fn parse(
     let frame = integer(fields, source, section, "Frame", 0u32)?;
     if frame > 4095 {
         return Err(fail(source, section, at, "Frame exceeds limit"));
+    }
+    if embedded && frame != 0 {
+        return Err(fail(source, section, at, "PCX images have one frame"));
     }
     let mode = match value(fields, "Mode", "Image").as_str() {
         "Native" => ImageMode::Native,

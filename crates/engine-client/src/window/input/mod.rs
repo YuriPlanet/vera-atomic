@@ -4,7 +4,7 @@
 use std::{collections::VecDeque, io};
 
 use crate::session::SessionHost;
-use engine_sim::{AbilityTarget, Command, OperationId, WeaponDiagnosticKind};
+use engine_sim::{AbilityTarget, Command};
 
 use crate::{app::session::Order, window::sidebar::WaitingTarget};
 
@@ -62,50 +62,4 @@ pub(super) fn queue_cancel(queue: &mut VecDeque<PendingInput>, cancel: Command) 
     {
         queue.push_back(PendingInput::Ability(cancel));
     }
-}
-
-pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
-    if matches!(
-        command,
-        Command::Attack { .. } | Command::ForceAttack { .. }
-    ) {
-        if let Some(rejection) = host.sim().weapon_diagnostics().iter().find(|diagnostic| {
-            matches!(
-                diagnostic.kind,
-                WeaponDiagnosticKind::InvalidTarget
-                    | WeaponDiagnosticKind::InvalidShooter
-                    | WeaponDiagnosticKind::NotOwner
-            )
-        }) {
-            eprintln!("attack order rejected ({:?})", rejection.kind);
-            return true;
-        }
-        return false;
-    }
-    let production = match command {
-        Command::SetRallyPoint { .. } => true,
-        Command::SetOperationHold { operation, .. } => {
-            !matches!(operation, OperationId::Cast { .. })
-        }
-        Command::RequestAbility { ability, .. } => host
-            .rules()
-            .abilities
-            .get(ability.0 as usize)
-            .is_some_and(|ability| ability.queue_manager.is_some()),
-        Command::CancelOperation { operation, .. } => {
-            !matches!(operation, OperationId::Cast { .. })
-        }
-        Command::SelectAbilityTarget { .. } => return false,
-        _ => return false,
-    };
-    if production {
-        if let Some(rejection) = host.sim().production_diagnostics().first() {
-            eprintln!("production order rejected ({:?})", rejection.kind);
-            return true;
-        }
-    } else if let Some(rejection) = host.sim().ability_diagnostics().first() {
-        eprintln!("ability order rejected ({:?})", rejection.kind);
-        return true;
-    }
-    false
 }

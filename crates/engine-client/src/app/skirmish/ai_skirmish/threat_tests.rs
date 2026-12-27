@@ -19,7 +19,8 @@ struct Trace {
 
 fn run(ai: &str) -> Trace {
     let scene = SceneFile::parse("ai-threat-scene.ini", SCENE).unwrap();
-    let map_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ai-threat/map.ini");
+    let map_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outside-playable.map");
     let map = crate::app::scenario::load_scenario_map(&map_path, None, &scene).unwrap();
     let bounds = map.map.bounds().unwrap();
     let rules = RuleLayerFile::new("ai-threat-rules.ini".into(), RULES.into());

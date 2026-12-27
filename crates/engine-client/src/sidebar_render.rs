@@ -158,6 +158,22 @@ fn append_sidebar_impl(
     let mut vertices = Vec::new();
     for draw in draws {
         match draw {
+            #[cfg(feature = "window")]
+            SidebarDraw::Backdrop { rect, sigma } => {
+                if *sigma == 0 || !rect.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
+                let bounds = rect.map(|v| v.round().max(0.) as u32);
+                if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+                    continue;
+                }
+                geometry.append_overlay(&vertices);
+                vertices.clear();
+                geometry.commands.push(crate::geometry::Draw::Backdrop {
+                    rect: bounds,
+                    sigma: *sigma,
+                });
+            }
             SidebarDraw::Texture {
                 rect: bounds,
                 clip,

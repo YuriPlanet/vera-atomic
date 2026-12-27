@@ -12,6 +12,52 @@ mod validation;
 mod zone;
 pub(crate) use validation::template_unsupported_field;
 
+/// Check the anchor's required clearance when placing a ground unit.
+/// Other footprint cells are checked separately by the terrain predicate.
+pub fn template_clearance_allows_cell(
+    rules: &Rules,
+    template: TemplateId,
+    map: &engine_map::StaticMap,
+    cell: CellCoord,
+) -> bool {
+    let Some(def) = rules.templates().get(template.0 as usize) else {
+        return false;
+    };
+    def.locomotor
+        .and_then(|id| rules.locomotors.get(id.0 as usize))
+        .is_none_or(|profile| {
+            profile.nav_clearance <= 1
+                || map.clearance(engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(0),
+                    cell,
+                }) >= profile.nav_clearance
+        })
+}
+
+/// Static spawn/placement test shared by session setup and runtime preflight.
+/// The caller must separately validate occupancy and playable bounds.
+pub fn template_terrain_allows_cell(
+    rules: &Rules,
+    template: TemplateId,
+    terrain: engine_map::TerrainCell,
+    blueprint: bool,
+) -> bool {
+    let Some(def) = rules.templates().get(template.0 as usize) else {
+        return false;
+    };
+    let locomotor = (!blueprint)
+        .then_some(def.locomotor)
+        .flatten()
+        .and_then(|id| rules.locomotors.get(id.0 as usize));
+    if let Some(profile) = locomotor.filter(|profile| movement::is_ground_mode(profile.mode)) {
+        movement::terrain_allows(Some(profile), terrain)
+    } else if let Some(surfaces) = def.footprint_surfaces {
+        terrain.allows_surface(surfaces.0)
+    } else {
+        terrain.allows_surface(engine_schema::SurfaceMask::GROUND.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Parent {
     Container(SlotHandle),
@@ -53,6 +99,7 @@ pub(crate) enum TopologyOp {
     },
     Detach {
         entity: SlotHandle,
+        stay: bool,
     },
     Place {
         entity: SlotHandle,
@@ -69,7 +116,7 @@ impl TopologyOp {
             | Self::Release { entity, .. }
             | Self::Exit { entity, .. }
             | Self::Attach { entity, .. }
-            | Self::Detach { entity }
+            | Self::Detach { entity, .. }
             | Self::Place { entity }
             | Self::PlaceAt { entity, .. } => entity,
         }
@@ -258,6 +305,10 @@ impl Sim {
         None
     }
     pub(crate) fn port_ready(&self, shooter: SlotHandle) -> bool {
+        self.port_available(shooter, false)
+    }
+
+    pub(crate) fn port_available(&self, shooter: SlotHandle, continuing: bool) -> bool {
         let Some((host, ports)) = self.fire_port(shooter) else {
             return false;
         };
@@ -267,7 +318,7 @@ impl Sim {
         {
             return false;
         }
-        if !ports.alternate {
+        if continuing || !ports.alternate {
             return true;
         }
         self.entities
@@ -529,17 +580,13 @@ impl Sim {
             return false;
         };
         let def = &self.rules.templates()[template.0 as usize];
-        let locomotor = (!blueprint)
-            .then_some(def.locomotor)
-            .flatten()
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        if let Some(profile) = locomotor.filter(|profile| movement::is_ground_mode(profile.mode)) {
-            movement::terrain_allows(Some(profile), terrain)
-        } else if let Some(surfaces) = def.footprint_surfaces {
-            terrain.allows_surface(surfaces.0)
-        } else {
-            terrain.allows_surface(engine_schema::SurfaceMask::GROUND.0)
+        if node.surface.0 == 0
+            && (blueprint || def.blueprint || def.footprint.len() > 1)
+            && self.movement.passage_owner(node.cell).is_some()
+        {
+            return false;
         }
+        template_terrain_allows_cell(&self.rules, template, terrain, blueprint)
     }
 
     fn template_terrain_allows(&self, template: TemplateId, center: CellCoord) -> bool {

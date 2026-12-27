@@ -54,6 +54,23 @@ impl Parse for Vector3 {
     }
 }
 
+#[derive(PartialEq)]
+struct FollowupOffsets(Vec<(i64, i64, i64)>);
+
+impl Parse for FollowupOffsets {
+    fn calculated(n: super::super::preset::calc::Number) -> Result<Self, String> {
+        Ok(Self(vec![Vector3::calculated(n)?.0]))
+    }
+
+    fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
+        let offsets = Vec::<Vector3>::parse(s, i)?;
+        if !(1..=255).contains(&offsets.len()) {
+            return Err("FollowupOffsets requires 1..=255 vectors".into());
+        }
+        Ok(Self(offsets.into_iter().map(|v| v.0).collect()))
+    }
+}
+
 pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let section = reader.section;
     let mode = reader.required("Mode");
@@ -91,6 +108,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         "ClimbPitch",
         "RestPitch",
         "TiltDelay",
+        "BlendDescent",
+        "DescentProbe",
         "DescentRatio",
         "RaiseRate",
     ]
@@ -99,14 +118,22 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         let height = reader.required::<Fixed>("ClimbHeight").map_or(0, |v| v.0);
         let pitch = reader.required::<Fixed>("ClimbPitch").map_or(0, |v| v.0);
+        let blend = reader.optional::<bool>("BlendDescent").unwrap_or(false);
+        let ratio = reader.optional::<Fixed>("DescentRatio");
+        if blend && let Some(field) = section.fields.get("DescentRatio") {
+            reader.report(field, "BlendDescent=yes cannot also use DescentRatio");
+        }
         Some(super::super::Ascent {
             height,
             pitch,
             rest: reader.optional::<Fixed>("RestPitch").map_or(pitch, |v| v.0),
             wait: reader.optional("TiltDelay").unwrap_or(0),
-            descent: reader
-                .optional::<Fixed>("DescentRatio")
-                .map_or(1 << 32, |v| v.0),
+            descent: if blend {
+                super::super::Descent::Blend
+            } else {
+                super::super::Descent::Dive(ratio.map_or(1 << 32, |v| v.0))
+            },
+            probe: reader.optional::<Fixed>("DescentProbe").map_or(0, |v| v.0),
             raise_rate: reader.optional::<Fixed>("RaiseRate").map_or(0, |v| v.0),
         })
     } else {
@@ -117,6 +144,15 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let lifetime = reader
         .optional::<u32>("Lifetime")
         .or_else(|| (mode == Some(LocomotorMode::Ballistic)).then_some(3600));
+    let lifetime_max = reader.optional::<u16>("LifetimeMax");
+    let drift = ["Drift.Step", "Drift.Interval", "Drift.Chance"]
+        .iter()
+        .any(|k| section.fields.contains_key(*k))
+        .then(|| super::super::Drift {
+            interval: reader.required::<u16>("Drift.Interval").unwrap_or_default(),
+            step: reader.required::<Fixed>("Drift.Step").map_or(0, |v| v.0),
+            chance: reader.required::<Fixed>("Drift.Chance").map_or(0, |v| v.0),
+        });
     let bounce_count = reader.optional::<u8>("Bounce.Count").unwrap_or(0);
     let bounce_restitution = reader
         .optional::<Fixed>("Bounce.Restitution")
@@ -241,6 +277,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let lift_rate = reader.optional::<Fixed>("LiftRate").map(|v| v.0);
     let initial_aim = reader.optional::<InitialAim>("InitialAim");
     let launch_offset = reader.optional::<Vector3>("LaunchOffset");
+    let followup_offsets = reader.optional::<FollowupOffsets>("FollowupOffsets");
+    let velocity_spread = reader.optional::<Vector3>("VelocitySpread").map(|v| v.0);
     let launch_velocity = reader.optional::<Vector3>("LaunchVelocity").map(|v| v.0);
     let homing_delay = reader.optional::<u32>("HomingDelay");
     let homing_altitude = reader.optional::<Fixed>("HomingAltitude").map(|v| v.0);
@@ -459,13 +497,17 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         "LeadFactor",
         "LaunchPivot",
         "MirrorBurst",
+        "FollowupOffsets",
         "LaunchLink",
         "LaunchDelay",
         "ClimbHeight",
         "ClimbPitch",
         "RestPitch",
         "TiltDelay",
+        "BlendDescent",
+        "DescentProbe",
         "DescentRatio",
+        "RaiseRate",
         "TerrainStep",
     ] {
         if let Some(field) = section.fields.get(key) {
@@ -522,6 +564,11 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     {
         invalid.push("vector motion fields require Mode=Ballistic or Flight");
     }
+    if (drift.is_some() || lifetime_max.is_some() || velocity_spread.is_some())
+        && !matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight))
+    {
+        invalid.push("Drift, VelocitySpread and LifetimeMax require Mode=Ballistic");
+    }
     for message in invalid {
         reader.errors.push(error(
             &section.location.source,
@@ -562,6 +609,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         terrain_step,
         launch: super::super::LaunchPolicy {
             mirror: mirror_burst,
+            velocity_spread,
+            followup_offsets: followup_offsets.map_or_else(Vec::new, |v| v.0),
             ascent,
             hold: link.zip(delay),
         },
@@ -571,6 +620,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         homing_altitude: homing_altitude.unwrap_or(0),
         scatter,
         lifetime,
+        lifetime_max,
+        drift,
         bounce_count,
         bounce_restitution,
         bounce_loss,
@@ -590,13 +641,24 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         ),
     });
     if let Some(profile) = &vector_motion {
+        if let Some(reason) = profile.variation_error(mode, speed_per_tick) {
+            reader.errors.push(error(
+                &section.location.source,
+                &section.location.section,
+                section.location.line,
+                reason,
+            ));
+        }
         if mode == Some(LocomotorMode::Ballistic)
             && !profile.valid_launch_offset(mode)
-            && let Some(field) = section.fields.get("LaunchOffset")
+            && let Some(field) = section
+                .fields
+                .get("FollowupOffsets")
+                .or_else(|| section.fields.get("LaunchOffset"))
         {
             reader.report(
                 field,
-                "LaunchOffset requires horizontal offsets within ±64 and height within ±128 cells",
+                "LaunchOffset and FollowupOffsets require horizontal offsets within ±64 and height within ±128 cells",
             );
         }
         if !profile.valid_contact(mode)

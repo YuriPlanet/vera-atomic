@@ -5,6 +5,29 @@ use super::*;
 use engine_render_proto::fx::{CueKind, Point, Pose};
 
 #[test]
+fn sweeps_require_a_matching_laser_and_divisible_charge_window() {
+    let rules = compile_ini(
+        "r",
+        "[Entity:Hub]\nAbilities=Ray\n[Ability:Ray]\nChargeTime=16\n",
+    )
+    .unwrap();
+    let compile = |v: &str| VisualConfig::compile("v", v, &rules.rules, &rules.symbols);
+    let input = "[BeamVisual:Red]\nKind=Laser\nInnerColor=FF1100\n[Visual:Hub]\nKind=SHP\nImage=t.shp\nPalette=x.pal\nFireEffect.Ray=Red\nChargeArc.Ray=240,8\n";
+    compile(input).unwrap();
+    for (from, to) in [
+        ("240,8", "0,8"),
+        ("240,8", "240,3"),
+        ("240,8", "240,1"),
+        ("ChargeArc.Ray", "ChargeArc.Other"),
+        ("FireEffect.Ray=Red", ""),
+        ("Kind=Laser\nInnerColor=FF1100", "Kind=Electric"),
+        ("Kind=Laser", "Kind=Laser\nDelay=1"),
+    ] {
+        assert!(compile(&input.replace(from, to)).is_err(), "{to}");
+    }
+}
+
+#[test]
 fn named_beam_styles_bind_only_mounted_abilities_and_validate() {
     let rules = compile_ini(
         "rules.ini",

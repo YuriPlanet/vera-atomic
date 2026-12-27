@@ -25,11 +25,31 @@ pub struct Recovery {
     pub minimum: u16,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ClearanceSource {
+    /// Include collider heights of objects on the sampled support.
+    #[default]
+    Occupied,
+    /// Follow only the terrain or deck. Landing and impact checks remain independent.
+    Surface,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Clearance {
+    pub steps: u8,
+    pub source: ClearanceSource,
+}
+impl Clearance {
+    pub(crate) fn valid(self) -> bool {
+        (1..=16).contains(&self.steps)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MotionOptions {
     pub suspension: Option<Suspension>,
     pub straight_factor: Option<i64>,
     pub recovery: Option<Recovery>,
-    pub lookahead: Option<u8>,
+    pub lookahead: Option<Clearance>,
     pub departure_fraction: Option<i64>,
 }
 impl MotionOptions {
@@ -57,7 +77,7 @@ impl MotionOptions {
         if self.lookahead.is_some() || self.departure_fraction.is_some() {
             return mode == Some(LocomotorMode::Flight)
                 && motion.is_some_and(|v| v.preferred_height > 0 && v.lift_rate > 0)
-                && self.lookahead.is_none_or(|n| (1..=16).contains(&n))
+                && self.lookahead.is_none_or(Clearance::valid)
                 && self
                     .departure_fraction
                     .is_none_or(|n| (1..=one).contains(&n));

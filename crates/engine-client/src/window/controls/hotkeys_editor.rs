@@ -18,16 +18,11 @@ fn path() -> Option<PathBuf> {
 }
 fn encode(actions: &[(Action, String)], keys: &[Option<char>]) -> String {
     let mut out = String::from("[Hotkeys]\n");
-    for ((_, name), key) in actions.iter().zip(keys) {
+    for ((action, name), key) in actions.iter().zip(keys) {
         if let Some(c) = key {
-            out.push_str(&format!(
-                "{name}={}\n",
-                if *c == ' ' {
-                    "Space".to_owned()
-                } else {
-                    c.to_string()
-                }
-            ));
+            out.push_str(&format!("{name}={}\n", shortcut(*c)));
+        } else if action.optional() {
+            out.push_str(&format!("{name}=Unbound\n"));
         }
     }
     out
@@ -53,7 +48,13 @@ impl Hotkeys {
             .actions
             .iter()
             .zip(&self.bindings)
-            .map(|((action, _), current)| saved.binding(*action).or(*current))
+            .map(|((action, _), current)| {
+                saved
+                    .actions
+                    .iter()
+                    .position(|a| a.0 == *action)
+                    .map_or(*current, |i| saved.bindings[i])
+            })
             .collect();
         if keys
             .iter()
@@ -80,6 +81,9 @@ impl Hotkeys {
             "Enter: save    Esc: cancel".into(),
             edit.message.clone(),
         ];
+        if self.actions[edit.index].0.optional() {
+            out.insert(2, "Numpad 0-9: bind   Delete: clear".to_owned());
+        }
         let start = edit.index.saturating_sub(3);
         for (i, (_, name)) in self.actions.iter().enumerate().skip(start).take(7) {
             out.push(format!(
@@ -87,8 +91,7 @@ impl Hotkeys {
                 if i == edit.index { ">" } else { " " },
                 match edit.keys[i] {
                     None => "-".to_string(),
-                    Some(' ') => "Space".to_string(),
-                    Some(c) => c.to_string(),
+                    Some(c) => shortcut(c),
                 }
             ))
         }
@@ -104,6 +107,9 @@ impl Hotkeys {
             KeyCode::Escape => self.editor = None,
             KeyCode::ArrowUp => draft.index = (draft.index + n - 1) % n,
             KeyCode::ArrowDown => draft.index = (draft.index + 1) % n,
+            KeyCode::Delete if self.actions[draft.index].0.optional() => {
+                draft.keys[draft.index] = None
+            }
             KeyCode::Backspace => {
                 draft.keys = self.defaults.as_ref().unwrap_or(&self.bindings).clone()
             }
@@ -125,7 +131,11 @@ impl Hotkeys {
                 }
             }
             _ => {
-                let c = if code == KeyCode::Space {
+                let c = if self.actions[draft.index].0.optional()
+                    && let Some(c) = pad_digit(code)
+                {
+                    c
+                } else if code == KeyCode::Space {
                     ' '
                 } else if let Key::Character(s) = key
                     && s.len() == 1
@@ -162,4 +172,26 @@ fn edit_is_staged_conflict_checked_and_round_trips() {
     assert_eq!(saved.binding(Action::Stop), Some('B'));
     h.edit_key(KeyCode::Escape, &Key::Character("b".into()));
     assert_eq!(h.binding(Action::Stop), Some('S'));
+}
+
+#[test]
+fn rail_overrides_handle_partial_files_clear_and_keypad_conflict() {
+    let mut h = Hotkeys::parse("pack", "[Hotkeys]\nRail1=Num1\nRail2=Num2\n").unwrap();
+    let old = Hotkeys::parse("user", "[Hotkeys]\nRail1=Num0\n").unwrap();
+    h.apply_user(&old);
+    assert_eq!(h.binding(Action::Rail(Some(0))), Some('0'));
+    assert_eq!(h.binding(Action::Rail(Some(1))), Some('2'));
+    h.edit();
+    let key = Key::Character("0".into());
+    h.edit_key(KeyCode::ArrowUp, &key);
+    h.edit_key(KeyCode::Numpad0, &key);
+    assert!(h.instructions().unwrap()[3].contains("Already bound to Rail1"));
+    h.edit_key(KeyCode::Delete, &key);
+    let saved = Hotkeys::parse(
+        "saved",
+        &encode(&h.actions, &h.editor.as_ref().unwrap().keys),
+    )
+    .unwrap();
+    h.apply_user(&saved);
+    assert_eq!(h.binding(Action::Rail(Some(1))), None);
 }

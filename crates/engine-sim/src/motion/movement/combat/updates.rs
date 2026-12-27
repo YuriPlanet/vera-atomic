@@ -54,9 +54,14 @@ impl Sim {
             let Some(target) = target else {
                 self.set_combat_paused(entity, false);
                 if kind == OrderKind::Guard {
+                    if !self
+                        .weapons
+                        .template_has_weapon(self.entities.templates[slot as usize])
+                        && self.resume_idle_guard(entity)
+                    {
+                        continue;
+                    }
                     self.set_temporary_destination(entity, None);
-                }
-                if kind == OrderKind::Guard {
                     self.retry_combat_path(entity);
                 }
                 continue;
@@ -67,12 +72,9 @@ impl Sim {
             }
             let allowance = remaining.min(COMBAT_WORK_PER_ENTITY);
             let mut budget = allowance;
-            let valid = self.combat_move_target_valid(
-                entity,
-                target,
-                &mut budget,
-                kind == OrderKind::AttackMove,
-            );
+            let guard = kind == OrderKind::Guard;
+            let stop_in_range = !guard && !self.pursues_contact(entity);
+            let valid = self.combat_move_target_valid(entity, target, &mut budget, stop_in_range);
             remaining -= allowance - budget;
             let Ok(valid) = valid else {
                 self.movement.diagnostics.push(MovementDiagnostic {
@@ -86,7 +88,7 @@ impl Sim {
                 self.clear_combat_target(entity, kind);
                 continue;
             }
-            if kind == OrderKind::AttackMove {
+            if stop_in_range {
                 self.set_combat_paused(entity, true);
                 continue;
             }
@@ -114,7 +116,11 @@ impl Sim {
             };
             let allowance = remaining.min(COMBAT_WORK_PER_ENTITY);
             let mut budget = allowance;
-            let within_area = self.within_guard_area(entity, post, target_cell, &mut budget);
+            let within_area = if guard {
+                self.within_guard_area(entity, post, target_cell, &mut budget)
+            } else {
+                Ok(true)
+            };
             remaining -= allowance - budget;
             match within_area {
                 Ok(true) => {}
@@ -314,7 +320,7 @@ impl Sim {
             unit.combat_target = None;
         }
         self.set_combat_paused(entity, false);
-        if kind == OrderKind::Guard {
+        if kind == OrderKind::Guard || self.pursues_contact(entity) {
             self.set_temporary_destination(entity, None);
         }
     }

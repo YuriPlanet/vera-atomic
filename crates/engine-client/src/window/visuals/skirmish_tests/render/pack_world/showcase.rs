@@ -3,6 +3,7 @@
 
 //! Real-simulation captures of the six pure-INI units on the coastal skirmish map.
 use super::*;
+mod grip;
 mod stages;
 use engine_render_proto::{
     Layer,
@@ -15,10 +16,15 @@ const OUT_W: f32 = 560.;
 const OUT_H: f32 = 340.;
 
 fn clear_sim(w: &mut World) {
+    clear_except(w, &Default::default());
+}
+
+fn clear_except(w: &mut World, keep: &std::collections::BTreeSet<EntityId>) {
     let cmds: Vec<Command> = w
         .host
         .sim()
         .entities()
+        .filter(|entity| !keep.contains(entity))
         .map(|entity| Command::Despawn { entity })
         .collect();
     if !cmds.is_empty() {
@@ -124,13 +130,15 @@ fn fire_once(w: &mut World, attacker: EntityId, target: EntityId) {
             target: AbilityTarget::Entity(target),
         }])
         .unwrap();
+    // A shot may commit on the command tick. Do not discard that batch.
+    snap(w);
 }
 #[test]
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_pure_ini_units_individual_gifs() {
     let mut w = World::map_view(
         "xmp03t4.map",
-        "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
+        "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
         "DeploySoviet",
         "NACNST",
@@ -139,6 +147,9 @@ fn retail_pure_ini_units_individual_gifs() {
     w.host.enable_presentation();
     w.mask(FogCell::Visible, FogCell::Visible);
     let base_anchor = w.anchor;
+    // Preserve both real houses and their bases between shots. With a single
+    // participant the next slot belongs to the passive map owner.
+    let initial = w.host.sim().entities().collect();
 
     // 1. YAYARD: water placement plus the corrected retail build-up sequence.
     let (water_cell, _) = find_water_path(&w).expect("water cell");
@@ -172,7 +183,7 @@ fn retail_pure_ini_units_individual_gifs() {
     w.camera.size = [OUT_W, OUT_H];
     w.camera.zoom = 1.9;
     w.camera.center[1] += 8.;
-    let mut saw_blueprint = false;
+    let mut first_yard = None;
     for i in 0..70u32 {
         w.frame.frame += 2;
         w.frame.transient_fx.cues.clear();
@@ -188,15 +199,16 @@ fn retail_pure_ini_units_individual_gifs() {
                 },
             });
         }
-        saw_blueprint |= w
-            .frame
-            .transient_fx
-            .cues
-            .iter()
-            .any(|c| matches!(c.kind, CueKind::BlueprintPlaced { .. }));
-        w.draw("yayard", &format!("{i:03}"));
+        let pixels = w.draw_sample("yayard", &format!("{i:03}"), matches!(i, 0 | 15 | 69));
+        if i == 0 {
+            first_yard = pixels;
+        } else if i == 69 {
+            assert!(
+                first_yard.take().unwrap() != pixels.unwrap(),
+                "shipyard build-up did not change the image"
+            );
+        }
     }
-    assert!(saw_blueprint, "shipyard build-up cue missing");
 
     // 2. YHVR: real Move order across water, diagonal path, real wake and facing.
     let (start, goal) = find_water_path(&w).expect("diagonal water track");
@@ -218,7 +230,7 @@ fn retail_pure_ini_units_individual_gifs() {
             snap(&mut w);
         }
         cam(&mut w, Some(hover), 1.9, -2.);
-        w.draw("yhvr", &format!("{i:03}"));
+        w.draw_sample("yhvr", &format!("{i:03}"), i.is_multiple_of(15) || i == 59);
     }
     let after = w.host.sim().position(hover).unwrap();
     assert_ne!(after.x, before.x);
@@ -228,31 +240,38 @@ fn retail_pure_ini_units_individual_gifs() {
     );
 
     // 3. AEGIS: real Attack against an air target, visible guided missile sprite.
-    clear_sim(&mut w);
+    clear_except(&mut w, &initial);
     w.anchor = base_anchor;
-    let (sail, _) = find_water_path(&w).expect("water");
-    let aegis = spawn_at(&mut w, "AEGIS", PLAYER, sail);
-    let beag = spawn_air(&mut w, "BEAG", OPPONENT, sail.x + 8, sail.y - 3);
+    // Traverse the known water track inside the ship's actual sight. A fog
+    // override on an earlier render packet cannot authorize a target.
+    let (sail, to) = find_water_path(&w).expect("water");
+    let beag = spawn_air(&mut w, "BEAG", OPPONENT, to.x, to.y);
     w.host
         .step(&[Command::Move {
             house: OPPONENT,
             entities: vec![beag],
-            target: CellCoord {
-                x: sail.x + 7,
-                y: sail.y - 2,
-            },
+            target: sail,
             append: false,
         }])
         .unwrap();
-    for _ in 0..24 {
+    for _ in 0..48 {
+        if w.host.sim().spatial_pose(beag).is_some_and(|p| {
+            p.layer == engine_sim::Layer::Air && p.z > engine_math::SimFixed::from_bits(0)
+        }) {
+            break;
+        }
         w.host.step(&[]).unwrap();
     }
-    eprintln!(
-        "beag layer {:?}, pose {:?}",
-        w.host.sim().spatial_pose(beag).map(|p| p.layer),
-        w.host.sim().position(beag)
-    );
+    let aegis = spawn_at(&mut w, "AEGIS", PLAYER, sail);
     snap(&mut w);
+    assert!(
+        w.frame
+            .entities
+            .iter()
+            .any(|entity| entity.handle == Handle(beag.to_wire()) && entity.layer == Layer::Air),
+        "air target not visible at {:?} from {sail:?}",
+        w.host.sim().spatial_pose(beag)
+    );
     let hp0 = w.host.sim().health(beag).unwrap().0;
     fire_once(&mut w, aegis, beag);
     let mut aegis_fired = false;
@@ -273,6 +292,7 @@ fn retail_pure_ini_units_individual_gifs() {
             w.host.step(&[]).unwrap();
             snap(&mut w);
         }
+        let was_hit = aegis_hit;
         aegis_hit |= w
             .frame
             .transient_fx
@@ -281,7 +301,11 @@ fn retail_pure_ini_units_individual_gifs() {
             .any(|c| matches!(c.kind, CueKind::ProjectileArrived { .. }))
             || w.host.sim().health(beag).map(|h| h.0).unwrap_or(0) < hp0;
         cam_pair(&mut w, aegis, beag, 1.3, -4.);
-        w.draw("aegis", &format!("{i:03}"));
+        w.draw_sample(
+            "aegis",
+            &format!("{i:03}"),
+            i.is_multiple_of(15) || was_hit != aegis_hit,
+        );
         if aegis_hit && i > 20 {
             break;
         }
@@ -290,7 +314,7 @@ fn retail_pure_ini_units_individual_gifs() {
     assert!(w.host.sim().health(beag).map(|h| h.0).unwrap_or(0) < hp0);
 
     // 4. DRED: real Attack against a ground target at 8..12 cells, double salvo.
-    clear_sim(&mut w);
+    clear_except(&mut w, &initial);
     w.anchor = base_anchor;
     let (sail, _) = find_water_path(&w).expect("water");
     let dred = spawn_at(&mut w, "DRED", PLAYER, sail);
@@ -304,7 +328,7 @@ fn retail_pure_ini_units_individual_gifs() {
             let dy = c.y - sail.y;
             is_land(&w, c.x, c.y) && (12..=16).contains(&(dx * dx + dy * dy).isqrt())
         })
-        .expect("land target 8..12 cells from water");
+        .expect("land target 12..16 cells from water");
     let tank = spawn_at(&mut w, "HTNK", OPPONENT, land_target);
     let spot = (0..4)
         .map(|d| {
@@ -366,10 +390,7 @@ fn retail_pure_ini_units_individual_gifs() {
             dred_hit = true;
         }
         cam_pair(&mut w, dred, tank, 0.83, -18.);
-        if std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some() || i.is_multiple_of(15) || dred_hit
-        {
-            w.draw("dred", &format!("{i:03}"));
-        }
+        w.draw_sample("dred", &format!("{i:03}"), i.is_multiple_of(15) || dred_hit);
         if dred_hit && dred_fired >= 2 && i > 15 {
             break;
         }
@@ -382,7 +403,7 @@ fn retail_pure_ini_units_individual_gifs() {
     assert!(w.host.sim().health(tank).unwrap().0 < hp0);
 
     // 5. V3: real Attack and staged release from a land vehicle.
-    clear_sim(&mut w);
+    clear_except(&mut w, &initial);
     w.anchor = base_anchor;
     let v3 = beams::spawn(&mut w, "V3", PLAYER, [4, 6]);
     let v3_target = beams::spawn(&mut w, "HTNK", OPPONENT, [12, 8]);
@@ -410,9 +431,7 @@ fn retail_pure_ini_units_individual_gifs() {
         }
         v3_hit |= w.host.sim().health(v3_target).unwrap().0 < hp0;
         cam_pair(&mut w, v3, v3_target, 1.15, -2.);
-        if std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some() || i.is_multiple_of(15) || v3_hit {
-            w.draw("v3", &format!("{i:03}"));
-        }
+        w.draw_sample("v3", &format!("{i:03}"), i.is_multiple_of(15) || v3_hit);
         if v3_hit && i > 15 {
             break;
         }
@@ -421,7 +440,7 @@ fn retail_pure_ini_units_individual_gifs() {
     assert!(w.host.sim().health(v3_target).unwrap().0 < hp0);
 
     // 6. IVAN: real cast, real IvanBomb status on Rhino, countdown then explosion.
-    clear_sim(&mut w);
+    clear_except(&mut w, &initial);
     w.anchor = base_anchor;
     let ivan = beams::spawn(&mut w, "IVAN", PLAYER, [4, 2]);
     let rhino = beams::spawn(&mut w, "HTNK", OPPONENT, [7, 2]);
@@ -457,7 +476,7 @@ fn retail_pure_ini_units_individual_gifs() {
     let mut planted = false;
     let mut exploded = false;
     let mut frame_no = 0u32;
-    let mut shot_count = 0u32;
+    let mut last_phase = None;
     for i in 0..520u32 {
         w.host.step(&[]).unwrap();
         snap(&mut w);
@@ -475,17 +494,15 @@ fn retail_pure_ini_units_individual_gifs() {
         // Capture plant, periodic countdown frames, and every explosion frame.
         let capture = (!planted && i % 3 == 0)
             || (planted && !exploded && i % 24 == 0)
-            || (exploded && i % 2 == 0 && shot_count < 120);
+            || (exploded && i % 2 == 0 && frame_no < 120);
         if capture {
             cam(&mut w, Some(rhino), 1.85, -2.);
-            w.draw("ivan", &format!("{frame_no:03}"));
+            let phase = (planted, exploded);
+            w.draw_sample("ivan", &format!("{frame_no:03}"), last_phase != Some(phase));
+            last_phase = Some(phase);
             frame_no += 1;
-            shot_count += 1;
         }
-        if exploded && frame_no > 12 && i + 1 >= 520 {
-            break;
-        }
-        if exploded && shot_count > 20 {
+        if exploded && frame_no > 20 {
             break;
         }
     }

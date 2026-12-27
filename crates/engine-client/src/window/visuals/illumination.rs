@@ -351,14 +351,17 @@ impl SceneLighting {
             sample
         };
         if let Some((style, layer)) = self.objects.get(&sprite.entity) {
-            let height = if style.airborne_steps && *layer == Layer::Air {
-                Some(z - f32::from(elevation) * (13.0 / 32.0))
+            let airborne = if style.air_level_scale > 0. && *layer == Layer::Air {
+                Some((
+                    z - f32::from(elevation) * (13.0 / 32.0),
+                    style.air_level_scale,
+                ))
             } else {
                 None
             };
             sample = self
                 .profile
-                .object_sample(sample, style.extra_light, height);
+                .object_sample(sample, style.extra_light, airborne);
             if style.intensity_only {
                 sample.tint = [1.; 3];
             }

@@ -5,13 +5,13 @@
 mod lighting;
 #[cfg(feature = "window")]
 mod limit;
+mod markers;
 mod terrain_geometry;
+pub use markers::{UNOWNED_RGB, marker_offsets, marker_opacity, marker_rgb};
 #[cfg(feature = "window")]
 pub(crate) mod wave;
 use crate::terrain::TerrainIndex;
-use crate::{
-    Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, facing_direction, project_cell, project_entity,
-};
+use crate::{Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, project_cell, project_entity};
 #[cfg(feature = "window")]
 use bytemuck::{Pod, Zeroable};
 use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket, terrain_art::TerrainArt};
@@ -87,6 +87,34 @@ pub(crate) fn line(out: &mut Vec<Vertex>, a: [f32; 2], b: [f32; 2], width: f32, 
     );
 }
 
+/// Clip the parameter interval before walking a long dashed segment.
+/// Distances and direction use the caller's screen or world coordinates.
+#[cfg(feature = "window")]
+pub(crate) fn clip_distances(
+    a: [f32; 2],
+    unit: [f32; 2],
+    length: f32,
+    lo: [f32; 2],
+    hi: [f32; 2],
+    margin: f32,
+) -> Option<(f32, f32)> {
+    let (mut first, mut last) = (0f32, length);
+    for axis in 0..2 {
+        let l = lo[axis] - margin - a[axis];
+        let h = hi[axis] + margin - a[axis];
+        if unit[axis] == 0. {
+            if l > 0. || h < 0. {
+                return None;
+            }
+            continue;
+        }
+        let (l, h) = (l / unit[axis], h / unit[axis]);
+        first = first.max(l.min(h));
+        last = last.min(l.max(h));
+    }
+    (first < last).then_some((first, last))
+}
+
 fn visible(camera: &Camera, p: [f32; 2], radius: f32) -> bool {
     let p = camera.screen(p);
     let r = radius * camera.zoom;
@@ -137,6 +165,11 @@ pub enum GridMaterial {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draw {
+    #[cfg(feature = "window")]
+    Backdrop {
+        rect: [u32; 4],
+        sigma: u16,
+    },
     Terrain(Range<u32>),
     SurfaceEffect(Range<u32>),
     #[cfg(feature = "window")]
@@ -157,11 +190,15 @@ pub struct OverlayTexture {
 }
 /// World-pixel intensity stamp. 127 is neutral and zero is black.
 #[cfg(feature = "window")]
+pub(crate) const MAX_LIGHT_STAMPS: usize = 512;
+
+#[cfg(feature = "window")]
 #[derive(Clone)]
 pub(crate) struct LightStamp {
     pub origin: [i32; 2],
     pub size: [u32; 2],
     pub indices: std::sync::Arc<[u8]>,
+    pub color: [u8; 3],
 }
 
 pub struct Geometry<'a> {
@@ -252,7 +289,7 @@ impl<'a> Geometry<'a> {
 
     #[cfg(feature = "window")]
     pub(crate) fn stamp(&mut self, stamp: LightStamp) {
-        if self.light_stamps.len() < 512 {
+        if self.light_stamps.len() < MAX_LIGHT_STAMPS {
             self.light_stamps.push(stamp);
         } else {
             self.dropped_stamps += 1;
@@ -539,7 +576,7 @@ fn build_inner<'a>(
                 );
             }
         }
-        let [r, g, b] = marker_rgb(entity.house);
+        let [r, g, b] = marker_rgb(entity.identity.display_house());
         let color = [r, g, b, marker_opacity(entity, visual_alpha)];
         #[cfg(feature = "window")]
         let marker_start = vertices.len();
@@ -644,44 +681,6 @@ fn build_inner<'a>(
             crate::sprite::DepthMode::Placeholder
         },
     }
-}
-
-/// World-pixel offsets of the client marker from the projected entity anchor.
-pub fn marker_offsets(facing: u16) -> [[f32; 2]; 3] {
-    let [x, y] = facing_direction(facing);
-    let [sx, sy] = [-y, x];
-    [
-        [x * 10.0, y * 10.0 - 4.0],
-        [-x * 7.0 + sx * 6.0, -y * 7.0 + sy * 6.0 - 4.0],
-        [-x * 7.0 - sx * 6.0, -y * 7.0 - sy * 6.0 - 4.0],
-    ]
-}
-
-/// Spread the 32 player slots evenly around the hue wheel.
-pub fn marker_rgb(house: u32) -> [f32; 3] {
-    let hue = (house % 32) as f32 / 32.0 * 6.0;
-    let mid = 0.25 + 0.65 * (1.0 - (hue % 2.0 - 1.0).abs());
-    match hue as u32 {
-        0 => [0.9, mid, 0.25],
-        1 => [mid, 0.9, 0.25],
-        2 => [0.25, 0.9, mid],
-        3 => [0.25, mid, 0.9],
-        4 => [mid, 0.25, 0.9],
-        _ => [0.9, 0.25, mid],
-    }
-}
-
-pub fn marker_opacity(entity: &engine_render_proto::Entity, visual_alpha: &[Option<i64>]) -> f32 {
-    let alpha = visual_alpha
-        .get(entity.template_id as usize)
-        .copied()
-        .flatten()
-        .unwrap_or(if entity.blueprint_pending {
-            1_i64 << 31
-        } else {
-            1_i64 << 32
-        });
-    (alpha.clamp(0, 1_i64 << 32) as f64 / (1_u64 << 32) as f64) as f32
 }
 
 /// Build the current frame using authored sprite frames instead of placeholders.

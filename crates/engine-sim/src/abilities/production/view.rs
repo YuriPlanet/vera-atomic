@@ -16,6 +16,37 @@ pub struct ProductionOperationView {
 }
 
 impl Sim {
+    /// Current price of a new order for the observer. This reads only the
+    /// observer's public billing inputs, never another house or a queued bill.
+    pub fn observe_ability_costs(
+        &self,
+        observer: HouseId,
+        ability: AbilityId,
+        budget: &mut usize,
+    ) -> Result<impl Iterator<Item = AbilityCost> + '_, UiObservationError> {
+        self.ui_house(observer)?;
+        let def = self
+            .rules
+            .abilities
+            .get(ability.0 as usize)
+            .ok_or(UiObservationError::InvalidReference)?;
+        let work = def.costs().len()
+            + def
+                .cost_scale()
+                .map_or(0, |id| self.rules.value_exprs[id.0 as usize].ops.len());
+        *budget = budget
+            .checked_sub(work)
+            .ok_or(UiObservationError::BudgetExceeded)?;
+        let quote = crate::operation_store::PaymentBasis::from_rule(def)
+            .and_then(|basis| self.opening_quote(observer, def, basis));
+        Ok(def.costs().iter().copied().map(move |mut line| {
+            if let Some(basis) = quote {
+                line.amount = basis.quote(line.amount);
+            }
+            line
+        }))
+    }
+
     /// Current batch capacity, including the queue, global limit, and upfront affordability.
     /// Start conditions remain subject to the separate bounded admission observation.
     pub fn observe_production_batch_capacity(

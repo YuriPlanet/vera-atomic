@@ -170,6 +170,7 @@ struct Metadata {
     structures: Vec<Structure>,
     starts: Vec<(usize, i32, i32)>,
     player_limit: usize,
+    supports_standard: bool,
     typed_layer: String,
 }
 pub struct Scene {
@@ -267,6 +268,7 @@ impl Scene {
                 .map(|(i, c)| (i, c.x, c.y))
                 .collect(),
             player_limit: self.parts.player_limit,
+            supports_standard: self.parts.supports_standard,
             typed_layer: self.parts.typed_layer,
         };
         let logic = bundle::encode_map(&map)?;
@@ -449,6 +451,7 @@ impl Scene {
             parts: MapParts {
                 starts,
                 player_limit: m.player_limit,
+                supports_standard: m.supports_standard,
                 typed_layer: m.typed_layer,
             },
             receipt: m.receipt,

@@ -94,9 +94,12 @@ pub(super) fn retain_feedback(
     }
     // Lookup only. Preserve the original packet order. Share one current index
     // between commands and effects, and only consult history on removals.
+    // A visible substitute cannot authorize a cue carrying its actual weapon,
+    // template, hit totals, production history or cause of death.
     let current: HashMap<_, _> = entities.iter().map(|e| (e.handle, e)).collect();
+    let identified = |id: Handle| current.get(&id).is_some_and(|e| e.identity.identified());
     aims.retain(|intent| {
-        current.contains_key(&intent.source)
+        identified(intent.source)
             && match intent.target {
                 AimTarget::Entity(target) => current.contains_key(&target),
                 AimTarget::Cell { x, y } => {
@@ -121,7 +124,9 @@ pub(super) fn retain_feedback(
         .filter(|_| need_history)
         .into_iter()
         .flat_map(|frame| &frame.entities)
-        .filter(|entity| safe_without_current_view(entity.template_id))
+        .filter(|entity| {
+            entity.identity.identified() && safe_without_current_view(entity.template_id)
+        })
         .map(|entity| (entity.handle, entity))
         .collect();
     // Disabling the cell mask does not disclose cloaked actors, blueprints
@@ -139,7 +144,7 @@ pub(super) fn retain_feedback(
             _ => None,
         })
         .collect();
-    let known = |id: Handle| current.contains_key(&id) || destroyed.contains(&id);
+    let known = |id: Handle| identified(id) || destroyed.contains(&id);
     let target_known = |target: Option<Handle>| target.is_none_or(known);
     let launched: HashSet<_> = cues
         .iter()
@@ -156,7 +161,8 @@ pub(super) fn retain_feedback(
                 aim,
                 target,
                 ..
-            } if (known(projectile) || safe_without_current_view(template))
+            } if (known(projectile)
+                || (!current.contains_key(&projectile) && safe_without_current_view(template)))
                 && known(source)
                 && target_known(target)
                 && pose_visible(view, source_pose)
@@ -238,7 +244,7 @@ pub(super) fn retain_feedback(
         } => {
             current
                 .get(&entity)
-                .is_some_and(|e| e.template_id == template)
+                .is_some_and(|e| e.identity.identified() && e.template_id == template)
                 && pose_visible(view, pose)
         }
         CueKind::BlueprintPlaced { entity, pose, .. } => known(entity) && pose_visible(view, pose),
@@ -250,9 +256,9 @@ pub(super) fn retain_feedback(
             new_template,
             new_pose,
         } => {
-            let target = current
-                .get(&new_entity)
-                .filter(|entity| entity.template_id == new_template);
+            let target = current.get(&new_entity).filter(|entity| {
+                entity.identity.identified() && entity.template_id == new_template
+            });
             let source = old_entity
                 .and_then(|id| old.get(&id))
                 .filter(|entity| entity.template_id == old_template);
@@ -280,7 +286,7 @@ pub(super) fn retain_feedback(
     for (sequence, cue) in cues.iter_mut().enumerate() {
         cue.sequence = sequence as u32;
         if let CueKind::BlueprintPlaced { factory, .. } = &mut cue.kind {
-            *factory = factory.filter(|id| current.contains_key(id));
+            *factory = factory.filter(|id| identified(*id));
         }
         if let CueKind::EntityTransformed {
             old_entity,
@@ -308,7 +314,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,
@@ -468,6 +474,7 @@ mod tests {
             cue(
                 4,
                 CueKind::ProjectileArrived {
+                    contact_land: None,
                     projectile: Handle(4),
                     template: 0,
                     target: Some(Handle(2)),
@@ -477,6 +484,7 @@ mod tests {
             cue(
                 5,
                 CueKind::ProjectileArrived {
+                    contact_land: None,
                     projectile: Handle(5),
                     template: 0,
                     target: None,
@@ -497,7 +505,8 @@ mod tests {
                 7,
                 CueKind::DamageApplied {
                     hit: engine_render_proto::fx::Hit {
-                        environmental: false,
+                        alerts_owner: true,
+                        alerts_ally: false,
                         warhead: None,
                         previous: 10,
                         current: 9,
@@ -636,12 +645,12 @@ mod tests {
             cells: vec![2, 2, 0].into(),
         };
         let mut enemy = entity(3);
-        enemy.house = 1;
+        enemy.identity = engine_render_proto::Identity::trusted(1);
         enemy.template_id = 4;
         let mut own = entity(4);
         own.template_id = 4;
         let mut target = entity(2);
-        target.house = 1;
+        target.identity = engine_render_proto::Identity::trusted(1);
         target.template_id = 5;
         let mut transferred = entity(5);
         transferred.template_id = 5;

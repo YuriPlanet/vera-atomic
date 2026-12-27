@@ -9,12 +9,27 @@ use crate::visuals::config::ShpDepthMode;
 fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
     let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
     let compiled = skirmish_pack();
-    let text = &VisualConfig::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/scenarios/skirmish-pack/visuals.ini"
-    ))
-    .unwrap();
-    let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let text = &VisualConfig::read(pack.join("visuals.ini")).unwrap();
+    let mut source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
+    source.mount_pack(&pack).unwrap();
+    // An unmodified retail installation has no expansion digits. Test presence
+    // independently of the decoder, so a broken or partial sheet still fails.
+    let digits_present = engine_assets::ArchiveSource::read(
+        &source,
+        "digits.shp",
+        AssetLimits::default().max_asset_bytes,
+    )
+    .unwrap()
+    .is_some();
+    assert!(
+        digits_present
+            || source
+                .mount_warnings()
+                .iter()
+                .any(|w| w.contains("[Mix:ExpansionArt]"))
+    );
+    eprintln!("Expansion health digits present={digits_present}");
     let raw = engine_assets::ArchiveSource::read(&source, "nukedie.shp", 8000000)
         .unwrap()
         .unwrap();
@@ -33,20 +48,32 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
         #[cfg(feature = "window")]
         bindings::check_materials(&config, &mut assets, theater);
         assets.check_projection_assets(&config, &source, theater);
+        let digits = &config.insignia.digits.as_ref().unwrap().art;
+        assert_eq!(digits.image, "digits.shp");
+        let mut glyphs = 0;
         for (art, index) in config.overlay_frames() {
-            assert!(
+            glyphs += usize::from(art == digits);
+            assert_eq!(
                 assets.overlay_frame(art, index).is_some(),
-                "{theater} missing {art:?} frame {index}"
+                art != digits || digits_present,
+                "{theater} {art:?} frame {index}"
             );
         }
-        let registry = include_str!("../../../../../../docs/reference/m10-2-garrisons.csv");
+        assert_eq!(glyphs, 3 * 11, "three sets of digits and separators");
+        let registry = include_str!("../../../../../../docs/reference/garrison-buildings.csv");
+        let mapped = registry.lines().skip(1).filter_map(|line| {
+            let mut fields = line.split(',');
+            let name = fields.next().unwrap();
+            let sources = fields.nth(3).unwrap();
+            sources
+                .split('|')
+                .any(|value| value == theater)
+                .then_some(name)
+        });
+        // The official map census and the extra research sites are separate inputs.
+        let additions = ["CAWA2A", "CAWA2B", "CARUS03", "CAWASH16"];
         let mut count = 0;
-        for line in registry.lines().skip(1) {
-            let fields: Vec<_> = line.split(',').collect();
-            if !fields[4].split('|').any(|value| value == theater) {
-                continue;
-            }
-            let name = fields[0];
+        for name in mapped.chain(additions) {
             let id = compiled.symbols.template(name).unwrap();
             let unit = entity(id.0, false);
             let pose = VisualPose::Idle { elapsed_frames: 0 };
@@ -61,6 +88,10 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 "{name} {theater}"
             );
             for key in ["DamagedBody", "Occupied"] {
+                if name == "CAWASH16" && key == "Occupied" {
+                    assert!(!config.layers(id.0).iter().any(|l| l.name == key));
+                    continue;
+                }
                 let idx = config
                     .layers(id.0)
                     .iter()
@@ -80,7 +111,11 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             }
             count += 1;
         }
-        eprintln!("{theater}: decoded {count} civilian buildings on mapped theaters");
+        eprintln!(
+            "{theater}: decoded {} mapped civilian buildings and {} additional sites",
+            count - additions.len(),
+            additions.len()
+        );
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let unit = entity(compiled.symbols.template(name).unwrap().0, false);
             let visual = assets
@@ -435,6 +470,7 @@ fn verify_overlap(
         pick_through: false,
         band: Default::default(),
         depth_offset: 0.,
+        color_mask: [0; 3],
         ignore_fog: false,
     };
     let z = frame.depth()[index];

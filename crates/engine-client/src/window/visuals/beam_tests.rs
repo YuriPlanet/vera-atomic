@@ -16,6 +16,13 @@ use std::collections::BTreeSet;
 
 fn style(kind: BeamKind) -> BeamStyle {
     BeamStyle {
+        solid: false,
+        marker: 0,
+        target_tint: None,
+        drift: 0,
+        lift: 0,
+        end_opacity: 100,
+        edge_opacity: 0,
         contact: [0; 16],
         target_height: 0,
         target_muzzle: None,
@@ -704,6 +711,7 @@ fn gpu_world_effect_depth_interpolates_along_long_segment() {
         pick_through: false,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
         frame: Arc::new(SpriteFrame::new(
             130,

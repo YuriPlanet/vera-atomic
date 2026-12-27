@@ -134,7 +134,12 @@ impl Sim {
         .then_some(target)
     }
 
-    pub(crate) fn commit_prepared_air_movement(&mut self, entity: SlotHandle, target: CellCoord) {
+    pub(crate) fn commit_prepared_air_movement(
+        &mut self,
+        entity: SlotHandle,
+        target: CellCoord,
+        source: Option<SlotHandle>,
+    ) {
         self.start_ordered_flight(entity);
         self.clear_force_attack(entity);
         let position = self.entities.positions[entity.slot as usize];
@@ -143,6 +148,7 @@ impl Sim {
             .vector_bodies
             .get_mut(entity.slot)
             .expect("preflighted air movement");
+        flight.order_source = source;
         flight
             .waypoints_mut()
             .expect("preflighted guidance")
@@ -151,7 +157,7 @@ impl Sim {
         self.movement.work.orders_accepted += 1;
     }
 
-    fn split_player_movement(
+    pub(super) fn split_player_movement(
         &mut self,
         house: HouseId,
         entities: &[SlotHandle],
@@ -206,7 +212,19 @@ impl Sim {
         {
             self.finish_movement_order(&ground, patrol);
         }
-        if !air.is_empty() && self.issue_air_movement(house, &air, points, append, patrol) {
+        if !air.is_empty()
+            && self.issue_air_movement(
+                house,
+                &air,
+                points,
+                append,
+                if patrol {
+                    OrderKind::Patrol
+                } else {
+                    OrderKind::Move
+                },
+            )
+        {
             self.finish_movement_order(&air, patrol);
         }
     }
@@ -251,13 +269,13 @@ impl Sim {
         })
     }
 
-    pub(crate) fn issue_air_movement(
+    pub(super) fn issue_air_movement(
         &mut self,
         house: HouseId,
         entities: &[SlotHandle],
         points: &[CellCoord],
         append: bool,
-        patrol: bool,
+        kind: OrderKind,
     ) -> bool {
         let Some(map) = self.map.as_ref() else {
             self.reject_move();
@@ -289,18 +307,23 @@ impl Sim {
                 self.clear_force_attack(entity);
             }
             let position = self.entities.positions[entity.slot as usize];
-            self.entities
+            let flight = self
+                .entities
                 .vector_bodies
                 .get_mut(entity.slot)
-                .expect("validated flight")
-                .waypoints_mut()
-                .expect("validated guidance")
-                .set_order(points, append, patrol, false, position);
-            self.entities
-                .vector_bodies
-                .get_mut(entity.slot)
-                .expect("validated flight")
-                .halted = false;
+                .expect("validated flight");
+            let attack_move = kind == OrderKind::AttackMove
+                && flight.service.is_none()
+                && self
+                    .weapons
+                    .template_has_weapon(self.entities.templates[entity.slot as usize]);
+            let route = flight.waypoints_mut().expect("validated guidance");
+            route.set_order(points, append, kind == OrderKind::Patrol, false, position);
+            if attack_move {
+                route.legs[usize::from(route.len - 1)] = crate::vector_body::Leg::Engage;
+            }
+            flight.halted = false;
+            flight.order_source = None;
         }
         self.movement.work.orders_accepted += 1;
         true
@@ -328,16 +351,14 @@ impl Sim {
             if self.air_waypoints(entity).is_none() {
                 continue;
             }
-            let flight = self
+            let body = self
                 .entities
                 .vector_bodies
                 .get_mut(entity.slot)
-                .expect("validated flight")
-                .waypoints_mut()
-                .expect("validated guidance");
-            flight.head = 0;
-            flight.len = 0;
-            flight.route = false;
+                .expect("validated flight");
+            body.order_source = None;
+            let flight = body.waypoints_mut().expect("validated guidance");
+            flight.clear_orders();
             flight.holding = self.entities.positions[entity.slot as usize].cell_floor();
         }
         self.movement.work.orders_accepted += 1;
@@ -368,6 +389,7 @@ impl Sim {
                 return true;
             }
             waypoints.set_order(&[target], false, false, true, position);
+            flight.order_source = None;
             flight.halted = false;
             return true;
         }

@@ -3,6 +3,46 @@
 
 use super::*;
 impl SceneVisuals {
+    pub(super) fn fallback_marker(
+        &mut self,
+        entity: &Entity,
+        entity_index: usize,
+        position: [f32; 3],
+        visual_alpha: &[Option<i64>],
+        terrain: Option<&TerrainIndex>,
+        ignore_fog: bool,
+    ) {
+        if !entity.blueprint_pending {
+            self.marker_samples
+                .push((self.sprites.instances.len(), entity_index));
+        }
+        let frame = if entity.blueprint_pending {
+            self.markers.blueprint()
+        } else {
+            self.markers
+                .frame(entity.facing, entity.identity.display_house())
+        };
+        let policy = self
+            .assets
+            .as_ref()
+            .and_then(|(config, _)| config.definition(entity.template_id));
+        self.sprites.instances.push(SpriteInstance {
+            entity: entity.handle,
+            frame,
+            position,
+            opacity: marker_opacity(entity, visual_alpha),
+            tint: [1.0; 3],
+            lighting: [1.0; 4],
+            primary: true,
+            pickable: policy.is_none_or(|def| def.pickable) || !entity.identity.identified(),
+            pick_through: policy.is_some_and(|def| def.pick_through),
+            band: depth_bias::band(entity, policy, terrain),
+            depth_offset: 0.0,
+            color_mask: [0; 3],
+            ignore_fog,
+        });
+    }
+
     pub(super) fn begin_observation(
         &mut self,
         frame: &RenderFramePacket,
@@ -32,6 +72,7 @@ impl SceneVisuals {
             self.effects.clear();
             self.emitters = Default::default();
             self.impact.reset();
+            self.flashes = Default::default();
             self.animation = Default::default();
             self.animation_pool = Default::default();
             self.debris = Default::default();
@@ -41,6 +82,7 @@ impl SceneVisuals {
         } else {
             self.effects.retain(|effect| effect.opacity(now) > 0.0);
         }
+        self.flashes.observe(frame);
         self.observe_gestures(host, frame);
     }
 }
@@ -69,7 +111,9 @@ pub(super) fn occupied_seat(
     let body = instances.last().expect("host body").clone();
     let mut position = std::array::from_fn(|i| body.position[i] + seat.offset[i] as f32 / 256.);
     // Never reconstruct an unseen approach cell for an opposing observer.
-    if assets.observer.is_none_or(|viewer| viewer == parent.house)
+    if assets
+        .observer
+        .is_none_or(|viewer| parent.identity.controlled_by(viewer))
         && let Some(id) = engine_sim::EntityId::from_wire(parent.handle.0)
         && let Some(status) = seat.entry_status
         && let Some((left, duration)) = sim.observe_status_remaining(id, status)

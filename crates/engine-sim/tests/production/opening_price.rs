@@ -76,6 +76,44 @@ fn powered_work_rates_round_trip_and_only_affect_remaining_work() {
 const HOUSE: ScopeTarget = ScopeTarget::House(HouseId(0));
 
 #[test]
+fn observing_a_new_order_is_bounded_owner_scoped_and_does_not_reprice_work_in_progress() {
+    let src = rules("House", 2000);
+    let compiled = compile_ini("pricing.ini", &src).unwrap();
+    let discount = compiled.symbols.counter("Discount").unwrap();
+    let mut s = setup_houses(&src, 2);
+    s.sim.step(&[request(&s)]).unwrap();
+    s.sim.step(&[add(HOUSE, discount, 1)]).unwrap();
+    let before = s.sim.state_hash();
+    let mut budget = 100;
+    for (house, expected) in [(0, [675, 30]), (1, [900, 40])] {
+        let amounts: Vec<_> = s
+            .sim
+            .observe_ability_costs(HouseId(house), s.ability, &mut budget)
+            .unwrap()
+            .map(|line| line.amount)
+            .collect();
+        assert_eq!(amounts, expected);
+    }
+    assert!(budget < 100);
+    assert!(
+        s.sim
+            .observe_ability_costs(HouseId(2), s.ability, &mut budget)
+            .is_err()
+    );
+    assert!(
+        s.sim
+            .observe_ability_costs(HouseId(0), s.ability, &mut 0)
+            .is_err()
+    );
+    assert_eq!(s.sim.state_hash(), before);
+    for _ in 0..5 {
+        s.sim.step(&[]).unwrap();
+    }
+    assert_eq!(units(&s), 1);
+    assert_eq!(money(&s), 1100);
+}
+
+#[test]
 fn each_order_freezes_all_lines_at_first_positive_work_even_without_cash() {
     for scope in ["Entity", "House"] {
         let src = rules(scope, 0);

@@ -39,11 +39,24 @@ pub struct RenderEntityView<'a> {
     pub blueprint_pending: bool,
     pub health: Option<(i64, i64)>,
     pub teleport_seq: Option<u64>,
+    /// A visible position discontinuity, without the count of prior jumps.
+    pub teleported_this_frame: bool,
     sim: &'a Sim,
     slot: SlotHandle,
 }
 
 impl RenderEntityView<'_> {
+    /// One sensor-authorized graphic, independent of the entity visibility check.
+    /// No target identifier, queue or intermediate route is returned.
+    pub fn observed_intent(
+        &self,
+        observer: HouseId,
+        budget: &mut usize,
+    ) -> Result<Option<crate::ObservedIntent>, crate::VisibilityError> {
+        self.sim
+            .observed_intent_slot(observer, self.slot, self, budget)
+    }
+
     pub fn aim_target(&self) -> Option<RenderAimTarget> {
         let target = self.sim.force_attack_target(self.slot).or_else(|| {
             self.sim
@@ -86,16 +99,18 @@ impl Sim {
             let health = self.rules.templates()[template.0 as usize]
                 .max_hp
                 .and_then(|max| self.entities.health.get(slot.slot).map(|&hp| (hp, max)));
+            let (teleport_seq, teleported_this_frame) = self.teleport_snapshot(slot);
             visitor(RenderEntityView {
                 entity: self.registry.id(slot).expect("registered live entity"),
                 pose: self.stored_spatial_pose(i),
                 facing: self.facing_slot(slot).expect("live entity"),
-                aim_facing: self.entities.aim_axes.get(slot.slot).map(|a| a.facing),
+                aim_facing: self.entities.aim_axes.get(slot.slot).and_then(|a| a.facing),
                 owner: self.entities.owners[i],
                 template,
                 blueprint_pending: self.topology_blueprint_pending(slot),
                 health,
-                teleport_seq: self.teleport_seq_slot(slot),
+                teleport_seq,
+                teleported_this_frame,
                 sim: self,
                 slot,
             });
@@ -173,6 +188,18 @@ impl Sim {
             .get(self.registry.get(id)?.slot)?;
         body.resume_on_landing.then_some(body.age)
     }
+    /// The same spatial anchor that an effect reads through FootprintCenter.
+    pub fn footprint_center_position(&self, id: EntityId) -> Option<Position> {
+        let entity = self.registry.get(id)?;
+        Some(
+            self.spatial
+                .center(
+                    self.template_slot(entity)?.0 as usize,
+                    self.spatial_pose_slot(entity)?,
+                )?
+                .position,
+        )
+    }
     pub fn spatial_pose(&self, id: EntityId) -> Option<SpatialPose> {
         self.spatial_pose_slot(self.registry.get(id)?)
     }
@@ -215,6 +242,12 @@ impl Sim {
             ScopeTarget::Global => SlotTarget::Global,
         })
     }
+    pub(crate) fn orders_blocked(&self, actor: SlotHandle) -> bool {
+        self.entities
+            .statuses
+            .active(actor)
+            .any(|id| self.rules.statuses[id.0 as usize].policy.block_orders)
+    }
     pub(crate) fn movement_entities(&self, entities: &[EntityId]) -> Vec<SlotHandle> {
         let invalid = SlotHandle {
             slot: MAX_ENTITIES as u32,
@@ -223,6 +256,7 @@ impl Sim {
         entities
             .iter()
             .map(|&id| self.registry.get(id).unwrap_or(invalid))
+            .filter(|&actor| actor == invalid || !self.orders_blocked(actor))
             .collect()
     }
     /// Live tag members in the same slot order as slot_handles, including contained entities.
@@ -261,13 +295,13 @@ impl Sim {
                 .entities
                 .vector_bodies
                 .get(entity.slot)
-                .and_then(|body| body.service)
+                .and_then(|body| body.service_lease())
                 .is_some_and(|lease| {
                     lease.phase == crate::air_flight::ServicePhase::Parked
                         && self
                             .rules
                             .queue_managers
-                            .get(lease.queue.0 as usize)
+                            .get(lease.assignment.0 as usize)
                             .and_then(|queue| queue.service)
                             .is_some_and(|service| service.off_map)
                 })
@@ -311,6 +345,13 @@ impl Sim {
         }
         self.surface_target_pose(target)
     }
+    /// Terrain only. Keep a bridge deck distinct from the water underneath.
+    pub(crate) fn surface_land(&self, node: engine_map::SurfaceNode) -> Option<u8> {
+        self.map
+            .as_ref()?
+            .surface_cell(node)
+            .map(|cell| cell.land_type)
+    }
     /// Resolve an explicit surface point, including authored surface 0.
     pub fn surface_target_pose(&self, target: SurfaceTarget) -> Option<SpatialPose> {
         let map = self.map.as_ref()?;
@@ -335,7 +376,21 @@ impl Sim {
         })
     }
     pub(crate) fn commit_spatial_pose(&mut self, entity: SlotHandle, pose: SpatialPose) {
+        self.commit_spatial_path(entity, pose, &[]);
+    }
+    pub(crate) fn commit_spatial_path(
+        &mut self,
+        entity: SlotHandle,
+        pose: SpatialPose,
+        crossed: &[Option<CellCoord>],
+    ) {
         let old = self.spatial_pose_slot(entity).expect("live entity");
+        if self.watches.is_some()
+            && !self.topology_blueprint_pending(entity)
+            && (old != pose || !crossed.is_empty())
+        {
+            self.watch_pose(entity, Some(old), Some(pose), crossed);
+        }
         let moved = old.position != pose.position;
         if self.fog.is_some()
             && moved

@@ -10,6 +10,8 @@ use crate::window::controls::{
 use engine_render_proto::{AimIntent, AimTarget};
 use std::time::{Duration, Instant};
 
+mod emphasis;
+
 const STYLE: &str = r"
 [TacticalFeedback]
 Message.Rejected=Denied
@@ -25,6 +27,7 @@ fn hud<'a>(
     groups: &'a ControlGroups,
 ) -> Hud<'a> {
     Hud {
+        health_numbers: false,
         style: scene.config().unwrap().tactical.as_ref().unwrap(),
         frame,
         groups,
@@ -180,6 +183,7 @@ fn feedback_reads_committed_waypoints_aim_priority_and_exact_expiry() {
             &camera,
             &hud(&scene, f, &groups),
             Orders {
+                scene: &scene,
                 sim: host.sim(),
                 terrain: &terrain,
                 selection,
@@ -363,6 +367,7 @@ fn gpu_tactical_group_route_hover_and_notices_stay_in_world_view() {
         &camera,
         &view,
         Orders {
+            scene: &scene,
             sim: host.sim(),
             selection: &selection,
             terrain: &TerrainIndex::new(host.terrain()),
@@ -506,7 +511,11 @@ fn rings_follow_mobile_selection_aim_and_owned_placement() {
             &BTreeSet::from([handle]),
             aim,
             preview,
-            [255; 3],
+            crate::window::controls::tactical::RangeContext {
+                config: scene.config().unwrap(),
+                sim: host.sim(),
+                examined: None,
+            },
         );
         geo.vertices.len()
     };
@@ -566,4 +575,43 @@ fn receipt_merge_debits_visibility_and_expiry_use_independent_clocks() {
     state.receipts(style, &frame, &[]);
     frame.fog = None;
     assert!(draw(&state, &frame).is_empty());
+}
+
+#[test]
+fn capture_notices_require_an_identified_ownership_change_and_do_not_repeat() {
+    let style = format!("{STYLE}Message.OwnershipGained.Depot=NOTICE:TEST|Recovered\n");
+    let (host, scene, _) = fixture_with(RULES, &style);
+    let groups = ControlGroups::default();
+    let current = host.snapshot_for(LOCAL_HOUSE, None);
+    let depot = Handle(id(&host, "Depot", 0).to_wire());
+    let now = Instant::now();
+    for (known, authorized) in [(false, true), (true, false), (true, true)] {
+        let mut state = Feedback::default();
+        let mut before = current.clone();
+        let mut after = current.clone();
+        after.frame += 1;
+        if known {
+            before
+                .entities
+                .iter_mut()
+                .find(|e| e.handle == depot)
+                .unwrap()
+                .identity = engine_render_proto::Identity::trusted(1);
+        } else {
+            before.entities.retain(|e| e.handle != depot);
+        }
+        if !authorized {
+            before.observer = Some(1);
+        }
+        let mut view = hud(&scene, &after, &groups);
+        for _ in 0..2 {
+            state.observe(view.style, &before, &after, &[], now);
+        }
+        state.append_text(&mut view, now, [0.; 2], None);
+        if known && authorized {
+            assert_eq!(labels(&view), ["Recovered"]);
+        } else {
+            assert!(labels(&view).is_empty());
+        }
+    }
 }

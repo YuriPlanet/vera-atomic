@@ -76,6 +76,8 @@ pub struct VoxelOverrides {
     pub orientation: Option<(u16, i16, i16)>,
     /// Presentation-only model-axis ground gradients scaled by 8192.
     pub ground_gradient: Option<[i16; 2]>,
+    /// Height above the local receiving plane in 1/256 cell. A stand-alone preview uses Z.
+    pub height_above_ground: Option<u32>,
     /// Body-relative presentation pitch and roll in 1/65536 turns.
     pub body_rock: Option<[i16; 2]>,
     pub firer: Option<(u32, u32)>,
@@ -90,6 +92,7 @@ struct MaterialKey {
     front_arc: Option<[u8; 2]>,
     image: String,
     palette: String,
+    primary_palette: Option<Box<str>>,
     palette_style: super::config::palette::PaletteStyle,
     hva: Option<String>,
     vpl: Option<String>,

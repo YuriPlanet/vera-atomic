@@ -12,7 +12,6 @@ pub(crate) use library::validate_library;
 type Sections = BTreeMap<(String, String), Section>;
 type ParsedArguments<'a> = Vec<(&'a str, Option<&'a str>)>;
 const META: &[&str] = &["Preset", "PresetSection", "PresetBinding", "PresetCompat"];
-const HOST_KINDS: &[&str] = &["Entity", "Ability", "Effect", "Locomotor"];
 
 struct Definitions {
     sections: Sections,
@@ -125,7 +124,11 @@ impl Defaults {
             (before, after)
         };
         for item in a.into_iter().chain(b) {
-            if (section.kind == "Entity" && key == "Abilities") || !result.contains(&item) {
+            if matches!(
+                (section.kind.as_str(), key),
+                ("Entity", "Abilities") | ("Event", "Effect") | ("Locomotor", "FollowupOffsets")
+            ) || !result.contains(&item)
+            {
                 result.push(item);
             }
         }
@@ -581,7 +584,7 @@ pub(super) fn expand(
     };
     let hosts: Vec<_> = sections
         .values()
-        .filter(|s| HOST_KINDS.contains(&s.kind.as_str()))
+        .filter(|s| super::schema::host_fields(&s.kind).is_some())
         .map(|s| (s.kind.clone(), s.name.clone()))
         .collect();
     for host in hosts {

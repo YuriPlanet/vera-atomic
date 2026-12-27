@@ -29,7 +29,7 @@ fn impact_requires_a_live_crossing_and_stops_on_repair_or_handle_reuse() {
         (50, 49, None, 0),
         (49, 26, Some(blast), 0),
     ] {
-        for reuse in [true, false] {
+        for reason in ["reuse", "healed", "masked"] {
             let mut pool = Pool::default();
             let mut entity = crate::window::visuals::runtime_tests::entity(4, tank, 0, 0);
             entity.health = Some(Gauge {
@@ -49,7 +49,8 @@ fn impact_requires_a_live_crossing_and_stops_on_repair_or_handle_reuse() {
                     template: tank,
                     pose: Some(pose(0, 0)),
                     hit: Hit {
-                        environmental: false,
+                        alerts_owner: true,
+                        alerts_ally: false,
                         previous: prev,
                         current: hp,
                         maximum: 100,
@@ -67,6 +68,7 @@ fn impact_requires_a_live_crossing_and_stops_on_repair_or_handle_reuse() {
                         Input {
                             frame: f,
                             cues,
+                            sim: None,
                             muzzles: &BTreeMap::new(),
                             bounds: Some(bounds)
                         }
@@ -84,10 +86,15 @@ fn impact_requires_a_live_crossing_and_stops_on_repair_or_handle_reuse() {
                 assert!(!item.frame.writes_depth());
             }
             frame.frame += 1;
-            if reuse {
-                frame.entities[0].handle = Handle((1 << 32) | 4)
-            } else {
-                frame.entities[0].health.as_mut().unwrap().current = 50
+            match reason {
+                "reuse" => frame.entities[0].handle = Handle((1 << 32) | 4),
+                "healed" => frame.entities[0].health.as_mut().unwrap().current = 50,
+                _ => {
+                    frame.entities[0].identity = engine_render_proto::Identity::Appearance {
+                        house: Some(0),
+                        manual_attack: true,
+                    }
+                }
             }
             assert!(run(&frame, &[]).is_empty());
         }
@@ -149,7 +156,8 @@ fn shared_damage_animation_filters_on_warhead_without_requiring_a_template_list(
                 template,
                 pose: Some(pose(i as i64, 0)),
                 hit: engine_render_proto::fx::Hit {
-                    environmental: false,
+                    alerts_owner: true,
+                    alerts_ally: false,
                     warhead: wh,
                     previous: 10,
                     current: 5,
@@ -165,6 +173,7 @@ fn shared_damage_animation_filters_on_warhead_without_requiring_a_template_list(
         Input {
             frame: &frame,
             cues: &cues,
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },

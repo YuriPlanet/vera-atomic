@@ -28,11 +28,14 @@ impl Transition {
     }
 }
 
+type RouteSample = (u64, Option<(u32, u32)>);
+
 #[derive(Default)]
 pub(super) struct Motion {
     frame: u64,
     side: u32,
     credit: BTreeMap<NodeId, (i64, u64)>,
+    routes: BTreeMap<NodeId, RouteSample>,
     pub(super) step: Option<bool>,
     pub(super) hover: crate::window::hover::Hover<(NodeId, Option<engine_schema::UiButtonId>)>,
     pub(super) power: BTreeMap<NodeId, super::power_bar::Bands>,
@@ -69,6 +72,18 @@ impl Motion {
             };
         }
         current
+    }
+
+    pub fn route_counts(
+        &mut self,
+        id: NodeId,
+        sample: impl FnOnce() -> Option<(u32, u32)>,
+    ) -> Option<(u32, u32)> {
+        let pair = self.routes.entry(id).or_insert((u64::MAX, None));
+        if pair.0 != self.frame {
+            *pair = (self.frame, sample());
+        }
+        pair.1
     }
 
     pub fn ticker(&mut self, id: NodeId, target: i64) -> i64 {

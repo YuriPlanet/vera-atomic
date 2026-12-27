@@ -100,6 +100,89 @@ fn neutral_structures_change_owner_only_while_occupied() {
 }
 
 #[test]
+fn passive_occupancy_never_stops_forced_fire_or_protects_a_hostile_tenant() {
+    for input in inputs() {
+        let (mut sim, s) = match_roster(input, 0, 5000, &[], 3);
+        let attacker = HouseId(1);
+        let neutral = HouseId(2);
+        sim.step(&[
+            spawn(&s, neutral, "NeutralMarker", 2, 2),
+            spawn(&s, neutral, "CAARMY01", 10, 10),
+            spawn(&s, PLAYER, "AMCV", 40, 40),
+            spawn(&s, attacker, "SMCV", 50, 40),
+            spawn(&s, attacker, "HTNK", 6, 10),
+        ])
+        .unwrap();
+        let find_any = |name: &str| {
+            sim.entities()
+                .find(|&e| sim.template(e) == s.template(name))
+                .unwrap()
+        };
+        let host = find_any("CAARMY01");
+        let gun = find_any("HTNK");
+        let hp = |sim: &Sim| sim.health(host).unwrap().0;
+        let full = hp(&sim);
+        tick(&mut sim, 100);
+        assert_eq!(hp(&sim), full);
+        sim.step(&[Command::ForceAttack {
+            house: attacker,
+            entities: vec![gun],
+            target: AbilityTarget::Entity(host),
+        }])
+        .unwrap();
+        for _ in 0..60 {
+            if hp(&sim) < full {
+                break;
+            }
+            tick(&mut sim, 1);
+        }
+        assert!(
+            hp(&sim) < full,
+            "a passive site must accept direct force fire"
+        );
+        sim.step(&[Command::Stop {
+            house: attacker,
+            entities: vec![gun],
+        }])
+        .unwrap();
+        tick(&mut sim, 30);
+        let damaged = hp(&sim);
+        tick(&mut sim, 100);
+        assert_eq!(hp(&sim), damaged);
+        sim.step(&[spawn(&s, PLAYER, "INIT", 11, 12)]).unwrap();
+        let rider = unit(&sim, &s, "INIT");
+        embark(&mut sim, &s, rider, host);
+        assert_eq!(sim.owner(host), Some(PLAYER));
+        // The arriving infantry may have drawn one shot before it boarded.
+        // Observe a new autonomous lock on the building after the cannon rearms.
+        sim.set_presentation_enabled(true);
+        let mut locked = false;
+        for _ in 0..120 {
+            sim.step(&[]).unwrap();
+            locked |= sim.presentation_events().iter().any(|e| {
+                matches!(
+                    e, engine_sim::PresentationEvent::WeaponFired { source, target: Some(id), .. }
+                    if *source == gun && *id == host
+                )
+            });
+            if locked && hp(&sim) < damaged {
+                break;
+            }
+        }
+        assert!(locked);
+        assert!(hp(&sim) < damaged, "occupied site has an enemy owner");
+        request(&mut sim, &s, host, "ExitCarrier");
+        tick(&mut sim, 5);
+        assert_eq!(sim.owner(host), Some(neutral));
+        sim.step(&[Command::Despawn { entity: rider }]).unwrap();
+        tick(&mut sim, 30);
+        let abandoned = hp(&sim);
+        tick(&mut sim, 100);
+        assert_eq!(hp(&sim), abandoned);
+    }
+}
+
+#[test]
 fn red_health_forces_evacuation_and_blocks_reoccupation() {
     let (mut sim, s) = economy(5, 5000, &[]);
     sim.step(&[
@@ -176,7 +259,24 @@ fn armored_port_counts_vehicles_and_keeps_their_real_weapons() {
         assert!(left > 20);
         assert!(sim.seat_origin(host, 0).is_some());
         let id = sim.seat_handle(host, 0).unwrap();
-        for _ in 0..90 {
+        let drive = engine_schema::StatusId(
+            s.iter()
+                .find(|x| x.kind == RuleKind::Status && x.name == "DrivingIn")
+                .unwrap()
+                .id,
+        );
+        let (driving, travel) = sim.observe_status_remaining(host, drive).unwrap();
+        assert_eq!(travel, 24);
+        assert_eq!(left - driving, 20);
+        for elapsed in 0..90 {
+            for (status, start) in [(blocked, left), (drive, driving)] {
+                let remaining = sim.observe_status_remaining(host, status).map(|(n, _)| n);
+                assert_eq!(
+                    remaining,
+                    start.checked_sub(elapsed).filter(|&n| n > 0),
+                    "every update must advance one tick, elapsed {elapsed}"
+                );
+            }
             if sim.observe_status_remaining(host, blocked).is_some() {
                 assert!(!sim.presentation_events().iter().any(|cue|matches!(cue,engine_sim::PresentationEvent::WeaponFired{source,..} if *source==host)));
             }

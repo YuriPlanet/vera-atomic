@@ -436,9 +436,8 @@ fn retail_smudge_body_frames_draw_in_each_theater() {
 #[test]
 fn skirmish_pack_actual_combat_cues_use_smudge_bindings() {
     use crate::session::SessionHost;
-    use engine_math::SimFixed;
     use engine_schema::{RuleSources, compile_layers};
-    use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget};
+    use engine_sim::{Command, HouseId, HouseSetup, InitialEntitySpawn, InitialScene, ScopeTarget};
 
     let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     for (attacker, projectile, target, require_destroyed) in [
@@ -475,17 +474,22 @@ fn skirmish_pack_actual_combat_cues_use_smudge_bindings() {
                 .collect(),
         )
         .unwrap();
-        let spawn = |name: &str, house: u32, x: i64| Command::Spawn {
+        // Install the target through real map placement. A spawned blueprint
+        // is not a building, even if its counters are edited afterwards.
+        let spawn = |name: &str, house: u32, x| InitialEntitySpawn {
             template: compiled.symbols.template(name).unwrap(),
             house: HouseId(house),
-            position: Position {
-                x: SimFixed::from_bits((x << 32) + (1_i64 << 31)),
-                y: SimFixed::from_bits((10_i64 << 32) + (1_i64 << 31)),
-            },
+            cell: CellCoord { x, y: 10 },
+            surface_id: 0,
+            facing: 0,
+            health_override: None,
         };
-        let setup = vec![spawn(attacker, 0, 10), spawn(target, 1, 14)];
-        let mut host = SessionHost::new(
-            map,
+        let scene = InitialScene {
+            spawns: vec![spawn(attacker, 0, 10), spawn(target, 1, 14)],
+            ..Default::default()
+        };
+        let mut host = SessionHost::new_shared_with_scene(
+            std::sync::Arc::new(map),
             compiled,
             vec![
                 HouseSetup {
@@ -493,32 +497,52 @@ fn skirmish_pack_actual_combat_cues_use_smudge_bindings() {
                     alliance: 0,
                 },
                 HouseSetup {
-                    side: 1,
+                    side: 5,
                     alliance: 1,
                 },
             ],
-            setup,
+            scene,
+            Vec::new(),
         )
         .unwrap();
-        if target == "GAPOWR" {
-            let building = host
-                .sim()
-                .entities()
-                .find(|&id| host.sim().template(id).is_some_and(|t| t.0 == target_id))
-                .unwrap();
-            let placed = host.symbols().counter("Placed").unwrap();
+        host.enable_presentation();
+        // Placed power plants are legal direct targets, exempt from auto-acquisition.
+        let attack = (target == "GAPOWR").then(|| {
+            let owned = |house| {
+                host.sim()
+                    .entities()
+                    .find(|&e| host.sim().owner(e) == Some(HouseId(house)))
+                    .unwrap()
+            };
+            let shooter = owned(0);
+            let plant = owned(1);
+            let object = ScopeTarget::Entity(plant);
+            assert_eq!(host.sim().is_blueprint_pending(plant), Some(false));
             host.step(&[Command::AddCounter {
-                target: ScopeTarget::Entity(building),
-                counter: placed,
+                target: object,
+                counter: host.symbols().counter("Placed").unwrap(),
                 delta: 1,
             }])
             .unwrap();
-        }
-        host.enable_presentation();
+            assert!(
+                host.sim()
+                    .has_tag(object, host.symbols().tag("PassiveTarget").unwrap())
+            );
+            assert!(
+                host.sim()
+                    .has_tag(object, host.symbols().tag("Combatant").unwrap())
+            );
+            Command::Attack {
+                house: HouseId(0),
+                entities: vec![shooter],
+                target: plant,
+            }
+        });
         let mut impact = false;
         let mut destroyed = false;
-        for _ in 0..1200 {
-            host.step(&[]).unwrap();
+        for tick in 0..1200 {
+            host.step(if tick == 0 { attack.as_slice() } else { &[] })
+                .unwrap();
             let snapshot = host.snapshot();
             for cue in snapshot.transient_fx.cues {
                 match cue.kind {
@@ -540,7 +564,10 @@ fn skirmish_pack_actual_combat_cues_use_smudge_bindings() {
                 break;
             }
         }
-        assert!(impact, "{attacker} did not produce {projectile} arrival");
+        assert!(
+            impact,
+            "{attacker} did not produce {projectile} arrival versus {target}"
+        );
         assert!(
             !require_destroyed || destroyed,
             "{attacker} versus {target} produced no expected destruction"

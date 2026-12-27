@@ -1,12 +1,14 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{Fields, IniError, array, effects, error, number};
+use super::{Fields, IniError, Rules, array, effects, error, number};
+use crate::visuals::voxel::HeightScale;
 
 pub(super) struct Shadow {
     pub shadow: bool,
     pub no_shadow: bool,
     pub shadow_index: u32,
+    pub shadow_scale: Option<HeightScale>,
     pub shadow_offset: [i32; 2],
     pub shadow_image: Option<String>,
     pub shadow_frame: u32,
@@ -19,6 +21,7 @@ pub(super) fn compile(
     line: usize,
     vxl: bool,
     disabled: bool,
+    (rules, index): (&Rules, usize),
 ) -> Result<Shadow, IniError> {
     let shadow_offset = if let Some((at, value)) = fields.remove("ShadowOffset") {
         let offset: [i32; 2] = array(source, section, at, "ShadowOffset", &value)?;
@@ -46,6 +49,42 @@ pub(super) fn compile(
             "ShadowIndex requires a VXL section below 64",
         ));
     }
+    let shadow_scale = if let Some((at, value)) = fields.remove("ShadowByHeight") {
+        let parse = || {
+            let mut values = value.split(',').map(str::trim);
+            let base: f32 = values.next()?.parse().ok()?;
+            let minimum: f32 = values.next()?.parse().ok()?;
+            let reference = match values.next() {
+                Some(height) => f32::from(height.parse::<u16>().ok()?),
+                None => {
+                    let motion = rules.templates().get(index)?.locomotor?;
+                    let vector = rules
+                        .locomotors
+                        .get(motion.0 as usize)?
+                        .vector_motion
+                        .as_ref()?;
+                    vector.preferred_height as f32 / (1u32 << 24) as f32
+                }
+            };
+            (values.next().is_none()
+                && vxl
+                && (shadow || no_shadow)
+                && reference > 0.
+                && (0.001..=1.).contains(&base)
+                && (0.001..=base).contains(&minimum))
+            .then_some(HeightScale {
+                base,
+                minimum,
+                reference,
+            })
+        };
+        Some(parse().ok_or_else(|| error(
+            source, section, at,
+            "ShadowByHeight needs a projected VXL shadow, base,minimum in 0.001..=1 and optional positive reference height in leptons (defaults to PreferredHeight)"
+        ))?)
+    } else {
+        None
+    };
     let shadow_image = fields.remove("ShadowImage").map(|(_, image)| image);
     let shadow_frame: u32 = number(fields, source, section, "ShadowFrame", 1)?;
     if shadow_image.as_ref().is_some_and(|image| image.is_empty())
@@ -63,6 +102,7 @@ pub(super) fn compile(
         shadow,
         no_shadow,
         shadow_index,
+        shadow_scale,
         shadow_offset,
         shadow_image,
         shadow_frame,

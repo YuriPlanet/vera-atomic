@@ -6,6 +6,10 @@ use crate::app::cncnet::{MatchConfig, map::MapParts, pack::Pack};
 use engine_map::retail::LoadedMap;
 use engine_sim::{InitialScene, ScopeTarget};
 
+mod opening;
+mod settings;
+use settings::Room;
+
 fn checked_spawn_count(current: usize, additional: usize) -> io::Result<usize> {
     current
         .checked_add(additional)
@@ -23,9 +27,9 @@ impl ScenarioSession {
         if config.players.is_empty() {
             return Err(io::Error::other("match has no local player").into());
         }
-        if config.players.len() > parts.player_limit {
-            return Err(io::Error::other("map player limit exceeded").into());
-        }
+        parts.validate_room(config)?;
+        let mut setup = Vec::new();
+        let room = Room::prepare(&pack, config, &mut setup)?;
         let mut houses: Vec<_> = config
             .players
             .iter()
@@ -60,10 +64,7 @@ impl ScenarioSession {
         };
         if let Some(r) = retail
             && let Some(name) = &r.section_template
-            && !config
-                .switches
-                .iter()
-                .any(|(key, on)| key == "bridgedestroy" && !on)
+            && room.destroy_bridges
         {
             let template = pack
                 .compiled
@@ -86,6 +87,10 @@ impl ScenarioSession {
         let mut occupied = BTreeSet::new();
         for spawn in &initial.spawns {
             let def = &pack.compiled.rules.templates()[spawn.template.0 as usize];
+            if spawn.surface_id != 0 || def.occupancy == engine_schema::CellOccupancy::NonExclusive
+            {
+                continue;
+            }
             for &(dx, dy) in if def.footprint.is_empty() {
                 &[(0, 0)][..]
             } else {
@@ -98,211 +103,10 @@ impl ScenarioSession {
                 }
             }
         }
-        let mut used = BTreeSet::new();
-        let mut starts = Vec::new();
-        // Reserve explicit starts before selecting automatic ones.
-        for p in &config.players {
-            if let Some(start) = p.start
-                && (start >= parts.player_limit
-                    || !parts.starts.contains_key(&start)
-                    || !used.insert(start))
-            {
-                return Err(io::Error::other("invalid or duplicate starting waypoint").into());
-            }
-        }
-        for p in &config.players {
-            let index = if let Some(start) = p.start {
-                start
-            } else {
-                let index = *parts
-                    .starts
-                    .keys()
-                    .find(|i| !used.contains(i))
-                    .ok_or_else(|| io::Error::other("not enough starting waypoints"))?;
-                used.insert(index);
-                index
-            };
-            let cell = parts.starts[&index];
-            if map.is_playable(cell) != Some(true) {
-                return Err(io::Error::other("starting waypoint outside playable map").into());
-            }
-            if starts.contains(&cell) {
-                return Err(io::Error::other("starting waypoint cells overlap").into());
-            }
-            starts.push(cell);
-        }
-        let money = pack.money_counter()?;
-        let def = &pack.compiled.rules.counters()[money.0 as usize];
-        if !(def.min..=def.max).contains(&i64::from(config.credits)) {
-            return Err(
-                io::Error::other("MoneyCounter must be House scoped and accept Credits").into(),
-            );
-        }
-        let delta = i64::from(config.credits)
-            .checked_sub(def.initial)
-            .ok_or_else(|| io::Error::other("MoneyCounter delta overflow"))?;
-        let mut setup = Vec::new();
-        let drops = config
-            .switches
-            .iter()
-            .any(|(key, on)| key == "crates" && *on);
-        // Serialize room choices as ordinary initial commands, before any grants.
-        // An absent switch inherits the authored default, including in headless runs.
-        for (key, name) in &pack.room_counters {
-            let counter =
-                pack.compiled.symbols.counter(name).ok_or_else(|| {
-                    io::Error::other(format!("unknown room switch counter {name}"))
-                })?;
-            let def = &pack.compiled.rules.counters()[counter.0 as usize];
-            let (min, max, choice) = if key == "techlevel" {
-                (1, 10, config.tech_level.map(i64::from))
-            } else {
-                (
-                    0,
-                    1,
-                    config
-                        .switches
-                        .iter()
-                        .find(|(k, _)| k == key)
-                        .map(|(_, on)| i64::from(*on)),
-                )
-            };
-            if def.scope != engine_schema::Scope::Global || (def.min, def.max) != (min, max) {
-                return Err(io::Error::other(format!(
-                    "room setting {name} must be a Global {min}..{max} counter"
-                ))
-                .into());
-            }
-            if let Some(value) = choice {
-                let delta = value - def.initial;
-                if delta != 0 {
-                    setup.push(Command::AddCounter {
-                        target: ScopeTarget::Global,
-                        counter,
-                        delta,
-                    });
-                }
-            }
-        }
-        if drops && let Some(name) = &pack.seed_counter {
-            let counter = pack
-                .compiled
-                .symbols
-                .counter(name)
-                .ok_or_else(|| io::Error::other("unknown SeedCounter"))?;
-            let def = &pack.compiled.rules.counters()[counter.0 as usize];
-            if def.scope != engine_schema::Scope::Global
-                || def.initial != 0
-                || def.max < i64::from(config.seed)
-            {
-                return Err(io::Error::other(
-                    "SeedCounter must be Global with initial zero and accept Seed",
-                )
-                .into());
-            }
-            setup.push(Command::AddCounter {
-                target: ScopeTarget::Global,
-                counter,
-                delta: i64::from(config.seed),
-            });
-        }
-        let mut spawn_count =
-            checked_spawn_count(initial.spawns.len(), usize::from(retail.is_some()))?;
-        for (house, player) in config.players.iter().enumerate() {
-            setup.push(Command::AddCounter {
-                target: ScopeTarget::House(HouseId(house as u32)),
-                counter: money,
-                delta,
-            });
-            let side = pack.side(player.side)?;
-            let bases = config
-                .switches
-                .iter()
-                .find(|(name, _)| name == "bases")
-                .is_none_or(|(_, v)| *v);
-            let mut names = Vec::new();
-            if bases {
-                names.extend(side.base.iter().map(String::as_str));
-            }
-            let base_count = names.len();
-            if config.unit_count > 0
-                && (side.units.is_empty() || side.units.iter().any(String::is_empty))
-            {
-                return Err(io::Error::other("UnitCount requires a nonempty Units list").into());
-            }
-            for i in 0..config.unit_count as usize {
-                names.push(&side.units[i % side.units.len()]);
-            }
-            spawn_count = checked_spawn_count(spawn_count, names.len())?;
-            let origin = starts[house];
-            let mut candidates: Vec<CellCoord> = Vec::new();
-            let bounds = map
-                .bounds()
-                .ok_or_else(|| io::Error::other("map has no bounds"))?;
-            let min = bounds.min();
-            let max_x = i64::from(min.x) + bounds.width() as i64 - 1;
-            let max_y = i64::from(min.y) + bounds.height() as i64 - 1;
-            let radius_limit = (i64::from(origin.x) - i64::from(min.x))
-                .max(max_x - i64::from(origin.x))
-                .max(i64::from(origin.y) - i64::from(min.y))
-                .max(max_y - i64::from(origin.y)) as i32;
-            // Visit each perimeter once, in a stable square spiral.
-            'rings: for radius in 0i32..=radius_limit {
-                if names.is_empty() {
-                    break;
-                }
-                let offsets = (-radius..=radius)
-                    .map(|dx| (dx, -radius))
-                    .chain((-radius + 1..=radius).map(|dy| (radius, dy)))
-                    .chain((-radius..radius).rev().map(|dx| (dx, radius)))
-                    .chain((-radius + 1..radius).rev().map(|dy| (-radius, dy)));
-                for (dx, dy) in offsets {
-                    let Some(x) = origin.x.checked_add(dx) else {
-                        continue;
-                    };
-                    let Some(y) = origin.y.checked_add(dy) else {
-                        continue;
-                    };
-                    let cell = CellCoord { x, y };
-                    if starts
-                        .iter()
-                        .enumerate()
-                        .any(|(i, start)| i != house && *start == cell)
-                    {
-                        continue;
-                    }
-                    if map.is_playable(cell) == Some(true)
-                        && map.cell(cell).is_some_and(|t| t.allows_surface(1))
-                        && !occupied.contains(&cell)
-                        && (side.base_spacing == 1
-                            || candidates.iter().take(base_count).all(|other| {
-                                other.x.abs_diff(cell.x).max(other.y.abs_diff(cell.y))
-                                    >= side.base_spacing
-                            }))
-                    {
-                        candidates.push(cell);
-                    }
-                    if candidates.len() >= names.len() {
-                        break 'rings;
-                    }
-                }
-            }
-            if candidates.len() < names.len() {
-                return Err(io::Error::other("not enough free starting cells").into());
-            }
-            for (name, cell) in names.into_iter().zip(candidates) {
-                let template = pack.starting_template(name)?;
-                occupied.insert(cell);
-                setup.push(Command::Spawn {
-                    template,
-                    house: HouseId(house as u32),
-                    position: Position {
-                        x: center_coordinate(cell.x),
-                        y: center_coordinate(cell.y),
-                    },
-                });
-            }
-        }
+        let starts = parts.starting_cells(config, |cell| map.is_playable(cell) == Some(true))?;
+        let reserved = checked_spawn_count(initial.spawns.len(), usize::from(retail.is_some()))?;
+        let added = opening::assemble(&pack, config, &room, &map, &starts, occupied, &mut setup)?;
+        let spawn_count = checked_spawn_count(reserved, added)?;
         if let Some(retail) = retail {
             let position = setup
                 .iter()
@@ -326,7 +130,9 @@ impl ScenarioSession {
                 &pack.compiled,
                 position,
             )?);
-            if drops && let Some(name) = &pack.crate_seed {
+            if room.crates
+                && let Some(name) = &pack.crate_seed
+            {
                 let template = pack
                     .compiled
                     .symbols
@@ -350,8 +156,11 @@ impl ScenarioSession {
             }
         }
         let anchor = (starts[0].x, starts[0].y);
+        let binding = pack.room_counters.get("alliesallowed").map(String::as_str);
+        let host = SessionHost::new_shared_with_scene(map, pack.compiled, houses, initial, setup)?;
+        config.validate_diplomacy(&host, binding)?;
         Ok(Self {
-            host: SessionHost::new_shared_with_scene(map, pack.compiled, houses, initial, setup)?,
+            host,
             waypoints: [anchor; 3],
             #[cfg(feature = "window")]
             retail_plan: plan,
@@ -385,7 +194,7 @@ mod tests {
         imported.objects.structures[0].owner = "Special".into();
         let parts = map::extract(b"[Basic]\nMaxPlayer=2\n[Waypoints]\n0=1001\n1=2007\n").unwrap();
         let config = cncnet::parse(
-            "[Settings]\nAIPlayers=1\nUnitCount=2\nCredits=3456\n[HouseHandicaps]\nMulti2=1\n",
+            "[Settings]\nAIPlayers=1\nUnitCount=2\nCredits=3456\n[SpawnLocations]\nMulti1=0\n[HouseHandicaps]\nMulti2=1\n",
             "",
         )
         .unwrap();
@@ -448,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn blocked_start_keeps_camera_anchor_and_places_unit_nearby() {
+    fn blocked_start_keeps_camera_anchor_and_places_base_nearby() {
         let mut imported = super::super::retail_scene::tests::fixture();
         let anchor = CellCoord { x: 1, y: 1 };
         imported.map = StaticMap::from_cells(
@@ -465,12 +274,12 @@ mod tests {
         )
         .unwrap();
         let parts = map::extract(b"[Waypoints]\n0=1001\n").unwrap();
-        let config = cncnet::parse("[Settings]\nBases=No\nUnitCount=1\n", "").unwrap();
+        let config = cncnet::parse("[Settings]\nBases=Yes\nUnitCount=0\n", "").unwrap();
         let pack = Pack::read(&sample(), &parts.typed_layer, 1).unwrap();
         let session = ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
         assert_eq!(session.waypoints()[0], (1, 1));
         let sim = session.host.sim();
-        let template = session.host.symbols().template("GTNK").unwrap();
+        let template = session.host.symbols().template("AMCV").unwrap();
         let unit = sim
             .entities()
             .find(|&entity| sim.template(entity) == Some(template))
@@ -594,7 +403,7 @@ mod tests {
 
     #[test]
     fn room_supply_uses_human_count_and_replayable_seed() {
-        for (setting, count) in [("", 0), ("Crates=No", 0), ("Crates=Yes", 1)] {
+        for (setting, count) in [("", 1), ("Crates=No", 0), ("Crates=Yes", 1)] {
             let mut imported = super::super::retail_scene::tests::fixture();
             imported.objects.structures[0].owner = "Special".into();
             let parts =
@@ -655,7 +464,14 @@ mod tests {
         let session = ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
         let sim = session.host.sim();
         let mut seen = Vec::<CellCoord>::new();
-        for name in ["AMCV", "SMCV", "PCV", "GTNK"] {
+        // Seed zero selects the second eligible main product from the three groups.
+        assert_eq!(
+            sim.entities()
+                .filter(|&e| sim.owner(e) == Some(HouseId(0)))
+                .count(),
+            4
+        );
+        for name in ["AMCV", "SMCV", "PCV", "HTNK"] {
             let template = session.host.symbols().template(name).unwrap();
             let unit = sim
                 .entities()
@@ -712,3 +528,6 @@ mod tests {
 
 #[cfg(test)]
 mod map_tests;
+
+#[cfg(test)]
+mod opening_tests;

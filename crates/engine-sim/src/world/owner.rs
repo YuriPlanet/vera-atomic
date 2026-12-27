@@ -45,6 +45,7 @@ impl Sim {
             );
         }
         self.transfer_map_sources(entity, old, house);
+        self.cancel_transferred_receipts(entity);
         let releases = self.detach_releases(entity);
         self.retire_entity_operations(entity, false, &releases);
         self.forget_weapon_operations(entity);
@@ -52,6 +53,7 @@ impl Sim {
         self.clear_force_attack(entity);
         self.cancel_combat_movement(entity);
         self.invalidate_service_clients(entity);
+        self.entities.retire_visit(entity);
         self.entities.rally_points.remove(entity.slot);
         self.auto_production.unmount(old, entity);
         let mut tags: Vec<_> = self.entities.entity_components[slot]
@@ -66,6 +68,10 @@ impl Sim {
         for tag in tags {
             self.house_tags.change(old, tag, false);
             self.house_tags.change(house, tag, true);
+            if let Some(w) = &mut self.watches {
+                w.owned(old, tag);
+                w.owned(house, tag);
+            }
             self.auto_production.wake_tag(old, tag);
             self.auto_production.wake_tag(house, tag);
         }
@@ -73,6 +79,7 @@ impl Sim {
         self.change_product_count(old, self.entities.templates[slot], -1);
         self.change_product_count(house, self.entities.templates[slot], 1);
         self.entities.owners[slot] = house;
+        self.watch_identity_change(entity);
         self.movement.set_lease_house(entity, house);
         self.mount_auto_production(entity, self.entities.templates[slot], house);
         self.mount_house_factory(entity, self.entities.templates[slot], house);

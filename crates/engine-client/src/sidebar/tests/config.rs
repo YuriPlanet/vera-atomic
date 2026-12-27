@@ -189,3 +189,86 @@ fn panel_reconfiguration_preserves_name_when_order_or_membership_changes() {
     let after = sidebar.reconfigured(config);
     assert_eq!(after.active_panel(), after.panel_id("Preview").unwrap());
 }
+
+#[test]
+fn extended_tips_resolve_queue_duration_and_match_all_rated_deltas() {
+    use std::{collections::BTreeMap, path::Path};
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let paths = engine_schema::RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let compiled = engine_schema::compile_layers(&paths.layers().collect::<Vec<_>>()).unwrap();
+    let ui = crate::ini::read_bundle(&pack.join("sidebar.ini"), 1024 * 1024).unwrap();
+    let compile =
+        |s: &str| SidebarConfig::compile("sidebar.ini", s, &compiled.rules, &compiled.symbols);
+    let config = compile(&ui).unwrap();
+    assert_eq!(config.price_counter, compiled.symbols.counter("Money"));
+    assert!(config.extended_tips);
+    // Test-only consistency check reads the actual naked or preset arguments.
+    // Runtime tooltips never execute or inspect gameplay expressions.
+    let mut rated = BTreeMap::new();
+    for layer in paths.layers() {
+        let mut object = None;
+        for raw in layer.text.lines() {
+            let line = raw.split(';').next().unwrap().trim();
+            if line.starts_with('[') {
+                object = line
+                    .strip_prefix("[Entity:")
+                    .and_then(|s| s.strip_suffix(']'))
+                    .and_then(|s| compiled.symbols.template(s));
+            } else if let Some(template) = object {
+                for part in line.split(['(', ',', ')', '.']) {
+                    for (key, sign) in [("Supply=", 1), ("Demand=", -1)] {
+                        if let Some(n) = part
+                            .trim()
+                            .strip_prefix(key)
+                            .and_then(|s| s.parse::<i32>().ok())
+                        {
+                            rated.insert(template.0, n * sign);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut checked = 0;
+    for button in &config.buttons {
+        let Some(output) = button.output else {
+            continue;
+        };
+        let id = button.ability().unwrap();
+        let ability = &compiled.rules.abilities[id.0 as usize];
+        let actual = button.production_stats.as_deref().unwrap_or("");
+        assert_eq!(
+            actual.contains("Power "),
+            rated.contains_key(&output),
+            "{}",
+            button.label
+        );
+        if let Some(n) = rated.get(&output) {
+            assert!(
+                actual.starts_with(&format!("Power {n:+}  Time ")),
+                "{}: {actual}",
+                button.label
+            );
+            checked += 1;
+        }
+        if let Some(ticks) = ability.charge_time.filter(|n| *n > 0)
+            && button.manager.is_some()
+        {
+            let seconds = (ticks as u64).div_ceil(15);
+            assert!(actual.ends_with(&format!("Time {}:{:02}", seconds / 60, seconds % 60)));
+        }
+    }
+    assert_eq!(checked, 44);
+    for chars in ["n/a", "-999999999999999999"] {
+        assert!(
+            compile(&ui.replace("DisplayDelta=+200", &format!("DisplayDelta={chars}"))).is_err()
+        );
+    }
+    for (from, to) in [
+        ("PriceCounter=Money", "PriceCounter=Invalid"),
+        ("ExtendedTips=yes", "ExtendedTips=maybe"),
+        ("DeltaLabel=Power", ""),
+    ] {
+        assert!(compile(&ui.replace(from, to)).is_err());
+    }
+}

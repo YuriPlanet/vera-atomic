@@ -320,7 +320,7 @@ fn losing_a_provider_invalidates_visibility_and_the_authorization_gate() {
         .replace("Cond_ValueGTE(Counter(OwnerHouse,Gate),1)","Cond_OwnerHasEntityWithTag(Caster)")
         .replace("TriggerMode=Active","Subject=House\nGrantTag=GrantKey\nTriggerMode=Active\nStartCondition=Cond_HasTag(OwnerHouse,GrantKey)")
         .replace("Effect=Eff_ApplyStatus(Self,Window)","Effect=Eff_SetTag(OwnerHouse,GrantKey,true)")
-        +"[Tag:GrantKey]\n[Event:Withdraw]\nGlobal=yes\nEvent=OnHouseTagLost(Caster)\nEffect=Eff_SetTag(OwnerHouse,GrantKey,false)\n";
+        +"[Tag:GrantKey]\n[Event:Withdraw]\nGlobal=yes\nEvent=OnHouseTagChanged(Caster,Lost)\nEffect=Eff_SetTag(OwnerHouse,GrantKey,false)\n";
     let (mut host, mut state, ids) = with_rules(&rules, UI);
     let button = id(&state, "Timed");
     let hidden = id(&state, "Hidden");

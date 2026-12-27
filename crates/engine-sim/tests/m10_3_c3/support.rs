@@ -15,6 +15,9 @@ use engine_sim::{
 pub(crate) const LAYER: &str = r#"
 [Tag:HostPriority]
 
+[Effect:C3Impact]
+Op=Eff_DealDamage(Target,15,Warhead=SA)
+
 [Counter:C3Wallet]
 Scope=House
 Min=0
@@ -46,7 +49,8 @@ RequireTags=OpenCarrier
 
 [CastStep:TakeHostTarget]
 Input=Entity
-ApproachAdjacent=yes
+Context=yes
+Approach=Adjacent
 TargetFilter=CarrierFilter
 Effects=Eff_TransferOwner(Target,CasterHouse)
 
@@ -95,7 +99,7 @@ TargetFilter=GroundCombatants
 TriggerMode=Auto
 SearchArea=C3Range6Priority
 Cooldown=100
-Effects=SA15Hit,Eff_SearchArea(TargetCell,DirectImpact,SA15Hit)
+Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
 
 [Entity:C3FocusCarrier]
 Vitality.MaxHP=100000
@@ -118,7 +122,7 @@ TargetFilter=AirCombatants
 TriggerMode=Auto
 SearchArea=C3Range6Air
 Cooldown=20
-Effects=SA15Hit,Eff_SearchArea(TargetCell,DirectImpact,SA15Hit)
+Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
 
 [Entity:C3Flak]
 Vitality.MaxHP=100000
@@ -167,7 +171,7 @@ Effect=Eff_RemoveStatus(Self,FireLock)
 TriggerMode=Auto
 SearchArea=C3Range1Ground
 Cooldown=100
-Effects=SA15Hit
+Effects=C3Impact
 
 [Ability:C3ChargedShot]
 TriggerMode=Auto
@@ -176,7 +180,7 @@ ChargeTime=4
 Cooldown=20
 CostMode=Prepay
 Cost=C3Wallet(30)
-Effects=SA15Hit,Eff_SearchArea(TargetCell,DirectImpact,SA15Hit)
+Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
 
 [Ability:C3PortShot]
 TriggerMode=Auto
@@ -185,7 +189,7 @@ ChargeTime=60
 Cooldown=20
 CostMode=Prepay
 Cost=C3Wallet(30)
-Effects=SA15Hit,Eff_SearchArea(TargetCell,DirectImpact,SA15Hit)
+Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
 
 [Entity:C3AuthCarrier]
 Vitality.MaxHP=100000

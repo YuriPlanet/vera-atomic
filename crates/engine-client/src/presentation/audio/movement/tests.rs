@@ -37,7 +37,7 @@ fn unit(handle: u64, template_id: u32, x: i64) -> Entity {
         layer: Layer::Ground,
         surface_id: 0,
         facing: 0,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         template_id,
         blueprint_pending: false,
         health: None,
@@ -123,4 +123,21 @@ fn visibility_teleports_and_epoch_changes_never_replay_motion() {
     let mut reloaded = MovementAudio::default();
     let still_moving = frame(9, 1, vec![unit((1 << 32) | 1, mcv, 90)]);
     assert!(reloaded.observe(&config, &stale, &still_moving).is_empty());
+}
+
+#[test]
+fn short_halts_do_not_restart_the_same_episode() {
+    let (mut c, _, _) = fixture();
+    c.move_hold_frames = 3;
+    let mut audio = MovementAudio::default();
+    let mut before = frame(0, 0, vec![unit(1, 0, 0)]);
+    audio.prime(&c, &before);
+    for x in [1, 1, 1, 1, 2, 2, 2, 2, 2, 3] {
+        let now = frame(before.frame + 1, 0, vec![unit(1, 0, x)]);
+        assert_eq!(
+            audio.observe(&c, &before, &now).len(),
+            usize::from(matches!(now.frame, 1 | 10))
+        );
+        before = now;
+    }
 }

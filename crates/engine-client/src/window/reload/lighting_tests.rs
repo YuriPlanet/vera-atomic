@@ -14,7 +14,7 @@ struct EmptySource;
 #[test]
 fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
     use crate::window::visuals::runtime_tests::Practice;
-    let (mut reload, active) = super::tests::sandbox();
+    let (mut reload, active) = super::tests::scenario();
     let host = &active.host;
     let mut frame = host.snapshot();
     let text = "[Visual:Scout]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Layer:Scout:Build]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nIdle.Frames=4\nPlayback=Once\n";
@@ -38,13 +38,11 @@ fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
     let candidate = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
-                ),
+                rules: super::tests::rule(super::tests::BASE),
                 visuals: visual_file(&changed),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &frame,
@@ -78,7 +76,7 @@ fn visual_file(text: &str) -> Option<IniFile> {
 }
 
 fn prepare_candidate(
-    reload: &SandboxReload,
+    reload: &ScenarioReload,
     host: &crate::session::SessionHost,
     frame: &RenderFramePacket,
     visuals: &SceneVisuals,
@@ -86,11 +84,11 @@ fn prepare_candidate(
 ) -> Result<PreparedReload, Box<dyn Error>> {
     reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n"),
+            rules: super::tests::rule(super::tests::BASE),
             visuals: text.and_then(visual_file),
             ..Default::default()
         },
-        CurrentSandbox {
+        CurrentScenario {
             terrain: None,
             host,
             frame,
@@ -109,7 +107,7 @@ fn prepare_candidate(
 
 #[test]
 fn paused_f5_relights_and_removing_section_restores_neutral() {
-    let (mut reload, active) = super::tests::sandbox();
+    let (mut reload, active) = super::tests::scenario();
     let host = &active.host;
     let frame = host.snapshot();
     let frame_number = frame.frame;

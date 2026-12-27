@@ -181,8 +181,11 @@ impl Sim {
         if cells.len() > 1 {
             self.movement.mark_footprint_anchor(entity, center);
         }
+        let template = self.entities.templates[entity.slot as usize];
+        let openings = &self.rules.templates()[template.0 as usize].footprint_passable;
         for &cell in cells.iter().filter(|&&cell| cell != center) {
-            self.movement.occupy_extra(entity, cell);
+            let passable = openings.contains(&(cell.x - center.x, cell.y - center.y));
+            self.movement.occupy_extra(entity, cell, passable);
         }
         self.refresh_zone_structure(entity);
     }
@@ -296,6 +299,9 @@ impl Sim {
     }
     pub(crate) fn remove_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
+        if self.watches.is_some() {
+            self.watch_pose(entity, Some(pose), None, &[]);
+        }
         let i = entity.slot as usize;
         self.fog_sight(
             self.entities.owners[i],
@@ -311,6 +317,9 @@ impl Sim {
     }
     pub(crate) fn insert_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
+        if self.watches.is_some() {
+            self.watch_pose(entity, None, Some(pose), &[]);
+        }
         let i = entity.slot as usize;
         self.fog_sight(
             self.entities.owners[i],
@@ -343,6 +352,9 @@ impl Sim {
 
     fn activate_plan(&mut self, entity: SlotHandle, position: Position) {
         let i = entity.slot as usize;
+        if self.watches.is_some() {
+            self.watch_pose(entity, None, Some(self.stored_spatial_pose(i)), &[]);
+        }
         self.set_topology_state(entity, TopologyState::default());
         if self.rules.templates()[self.entities.templates[i].0 as usize]
             .production_requires_placement
@@ -404,13 +416,16 @@ impl Sim {
                 TopologyOp::Release { .. } | TopologyOp::Exit { .. } => {
                     if matches!(op, TopologyOp::Release { .. })
                         && let Some(Parent::Container(host)) = self.topology_state(entity).parent
-                        && let Some(pass) = self
+                    {
+                        self.record_airborne_exit(host, entity);
+                        if let Some(pass) = self
                             .entities
                             .vector_bodies
                             .get_mut(host.slot)
                             .and_then(|body| body.waypoints_mut()?.pass.as_mut())
-                    {
-                        pass.remaining = pass.limit + 1;
+                        {
+                            pass.remaining = pass.limit + 1;
+                        }
                     }
                     self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! A-group baseline scenarios using real pack and sandbox definitions.
+//! A-group baseline scenarios using the real skirmish pack and focused INI overrides.
 
 use super::fixtures::*;
 use super::harness::Harness;
@@ -52,7 +52,12 @@ pub(super) fn htnk_cannon_arc(c: &Compilation) -> Vec<String> {
         spawn(&h.symbols, 0, "HTNK", 8, 16),
         spawn(&h.symbols, 1, "GTNK", 13, 16),
     ]);
-    h.idle(60);
+    let mut shells = 0;
+    for _ in 0..60 {
+        h.idle(1);
+        shells += h.ids("RhinoShell").len();
+    }
+    assert!(shells > 0, "the gun never produced a projectile");
     h.rows
 }
 
@@ -156,20 +161,6 @@ pub(super) fn ifv_tracking(c: &Compilation) -> Vec<String> {
         spawn(&h.symbols, 1, "HTNK", 14, 12),
     ]);
     h.idle(80);
-    h.rows
-}
-
-pub(super) fn sandbox_timed_arc(c: &Compilation) -> Vec<String> {
-    let scene = InitialScene {
-        replace_resource_cells: vec![resource(&c.symbols, "OreField")],
-        ..InitialScene::default()
-    };
-    let mut h = Harness::new(c, flat_map(32, 32), &scene);
-    h.step(&[
-        spawn(&h.symbols, 0, "HeavyTank", 8, 8),
-        spawn(&h.symbols, 1, "TargetVehicle", 11, 8),
-    ]);
-    h.idle(40);
     h.rows
 }
 

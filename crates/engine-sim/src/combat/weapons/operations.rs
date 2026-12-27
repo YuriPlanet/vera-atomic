@@ -19,6 +19,7 @@ pub(super) enum WeaponFinish {
 
 #[derive(Default)]
 pub(super) struct WeaponOperations {
+    pub(super) channels: super::sustain::Channels,
     entries: DenseSparseSet<(u32, Vec<(u32, OperationHandle)>)>,
     active: BitSet,
     cursor: Option<(u32, u32)>,
@@ -303,7 +304,13 @@ impl Sim {
         let Some(trigger) = record.trigger.weapon() else {
             return Ok(false);
         };
-        self.validate_weapon_trigger(trigger, record.ability, record.initiator_house, budget)
+        self.validate_weapon_trigger(
+            trigger,
+            record.ability,
+            record.initiator_house,
+            self.channel_for(operation),
+            budget,
+        )
     }
 
     fn capture_weapon_observation(
@@ -425,11 +432,14 @@ impl Sim {
             self.set_ability_cooldown(shooter, ability, delay);
         }
         if let Some(state) = self.entities.aim_axes.get_mut(shooter.slot) {
-            let axis = self.rules.templates()[template.0 as usize]
-                .aim
-                .expect("mounted axis");
-            state.return_at = self.frame.saturating_add(u64::from(axis.hold_frames));
-            state.tracking = delay.and_then(|_| {
+            if let Some(axis) = self.rules.templates()[template.0 as usize].aim {
+                state.return_at = self.frame.saturating_add(u64::from(axis.hold_frames));
+            }
+            let tracks = state.facing.is_some()
+                || self.rules.templates()[template.0 as usize]
+                    .track_body
+                    .contains(&ability);
+            state.tracking = delay.filter(|_| tracks).and_then(|_| {
                 let trigger = match finish {
                     WeaponFinish::Immediate(shot, _) => shot.trigger(),
                     WeaponFinish::Operation(_, _) => operation?.trigger.weapon()?,
@@ -478,6 +488,34 @@ impl Sim {
         ability: AbilityId,
         operation: OperationHandle,
     ) -> bool {
+        let def = &self.rules.abilities[ability.0 as usize];
+        if let Some(channel) = def.activation.sustain {
+            let Some(target) = self
+                .operation_store
+                .get(operation)
+                .and_then(|r| r.trigger.weapon())
+                .and_then(|w| w.target.entity())
+            else {
+                return false;
+            };
+            if !self.weapons.operations.channels.reserve(
+                target,
+                channel.key.unwrap_or(ability),
+                operation,
+            ) {
+                self.reject_ability(crate::AbilityDiagnosticKind::CaptureBudget);
+                return false;
+            }
+            if !self
+                .weapons
+                .operations
+                .insert(shooter, ability.0, operation)
+            {
+                self.weapons.operations.channels.remove(target, operation);
+                return false;
+            }
+            return true;
+        }
         self.weapons
             .operations
             .insert(shooter, ability.0, operation)
@@ -489,6 +527,18 @@ impl Sim {
         ability: AbilityId,
         operation: OperationHandle,
     ) {
+        if self.rules.abilities[ability.0 as usize]
+            .activation
+            .sustain
+            .is_some()
+            && let Some(target) = self
+                .operation_store
+                .get(operation)
+                .and_then(|r| r.trigger.weapon())
+                .and_then(|w| w.target.entity())
+        {
+            self.weapons.operations.channels.remove(target, operation);
+        }
         if self.weapon_operation(shooter, ability) == Some(operation) {
             self.release_on_charge(shooter, ability);
         }

@@ -232,12 +232,21 @@ impl Sim {
 
     pub(crate) fn commit_prepared_movement(&mut self, entity: SlotHandle, destination: CellCoord) {
         let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+        self.commit_movement_on(entity, destination, (surface.0 != 0).then_some(surface));
+    }
+
+    pub(crate) fn commit_movement_on(
+        &mut self,
+        entity: SlotHandle,
+        destination: CellCoord,
+        surface: Option<engine_map::SurfaceId>,
+    ) {
         self.install_movement_order_on_surface(
             entity,
             vec![destination],
             false,
             OrderKind::Move,
-            (surface.0 != 0).then_some(surface),
+            surface,
         );
         self.movement.work.orders_accepted += 1;
     }
@@ -386,7 +395,6 @@ impl Sim {
         }
     }
     /// Read-only active order override for threat snapshot and path workers.
-    #[allow(dead_code, reason = "Consumed by threat snapshot and path integration")]
     pub(crate) fn movement_threat_avoidance(&self, entity: SlotHandle) -> u32 {
         self.movement
             .units

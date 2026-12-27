@@ -1,6 +1,7 @@
 # Copyright (c) 2026 VERA Atomic Contributors
 # SPDX-License-Identifier: GPL-3.0-only
 
+#requires -Version 7.0
 <#
 .SYNOPSIS
 Compare native-size HUD captures without registration or rescaling.

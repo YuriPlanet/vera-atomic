@@ -76,6 +76,12 @@ impl VectorState {
         }
     }
 
+    /// Only the descending leg exposes a forward contact probe.
+    pub fn descent_probe(self, ascent: Option<engine_schema::Ascent>) -> Option<i64> {
+        let length = ascent?.probe;
+        (length > 0 && self.homing_active && self.facing.z < 0).then_some(length)
+    }
+
     pub fn kinematics(self) -> VectorKinematics {
         VectorKinematics {
             velocity: self.velocity,
@@ -90,6 +96,8 @@ pub(crate) struct VectorParams {
     // Lift controls Z independently of the planar arrival test.
     pub planar: bool,
     pub ascent: Option<engine_schema::Ascent>,
+    /// Initial horizontal range for the active blended descent.
+    pub blend_span: i64,
     /// Cruise speed in cells/tick.
     pub speed_per_tick: i64,
     /// Propelled minimum speed in cells/tick.
@@ -126,6 +134,7 @@ impl VectorParams {
             planar: locomotor.response.lookahead.is_some()
                 || locomotor.response.departure_fraction.is_some(),
             ascent: profile.launch.ascent,
+            blend_span: 0,
             speed_per_tick: locomotor.speed_per_tick.unwrap_or(ONE),
             min_speed_per_tick: profile.min_speed_per_tick,
             thrust: profile.thrust,
@@ -427,6 +436,32 @@ pub(crate) fn steer(mut heading: Vector3, desired: Vector3, params: &VectorParam
     heading
 }
 
+pub(crate) fn planar_distance(from: Vector3, to: Vector3) -> i64 {
+    clamp(length([
+        i128::from(to.x) - i128::from(from.x),
+        i128::from(to.y) - i128::from(from.y),
+        0,
+    ]))
+}
+
+fn blended_pitch(start: i64, span: i64, distance: i64, drop: i128) -> i64 {
+    // atan2 in the vertical plane uses the same fixed-angle CORDIC as yaw.
+    let aim = vector_facing(
+        Vector3 {
+            x: distance,
+            y: clamp(-drop),
+            z: 0,
+        },
+        0,
+    );
+    let end = i64::from(aim as i16) << 18;
+    if span == 0 {
+        return end;
+    }
+    let remaining = i128::from(distance.min(span));
+    end + clamp(i128::from(start - end) * remaining / i128::from(span))
+}
+
 pub(crate) fn incline(horizontal: Vector3, quarter_turn: i64) -> Vector3 {
     let unit = facing_vector((quarter_turn >> 18) as u16);
     let mut heading = scale(horizontal, unit.x);
@@ -460,14 +495,11 @@ pub(crate) fn step(
                 ..target
             };
             let horizontal = direction(state.position, level);
-            let distance = length([
-                i128::from(target.x) - i128::from(state.position.x),
-                i128::from(target.y) - i128::from(state.position.y),
-                0,
-            ]);
+            let distance = planar_distance(state.position, target);
             let drop = i128::from(state.position.z) - i128::from(target.z);
-            let dive = distance <= ((drop.max(0) * i128::from(ascent.descent)) >> 32)
-                || state.facing.z < 0;
+            let dive = matches!(ascent.descent, engine_schema::Descent::Dive(ratio)
+                if i128::from(distance) <= ((drop.max(0) * i128::from(ratio)) >> 32)
+                || state.facing.z < 0);
             state.homing_active |= state.position.z >= ascent.height || dive;
             if !state.homing_active {
                 // Keep the actual release heading through climb. Only pitch changes.
@@ -502,8 +534,16 @@ pub(crate) fn step(
             {
                 // A tangent arc of radius d/2 fits even a broadside approach.
                 // Bound the chord while yaw is off course to avoid orbiting.
-                turn_limit =
-                    clamp((distance * i128::from(facing_vector(angle.div_ceil(2)).y)) >> 32).max(1);
+                turn_limit = clamp(
+                    (i128::from(distance) * i128::from(facing_vector(angle.div_ceil(2)).y)) >> 32,
+                )
+                .max(1);
+            }
+            if ascent.descent == engine_schema::Descent::Blend {
+                return Some(incline(
+                    heading,
+                    blended_pitch(ascent.pitch, params.blend_span, distance, drop),
+                ));
             }
             if !dive {
                 return Some(heading);
@@ -584,12 +624,21 @@ pub(crate) fn step(
                 v
             }
         };
-        if segment_reaches(
-            project(previous),
-            project(state.position),
-            project(target),
-            tolerance,
-        ) {
+        // A descending tip within its remaining physical reach terminates
+        // at the aim point. The common sweep checks the entire final segment
+        // first, including any intervening support or tagged obstruction.
+        let probe_reaches = state.descent_probe(params.ascent).is_some_and(|reach| {
+            passes_within(previous, state.position, target, target, reach)
+                && !separating(previous, state.position, target, target)
+        });
+        if probe_reaches
+            || segment_reaches(
+                project(previous),
+                project(state.position),
+                project(target),
+                tolerance,
+            )
+        {
             state.position = if params.planar {
                 Vector3 {
                     z: state.position.z,

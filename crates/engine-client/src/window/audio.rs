@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{path::Path, time::Instant};
+use std::path::Path;
 
 use engine_assets::{ArchiveSource, AssetError, SharedBytes};
 
@@ -21,9 +21,14 @@ use engine_render_proto::{
     fx::{AudioTrigger, Cue, CueKind, Point},
 };
 use engine_schema::CounterId;
-use engine_sim::{AbilityDiagnosticKind, Command, EntityId, ProductionDiagnosticKind, ScopeTarget};
+use engine_sim::{
+    AbilityDiagnosticKind, Command, CommandRejection, EntityId, ProductionDiagnosticKind,
+    ScopeTarget,
+};
 
 use super::sidebar::LOCAL_HOUSE;
+
+mod sources;
 
 const UI_SEQUENCE: u32 = spatial::UNIT_PROMPT;
 const CENTER: Point = Point { x: 0, y: 0, z: 0 };
@@ -94,7 +99,7 @@ impl Prompt {
             self.template,
             side,
             frame,
-            if self.template.is_none() {
+            if self.actor.is_none() {
                 spatial::GLOBAL_PROMPT
             } else {
                 UI_SEQUENCE + offset
@@ -108,7 +113,7 @@ fn owned(frame: &RenderFramePacket, handle: Handle) -> Option<&Entity> {
     frame
         .entities
         .iter()
-        .find(|entity| entity.handle == handle && entity.house == LOCAL_HOUSE.0)
+        .find(|entity| entity.handle == handle && entity.identity.controlled_by(LOCAL_HOUSE.0))
 }
 
 #[derive(Default)]
@@ -120,6 +125,7 @@ pub(super) struct AudioFeedback {
     low_power: bool,
     result: Option<engine_sim::HouseOutcome>,
     tag_edges: TagEdges,
+    sources: sources::SourceEdges,
     movement: MovementAudio,
 }
 
@@ -133,6 +139,7 @@ impl AudioFeedback {
         self.movement.prime(config, frame);
         self.result = host.sim().house_outcome(LOCAL_HOUSE);
         self.watch_tags(config, host, frame);
+        self.sources.observe(config, host, frame, &mut Vec::new());
     }
 
     fn watch_tags(
@@ -151,23 +158,13 @@ impl AudioFeedback {
             LOCAL_HOUSE.0,
             frame,
             config,
-            |e| {
-                // snapshot_for already enforced target visibility (including the
-                // detector test). Only inspect a granted, still concealed enemy.
-                let houses = host.houses();
-                frame.observer == Some(LOCAL_HOUSE.0)
-                    && houses
-                        .get(e.house as usize)
-                        .zip(houses.get(LOCAL_HOUSE.0 as usize))
-                        .is_some_and(|(owner, local)| owner.alliance != local.alliance)
-                    && host
-                        .rules()
-                        .templates()
-                        .get(e.template_id as usize)
-                        .and_then(|d| d.visibility_hidden_tag)
-                        .is_some_and(|tag| has(e.handle, tag.0))
-            },
+            |e| super::display::sensed_contact(host, frame, e),
             has,
+            |handle| {
+                let id = EntityId::from_wire(handle.0)?;
+                (host.sim().owner(id) == Some(LOCAL_HOUSE))
+                    .then(|| host.sim().container_templates(id).count())
+            },
         )
     }
 
@@ -180,23 +177,56 @@ impl AudioFeedback {
         host: &SessionHost,
         frame: &RenderFramePacket,
         command: &Command,
-        rejected: bool,
+        rejection: Option<CommandRejection>,
     ) {
+        let rejected = rejection.is_some();
         match command {
+            Command::Gather {
+                entities, target, ..
+            } if !rejected => {
+                self.order = order_voice(frame, AudioEvent::Gather, entities).map(|mut prompt| {
+                    if let Some((depot, _)) = prompt
+                        .actor
+                        .and_then(EntityId::from_wire)
+                        .and_then(|id| host.sim().route_delivery(id))
+                        && host
+                            .sim()
+                            .position(depot)
+                            .is_some_and(|p| Some(p.cell_floor()) == *target)
+                    {
+                        prompt.event = AudioEvent::Deliver;
+                    }
+                    prompt
+                });
+            }
             Command::Move { entities, .. }
+            | Command::MoveOnSurface { entities, .. }
+            | Command::AttackMove { entities, .. }
             | Command::Patrol { entities, .. }
-            | Command::Gather { entities, .. }
             | Command::Scatter { entities, .. }
                 if !rejected =>
             {
                 self.order = order_voice(frame, AudioEvent::Move, entities);
             }
-            Command::Attack { entities, .. }
-            | Command::AttackMove { entities, .. }
-            | Command::ForceAttack { entities, .. }
+            Command::Attack { entities, .. } | Command::ForceAttack { entities, .. }
                 if !rejected =>
             {
                 self.order = order_voice(frame, AudioEvent::Attack, entities);
+            }
+            Command::SelectAbilityTarget {
+                house,
+                caster: engine_sim::AbilityCaster::Entity(id),
+                cast,
+                stage: 0,
+                attempt,
+                target,
+            } if !rejected && *house == LOCAL_HOUSE => {
+                if let Some(actor) = owned(frame, Handle(id.to_wire()))
+                    && let Some(ability) =
+                        sources::targeted_order(host, *id, *cast, Some((*attempt, *target)))
+                {
+                    self.order = Some(Prompt::for_entity(AudioEvent::Order(ability.0), actor));
+                }
             }
             Command::RequestAbility {
                 caster: engine_sim::AbilityCaster::Entity(caster),
@@ -209,18 +239,13 @@ impl AudioFeedback {
                 let Some(definition) = host.rules().abilities.get(ability.0 as usize) else {
                     return;
                 };
-                let insufficient = if definition.queue_manager.is_some() {
-                    host.sim()
-                        .production_diagnostics()
-                        .iter()
-                        .any(|item| item.kind == ProductionDiagnosticKind::InsufficientFunds)
-                } else {
-                    host.sim()
-                        .ability_diagnostics()
-                        .iter()
-                        .any(|item| item.kind == AbilityDiagnosticKind::InsufficientFunds)
-                };
-                if rejected && insufficient {
+                if matches!(
+                    rejection,
+                    Some(
+                        CommandRejection::Production(ProductionDiagnosticKind::InsufficientFunds)
+                            | CommandRejection::Ability(AbilityDiagnosticKind::InsufficientFunds)
+                    )
+                ) {
                     self.eva = Some(Prompt::for_entity(AudioEvent::Funds, caster));
                 } else if !rejected && definition.queue_manager.is_some() {
                     self.eva = Some(Prompt::for_entity(AudioEvent::Building, caster));
@@ -237,11 +262,15 @@ impl AudioFeedback {
         previous: &RenderFramePacket,
         current: &RenderFramePacket,
         cues: &[Cue],
-        _now: Instant,
+        style: Option<&crate::visuals::TacticalStyle>,
     ) -> Vec<AudioTrigger> {
+        if current.observer != Some(LOCAL_HOUSE.0) || spatial::listener_changed(previous, current) {
+            *self = Self::default();
+            return Vec::new();
+        }
         let side = host
             .houses()
-            .get(current.observer.unwrap_or(LOCAL_HOUSE.0) as usize)
+            .get(LOCAL_HOUSE.0 as usize)
             .map(|house| house.side);
         let selected = self
             .selection
@@ -250,6 +279,9 @@ impl AudioFeedback {
         let voice = self
             .order
             .take()
+            .map(|p| p.order_response(config, host, cues))
+            .filter(|p| config.event_binding(p.event, p.template).is_some())
+            .or_else(|| self.sources.admitted_voice(config, host, previous, current))
             .or_else(|| selected.map(|entity| Prompt::for_entity(AudioEvent::Select, entity)));
         self.speaker = voice.and_then(|v| v.actor);
         let voice = voice.and_then(|prompt| prompt.trigger(config, side, current.frame, 0));
@@ -267,16 +299,53 @@ impl AudioFeedback {
             }),
             _ => None,
         });
+        let mut alarm = false;
         let alerts = cues.iter().filter_map(|cue| {
             let (t, event) = match cue.kind {
-                CueKind::DamageApplied { template, hit, .. } if !hit.environmental => {
+                CueKind::DamageApplied { template, hit, .. }
+                    if hit.alerts_owner || hit.alerts_ally =>
+                {
                     use super::display::{Alert, attack_class};
                     (
                         template,
-                        match attack_class(host.rules(), template) {
+                        match attack_class(
+                            host.rules(),
+                            template,
+                            hit.alerts_ally && !hit.alerts_owner,
+                            style,
+                        )? {
                             Alert::Collector => AudioEvent::HarvesterUnderAttack,
-                            Alert::Base => AudioEvent::BaseUnderAttack,
-                            Alert::Combat => return None,
+                            Alert::Base => {
+                                alarm = true;
+                                AudioEvent::BaseUnderAttack
+                            }
+                            Alert::AlliedBase => {
+                                alarm = true;
+                                AudioEvent::AlliedBaseUnderAttack
+                            }
+                            Alert::Detected => return None,
+                            Alert::Combat => {
+                                let event = if config.alert_use_attack
+                                    && !config
+                                        .events
+                                        .contains_key(&(AudioEvent::CombatAlert, Some(template)))
+                                    && config
+                                        .events
+                                        .contains_key(&(AudioEvent::Attack, Some(template)))
+                                {
+                                    AudioEvent::Attack
+                                } else {
+                                    AudioEvent::CombatAlert
+                                };
+                                return config.trigger_for_side(
+                                    event,
+                                    Some(template),
+                                    side,
+                                    current.frame,
+                                    spatial::GLOBAL_PROMPT,
+                                    CENTER,
+                                );
+                            }
                         },
                     )
                 }
@@ -304,7 +373,8 @@ impl AudioFeedback {
             };
             config.trigger_for_side(event, Some(t), side, current.frame, UI_SEQUENCE + 4, CENTER)
         });
-        let edges = self.watch_tags(config, host, current);
+        let mut edges = self.watch_tags(config, host, current);
+        let announcements = self.sources.observe(config, host, current, &mut edges);
         let result = host.sim().house_outcome(LOCAL_HOUSE);
         let old = std::mem::replace(&mut self.result, result);
         use engine_sim::HouseOutcome::*;
@@ -326,6 +396,19 @@ impl AudioFeedback {
         .flatten()
         .collect();
         triggers.extend(alerts);
+        if alarm {
+            triggers.extend(Prompt::global(AudioEvent::BaseAlarm).trigger(
+                config,
+                side,
+                current.frame,
+                4,
+            ));
+        }
+        triggers.extend(
+            announcements
+                .into_iter()
+                .filter_map(|p| p.trigger(config, side, current.frame, 0)),
+        );
         triggers.extend(tag_edges::audio_triggers(
             current.frame,
             &edges,
@@ -418,7 +501,11 @@ fn low_power(config: &AudioConfig, host: &SessionHost) -> bool {
 }
 
 #[cfg(test)]
+mod alerts_tests;
+#[cfg(test)]
 mod observed_tests;
+#[cfg(test)]
+mod pack_tests;
 
 #[cfg(test)]
 mod tests {
@@ -451,56 +538,56 @@ mod tests {
         assert_eq!(player.decoded_count(), 29);
     }
 
-    #[test]
-    #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
-    fn retail_sandbox_declared_audio_decodes_without_opening_a_device() {
-        let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
-        let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
-        let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
-        let rules = crate::app::session::RuleLayerFile::read(&scenario.join("rules.ini")).unwrap();
-        let compiled = crate::app::session::compile_demo_rules(Some(&rules)).unwrap();
-        let text = crate::ini::read_bundle(&scenario.join("audio.ini"), 1024 * 1024).unwrap();
-        let config = AudioConfig::compile("audio.ini", &text, &compiled.symbols).unwrap();
-        let expected: usize = engine_schema::ini_text::lines(&text)
-            .filter_map(|line| line.pair())
-            .filter(|(key, _)| key.trim() == "Sounds")
-            .map(|(_, value)| value.split_whitespace().count())
-            .sum();
-        assert!(expected > 0);
-        let player = AudioPlayer::new(&scenario, &source, &config);
-        assert_eq!(player.decoded_count(), expected);
+    pub(super) fn pack_audio() -> (std::path::PathBuf, AudioConfig, engine_schema::Compilation) {
+        pack_audio_with(None)
     }
 
-    fn pack_audio() -> (std::path::PathBuf, AudioConfig) {
+    pub(super) fn pack_audio_with(
+        overlay: Option<engine_schema::IniLayer<'_>>,
+    ) -> (std::path::PathBuf, AudioConfig, engine_schema::Compilation) {
         let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
         let sources = engine_schema::RuleSources::read(&pack.join("rules.ini")).unwrap();
         let compiled =
-            engine_schema::compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+            engine_schema::compile_layers(&sources.layers().chain(overlay).collect::<Vec<_>>())
+                .unwrap();
         let text = crate::ini::read_bundle(&pack.join("audio.ini"), 1024 * 1024).unwrap();
-        let config = AudioConfig::compile("audio.ini", &text, &compiled.symbols).unwrap();
-        (pack, config)
+        let config =
+            AudioConfig::compile_bound("audio.ini", &text, &compiled.symbols, &compiled.rules)
+                .unwrap();
+        (pack, config, compiled)
     }
 
     #[test]
     fn pack_routes_each_eva_prompt_and_template_for_all_sides() {
-        let (_, config) = pack_audio();
+        let (_, config, _) = pack_audio();
         let mut unique = std::collections::BTreeSet::new();
         let mut templates = 0;
+        let mut service = Vec::new();
         for (&(event, template), &default) in &config.events {
-            if !matches!(
-                event,
-                AudioEvent::Building
-                    | AudioEvent::Ready
-                    | AudioEvent::Funds
-                    | AudioEvent::LowPower
-                    | AudioEvent::HarvesterUnderAttack
-                    | AudioEvent::UnitLost
-                    | AudioEvent::RemovedBy(_)
-                    | AudioEvent::TagEntered(_)
-                    | AudioEvent::Victory
-                    | AudioEvent::Defeat
-                    | AudioEvent::BaseUnderAttack
-            ) {
+            if config.sounds[default as usize].channel
+                != crate::presentation::audio::AudioChannel::Eva
+                || !matches!(
+                    event,
+                    AudioEvent::Building
+                        | AudioEvent::Ready
+                        | AudioEvent::Funds
+                        | AudioEvent::LowPower
+                        | AudioEvent::HarvesterUnderAttack
+                        | AudioEvent::UnitLost
+                        | AudioEvent::RemovedBy(_)
+                        | AudioEvent::TagEntered(_)
+                        | AudioEvent::OwnershipGained
+                        | AudioEvent::Activated(_)
+                        | AudioEvent::AlliedBaseUnderAttack
+                        | AudioEvent::Broadcast(_)
+                        | AudioEvent::Discovered
+                        | AudioEvent::ConditionEntered(_)
+                        | AudioEvent::CounterPositive(_)
+                        | AudioEvent::Victory
+                        | AudioEvent::Defeat
+                        | AudioEvent::BaseUnderAttack
+                )
+            {
                 continue;
             }
             let prompt = Prompt {
@@ -510,6 +597,11 @@ mod tests {
                 position: CENTER,
             };
             let sound = |side| prompt.trigger(&config, side, 1, 0).unwrap().sound;
+            if config.sounds[default as usize].asset == "spsyread" {
+                assert!(matches!(event, AudioEvent::CounterPositive(_)));
+                assert!((0..=9).all(|side| sound(Some(side)) == default));
+                continue;
+            }
             let other = sound(Some(5));
             assert_ne!(default, other);
             for side in 0..=8 {
@@ -522,48 +614,102 @@ mod tests {
             assert_ne!(third, other);
             assert_eq!(sound(Some(10)), default);
             unique.extend([default, other, third]);
-            if template.is_some() {
+            if matches!(
+                event,
+                AudioEvent::OwnershipGained
+                    | AudioEvent::Activated(_)
+                    | AudioEvent::CounterPositive(_)
+            ) {
+                assert_eq!(template.is_some(), event == AudioEvent::OwnershipGained);
+                service.push(
+                    [default, other, third].map(|id| config.sounds[id as usize].asset.as_str()),
+                );
+            } else if event == AudioEvent::Discovered {
+                assert!(template.is_some());
+            } else if template.is_some() {
                 assert_eq!(event, AudioEvent::Ready);
                 assert_ne!(default, config.events[&(event, None)]);
                 templates += 1;
             }
         }
         assert_eq!(templates, 51);
-        assert_eq!(unique.len(), 45);
+        service.sort_unstable();
+        assert_eq!(
+            service,
+            [
+                ["ceva105", "csof105", "cyur105"],
+                ["ceva121", "csof121", "cyur121"],
+                ["ceva133", "csof133", "cyur133"],
+                // The two authored hospital types share one voice.
+                ["ceva134", "csof134", "cyur134"],
+                ["ceva134", "csof134", "cyur134"],
+                ["ceva135", "csof135", "cyur135"],
+                ["ceva136", "csof136", "cyur136"],
+                ["ceva137", "csof137", "cyur137"],
+                ["ceva138", "csof138", "cyur138"],
+                ["ceva139", "csof139", "cyur139"],
+                ["ceva142", "csof142", "cyur142"],
+                ["ceva150", "csof150", "cyur151"],
+                ["ceva153", "csof153", "cyur153"]
+            ]
+        );
+        service.dedup();
+        assert_eq!(unique.len(), 96 + service.len() * 3);
     }
 
     #[test]
     #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
     fn retail_skirmish_pack_audio_decodes_without_opening_a_device() {
         let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
-        let source = crate::app::retail::open_audio_sources(Path::new(&dir)).unwrap();
-        let (pack, config) = pack_audio();
+        let mut source = crate::app::retail::open_visual_sources(Path::new(&dir)).unwrap();
+        let (pack, config, _) = pack_audio();
+        source.mount_pack(&pack).unwrap();
         assert!(config.playlist.repeat);
         assert_eq!(config.playlist.tracks.len(), 4);
         let expected: usize = config.sounds.iter().map(|sound| sound.variants.len()).sum();
         assert!(expected > 0);
+        let start = std::time::Instant::now();
         let player = AudioPlayer::new(&pack, &source, &config);
-        if player.decoded_count() != expected {
-            for sound in &config.sounds {
-                let mut isolated = config.clone();
-                isolated.sounds = vec![sound.clone()];
-                let actual = AudioPlayer::new(&pack, &source, &isolated).decoded_count();
-                if actual != sound.variants.len() {
-                    for variant in &sound.variants {
-                        isolated.sounds[0].variants = vec![variant.clone()];
-                        assert_eq!(
-                            AudioPlayer::new(&pack, &source, &isolated).decoded_count(),
-                            1,
-                            "unavailable variant: {variant}"
-                        );
-                    }
-                }
-            }
-        }
+        let after = source.archive_usage();
+        eprintln!(
+            "mounted audio decode={:?}, archives={after:?}",
+            start.elapsed()
+        );
+        let (used, missing) = player.decoded_usage(&config);
+        eprintln!(
+            "pack audio: {} sounds, {} playable variants, {} decoded bytes excluding music",
+            config.sounds.len(),
+            player.decoded_count(),
+            used
+        );
+        assert!(
+            missing.is_empty(),
+            "unavailable variants (missing or beyond budget): {missing:?}"
+        );
         assert_eq!(
             player.decoded_count(),
             expected,
             "every declared sound variant must decode"
         );
+        for name in [
+            "cyur137", "iensata", "genter1a", "gexit1a", "vfloat1a", "uplace", "vsladepa",
+        ] {
+            let (sound, variant) = config
+                .sounds
+                .iter()
+                .enumerate()
+                .find_map(|(index, s)| {
+                    s.variants
+                        .iter()
+                        .position(|asset| asset == name)
+                        .map(|v| (index, v))
+                })
+                .unwrap();
+            let clip = player.decoded_variant(sound, variant).unwrap();
+            let peak = clip.samples.iter().map(|v| v.unsigned_abs()).max().unwrap();
+            assert!(peak > 0, "silent sample {name}");
+            eprintln!("PCM {name} samples={} peak={peak}", clip.samples.len());
+        }
+        assert_eq!(source.archive_usage(), after);
     }
 }

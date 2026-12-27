@@ -420,3 +420,109 @@ fn statically_mounted_status_timer_ignores_unrelated_templates() {
     }
     assert_eq!(sim.counter(ScopeTarget::Entity(unit), counter), Some(1));
 }
+
+#[test]
+fn follow_transform_preserves_expiration_and_pulse_without_copying_unrelated_statuses() {
+    for inplace in [false, true] {
+        for mounted in [false, true] {
+            let policy = if inplace { ",Inherit=InPlace" } else { "" };
+            let mount = if mounted { "Statuses=Carry" } else { "" };
+            let ini = format!(
+                "[Counter:Switch]
+Scope=Entity
+Min=0
+Max=2
+Initial=0
+[Counter:Hits]
+Scope=House
+Min=0
+Max=100
+Initial=0
+[Entity:A]
+Statuses=Carry,Other
+Events=Swap
+Counters=Switch
+[Entity:B]
+{mount}
+Events=Back
+Counters=Switch
+[Event:Swap]
+Event=OnCounterChanged(Switch)
+Effect=Eff_TransformEntity(Self,B{policy})
+[Event:Back]
+Event=OnCounterChanged(Switch)
+Effect=Eff_TransformEntity(Self,A{policy})
+[Status:Other]
+Duration=32
+[Status:Carry]
+Duration=7
+FollowTransform=yes
+Modifiers=DamageTaken(0)
+Period=3
+Pulse=Tick
+[Event:Tick]
+Event=OnCustomSignal(Tick)
+Effect=Eff_AddCounter(OwnerHouse,Hits,1)
+"
+            );
+            let (mut sim, symbols) = crate::test_support::setup(&ini);
+            let status = engine_schema::StatusId(
+                symbols
+                    .iter()
+                    .find(|x| x.kind == engine_schema::RuleKind::Status && x.name == "Carry")
+                    .unwrap()
+                    .id,
+            );
+            let house = HouseId(0);
+            let spawn = |name| Command::Spawn {
+                template: symbols.template(name).unwrap(),
+                house,
+                position: crate::test_support::position(3, 3),
+            };
+            sim.step(&[spawn("A")]).unwrap();
+            let mut entity = sim.entities().next().unwrap();
+            let step = |entity| Command::AddCounter {
+                target: ScopeTarget::Entity(entity),
+                counter: symbols.counter("Switch").unwrap(),
+                delta: 1,
+            };
+            assert_eq!(sim.observe_status_remaining(entity, status), Some((7, 7)));
+            for elapsed in 1..=8 {
+                if [2, 5].contains(&elapsed) {
+                    let old = entity;
+                    sim.step(&[step(old)]).unwrap();
+                    entity = sim.entities().next().unwrap();
+                    let name = if elapsed == 2 { "B" } else { "A" };
+                    assert_eq!(
+                        sim.template(entity),
+                        symbols.template(name),
+                        "{:?}",
+                        sim.diagnostics()
+                    );
+                    assert_eq!(old == entity, inplace);
+                    if !inplace {
+                        assert_eq!(sim.observe_status_remaining(old, status), None);
+                        assert_eq!(
+                            sim.status_count(entity),
+                            Some(if elapsed == 2 { 1 } else { 2 })
+                        );
+                    }
+                } else {
+                    sim.step(&[]).unwrap();
+                }
+                assert_eq!(
+                    sim.observe_status_remaining(entity, status),
+                    (elapsed < 7).then(|| (7 - elapsed, 7))
+                );
+                assert_eq!(
+                    sim.counter(ScopeTarget::House(house), symbols.counter("Hits").unwrap()),
+                    Some(elapsed as i64 / 3)
+                );
+            }
+            assert_eq!(
+                sim.modifier_factor(entity, ModifierKind::DamageTaken),
+                Some(1_i64 << 32)
+            );
+        }
+    }
+}

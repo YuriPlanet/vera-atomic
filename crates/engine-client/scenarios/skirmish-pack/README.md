@@ -1,24 +1,62 @@
 # 遭遇战包维护指南
 
-改对象时先搜注册名。例如，调整无畏舰先找 `[Entity:DRED]`，沿 `Abilities` 找发射技能，再由 `Shot.Round` 找弹体。侧栏以生产技能 `TrainDRED` 为入口。文件夹只用于组织配置，加载顺序以各入口的 `[#include]` 为准。
+[项目主页](../../../../README.md) · [Mod 手册](../../../../docs/manual/README.md) · [生产名录](../../../../docs/reference/skirmish-roster.md) · [同步与选包](../../../../docs/reference/testing-and-replays.md#pack-options) · [验证规则包](../../../../docs/reference/testing-and-replays.md#rule-pack-tests)
 
-| 要改什么 | 从哪里开始 | 配置职责 |
-| --- | --- | --- |
-| 开局与地图 | [skirmish.ini](skirmish.ini) | 国家、初始单位、地图对象映射 |
-| 规则 | [rules.ini](rules.ini) → [规则清单](rules/rules.ini) | 公共系统按功能分文件，阵营增量在 `allied/`、`soviet/`、`yuri/`，跨阵营海军在 `naval/` |
-| 公共预设 | [规则库](yr-core/library.ini) · [视觉库](yr-core/visuals.ini) | 放可复用的默认值和映射。具体对象只填差异 |
-| 外观与反馈 | [visuals.ini](visuals.ini) | `structures/` 建筑、`units/` 单位、`effects/` 特效、`hud/` 战术标识、`world/` 地图、`naval/` 船厂与舰船 |
-| 声音 | [audio.ini](audio.ini) | 按用途与阵营维护音效、语音和事件路由 |
-| 可点什么 | [sidebar.ini](sidebar.ini) | 生产卡按阵营和海军归档，操作在 `commands.ini` |
-| 界面位置 | [ui-layout.ini](ui-layout.ini) · [hotkeys.ini](hotkeys.ini) | 布局、主题、控件、热键 |
+这里是实战包的明文源。先确定要改的是一个对象，还是一组对象共用的默认行为。前者从对象的注册名和实际挂载技能查起，后者沿 `@Preset` 或裸键映射回到 `yr-core/`。每个入口的 `[#include]` 决定加载顺序。
+
+后续默认包以[标准化 YR 主表与正式扩展](../../../../docs/milestones/m10-skirmish-acceptance.md#sources)为核对依据。保留 `HIND` 等已确认的 Atomic 选择。`TestDeliverSpecial` 等测试内容不得进入默认技能授权。外部表仅供离线核对，不覆盖本包原稿。先查[六个优先场景](../../../../docs/milestones/m10-skirmish-acceptance.md#first-six)再调整回归预期。
+
+## 先选入口
+
+| 目标 | 入口与职责 |
+| --- | --- |
+| 调整国家、初始队伍、房间参数与地图对象 | [skirmish.ini](skirmish.ini) 绑定开局与零售对象。[tiles.ini](tiles.ini) 注册地块。混排、地形与通行样图见 [examples/](examples/)。 |
+| 调整生产、经济、战斗、单位属性 | [rules.ini](rules.ini) 先引入[预设库](yr-core/library.ini)，再引入[宿主规则](rules/rules.ini)。公共系统按功能划分，阵营差异见 [allied](rules/allied/)、[soviet](rules/soviet/)、[yuri](rules/yuri/)，舰船集中在 [naval](rules/naval/)。 |
+| 复用能力 | [YR-Core 规则库](yr-core/library.ini) 管默认值、参数和受检简写。[视觉库](yr-core/visuals.ini) 管可复用表现。具体对象只覆盖差异。 |
+| 调整外观与反馈 | [visuals.ini](visuals.ini) 组织 `structures/` 建筑、`units/` 单位、`effects/` 特效、`hud/` 战术标识、`world/` 地图与 `naval/` 海军。 |
+| 绑定声音 | [audio.ini](audio.ini) 按用途和阵营装配音效、语音、音乐与事件路由。 |
+| 改按钮、布局与按键 | [sidebar.ini](sidebar.ini) 绑定面板和生产卡，[ui-layout.ini](ui-layout.ini) 布局与主题，[hotkeys.ini](hotkeys.ini) 包内默认键。能否下单由规则判定。 |
+| 挂载只读素材 | [assets.ini](assets.ini) 控制附加 MIX 及优先级。只对客户端表现生效，详见[挂载规则](../../../../docs/manual/06-battlefield-visuals.md#mix)。 |
+| 自动化与本地练习 | [scene.ini](scene.ini) 与 [scenario.map](scenario.map) 配成三方场景。`--scenario skirmish-pack` 从这里启动，复用实战规则与表现。[专题配置](testing/)由各自的[测试入口](../../src/app/skirmish/pack/)显式追加。 |
+| 切换测试范围 | [全科技映射](testing/all-tech.ini) 与[可选玩法](rules/profiles/)由同步脚本加入部署副本。普通实战包、测试方和可选包分开验收。 |
+
+<a id="dreadnought"></a>
 
 ## 用无畏舰追一条生产链
 
-1. 在 [海军名录](rules/naval/roster.ini) 里检查生产者 `NAYARD` 已挂载 `TrainDRED`，该技能指向 `DRED`，前置与队列由规则负责。新增一个按钮不会自动让工厂获得生产能力。
-2. 在 [导弹](rules/naval/missiles.ini) 调整发射、弹道与命中，在 [舰船外观](visuals/naval/fleet.ini)、[船厂动画](visuals/naval/shipyards.ini)、[海军声音](audio/naval.ini) 和 [生产卡](sidebar/naval.ini) 维护对应表现。跨到表现层的规则符号需公开绑定。
-3. 未开放对象使用带原因的只读预览，不挂生产技能。同步[注册表](../../../../docs/reference/m8-roster.csv)、[开放矩阵](../../../../docs/reference/m8-access.csv) 和[名录](../../../../docs/reference/skirmish-pack-roster.md)。
-4. 新文件用相对路径在所属清单登记一次。独立挂载预设包时只编译 `rules/rules.ini`，不要再次引入明文规则库。分发时保留入口和子目录。
+图中实线表示宿主规则的引用，虚线表示预设展开或表现绑定。普通与精英使用独立弹体，图中展开普通分支。
 
-在仓库根目录运行 `cargo test --locked -p engine-client --test yr_core_equivalence` 检查目录、生产挂载和三路等价。零售图像与声音另走 [retail 门禁](../../../../docs/reference/cncnet-and-testing.md#test-flow)。
+```mermaid
+flowchart LR
+    Yard["NAYARD · 船厂"] -->|Abilities| Train["TrainDRED"]
+    Train -->|Train.Product| Hull["DRED · 舰体"]
+    Hull -->|Abilities| Gun["DREDPrimary"]
+    Hull -->|Abilities| Elite["DREDPrimaryElite"]
+    Gun -->|Shot.Round| Round["RoundDREDPrimary"]
+    Round --> Motion["MotionDREDPrimary"]
+    Round --> Impact["Spread1p5Ground · DreadImpact · DMISLWH"]
+    TrainPreset["YRTrain"] -.-> Train
+    LaunchPreset["YRLaunch"] -.-> Gun
+    RoundPreset["YRRound"] -.-> Round
+    Button["生产卡与 UiButton"] -.-> Train
+    Art["舰体图层与发射点"] -.-> Hull
+    Cue["发射动画与声音"] -.-> Round
+```
 
-**设施授权和支援任务**　实验室的固定与加权配置见[预设用例](../../../../docs/manual/07-presets-cookbook.md#lab-grant)。候选、效果和设施授权在 `rules/support.ini`，抽选绑定在 `yr-core/support.ini`。空袭派遣、子机建链和补充判定在 `rules/soviet/weapons.ini`。替换时保持所属关系按派遣来源隔离。
+1. **找生产者**。在[海军名录](rules/naval/roster.ini)找 `[Entity:NAYARD]` 的 `Abilities`，再找 `[Ability:TrainDRED]`。`Train.Queue`、`Train.Cost`、`Train.Frames` 来自[生产预设](yr-core/production.ini)。核对实际厂、科技条件、队列和费用，再核对[生产卡](sidebar/naval.ini)的 `RuleButton` 与 `Ability`。
+2. **找武器**。从 `[Entity:DRED]` 的 `Abilities` 转到[舰载导弹](rules/naval/missiles.ini)。`Shot.Round` 由[战斗预设](yr-core/combat.ini)映射到发射操作，`YRRound` 组合运动、影响范围、伤害表达式与弹头。改精英武器时一并检查 `CooldownKey`。
+3. **找画面与声音**。[舰船外观](visuals/naval/fleet.ini)绑定舰体、发射点、空载层与两种导弹。[船厂动画](visuals/naval/shipyards.ini)响应生产交付。[海军声音](audio/naval.ini)分别按单位和发射弹体匹配。外部配置按名访问的规则符号要有公开绑定。
+
+## 其他跨文件关系
+
+| 从哪里查 | 再跟到哪里 |
+| --- | --- |
+| [秘密科技实验室](rules/support.ini)的候选、授权与奖励技能 | [YR-Core 抽选绑定](yr-core/support.ini)及[授权撤销用例](../../../../docs/manual/09-presets-and-examples.md#lab-grant)。多来源时检查失去最后一个来源。 |
+| [鲍里斯空袭](rules/soviet/weapons.ini)的派遣和补机 | 沿出生事件的 `Source` 查数据链。普通与精英按各自来源恢复，不能混用机群。见[订单与来源关联](../../../../docs/manual/05-abilities-production-and-economy.md#order-revoke)。 |
+| [战略设施](rules/grid.ini)的技能与时序 | 分别核对[设施画面](visuals/structures/grid.ini)、[指令音效](audio/orders.ini)和[公开播报](audio/alerts.ini)。自身就绪、设施落位和技能首次生效各自独立。原始输入与时序证据见[战略验收](../../../../docs/milestones/m10-ability-acceptance.md#nuke-timing)。 |
+
+## 修改后怎么验证
+
+- 新文件以相对路径在所属清单登记一次。挂载 `PresetPack` 时只编译 `rules/rules.ini` 宿主，避免再次引入明文预设库。同步部署时保留入口和子目录。
+- 生产状态改变时同步[开放矩阵](../../../../docs/reference/production-access.csv)和[名录](../../../../docs/reference/skirmish-roster.md)。[原始登记](../../../../docs/reference/unit-registry.csv)与[附属关系](../../../../docs/reference/unit-forms.csv)按参考数据维护。未开放条目不能有可扣款的生产入口。
+- 从仓库根运行 `cargo test --locked -p engine-client --test yr_core_equivalence`，核对目录、生产挂载、按钮和三路逐帧等价。零售画面、声音与真人操作分别走[对应门禁](../../../../docs/reference/testing-and-replays.md#test-flow)。

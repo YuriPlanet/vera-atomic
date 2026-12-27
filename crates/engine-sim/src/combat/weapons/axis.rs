@@ -8,7 +8,8 @@ use crate::operation_store::WeaponTrigger;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct AxisState {
-    pub(crate) facing: u16,
+    /// Independent axes own an angle. Body tracking always uses ground steering.
+    pub(crate) facing: Option<u16>,
     pub(crate) return_at: u64,
     // Only the last committed trigger can steer during its cooldown. Never
     // used as an acquisition, hit or payment intent.
@@ -18,8 +19,17 @@ pub(crate) struct AxisState {
 }
 
 impl AxisState {
+    pub(crate) fn mounted(def: &engine_schema::EntityDef) -> Option<Self> {
+        (def.aim.is_some() || !def.track_body.is_empty()).then(|| Self {
+            facing: def.aim.map(|axis| u16::from(axis.initial_facing) << 8),
+            ..Self::default()
+        })
+    }
+
     pub(crate) fn hash(&self, h: &mut Fnv) {
-        h.u16(self.facing);
+        if let Some(facing) = self.facing {
+            h.u16(facing);
+        }
         h.u64(self.return_at);
         if let Some((ability, trigger)) = self.tracking {
             h.u8(1);
@@ -39,16 +49,18 @@ fn turn(current: u16, desired: u16, rate: u8) -> u16 {
 
 impl Sim {
     pub fn aim_facing(&self, entity: EntityId) -> Option<u16> {
-        Some(
-            self.entities
-                .aim_axes
-                .get(self.registry.get(entity)?.slot)?
-                .facing,
-        )
+        self.entities
+            .aim_axes
+            .get(self.registry.get(entity)?.slot)?
+            .facing
     }
 
     pub(super) fn steer_axis(&mut self, shooter: SlotHandle, from: Position, to: Position) -> bool {
         let Some(state) = self.entities.aim_axes.get_mut(shooter.slot) else {
+            return true;
+        };
+        let Some(facing) = &mut state.facing else {
+            // This option steers during reload only. It never adds an aim gate.
             return true;
         };
         let template = self.entities.templates[shooter.slot as usize];
@@ -56,15 +68,29 @@ impl Sim {
             .aim
             .expect("mounted axis");
         let goal = if from == to {
-            state.facing
+            *facing
         } else {
             straight::facing(from, to)
         };
         if !state.turned {
-            state.facing = turn(state.facing, goal, axis.turn_rate);
+            *facing = turn(*facing, goal, axis.turn_rate);
             state.turned = true;
         }
-        (goal.wrapping_sub(state.facing) as i16).unsigned_abs() <= u16::from(axis.tolerance) << 8
+        (goal.wrapping_sub(*facing) as i16).unsigned_abs() <= u16::from(axis.tolerance) << 8
+    }
+
+    pub(super) fn track_during_reload(&mut self, trigger: WeaponTrigger) {
+        let Some((from, to)) = self.weapon_bearing_points(trigger) else {
+            return;
+        };
+        let Some(state) = self.entities.aim_axes.get_mut(trigger.shooter.slot) else {
+            return;
+        };
+        if state.facing.is_some() {
+            self.steer_axis(trigger.shooter, from, to);
+        } else if from != to && !std::mem::replace(&mut state.turned, true) {
+            self.turn_stationary(trigger.shooter, straight::facing(from, to));
+        }
     }
 
     pub(crate) fn follow_aim(&mut self, trigger: WeaponTrigger) -> bool {
@@ -108,7 +134,7 @@ impl Sim {
         let owner = self.entities.owners[shooter.slot as usize];
         if forced == (!trigger.automatic).then_some(trigger.target)
             && self.ability_cooldown_due(shooter, ability).is_some()
-            && self.validate_mounted_weapon_trigger(trigger, ability, owner, budget)?
+            && self.validate_mounted_weapon_trigger(trigger, ability, owner, None, budget)?
             && self.weapon_trigger_start_allowed(trigger, ability, owner, budget)?
         {
             Ok(WeaponObservation::Track(trigger))
@@ -122,7 +148,10 @@ impl Sim {
         for i in 0..self.entities.aim_axes.slots.len() {
             let slot = self.entities.aim_axes.slots[i];
             let state = &mut self.entities.aim_axes.values[i];
-            if std::mem::take(&mut state.turned) || self.frame < state.return_at {
+            if std::mem::take(&mut state.turned)
+                || state.facing.is_none()
+                || self.frame < state.return_at
+            {
                 continue;
             }
             let index = slot as usize;
@@ -139,7 +168,7 @@ impl Sim {
             };
             if let Some(chassis) = self.facing_slot(entity) {
                 let a = &mut self.entities.aim_axes.values[i];
-                a.facing = turn(a.facing, chassis, axis.return_rate);
+                a.facing = a.facing.map(|f| turn(f, chassis, axis.return_rate));
                 a.return_at = 0;
             }
         }

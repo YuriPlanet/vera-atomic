@@ -15,10 +15,12 @@ mod area;
 mod armor;
 mod cargo;
 mod cast_step;
+mod identity;
 use armor::check_armor_depth;
 mod links;
 mod locomotor;
 mod route;
+mod service;
 
 mod field;
 type Key = (String, String);
@@ -99,38 +101,20 @@ pub fn compile(
                     initial,
                 });
             }
-            Kind::Event => {
-                let event = r.required("Event").unwrap_or(EventOp::Spawn);
-                let conditions = r.optional("Condition").unwrap_or_default();
-                let effects = r.optional("Effect").unwrap_or_default();
-                let global = r.optional("Global").unwrap_or(false);
-                let order = r.optional("Order");
-                if order.is_some()
-                    && !matches!(
-                        event,
-                        EventOp::PreArmorDamage | EventOp::PreTakeDamage | EventOp::PreFatalDamage
-                    )
-                {
-                    r.report(
-                        &s.fields["Order"],
-                        "Order requires a synchronous damage hook",
-                    );
-                }
-                tables.events.push(EventDef {
-                    event,
-                    order,
-                    conditions,
-                    effects,
-                    templates: Vec::new(),
-                    global,
-                });
-            }
+            Kind::Event => tables.events.push(EventDef::read(&mut r)),
             Kind::Entity => {
                 let vision_radius: u16 = r.optional("Vision.Radius").unwrap_or(0);
                 if vision_radius > 64
                     && let Some(field) = s.fields.get("Vision.Radius")
                 {
                     r.report(field, "Vision.Radius must be between 0 and 64");
+                }
+                let public_sight = r.optional("Vision.Public").unwrap_or(false);
+                if public_sight
+                    && vision_radius == 0
+                    && let Some(f) = s.fields.get("Vision.Public")
+                {
+                    r.report(f, "Vision.Public requires a positive Vision.Radius");
                 }
                 let vision_sensors: u16 = r.optional("Vision.Sensors").unwrap_or(0);
                 if vision_sensors > 64
@@ -188,6 +172,7 @@ pub fn compile(
                 let aim = if s.fields.keys().any(|k| k.starts_with("Aim.")) {
                     let turn_rate = r.optional::<u8>("Aim.TurnRate").unwrap_or(0);
                     Some(AimAxis {
+                        initial_facing: r.optional("Aim.InitialFacing").unwrap_or(0),
                         turn_rate,
                         tolerance: r.optional("Aim.Tolerance").unwrap_or(0),
                         hold_frames: r.optional("Aim.HoldFrames").unwrap_or(0),
@@ -196,15 +181,15 @@ pub fn compile(
                 } else {
                     None
                 };
-                let provider = r.optional::<TagId>("Placement.ProviderTag");
+                let provider = r.optional::<FilterId>("Placement.ProviderFilter");
                 let range = r.optional::<u16>("Placement.Range");
                 if provider.is_some() != range.is_some()
                     && let Some(f) = s
                         .fields
                         .get("Placement.Range")
-                        .or_else(|| s.fields.get("Placement.ProviderTag"))
+                        .or_else(|| s.fields.get("Placement.ProviderFilter"))
                 {
-                    r.report(f, "Placement requires Range and ProviderTag");
+                    r.report(f, "Placement requires Range and ProviderFilter");
                 }
                 let route_cycle = route::compile(&mut r);
                 let collision_height = r.optional::<Fixed>("Collider.Height").map_or(0, |v| v.0);
@@ -224,7 +209,9 @@ pub fn compile(
                 }
                 tables.entities.push(EntityDef {
                     vision_radius,
+                    public_sight,
                     vision_sensors,
+                    identity: identity::parse(&mut r, vision_sensors),
                     threat_strength: r.optional("Threat.Strength").unwrap_or(0),
                     threat_range: r.optional("Threat.Range").unwrap_or(0),
                     threat_avoidance_coefficient: r
@@ -248,7 +235,7 @@ pub fn compile(
                     fire_from_host,
                     nested_fire: cargo.nested_fire,
                     sling: cargo.sling,
-                    muzzle_flh: cargo.muzzle_flh,
+                    muzzle: cargo.muzzle,
                     alternate_flh: cargo.alternate_flh,
                     cargo_size,
                     container_size_limit,
@@ -261,10 +248,15 @@ pub fn compile(
                         .optional::<bool>("Attachment.Exclusive")
                         .unwrap_or(false),
                     footprint,
+                    footprint_passable: r.optional("Footprint.Passable").unwrap_or_default(),
+                    surface_service: service::parse(&mut r),
                     footprint_surfaces,
                     footprint_adjacent,
                     blueprint,
                     aim,
+                    pursue_contact: r.optional("AttackMove.Pursue").unwrap_or(false),
+                    track_body: r.optional("Targeting.TrackBody").unwrap_or_default(),
+                    acquire: r.optional("Targeting.Acquire").unwrap_or_default(),
                     assistance,
                     production_limit: r.optional("ProductionLimit"),
                     production_requires_placement: r
@@ -330,11 +322,20 @@ pub fn compile(
                 if landing_facing.is_some_and(|dir| dir > 7) {
                     r.report(&s.fields["LandingFacing"], "LandingFacing must be 0..7");
                 }
+                let follow_transform = r.optional("FollowTransform").unwrap_or_default();
+                if follow_transform && s.fields.contains_key("OverrideLocomotor") {
+                    r.report(
+                        &s.fields["FollowTransform"],
+                        "FollowTransform cannot carry OverrideLocomotor",
+                    );
+                }
                 tables.statuses.push(StatusDef {
                     landing_facing,
                     policy: StatusPolicy {
+                        follow_transform,
+                        block_orders: r.optional("BlockOrders").unwrap_or_default(),
                         cancel_on_move: r.optional("CancelOnMove").unwrap_or_default(),
-                        acquire_allies: r.optional("AcquireAllies").unwrap_or_default(),
+                        auto_targets: r.optional("AutoTargets"),
                     },
                     override_locomotor: r.optional("OverrideLocomotor"),
                     override_priority: r.optional("OverridePriority").unwrap_or_default(),
@@ -400,6 +401,8 @@ pub fn compile(
                 }
                 tables.abilities.push(AbilityDef {
                     activation: Activation {
+                        public_activation: r.optional("PublicActivation").unwrap_or(false),
+                        sustain: SustainDef::read(&mut r, s),
                         subject: r.optional("Subject").unwrap_or_default(),
                         grant_tag: r.optional("GrantTag"),
                         dispatch: r.optional("Dispatch"),
@@ -469,19 +472,19 @@ pub fn compile(
                 let layer = r.optional::<AreaLayer>("Layer");
                 let surface_id = r.optional::<u16>("SurfaceId");
                 let surface_source = r.optional("SurfaceSource").unwrap_or_default();
-                if surface_source == AreaSurfaceSource::Contact {
+                if surface_source != AreaSurfaceSource::Fixed {
                     if surface_id.is_some()
                         && let Some(field) = s.fields.get("SurfaceId")
                     {
                         r.report(
                             field,
-                            "SurfaceSource=Contact is mutually exclusive with SurfaceId",
+                            "dynamic SurfaceSource is mutually exclusive with SurfaceId",
                         );
                     }
                     if matches!(layer, Some(AreaLayer::Air | AreaLayer::Subterranean))
                         && let Some(field) = s.fields.get("Layer")
                     {
-                        r.report(field, "SurfaceSource=Contact requires ground layer");
+                        r.report(field, "dynamic SurfaceSource requires ground layer");
                     }
                 }
                 tables.search_areas.push(SearchAreaDef {
@@ -565,6 +568,7 @@ pub fn compile(
                             off_map: r.optional("Service.OffMap").unwrap_or(false),
                             maintain_full: r.optional("Service.MaintainFull").unwrap_or(false),
                             dependent: r.optional("Service.Dependent").unwrap_or(false),
+                            retry_delay: r.optional("Service.RetryDelay"),
                             vacancy_delay: r.optional("Service.VacancyDelay"),
                             queue_vacancies: r.optional("Service.QueueVacancies").unwrap_or(false),
                             target_filter: r.optional("Service.TargetFilter"),
@@ -580,7 +584,7 @@ pub fn compile(
                     rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
                 };
                 if !queue.valid_service() {
-                    r.report(&s.fields["Service.Offset"],"Service requires exits, no rally offset, local XY inside the exit cell, height in [0,64] and positive period. Dispatch and Release must both be positive for OffMap or TargetFilter. Dispatch and positive VacancyDelay require Entity scope. QueueVacancies requires VacancyDelay");
+                    r.report(&s.fields["Service.Offset"],"Service requires exits, no rally offset, local XY inside the exit cell, height in [0,64] and positive period. Dispatch and Release must both be positive for OffMap or TargetFilter. Dispatch and positive VacancyDelay require Entity scope. QueueVacancies requires VacancyDelay. Service.RetryDelay must be positive and excludes Dependent, Dispatch and VacancyDelay");
                 }
                 tables.queue_managers.push(queue);
             }
@@ -598,6 +602,7 @@ pub fn compile(
                 tables.pathfinding = super::pathfinding::compile(&mut r);
             }
             Kind::FogOfWar => tables.fog_of_war = super::fog::compile(&mut r),
+            Kind::Diplomacy => tables.diplomacy = Some(super::diplomacy::compile(&mut r)),
             Kind::TileResource => {
                 tables
                     .tile_resources
@@ -685,7 +690,7 @@ pub fn compile(
     {
         if !binding.valid_clock(&tables) {
             errors.push(error(&section.location.source,&section.location.section,section.location.line,
-                "PublicTimer requires a global self-named signal and a House counter starting at minimum zero, without VisualSlot"));
+                "PublicTimer requires an ability reset, a matching zero-based charge cost and an indexed provider tag for entity clocks, without VisualSlot"));
         }
     }
     for (entity, section) in tables
@@ -693,6 +698,10 @@ pub fn compile(
         .iter()
         .zip(ordered.iter().filter(|s| s.kind == "Entity"))
     {
+        if let Err(message) = entity.validate_passages(&tables) {
+            let loc = &section.location;
+            errors.push(error(&loc.source, &loc.section, loc.line, message));
+        }
         if let Some(message) = entity.invalid_component(
             &tables.locomotors,
             &tables.statuses,
@@ -769,6 +778,7 @@ pub fn compile(
     if !errors.is_empty() {
         return Err(errors);
     }
+    links::validate_events(&tables, &ordered, &mut errors);
     check_armor_depth(&tables, &ordered, &mut errors);
     if !errors.is_empty() {
         return Err(errors);

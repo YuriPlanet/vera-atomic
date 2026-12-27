@@ -310,7 +310,7 @@ fn sprite_cache_reuses_frames_and_remaps_only_house_colors() {
     assert_eq!(&first.frame.rgba()[0..4], &[40, 40, 40, 0]);
     assert_eq!(&first.frame.rgba()[4..8], &[255, 0, 0, 255]);
     assert_eq!(&first.frame.rgba()[12..16], &[40, 40, 40, 255]);
-    e.house = 1;
+    e.identity = engine_render_proto::Identity::trusted(1);
     let second = assets
         .resolve_frame(&config, &e, VisualPose::Idle { elapsed_frames: 0 })
         .unwrap();
@@ -395,22 +395,22 @@ fn shared_shadow_survives_house_frame_churn() {
     let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
     let pose = VisualPose::Idle { elapsed_frames: 0 };
     let first = assets.resolve_frame(&config, &tank, pose).unwrap();
-    tank.house = 1;
+    tank.identity = engine_render_proto::Identity::trusted(1);
     let second = assets.resolve_frame(&config, &tank, pose).unwrap();
     assert!(Arc::ptr_eq(
         first.shadow.as_ref().unwrap(),
         second.shadow.as_ref().unwrap()
     ));
-    tank.house = 2;
+    tank.identity = engine_render_proto::Identity::trusted(2);
     let third = assets.resolve_frame(&config, &tank, pose).unwrap();
     assert!(Arc::ptr_eq(
         first.shadow.as_ref().unwrap(),
         third.shadow.as_ref().unwrap()
     ));
-    tank.house = 1;
+    tank.identity = engine_render_proto::Identity::trusted(1);
     let hit = assets.resolve_frame(&config, &tank, pose).unwrap();
     assert!(Arc::ptr_eq(&second.frame, &hit.frame));
-    tank.house = 0;
+    tank.identity = engine_render_proto::Identity::trusted(0);
     let evicted = assets.resolve_frame(&config, &tank, pose).unwrap();
     assert!(!Arc::ptr_eq(&first.frame, &evicted.frame));
     assert!(Arc::ptr_eq(

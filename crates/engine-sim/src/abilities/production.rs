@@ -302,6 +302,19 @@ impl Sim {
         factory: SlotHandle,
         mut visit: impl FnMut(OperationHandle),
     ) {
+        self.visit_local_orders(factory, |order| {
+            let record = self.operation_store.record(order);
+            if !record.refund_committed && record.payment.is_some() {
+                visit(order);
+            }
+        });
+    }
+
+    pub(crate) fn visit_local_orders(
+        &self,
+        factory: SlotHandle,
+        mut visit: impl FnMut(OperationHandle),
+    ) {
         for lane in self
             .production
             .registry
@@ -314,13 +327,41 @@ impl Sim {
                 if queue.casting() && self.operation_committing(*order) {
                     continue;
                 }
-                let record = self.operation_store.record(*order);
-                if !record.refund_committed && record.payment.is_some() {
-                    visit(*order);
-                }
+                visit(*order);
             }
         }
     }
+    // Price expressions are validated as owner/global only. Both the live
+    // quote and the first positive tick use exactly this event and rounding.
+    fn opening_quote(
+        &self,
+        house: HouseId,
+        ability: &engine_schema::AbilityDef,
+        mut basis: crate::operation_store::PaymentBasis,
+    ) -> Option<crate::operation_store::PaymentBasis> {
+        let id = ability.cost_scale()?;
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::House(house),
+            source: None,
+            caster_house: Some(house),
+            target: None,
+            target_cell: None,
+            target_surface: None,
+            depth: 0,
+            sequence_parent: None,
+        };
+        let scale = self
+            .eval_bits(event, engine_schema::ValueInput::Expr(id))
+            .expect("validated owner-only price expression")
+            .clamp(0, i128::from(i64::MAX)) as i64;
+        basis.locked_scale = Some(scale);
+        if let [line] = ability.costs() {
+            basis.units = basis.quote(line.amount);
+        }
+        Some(basis)
+    }
+
     fn reschedule_next(&mut self, mut lane: Lane) {
         lane.ready = None;
         lane.charge = None;
@@ -360,29 +401,11 @@ impl Sim {
             // Freeze the immutable rule bill at its first positive work rate.
             let quote = if rate > 0 && record.payment.is_some_and(|p| p.locked_scale.is_none()) {
                 let ability = &self.rules.abilities[record.ability.0 as usize];
-                ability.cost_scale().map(|id| {
-                    let event = Event {
-                        bucket: None,
-                        subject: SlotTarget::House(record.initiator_house),
-                        source: Some(factory),
-                        caster_house: Some(record.initiator_house),
-                        target: None,
-                        target_cell: None,
-                        target_surface: None,
-                        depth: 0,
-                        sequence_parent: None,
-                    };
-                    let scale = self
-                        .eval_bits(event, engine_schema::ValueInput::Expr(id))
-                        .expect("validated owner-only price expression")
-                        .clamp(0, i128::from(i64::MAX)) as i64;
-                    let mut basis = record.payment.expect("priced operation");
-                    basis.locked_scale = Some(scale);
-                    if ability.costs().len() == 1 {
-                        basis.units = basis.quote(ability.costs()[0].amount);
-                    }
-                    basis
-                })
+                self.opening_quote(
+                    record.initiator_house,
+                    ability,
+                    record.payment.expect("priced operation"),
+                )
             } else {
                 None
             };

@@ -550,14 +550,15 @@ fn retail_skirmish_tesla_direct() {
     }
     assert_eq!(lit, 17);
     assert!(peak > 1000, "contact sprite hidden: {peak}");
-    assert_eq!(facing[21], 22 * 5 * 256);
-    assert_eq!(facing[22], 28978);
+    // The initial passive scan is spread across births. From acquisition on,
+    // every frame advances by the authored ROT, clamping at the target.
+    let first = facing.iter().position(|&angle| angle != 0).unwrap();
+    assert!(first <= usize::from(w.host.rules().diplomacy.unwrap().initial_scan_spread));
+    assert!(facing.len() >= first + 23);
+    for (step, &angle) in facing[first..].iter().enumerate() {
+        assert_eq!(usize::from(angle), ((step + 1) * 5 * 256).min(28978));
+    }
     assert_eq!(shot, Some(8));
-    assert!(
-        facing
-            .windows(2)
-            .all(|w| (w[0].wrapping_sub(w[1]) as i16).unsigned_abs() <= 5 * 256)
-    );
     assert_eq!(w.host.sim().health(target.unwrap()), Some((350, 400)));
 }
 
@@ -623,7 +624,7 @@ fn retail_skirmish_turret_reaction() {
                     .visuals
                     .body_samples
                     .iter()
-                    .find(|s| s.entity.handle == actor && !s.turret && !s.shadow)
+                    .find(|s| s.entity.handle == actor && !s.turret)
                     .and_then(|s| s.rock)
                     .map(|(_, current)| current)
                     .unwrap_or_default();

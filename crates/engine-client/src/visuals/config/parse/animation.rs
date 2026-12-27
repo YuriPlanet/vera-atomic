@@ -82,6 +82,34 @@ pub(super) struct Clips {
     pub(super) infantry: Option<Arc<InfantrySequence>>,
 }
 
+/// Random-rate, free-running SHP loops keep the first authorized sample as origin.
+/// A triggered strip or an attached layer has a separate timing owner.
+pub(super) fn idle_ticks_max(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    c: &Clips,
+) -> Result<Option<u32>, IniError> {
+    let Some((line, value)) = fields.remove("Idle.TicksMax") else {
+        return Ok(None);
+    };
+    let allowed =
+        c.idle.frames > 1 && c.moving.is_none() && c.fire.is_none() && c.infantry.is_none();
+    value
+        .parse()
+        .ok()
+        .filter(|max| allowed && (c.idle.ticks_per_frame..=600).contains(max))
+        .map(Some)
+        .ok_or_else(|| {
+            error(
+                source,
+                section,
+                line,
+                "Idle.TicksMax requires an independent SHP loop and Idle.Ticks..600",
+            )
+        })
+}
+
 fn infantry(
     fields: &mut Fields,
     source: &str,

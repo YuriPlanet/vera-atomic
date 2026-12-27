@@ -189,7 +189,7 @@ fn pulse(g: &Glint, ms: u64, seed: u64) -> Option<([f32; 2], [f32; 4])> {
 }
 
 impl SceneVisuals {
-    fn surface_ms(&self, tick: u64) -> u64 {
+    pub(in crate::window) fn presentation_ms(&self, tick: u64) -> u64 {
         let env = &self.environment;
         if env.clock.is_some() {
             env.elapsed.as_millis() as u64
@@ -199,7 +199,7 @@ impl SceneVisuals {
     }
     pub(in crate::window) fn surface_cycle(&self, tick: u64) -> Option<crate::gpu::TerrainPhase> {
         let animation = self.config()?.terrain_animation()?;
-        let ms = self.surface_ms(tick);
+        let ms = self.presentation_ms(tick);
         let palette = animation.water.map(|a| {
             let ticks = ms.saturating_mul(15) / 1000;
             let span = u64::from(a.end) - u64::from(a.start) + 1;
@@ -244,7 +244,7 @@ impl SceneVisuals {
         if styles.water.is_none() && env.resources.is_empty() {
             return;
         }
-        let ms = self.surface_ms(frame.frame);
+        let ms = self.presentation_ms(frame.frame);
         let min = camera.world([0.; 2]).map(|p| p - 33.);
         let max = camera.world(camera.size).map(|p| p + 33.);
         let budget = MAX_PULSES.min(geom.world_effect_remaining() / 6);

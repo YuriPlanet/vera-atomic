@@ -34,6 +34,7 @@ struct Spawn {
 pub struct SceneFile {
     source: String,
     houses: Vec<HouseSetup>,
+    balances: BTreeMap<(u32, String), (usize, i64)>,
     spawns: Vec<Spawn>,
     terrain: Vec<terrain::TerrainOverride>,
     retail: Option<retail::RetailConfig>,
@@ -47,6 +48,18 @@ fn number(value: &str, source: &str, section: &str, line: usize, key: &str) -> i
     value
         .parse()
         .map_err(|_| invalid(source, section, line, &format!("invalid {key}")))
+}
+
+pub(crate) fn initial_house_delta(
+    def: &engine_schema::CounterDef,
+    value: i64,
+) -> Result<i64, &'static str> {
+    if def.scope != engine_schema::Scope::House || !(def.min..=def.max).contains(&value) {
+        return Err("requires a House counter and a value within its bounds");
+    }
+    value
+        .checked_sub(def.initial)
+        .ok_or("initial counter delta overflow")
 }
 
 impl SceneFile {
@@ -64,6 +77,7 @@ impl SceneFile {
             MAX_ENTITIES + MAX_PLAYERS as usize + 512 * 512 + 1,
         )?;
         let mut houses = BTreeMap::new();
+        let mut balances = BTreeMap::new();
         let mut spawns = Vec::new();
         let mut terrain = Vec::new();
         let mut retail = None;
@@ -121,6 +135,18 @@ impl SceneFile {
                     line,
                     "Alliance",
                 )?;
+                for (key, (at, value)) in std::mem::take(&mut fields) {
+                    let counter = key
+                        .strip_prefix("Counter.")
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| {
+                            invalid(source, &section, at, &format!("unknown field {key}"))
+                        })?;
+                    let amount = value
+                        .parse()
+                        .map_err(|_| invalid(source, &section, at, &format!("invalid {key}")))?;
+                    balances.insert((id, counter.to_owned()), (at, amount));
+                }
                 houses.insert(id, HouseSetup { side, alliance });
             } else if let Some(name) = section.strip_prefix("Spawn:") {
                 if name.is_empty() {
@@ -247,6 +273,7 @@ impl SceneFile {
         Ok(Self {
             source: source.to_owned(),
             houses: houses.into_values().collect(),
+            balances,
             spawns,
             terrain,
             retail,
@@ -293,7 +320,29 @@ impl SceneFile {
         symbols: &Symbols,
         rules: &Rules,
     ) -> io::Result<(Vec<HouseSetup>, Vec<Command>)> {
-        let mut setup = Vec::with_capacity(self.spawns.len());
+        let mut setup = Vec::with_capacity(self.spawns.len() + self.balances.len());
+        for ((house, name), &(line, value)) in &self.balances {
+            let error = |reason: &str| {
+                invalid(
+                    &self.source,
+                    &format!("House:{house}"),
+                    line,
+                    &format!("Counter.{name}: {reason}"),
+                )
+            };
+            let counter = symbols
+                .counter(name)
+                .ok_or_else(|| error("unknown counter"))?;
+            let delta =
+                initial_house_delta(&rules.counters()[counter.0 as usize], value).map_err(error)?;
+            if delta != 0 {
+                setup.push(Command::AddCounter {
+                    target: engine_sim::ScopeTarget::House(HouseId(*house)),
+                    counter,
+                    delta,
+                });
+            }
+        }
         let mut occupied = BTreeSet::new();
         for spawn in &self.spawns {
             let section = format!("Spawn:{}", spawn.name);
@@ -382,6 +431,51 @@ mod tests {
     }
 
     #[test]
+    fn house_overrides_are_absolute_before_spawn_and_do_not_leak_to_other_players() {
+        let c=compile_ini("rules","[Counter:Funds]\nScope=House\nMin=0\nMax=200\nInitial=40\n[Entity:Scout]\nEvents=Welcome\n[Event:Welcome]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Funds,1)\n").unwrap();
+        let scene = SceneFile::parse(
+            "scene",
+            &SCENE.replace("Alliance=4", "Alliance=4\nCounter.Funds=25"),
+        )
+        .unwrap();
+        let mut session =
+            ScenarioSession::from_compiled(std::sync::Arc::new(map()), c, 0, Some(&scene)).unwrap();
+        let host = &mut session.host;
+        let funds = host.symbols().counter("Funds").unwrap();
+        for (house, value) in [(0, 26), (1, 41)] {
+            assert_eq!(
+                host.sim()
+                    .counter(engine_sim::ScopeTarget::House(HouseId(house)), funds),
+                Some(value)
+            );
+        }
+        host.start_recording().unwrap();
+        host.step(&[]).unwrap();
+        let replay = host.finish_recording().unwrap();
+        assert_eq!(host.verify(&replay).unwrap(), [host.sim().state_hash()]);
+    }
+
+    #[test]
+    fn house_counter_errors_identify_the_field() {
+        let c=compile_ini("rules","[Counter:Funds]\nScope=House\nMin=0\nMax=200\nInitial=40\n[Counter:Cargo]\nScope=Entity\nMin=0\nMax=8\nInitial=0\n[Entity:Scout]\n").unwrap();
+        for key in [
+            "Counter.NoSuch=5",
+            "Counter.Cargo=3",
+            "Counter.Funds=201",
+            "Counter.Funds=-1",
+            "Counter.Funds=ten",
+            "Counter.Funds=1\nCounter.Funds=2",
+            "Counter.=1",
+        ] {
+            let ini = SCENE.replace("Alliance=4", &format!("Alliance=4\n{key}"));
+            let err = SceneFile::parse("scene", &ini)
+                .and_then(|scene| scene.assemble(&map(), &c.symbols, &c.rules))
+                .unwrap_err();
+            assert!(err.to_string().contains("Counter."), "{key}: {err}");
+        }
+    }
+
+    #[test]
     fn scene_assembles_declared_houses_spawns_and_records_without_demo_orders() {
         let scene = SceneFile::parse("fixture", SCENE).unwrap();
         let mut session = ScenarioSession::from_map_with_scene(map(), None, &scene).unwrap();
@@ -424,7 +518,7 @@ mod tests {
         let scene = SceneFile::parse("scene.ini", "[House:0]\nSide=0\nAlliance=0\n[Spawn:Unit]\nTemplate=Scout\nHouse=0\nCell=0,0\n[Spawn:Box]\nTemplate=Box\nHouse=0\nCell=0,0\n").unwrap();
         let rules = crate::app::session::RuleLayerFile::new(
             "rules.ini".into(),
-            "[Entity:Box]\nOccupiesCell=no\n".into(),
+            "[Entity:Scout]\n[Entity:Box]\nOccupiesCell=no\n".into(),
         );
         let session = ScenarioSession::from_map_with_scene(map(), Some(&rules), &scene).unwrap();
         assert_eq!(session.host.sim().entities().count(), 2);

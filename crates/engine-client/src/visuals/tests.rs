@@ -88,7 +88,7 @@ fn entity(template_id: u32, pending: bool) -> Entity {
         layer: Layer::Ground,
         surface_id: 0,
         facing: 0,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         template_id,
         blueprint_pending: pending,
         health: None,

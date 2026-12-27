@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bind a presentation-only layout to explicitly named compiled rule IDs.
+mod cameos;
 mod condition;
+mod selection;
+mod tips;
 use super::UiPanelId;
 use super::strings::{MAX_UI_CHARACTERS, StringTable, valid_key};
 pub use crate::ini::IniError as SidebarError;
@@ -10,6 +13,9 @@ use crate::ini::{self, Fields, Section, diagnostic as err, number, required};
 use engine_schema::{
     AbilityId, CounterId, QueueManagerId, RuleKind, Rules, Scope, StatusId, Symbols, UiButtonId,
 };
+#[cfg(feature = "window")]
+pub(crate) use selection::MAX_SELECTORS;
+pub use selection::{SelectionPredicate, SelectionPreferences, SelectionRules};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_TEXT: usize = 1024 * 1024;
@@ -51,6 +57,7 @@ pub(super) enum Action {
 pub(super) struct Button {
     pub panel: usize,
     pub rule_button: UiButtonId,
+    pub rank: cameos::Rank,
     pub label: String,
     pub cameo: Option<String>,
     pub alt_cameo: Option<(String, StatusId)>,
@@ -58,7 +65,8 @@ pub(super) struct Button {
     pub manager: Option<(QueueManagerId, Scope)>,
     pub tactical_action: Option<TacticalAbility>,
     pub output: Option<u32>,
-    pub costs: Vec<(String, i64)>,
+    pub costs: Vec<(CounterId, String, i64)>,
+    pub production_stats: Option<String>,
     pub conditions: Vec<String>,
     pub note: Option<String>,
     pub timer_status: Option<StatusId>,
@@ -84,8 +92,14 @@ pub(super) struct Resource {
 
 #[derive(Clone, Debug)]
 pub struct SidebarConfig {
+    pub(super) cameos: cameos::Cameos,
+    #[cfg(feature = "window")]
+    pub(super) variable_prices: BTreeMap<UiButtonId, cameos::PriceIndex>,
+    pub(super) selection: SelectionRules,
     pub(super) strings: StringTable,
     pub(super) font: Option<std::path::PathBuf>,
+    pub(super) extended_tips: bool,
+    pub(super) price_counter: Option<CounterId>,
     pub(super) width: u32,
     pub(super) tab_height: u32,
     pub(super) columns: u32,
@@ -227,6 +241,8 @@ impl SidebarConfig {
         let (at, mut settings) = sections
             .remove("Sidebar")
             .ok_or_else(|| err(source, "Sidebar", 0, "missing Sidebar section"))?;
+        let cameos = cameos::Cameos::read(&mut settings, source)?;
+        let tips = tips::TipLabels::read(&mut settings, source)?;
         let width = number(&mut settings, source, "Sidebar", "Width", 240)?;
         let tab_height = number(&mut settings, source, "Sidebar", "TabHeight", 28)?;
         let columns = number(&mut settings, source, "Sidebar", "Columns", 2)?;
@@ -394,6 +410,7 @@ impl SidebarConfig {
                 require_items,
             });
         }
+        let selection = sections.remove("Selection");
         let mut buttons = Vec::new();
         let mut tools = BTreeMap::new();
         let mut resources = Vec::new();
@@ -561,17 +578,11 @@ impl SidebarConfig {
                 if cameo
                     .iter()
                     .chain(alt_cameo.iter().map(|(f, _)| f))
-                    .any(|value| {
-                        value.is_empty()
-                            || value.len() > 128
-                            || value.contains(['\\', ':'])
-                            || value
-                                .split('/')
-                                .any(|part| part.is_empty() || part == "." || part == "..")
-                    })
+                    .any(|value| !cameos::safe_image(value))
                 {
                     return Err(err(source, &section, line, "invalid Cameo asset name"));
                 }
+                let rank = cameos.rank(&mut fields, source, &section)?;
                 let label = label(&mut fields, source, &section, line, strings)?;
                 let mut note_fields = Fields::new();
                 for (from, to) in [("Note", "Label"), ("NoteKey", "LabelKey")] {
@@ -582,6 +593,7 @@ impl SidebarConfig {
                 let note = (!note_fields.is_empty())
                     .then(|| self::label(&mut note_fields, source, &section, line, strings))
                     .transpose()?;
+                let delta = fields.remove("DisplayDelta");
                 no_fields(fields, source, &section)?;
                 let ability_def = match action {
                     Action::RequestAbility(id) | Action::PreviewBlueprint(Some(id)) => {
@@ -592,6 +604,15 @@ impl SidebarConfig {
                 let output = ability_def
                     .and_then(|def| def.produce_entity)
                     .map(|id| id.0);
+                let production_stats = tips.details(
+                    source,
+                    &section,
+                    delta,
+                    output,
+                    ability_def
+                        .filter(|_| manager.is_some())
+                        .and_then(|def| def.charge_time),
+                )?;
                 let costs = ability_def
                     .into_iter()
                     .flat_map(|def| def.costs())
@@ -602,7 +623,7 @@ impl SidebarConfig {
                                 entry.kind == RuleKind::Counter && entry.id == cost.counter.0
                             })
                             .map_or_else(|| "COST".to_owned(), |entry| entry.name.clone());
-                        (name, cost.amount)
+                        (cost.counter, name, cost.amount)
                     })
                     .collect();
                 let conditions = rule_def
@@ -619,6 +640,7 @@ impl SidebarConfig {
                 buttons.push(Button {
                     panel,
                     rule_button,
+                    rank,
                     label,
                     cameo,
                     alt_cameo,
@@ -627,6 +649,7 @@ impl SidebarConfig {
                     tactical_action,
                     output,
                     costs,
+                    production_stats,
                     conditions,
                     note,
                     timer_status,
@@ -689,11 +712,49 @@ impl SidebarConfig {
                 })
                 .collect()
         };
+        let extended_tips = tips.enabled;
+        let price_counter = tips
+            .currency
+            .map(|(line, name)| {
+                symbols
+                    .counter(&name)
+                    .filter(|id| extended_tips && seen_counters.contains(id))
+                    .ok_or_else(|| {
+                        err(
+                            source,
+                            "Sidebar",
+                            line,
+                            "PriceCounter requires ExtendedTips and a listed resource",
+                        )
+                    })
+            })
+            .transpose()?;
         Ok(Self {
+            cameos,
+            #[cfg(feature = "window")]
+            variable_prices: buttons
+                .iter()
+                .enumerate()
+                .filter_map(|(index, button)| {
+                    let id = button.ability()?;
+                    rules.abilities[id.0 as usize].cost_scale()?;
+                    Some((
+                        button.rule_button,
+                        cameos::PriceIndex {
+                            index,
+                            ability: id,
+                            quoted_for: None,
+                        },
+                    ))
+                })
+                .collect(),
+            selection: SelectionRules::read(selection, source, symbols, rules, &buttons, strings)?,
             #[cfg(feature = "window")]
             tactical_buttons,
             strings: strings.clone(),
             font,
+            extended_tips,
+            price_counter,
             width,
             tab_height,
             columns,

@@ -153,7 +153,7 @@ impl super::App {
             }
             Action::Reload if self.reload.is_some() => {
                 self.overlay_action(Action::Continue, event_loop);
-                self.reload_sandbox();
+                self.reload_scenario();
             }
             Action::Exit => event_loop.exit(),
             _ => {}

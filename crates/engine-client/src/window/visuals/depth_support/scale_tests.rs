@@ -91,6 +91,7 @@ fn gpu_twenty_thousand_cold_slope_support_cpu() {
                 pick_through: false,
                 band: Default::default(),
                 depth_offset: 1.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             });
         }

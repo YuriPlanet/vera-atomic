@@ -7,6 +7,46 @@ use super::{EntityId, Position, Sim, SimFixed, SlotHandle, SpatialPose};
 use engine_schema::{AbilityId, TemplateId, WarheadId};
 pub use feedback::{OperationFeedback, OperationPhase};
 
+/// Minimal location notice for a newly placed source of shared sight.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SiteAnnouncement {
+    pub template: TemplateId,
+    pub position: Position,
+    pub z: SimFixed,
+    pub allied: bool,
+}
+
+impl Sim {
+    /// Only a committed and still live public site is disclosed. Do not publish
+    /// its factory, handle, stock, owner or any other fields from the event.
+    pub fn site_announcements(
+        &self,
+        observer: crate::HouseId,
+    ) -> impl Iterator<Item = SiteAnnouncement> + '_ {
+        self.presentation_events().iter().filter_map(move |event| {
+            let &PresentationEvent::BlueprintPlaced {
+                entity,
+                template,
+                pose,
+                ..
+            } = event
+            else {
+                return None;
+            };
+            if !self.rules.templates()[template.0 as usize].public_sight {
+                return None;
+            }
+            let owner = self.owner(entity)?;
+            (observer != owner).then_some(SiteAnnouncement {
+                template,
+                position: pose.position,
+                z: pose.z,
+                allied: self.houses_are_allied(observer, owner)?,
+            })
+        })
+    }
+}
+
 /// Maximum observations retained for one frame; later observations are counted.
 pub const MAX_PRESENTATION_EVENTS_PER_FRAME: usize = 65_536;
 
@@ -67,6 +107,8 @@ pub enum PresentationEvent {
         aim_z: SimFixed,
     },
     ProjectileArrived {
+        /// Land code at confirmed contact, independent of the flight pose.
+        contact_land: Option<u8>,
         projectile: EntityId,
         template: TemplateId,
         pose: SpatialPose,
@@ -81,6 +123,8 @@ pub enum PresentationEvent {
     },
     DamageApplied {
         environmental: bool,
+        /// A victim of a hostile hit. A permitted ally gets no attacker identity.
+        alert_owner: Option<crate::HouseId>,
         entity: EntityId,
         template: TemplateId,
         pose: Option<SpatialPose>,
@@ -132,10 +176,11 @@ pub struct CounterReceipt {
 pub(crate) struct PresentationCapture {
     signals: [Option<engine_schema::UiSlotId>; crate::MAX_PLAYERS as usize],
     receipts: Vec<CounterReceipt>,
+    releases: Vec<(EntityId, EntityId)>,
     operations: feedback::Observations,
     events: Vec<PresentationEvent>,
     dropped: usize,
-    teleports: Vec<Option<(u32, u64)>>,
+    teleports: Vec<Option<TeleportStamp>>,
     // A transfer keeps the handle alive. Invalidate its issued links lazily,
     // including transfers away and back before a blueprint is placed.
     producer_epoch: Vec<u64>,
@@ -147,6 +192,7 @@ impl PresentationCapture {
     pub(crate) fn begin_frame(&mut self) {
         self.events.clear();
         self.receipts.clear();
+        self.releases.clear();
         self.operations.begin_frame();
         self.signals.fill(None);
         self.dropped = 0;
@@ -161,20 +207,28 @@ impl PresentationCapture {
         }
     }
 
-    fn teleport(&mut self, entity: SlotHandle) {
+    fn teleport(&mut self, entity: SlotHandle, frame: u64) {
         let index = entity.slot as usize;
         if self.teleports.len() <= index {
             self.teleports.resize(index + 1, None);
         }
         let value = &mut self.teleports[index];
-        let next = match *value {
-            Some((generation, sequence)) if generation == entity.generation => {
-                sequence.saturating_add(1)
-            }
-            _ => 1,
-        };
-        *value = Some((entity.generation, next));
+        let sequence = value
+            .filter(|stamp| stamp.generation == entity.generation)
+            .map_or(1, |stamp| stamp.sequence.saturating_add(1));
+        *value = Some(TeleportStamp {
+            generation: entity.generation,
+            sequence,
+            frame,
+        });
     }
+}
+
+#[derive(Clone, Copy)]
+struct TeleportStamp {
+    generation: u32,
+    sequence: u64,
+    frame: u64,
 }
 
 impl Sim {
@@ -234,6 +288,25 @@ impl Sim {
         })
     }
 
+    /// Actual airborne exits this frame, in commit order. Observers must
+    /// identify both handles in their frame before disclosing an exit.
+    pub fn airborne_exits(&self) -> &[(EntityId, EntityId)] {
+        self.presentation
+            .as_ref()
+            .map_or(&[], |c| c.releases.as_slice())
+    }
+
+    pub(crate) fn record_airborne_exit(&mut self, host: SlotHandle, passenger: SlotHandle) {
+        let Some(capture) = &mut self.presentation else {
+            return;
+        };
+        if capture.releases.len() >= MAX_PRESENTATION_EVENTS_PER_FRAME {
+            capture.dropped = capture.dropped.saturating_add(1);
+        } else if let (Some(h), Some(p)) = (self.registry.id(host), self.registry.id(passenger)) {
+            capture.releases.push((h, p))
+        }
+    }
+
     pub fn counter_receipts(&self) -> &[CounterReceipt] {
         self.presentation
             .as_ref()
@@ -284,20 +357,22 @@ impl Sim {
         if !self.is_alive_slot(entity) {
             return None;
         }
-        self.teleport_seq_slot(entity)
+        self.teleport_snapshot(entity).0
     }
 
-    pub(crate) fn teleport_seq_slot(&self, entity: SlotHandle) -> Option<u64> {
-        let capture = self.presentation.as_ref()?;
-        Some(
-            capture
-                .teleports
-                .get(entity.slot as usize)
-                .copied()
-                .flatten()
-                .filter(|&(generation, _)| generation == entity.generation)
-                .map_or(0, |(_, sequence)| sequence),
-        )
+    pub(crate) fn teleport_snapshot(&self, entity: SlotHandle) -> (Option<u64>, bool) {
+        let Some(capture) = &self.presentation else {
+            return (None, false);
+        };
+        capture
+            .teleports
+            .get(entity.slot as usize)
+            .copied()
+            .flatten()
+            .filter(|stamp| stamp.generation == entity.generation)
+            .map_or((Some(0), false), |stamp| {
+                (Some(stamp.sequence), stamp.frame == self.frame)
+            })
     }
 
     pub(crate) fn record_presentation(&mut self, event: PresentationEvent) {
@@ -355,19 +430,29 @@ impl Sim {
 
     pub(crate) fn presentation_damage_applied(
         &mut self,
-        environmental: bool,
-        entity: SlotHandle,
-        warhead: Option<WarheadId>,
+        hit: crate::combat::damage::Hit,
         previous: i64,
         current: i64,
         maximum: i64,
     ) {
-        let Some(capture) = &mut self.presentation else {
+        let Some(capture) = self.presentation.as_mut() else {
             return;
         };
+        let entity = hit.target;
+        let warhead = hit.warhead;
         capture.lethal_hit = warhead.filter(|_| current == 0).map(|id| (entity, id));
+        let environmental = hit.source.is_none() && hit.caster_house.is_none();
+        let alert_owner = hit
+            .source
+            .and_then(|s| self.owner_slot(s))
+            .or(hit.caster_house)
+            .and_then(|source| {
+                self.owner_slot(entity)
+                    .filter(|&recipient| self.houses_are_allied(source, recipient) == Some(false))
+            });
         self.record_presentation(PresentationEvent::DamageApplied {
             environmental,
+            alert_owner,
             entity: self.registry.id(entity).expect("live observed entity"),
             template: self.entities.templates[entity.slot as usize],
             pose: self.spatial_pose_slot(entity),
@@ -409,7 +494,7 @@ impl Sim {
 
     pub(crate) fn presentation_teleport(&mut self, entity: SlotHandle) {
         if let Some(capture) = &mut self.presentation {
-            capture.teleport(entity);
+            capture.teleport(entity, self.frame);
         }
     }
 }

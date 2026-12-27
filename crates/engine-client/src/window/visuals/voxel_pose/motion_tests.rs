@@ -81,7 +81,7 @@ fn live_direction_and_shot_cannot_override_a_simulation_axis() {
         visuals
             .body_samples
             .iter()
-            .find(|sample| sample.turret && !sample.shadow)
+            .find(|sample| sample.turret)
             .unwrap()
             .entity
             .turret_facing
@@ -164,7 +164,7 @@ fn vehicle_recoil_and_stateless_unmounted_aim_use_the_committed_event() {
         visuals
             .body_samples
             .iter()
-            .find(|sample| sample.turret && !sample.shadow)
+            .find(|sample| sample.turret)
             .unwrap()
             .entity
             .turret_facing

@@ -46,6 +46,29 @@ pub(crate) struct CellSnapshot {
     pub(super) whole_held: bool,
 }
 
+/// A single initially empty ground cell for preflight before a world exists.
+/// Holds only transaction-local claims. The live movement store still owns
+/// the actual leases, slot selection and offsets when commands are submitted.
+pub struct GroundReservation(CellSnapshot);
+
+impl Default for GroundReservation {
+    fn default() -> Self {
+        Self(CellSnapshot {
+            valid: true,
+            ..Default::default()
+        })
+    }
+}
+
+impl GroundReservation {
+    /// A failed claim leaves all slots available to their eligible occupants.
+    pub fn reserve(&mut self, house: HouseId, slots: SubCellSlots) -> bool {
+        self.0
+            .claim_available(GroundAccess { house, slots }, None)
+            .is_some()
+    }
+}
+
 impl CellSnapshot {
     /// Reserve the whole cell for a separately validated transaction write.
     pub(crate) fn block_whole(&mut self) {
@@ -137,10 +160,27 @@ impl CellSnapshot {
             .map(|index| SubSlot::Shared(index as u8))
     }
 
+    /// Claim the preferred slot if possible, otherwise the first legal one.
+    pub(crate) fn claim_available(
+        &mut self,
+        access: GroundAccess,
+        preferred: Option<SubSlot>,
+    ) -> Option<SubSlot> {
+        let slot = self.select(access, preferred)?;
+        self.hold(access, slot);
+        Some(slot)
+    }
+
+    /// A preselected lease cannot substitute a different free slot.
     pub(crate) fn claim(&mut self, access: GroundAccess, slot: SubSlot) -> bool {
         if self.select(access, Some(slot)) != Some(slot) {
             return false;
         }
+        self.hold(access, slot);
+        true
+    }
+
+    fn hold(&mut self, access: GroundAccess, slot: SubSlot) {
         match slot {
             SubSlot::Whole => self.whole_held = true,
             SubSlot::Shared(index) => {
@@ -148,7 +188,6 @@ impl CellSnapshot {
                 self.held |= 1 << index;
             }
         }
-        true
     }
 }
 

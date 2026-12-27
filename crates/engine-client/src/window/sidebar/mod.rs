@@ -46,12 +46,13 @@ pub const LOCAL_HOUSE: HouseId = HouseId(0);
 pub(super) const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
 const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
-const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
+pub(in crate::window) const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
 
 mod actions;
 mod canvas;
 mod casters;
 mod panel_availability;
+pub(super) mod rail;
 mod target;
 #[cfg(test)]
 use casters::house_casters;
@@ -69,6 +70,7 @@ pub struct WindowSidebar {
     cache: Option<SidebarCache>,
     canvas_grids: BTreeMap<crate::ui_canvas::NodeId, canvas::GridState>,
     canvas_snapshot: Option<canvas::CanvasSnapshot>,
+    rail: rail::RailControls,
     presented_panels: Option<panel_availability::PresentedPanels>,
 }
 
@@ -88,7 +90,7 @@ impl WindowSidebar {
     ) -> Vec<(AbilityId, Handle, Option<AbilityId>)> {
         let mut pending_by_template = BTreeMap::<u32, Vec<Handle>>::new();
         for entity in &frame.entities {
-            if entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending {
+            if entity.identity.controlled_by(LOCAL_HOUSE.0) && entity.blueprint_pending {
                 pending_by_template
                     .entry(entity.template_id)
                     .or_default()
@@ -211,6 +213,7 @@ impl WindowSidebar {
             cache: None,
             canvas_grids: BTreeMap::new(),
             canvas_snapshot: None,
+            rail: rail::RailControls::default(),
             presented_panels: None,
         })
     }
@@ -277,7 +280,9 @@ impl WindowSidebar {
         let ready_blueprint = frame
             .entities
             .iter()
-            .filter(|entity| entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending)
+            .filter(|entity| {
+                entity.identity.controlled_by(LOCAL_HOUSE.0) && entity.blueprint_pending
+            })
             .map(|entity| entity.handle)
             .min()
             .and_then(|handle| EntityId::from_wire(handle.0));
@@ -331,7 +336,13 @@ impl WindowSidebar {
             }
         }
         let request = self.sidebar.ui_request(LOCAL_HOUSE, &selected, focus)?;
-        let packet = match host.ui_snapshot(&request) {
+        let packet = match host.ui_snapshot(&request).and_then(|packet| {
+            if legacy_layout {
+                let mut budget = MAX_TACTICAL_CONDITION_WORK;
+                self.sidebar.refresh_quotes(host, &packet, &mut budget)?;
+            }
+            Ok(packet)
+        }) {
             Ok(packet) => packet,
             Err(UiObservationError::BudgetExceeded) => {
                 if legacy_layout {
@@ -414,7 +425,7 @@ impl WindowSidebar {
     ) -> bool {
         self.preview.is_none()
             && frame.entities.iter().any(|e| {
-                e.house == LOCAL_HOUSE.0
+                e.identity.controlled_by(LOCAL_HOUSE.0)
                     && !e.blueprint_pending
                     && self
                         .sidebar
@@ -487,7 +498,7 @@ impl WindowSidebar {
             .is_some()
     }
 
-    fn available_tactical_ability(
+    pub(crate) fn available_tactical_ability(
         &self,
         host: &SessionHost,
         entity: EntityId,

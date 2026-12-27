@@ -441,3 +441,132 @@ impl ControlGroups {
         groups
     }
 }
+
+#[test]
+fn skirmish_engineer_context_admission_and_classic_right_cancel_share_the_cast() {
+    use crate::{session::SessionHost, window::canvas_cast::CanvasCast};
+    use engine_map::{StaticMap, TerrainCell};
+    use engine_math::SimFixed;
+    use engine_sim::{HouseSetup, Position};
+    use std::{collections::VecDeque, path::Path};
+
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let sources = engine_schema::RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let rules = engine_schema::compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
+    let map = StaticMap::from_cells(
+        (0..12)
+            .flat_map(|x| {
+                (0..12).map(move |y| {
+                    (
+                        CellCoord { x, y },
+                        TerrainCell {
+                            ramp: 0,
+                            land_type: 0,
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )
+    .unwrap();
+    let spawn = |name: &str, house, x: i64| {
+        let center = |x| SimFixed::from_bits((x << 32) + (1i64 << 31));
+        Command::Spawn {
+            template: rules.symbols.template(name).unwrap(),
+            house,
+            position: Position {
+                x: center(x),
+                y: center(4),
+            },
+        }
+    };
+    let setup = vec![
+        spawn("ENGINEER", LOCAL_HOUSE, 4),
+        spawn("CAOILD", HouseId(1), 8),
+    ];
+    let mut host = SessionHost::new(
+        map,
+        rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 5,
+                alliance: 1,
+            },
+        ],
+        setup,
+    )
+    .unwrap();
+    let find = |name: &str| {
+        host.sim()
+            .entities()
+            .find(|&id| host.sim().template(id) == host.symbols().template(name))
+            .unwrap()
+    };
+    let (engineer, building) = (find("ENGINEER"), find("CAOILD"));
+    let mut cast = CanvasCast::default();
+    let mut queue = VecDeque::new();
+    for cancel in [true, false] {
+        let route = ordinary_click(false, false, false, true, false);
+        assert_eq!(route, OrdinaryClick::Context);
+        let ability = host
+            .sim()
+            .context_cast(LOCAL_HOUSE, engineer, building)
+            .expect("target visible and permitted");
+        assert_eq!(Some(ability), host.symbols().ability("CaptureBuilding"));
+        let request = cast.request(&host, engineer, ability).unwrap();
+        cast.aim_after_admission(building);
+        let receipt = host
+            .step_with_ability_receipts(std::slice::from_ref(&request))
+            .unwrap()
+            .single(0);
+        cast.after_step(&host, Some(&request), receipt);
+        cast.submit_context(&host, &mut queue);
+        assert!(
+            matches!(queue.front(),Some(PendingInput::CastTarget{target:AbilityTarget::Entity(target),..}) if *target==building)
+        );
+        if cancel {
+            assert_eq!(
+                right_action(false, cast.active(), false),
+                RightAction::CancelTool
+            );
+            assert!(cast.cancel(&mut queue));
+            assert!(matches!(
+                queue.front(),
+                Some(PendingInput::Ability(Command::CancelOperation { .. }))
+            ));
+        }
+        let (commands, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+        assert!(queue.is_empty());
+        host.step(&commands).unwrap();
+        cast.after_step(&host, commands.first(), None);
+        let mut entered = false;
+        for _ in 0..160 {
+            host.step(&[]).unwrap();
+            cast.after_step(&host, None, None);
+            let observed = host.snapshot_for(LOCAL_HOUSE, None);
+            if observed.entities.iter().any(|e| {
+                e.handle.0 == engineer.to_wire()
+                    && (8..10).contains(&(e.x >> 32))
+                    && (4..6).contains(&(e.y >> 32))
+            }) {
+                // The actor must cross the entrance before ownership changes.
+                assert_eq!(host.sim().owner(building), Some(HouseId(1)));
+                entered = true;
+            }
+        }
+        assert_eq!(entered, !cancel);
+        assert!(!cast.active());
+        assert_eq!(host.sim().is_alive(engineer), cancel);
+        assert_eq!(
+            host.sim().owner(building),
+            Some(if cancel { HouseId(1) } else { LOCAL_HOUSE })
+        );
+    }
+}

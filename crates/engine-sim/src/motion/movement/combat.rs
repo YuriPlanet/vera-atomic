@@ -35,6 +35,9 @@ impl Sim {
         if !self.is_alive_slot(victim)
             || !self.is_alive_slot(source)
             || victim == source
+            || self.rules.templates()[self.entities.templates[victim.slot as usize].0 as usize]
+                .acquire
+                == engine_schema::Acquisition::CombatOrder
             || !self.hostile_attack_pair(victim, source)
             || self.force_attack_target(victim).is_some()
         {
@@ -103,14 +106,24 @@ impl Sim {
         append: bool,
         coefficient: Option<std::num::NonZeroU32>,
     ) {
-        if self.issue_movement_kind_with_threat(
-            house,
-            entities,
-            &[target],
-            (append, OrderKind::AttackMove, coefficient),
-        ) {
-            self.note_orders(entities);
-            self.cancel_gather(entities);
+        let Some((air, ground)) = self.split_player_movement(house, entities) else {
+            return;
+        };
+        if !ground.is_empty()
+            && self.issue_movement_kind_with_threat(
+                house,
+                &ground,
+                &[target],
+                (append, OrderKind::AttackMove, coefficient),
+            )
+        {
+            self.note_orders(&ground);
+            self.cancel_gather(&ground);
+        }
+        if !air.is_empty()
+            && self.issue_air_movement(house, &air, &[target], append, OrderKind::AttackMove)
+        {
+            self.finish_movement_order(&air, false);
         }
     }
 
@@ -184,6 +197,11 @@ impl Sim {
 
     /// Cancel movement without changing authorization or emitting diagnostics.
     pub(crate) fn cancel_combat_movement(&mut self, entity: SlotHandle) {
+        self.stop_ground_travel(entity, false);
+    }
+
+    /// Entry and return both keep the last legal ground lease until commit.
+    pub(crate) fn stop_ground_travel(&mut self, entity: SlotHandle, enter: bool) {
         self.movement.cancel_pending_yield(entity);
         self.movement.combat.set(entity.slot as usize, false);
         let anchor = self
@@ -198,12 +216,14 @@ impl Sim {
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
-        let recenter = (unit.chase_destination.is_some()
-            && unit.reserved().is_none()
-            && (unit.straight() || unit.path.front().copied() == anchor))
-            .then_some(anchor)
-            .flatten()
-            .filter(|&cell| position != straight::center(cell));
+        let recenter = anchor.filter(|&cell| {
+            unit.reserved().is_none()
+                && (enter
+                    || position.cell_floor() != cell
+                    || unit.chase_destination.is_some()
+                        && (unit.straight() || unit.path.front().copied() == anchor)
+                        && position != straight::center(cell))
+        });
         if let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
         }
@@ -252,8 +272,14 @@ impl Sim {
 
     /// Weapon observations are recorded after movement and take effect next frame.
     pub(crate) fn combat_move_enabled(&self, entity: SlotHandle) -> bool {
-        self.is_alive_slot(entity)
-            && self.movement.combat.contains(entity.slot as usize)
+        if !self.is_alive_slot(entity) {
+            return false;
+        }
+        if let Some(body) = self.entities.vector_bodies.get(entity.slot) {
+            return body.waypoints().is_some_and(|route| route.engaging())
+                && self.force_attack_target(entity).is_none();
+        }
+        self.movement.combat.contains(entity.slot as usize)
             && self
                 .movement
                 .units
@@ -339,22 +365,64 @@ impl Sim {
         );
     }
 
+    pub(crate) fn pursues_contact(&self, entity: SlotHandle) -> bool {
+        self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
+            .pursue_contact
+    }
+
     /// A failed weapon budget must not call this method. Guard keeps its last
     /// target outside weapon range until the bounded pursuit check rejects it.
     pub(crate) fn combat_move_observe(&mut self, entity: SlotHandle, target: Option<SlotHandle>) {
         if !self.combat_move_enabled(entity) {
             return;
         }
+        let pursue = self.pursues_contact(entity);
+        if let Some(route) = self
+            .entities
+            .vector_bodies
+            .get_mut(entity.slot)
+            .and_then(|body| body.waypoints_mut())
+        {
+            if target.is_some() || !pursue {
+                route.contact = target;
+            }
+            return;
+        }
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
         if target.is_some()
-            || unit
-                .orders
-                .front()
-                .is_none_or(|order| order.kind != OrderKind::Guard)
+            || (!pursue
+                && unit
+                    .orders
+                    .front()
+                    .is_none_or(|order| order.kind != OrderKind::Guard))
         {
             unit.combat_target = target;
+        } else if unit.combat_target.is_none() {
+            self.resume_idle_guard(entity);
         }
+    }
+
+    /// Armed guards come here only after a complete, empty target scan. Never
+    /// overwrite a queued player order or interrupt the return to the post.
+    fn resume_idle_guard(&mut self, entity: SlotHandle) -> bool {
+        let template = self.entities.templates[entity.slot as usize];
+        if !self.rules.templates()[template.0 as usize]
+            .route_cycle
+            .as_ref()
+            .is_some_and(|r| r.starts.on_idle_guard)
+            || !self
+                .movement
+                .units
+                .get(entity.slot)
+                .is_some_and(|u| u.orders.len() == 1)
+            || !self.navigation_idle(entity)
+        {
+            return false;
+        }
+        self.cancel_combat_movement(entity);
+        self.begin_configured_route(entity, template);
+        true
     }
 }

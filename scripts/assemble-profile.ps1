@@ -1,5 +1,7 @@
 # Copyright (c) 2026 VERA Atomic Contributors
 # SPDX-License-Identifier: GPL-3.0-only
+
+#requires -Version 7.0
 # Assemble only in the unpublished staging directory. No runtime INI aliases.
 [CmdletBinding()]
 param(

@@ -187,6 +187,7 @@ fn gpu_terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
                 pick_through: false,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             }],
         };
@@ -258,6 +259,7 @@ fn gpu_transparent_pick_matches_gpu_blend_order_and_depth_tests() {
                 pick_through: false,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             }
         };
@@ -388,6 +390,7 @@ fn gpu_surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
                 pick_through: false,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
                 frame: Arc::new(SpriteFrame::new(
                     1,
@@ -482,5 +485,70 @@ fn gpu_fractional_zoom_uses_the_same_tile_pixels_as_cpu_picking() {
                 "GPU gap at {x},{y}"
             );
         }
+    }
+}
+
+#[test]
+#[cfg(feature = "app")]
+#[ignore = "requires a graphics adapter"]
+fn gpu_tooltip_composites_only_inside_the_box_and_before_foreground() {
+    use crate::{sidebar::SidebarDraw, sidebar_render::append_sidebar};
+    let camera = Camera {
+        center: [0., 0.],
+        zoom: 1.,
+        size: [32., 32.],
+    };
+    let terrain = StaticGeometry::new(&TerrainPacket::default(), &CacheStats::default());
+    let scene = SpriteScene::default();
+    let mut geometry = Geometry::empty(&scene);
+    geometry.set_world_clip([0., 0., 32., 32.]);
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &[
+            SidebarDraw::Rect {
+                rect: [0., 0., 16., 32.],
+                color: [1., 0., 0., 1.],
+            },
+            SidebarDraw::Rect {
+                rect: [16., 0., 32., 32.],
+                color: [0., 0., 1., 1.],
+            },
+            SidebarDraw::Backdrop {
+                rect: [11., 2., 21., 6.],
+                sigma: 80,
+            },
+            SidebarDraw::Backdrop {
+                rect: [10., 6., 22., 26.],
+                sigma: 80,
+            },
+            SidebarDraw::Rect {
+                rect: [15., 20., 16., 21.],
+                color: [0., 1., 0., 1.],
+            },
+        ],
+    );
+    for wave in [false, true] {
+        if wave {
+            let sample = geometry::wave::Sample {
+                pos: [0.; 4],
+                fog_phase: [0.; 4],
+                displacement: [0.; 4],
+                tint: [0.; 4],
+            };
+            geometry.append_wave(&[sample; 3]);
+        }
+        let image = pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap();
+        let pixel = |x: usize, y: usize| &image[(y * 32 + x) * 4..(y * 32 + x + 1) * 4];
+        assert_eq!(pixel(15, 5), [255, 0, 0, 255]);
+        assert_eq!(pixel(16, 26), [0, 0, 255, 255]);
+        let p = pixel(15, 14);
+        assert!(
+            p[0] > p[2] && p[2] > 0 && p[1] == 0,
+            "wave={wave} sample={p:?}"
+        );
+        assert_eq!(pixel(15, 20), [0, 255, 0, 255]);
+        assert_ne!(pixel(16, 20)[0], 0);
+        assert_eq!(pixel(16, 20)[1], 0);
     }
 }

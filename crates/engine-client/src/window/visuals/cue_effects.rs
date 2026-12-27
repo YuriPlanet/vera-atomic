@@ -4,7 +4,9 @@
 //! Cue-driven transient effects and presentation-only position admission.
 use super::*;
 
+pub(super) mod arcs;
 mod overlap;
+mod sustained;
 #[cfg(test)]
 mod tests;
 
@@ -96,8 +98,9 @@ impl SceneVisuals {
                                 .visible_source(source, source_template)
                                 .and_then(|e| {
                                     let id = engine_sim::EntityId::from_wire(e.handle.0)?;
-                                    let observer =
-                                        engine_sim::HouseId(frame.observer.unwrap_or(e.house));
+                                    let observer = engine_sim::HouseId(
+                                        frame.observer.unwrap_or(e.identity.known_house()?),
+                                    );
                                     host?
                                         .sim()
                                         .observe_entity_condition(
@@ -115,7 +118,10 @@ impl SceneVisuals {
                     }
                     _ => false,
                 };
-                self.apply_effects(cue, now, suppress, boosted)
+                let channel = matches!(cue.kind,CueKind::WeaponFired{ability,..}
+                    if host.and_then(|host|host.rules().abilities.get(ability as usize))
+                        .is_some_and(|weapon|weapon.activation.sustain.is_some()));
+                self.apply_effects(cue, now, suppress, boosted, channel)
             })
             .sum()
     }
@@ -126,6 +132,7 @@ impl SceneVisuals {
         now: u64,
         suppress_fallback: bool,
         boosted: bool,
+        channel: bool,
     ) -> usize {
         let Some(age) = now.checked_sub(cue.frame) else {
             return 0;
@@ -148,7 +155,11 @@ impl SceneVisuals {
                         &effect,
                     );
                 }
-                self.effects.push(effect);
+                // The shot still emits its one-off particles. A held beam is
+                // redrawn from live, authorized endpoints without replaying fire.
+                if !channel || beam_style.is_none() {
+                    self.effects.push(effect);
+                }
             } else {
                 dropped += 1;
             }
@@ -272,21 +283,7 @@ impl SceneVisuals {
                 };
                 if let Some(mut style) = config.and_then(|config| config.beam(&cue.kind)) {
                     let e = self.animation.visible_source(source, source_template);
-                    if style.house_color {
-                        let rgb = e
-                            .and_then(|e| config?.representative_color(e.house))
-                            .unwrap_or(style.core);
-                        style.core = rgb;
-                        style.color = rgb.map(|v| v / 2);
-                        if !boosted {
-                            style.supported_width = None
-                        }
-                    }
-                    if boosted && let Some((_, color)) = style.alternate {
-                        style.color = color;
-                        style.fork = color;
-                    }
-
+                    sustained::apply_colors(&mut style, config?, e, boosted);
                     let source = (style.follow && !derived).then_some(e).flatten().map(|e| {
                         effects::Source {
                             handle: e.handle,
@@ -296,41 +293,29 @@ impl SceneVisuals {
                             last: cue.frame,
                         }
                     });
-                    let destination = if let Some(mount) = style.target_muzzle {
-                        let handle = match cue.kind {
-                            CueKind::Assisted { receiver, .. } => receiver,
-                            CueKind::WeaponFired {
-                                target: Some(target),
-                                ..
-                            } => target,
-                            _ => return None,
-                        };
-                        let other = self.animation.visible(handle)?;
-                        config?.firing_point(
-                            other.template_id,
-                            mount,
-                            aim.position,
-                            other.facing,
-                            other.turret_facing,
-                        )?
+                    let other = match cue.kind {
+                        CueKind::Assisted { receiver, .. } => Some(receiver),
+                        CueKind::WeaponFired { target, .. } => target,
+                        _ => None,
+                    };
+                    let muzzle = if matches!(cue.kind, CueKind::WeaponFired { .. }) {
+                        arcs::terminal(config?, source_template, ability, muzzle, aim.position)
                     } else {
-                        aim.position
+                        muzzle
                     };
-                    let mut to = world(destination);
-                    to[2] += f32::from(style.target_height) / 256.;
-                    // Projected elevation changes paint order only, never the actual endpoints.
-                    let depth = |base: Point, p: [f32; 3]| {
-                        let [x, y, z] = world(base);
-                        let elevation = project(x, y, z)[1] - project(p[0], p[1], p[2])[1];
-                        2. + elevation.max(0.)
-                    };
-                    let lift = [
-                        depth(source_pose.position, world(muzzle)),
-                        depth(aim.position, to),
-                    ];
+                    let beam::Segment { from, to, lift } = sustained::segment(
+                        config?,
+                        style,
+                        source_pose.position,
+                        muzzle,
+                        aim.position,
+                        style
+                            .target_muzzle
+                            .and_then(|_| self.animation.visible(other?)),
+                    )?;
                     return (self.in_map(muzzle) && self.in_map(aim.position)).then(|| Effect {
                         shape: Shape::StyledBeam {
-                            from: world(muzzle),
+                            from,
                             lift,
                             to,
                             style,

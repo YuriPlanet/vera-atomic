@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACK = ROOT / "crates/engine-client/scenarios/skirmish-pack"
-MATRIX = ROOT / "docs/reference/m8-roster.csv"
+MATRIX = ROOT / "docs/reference/unit-registry.csv"
 KINDS = ("Building", "Infantry", "Vehicle", "Aircraft")
 # Atomic names already published by the pack.
 ALIASES = {("Infantry", "E1"): "GI", ("Vehicle", "MTNK"): "GTNK"}
@@ -147,7 +147,7 @@ def related_forms(rows, rules):
 def access_matrix(rows):
     # Require a reviewed disposition, even for reference-only entries. Do not infer
     # playability from a Cameo, a public name, or an unused production declaration.
-    with MATRIX.with_name("m8-access.csv").open(encoding="utf-8", newline="") as stream:
+    with MATRIX.with_name("production-access.csv").open(encoding="utf-8", newline="") as stream:
         records = list(csv.DictReader(stream))
     key_order = [(entry["Kind"], entry["ID"]) for entry in records]
     if key_order != [(kind, name) for kind, name, *_ in rows] or len(set(key_order)) != len(records):
@@ -395,7 +395,7 @@ def main():
     for kind in KINDS:
         names = [row[1] for row in rows if row[0] == kind]
         print(f"{kind}: {len(names)}")
-    other = MATRIX.with_name("m8-forms.csv")
+    other = MATRIX.with_name("unit-forms.csv")
     if list(csv.reader(other.read_text(encoding="utf-8").splitlines())) != forms:
         raise SystemExit("Auxiliary references differ. Compare --print-forms with " + other.name)
     print(f"Related forms: {len(forms) - 1}")

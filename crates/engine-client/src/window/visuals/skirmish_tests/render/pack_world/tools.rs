@@ -67,11 +67,14 @@ fn retail_skirmish_repair_cursors_use_distinct_rows() {
 #[test]
 #[ignore = "requires installed retail art and an offscreen GPU"]
 fn retail_skirmish_power_and_repair_markers_reflow() {
-    let mut w = World::match_view(
-        "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
+    // Two viewers become allies mid-test. Keep a third opponent in a legal start slot.
+    let mut w = World::map_view(
+        "xmp03t4.map",
+        "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=2\n[HouseHandicaps]\nMulti2=1\nMulti3=1\n",
         "SMCV",
         "DeploySoviet",
         "NACNST",
+        |_| {},
     );
     w.host.enable_presentation();
     w.visuals.set_animation_rate(15);

@@ -8,7 +8,7 @@ use engine_schema::RuleKind;
 use engine_sim::Command;
 use winit::keyboard::KeyCode;
 
-const BASE: &str = "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n";
+pub(super) const BASE: &str = "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n[Entity:Scout]\nLocomotor=OverlayWalk\n";
 const HOUSE_COLORS: &str = concat!(
     "[House:0]\nColors=d1f2ff,afe9ff,8cdafe,6dcafa,4fbaf1,36a8e5,2496d5,1883c3,",
     "1271ae,0f6199,0d5184,0c4170,0a355c,082a4a,071f38,051528",
@@ -29,7 +29,7 @@ impl ArchiveSource for NoAssets {
 }
 
 pub(super) fn rule(text: &str) -> Option<RuleLayerFile> {
-    Some(RuleLayerFile::new("sandbox-rules.ini".into(), text.into()))
+    Some(RuleLayerFile::new("scenario-rules.ini".into(), text.into()))
 }
 
 #[test]
@@ -52,14 +52,8 @@ fn included_rules_reload_and_keep_the_old_world_after_an_error() {
     let root = files.0.join("rules.ini");
     let units = files.0.join("units.ini");
     fs::write(&root, "[#include]\nUnits=units.ini\n").unwrap();
-    let write_speed = |speed| {
-        fs::write(
-            &units,
-            format!("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick={speed}\n"),
-        )
-        .unwrap()
-    };
-    let (mut reload, active) = sandbox();
+    let write_speed = |speed| fs::write(&units, BASE.replace("0.5", speed)).unwrap();
+    let (mut reload, active) = scenario();
     reload.paths.rules = Some(root);
     write_speed("0.5");
     reload.accepted = reload.paths.read().unwrap();
@@ -76,7 +70,7 @@ fn included_rules_reload_and_keep_the_old_world_after_an_error() {
     let replacement = prepare(&reload, &active, reload.paths.read().unwrap())
         .unwrap()
         .world
-        .expect("included gameplay changes restart the sandbox");
+        .expect("included gameplay changes restart the scenario");
     assert_eq!(replacement.session.host.sim().frame(), 1);
     assert_ne!(replacement.session.host.sim().state_hash(), old_hash);
 }
@@ -90,7 +84,7 @@ fn file(name: &str, text: &str) -> Option<IniFile> {
 
 #[test]
 fn unavailable_observer_layout_is_rejected_before_replacing_canvas() {
-    let (reload, active) = sandbox();
+    let (reload, active) = scenario();
     let host = &active.host;
     let mut current = hud::CanvasState::prepared(
         reload.accepted.canvas(host.symbols()).unwrap(),
@@ -130,13 +124,13 @@ fn unavailable_observer_layout_is_rejected_before_replacing_canvas() {
     assert_eq!(host.sim().state_hash(), previous_hash);
 }
 
-pub(super) fn sandbox() -> (SandboxReload, ScenarioSession) {
-    sandbox_with_recording(false)
+pub(super) fn scenario() -> (ScenarioReload, ScenarioSession) {
+    scenario_with_recording(false)
 }
 
-fn sandbox_with_recording(persistent: bool) -> (SandboxReload, ScenarioSession) {
+fn scenario_with_recording(persistent: bool) -> (ScenarioReload, ScenarioSession) {
     let scene = SceneFile::parse(
-        "sandbox-scene.ini",
+        "scenario-scene.ini",
         "[House:0]\nSide=0\nAlliance=0\n[Spawn:Start]\nHouse=0\nTemplate=Scout\nCell=0,0\n",
     )
     .unwrap();
@@ -164,7 +158,7 @@ fn sandbox_with_recording(persistent: bool) -> (SandboxReload, ScenarioSession) 
     }
     session.host.step(&[]).unwrap();
     session.host.step(&[]).unwrap();
-    let reload = SandboxReload {
+    let reload = ScenarioReload {
         theater: None,
         paths: ConfigPaths::default(),
         accepted: initial,
@@ -177,14 +171,14 @@ fn sandbox_with_recording(persistent: bool) -> (SandboxReload, ScenarioSession) 
 }
 
 pub(super) fn prepare(
-    reload: &SandboxReload,
+    reload: &ScenarioReload,
     active: &ScenarioSession,
     files: ConfigFiles,
 ) -> Result<PreparedReload, Box<dyn Error>> {
     let host = &active.host;
     reload.prepare(
         files,
-        CurrentSandbox {
+        CurrentScenario {
             terrain: None,
             host,
             frame: &host.snapshot(),
@@ -203,16 +197,16 @@ pub(super) fn prepare(
 
 #[test]
 fn presentation_and_rule_location_edits_keep_the_recording_frame() {
-    let (reload, mut active) = sandbox();
+    let (reload, mut active) = scenario();
     let old_hash = active.host.sim().state_hash();
     let candidate = prepare(
         &reload,
         &active,
         ConfigFiles {
             rules: rule(&format!("; line moved\n{BASE}")),
-            sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
-            visuals: file("sandbox-visuals.ini", HOUSE_COLORS),
-            hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=U\nHealth=S\n"),
+            sidebar: file("scenario-sidebar.ini", LAB_SIDEBAR),
+            visuals: file("scenario-visuals.ini", HOUSE_COLORS),
+            hotkeys: file("scenario-hotkeys.ini", "[Hotkeys]\nStop=U\nHealth=S\n"),
             ..Default::default()
         },
     )
@@ -234,7 +228,7 @@ fn presentation_and_rule_location_edits_keep_the_recording_frame() {
         .iter()
         .find(|symbol| symbol.kind == RuleKind::Locomotor && symbol.name == "OverlayWalk")
         .map(|symbol| (symbol.location.source.clone(), symbol.location.line));
-    assert_eq!(symbol, Some(("sandbox-rules.ini".into(), 2)));
+    assert_eq!(symbol, Some(("scenario-rules.ini".into(), 2)));
     assert_eq!(active.host.sim().frame(), 3);
     assert_eq!(active.host.sim().state_hash(), old_hash);
     active.host.step(&[]).unwrap();
@@ -245,76 +239,78 @@ fn presentation_and_rule_location_edits_keep_the_recording_frame() {
 
 #[test]
 fn invalid_config_preserves_playable_world_and_reports_the_source() {
-    let (reload, mut active) = sandbox();
+    let (reload, mut active) = scenario();
     let old_hash = active.host.sim().state_hash();
     let candidates = [
         (
             ConfigFiles {
-                rules: rule("[Locomotor:Ground]\nSpeedPerTick=invalid"),
+                rules: rule("[Locomotor:Ground]\nSpeedPerTick=invalid\nMode=Ground"),
                 ..Default::default()
             },
-            "sandbox-rules.ini:2",
+            "scenario-rules.ini:2",
         ),
         (
             ConfigFiles {
                 rules: rule(UNSUPPORTED),
                 ..Default::default()
             },
-            "sandbox-rules.ini:1 [Entity:Unsupported]",
+            "scenario-rules.ini:1 [Entity:Unsupported]",
         ),
         (
             ConfigFiles {
-                rules: rule("[Locomotor:Ground]\nSpeedPerTick=1.171875"),
-                sidebar: file("sandbox-sidebar.ini", "[Sidebar]\nWidth=broken"),
+                rules: rule(
+                    "[Locomotor:Ground]\nSpeedPerTick=1.171875\nMode=Ground\n[Entity:Scout]\nLocomotor=Ground",
+                ),
+                sidebar: file("scenario-sidebar.ini", "[Sidebar]\nWidth=broken"),
                 ..Default::default()
             },
-            "sandbox-sidebar.ini:2",
+            "scenario-sidebar.ini:2",
         ),
         (
             ConfigFiles {
                 rules: rule(BASE),
-                visuals: file("sandbox-visuals.ini", "[Visual:Absent]\nKind=SHP"),
+                visuals: file("scenario-visuals.ini", "[Visual:Absent]\nKind=SHP"),
                 ..Default::default()
             },
-            "sandbox-visuals.ini:1",
+            "scenario-visuals.ini:1",
         ),
         (
             ConfigFiles {
                 rules: rule(BASE),
                 visuals: file(
-                    "sandbox-visuals.ini",
+                    "scenario-visuals.ini",
                     "[Visual:Scout]\nKind=SHP\nImage=missing.shp\nPalette=missing.pal",
                 ),
                 ..Default::default()
             },
-            "sandbox-visuals.ini:4 [Visual:Scout]: Palette=missing.pal: asset not found",
+            "scenario-visuals.ini:4 [Visual:Scout]: Palette=missing.pal: asset not found",
         ),
         (
             ConfigFiles {
                 rules: rule(BASE),
-                hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=7"),
+                hotkeys: file("scenario-hotkeys.ini", "[Hotkeys]\nStop=7"),
                 ..Default::default()
             },
-            "sandbox-hotkeys.ini:2",
+            "scenario-hotkeys.ini:2",
         ),
         (
             ConfigFiles {
                 rules: rule(BASE),
-                strings: file("sandbox-strings.ini", "[Invalid]\nUI:Lab=Local\n"),
+                strings: file("scenario-strings.ini", "[Invalid]\nUI:Lab=Local\n"),
                 ..Default::default()
             },
-            "sandbox-strings.ini:1",
+            "scenario-strings.ini:1",
         ),
         (
             ConfigFiles {
                 rules: rule(BASE),
                 audio: file(
-                    "sandbox-audio.ini",
+                    "scenario-audio.ini",
                     "[Sound:Ping]\nAsset=ping.wav\nDuration=broken\n",
                 ),
                 ..Default::default()
             },
-            "sandbox-audio.ini:3",
+            "scenario-audio.ini:3",
         ),
     ];
     for (files, location) in candidates {
@@ -333,7 +329,7 @@ fn invalid_config_preserves_playable_world_and_reports_the_source() {
 
 #[test]
 fn renaming_rule_button_revalidates_sidebar_reference() {
-    let (mut reload, old) = sandbox();
+    let (mut reload, old) = scenario();
     let source = format!("{BASE}[UiButton:Known]\n");
     let initial = rule(&source);
     let active = ScenarioSession::from_map_with_scene(
@@ -347,16 +343,16 @@ fn renaming_rule_button_revalidates_sidebar_reference() {
         LAB_SIDEBAR.replace("Context=House", "Context=Entity")
     );
     reload.accepted.rules = initial;
-    reload.accepted.sidebar = file("sandbox-sidebar.ini", &sidebar);
+    reload.accepted.sidebar = file("scenario-sidebar.ini", &sidebar);
     let renamed = rule(&source.replace("[UiButton:Known]", "[UiButton:Other]"));
-    let compiled = compile_demo_rules(renamed.as_ref()).unwrap();
+    let compiled = compile_scenario_rules(renamed.as_ref()).unwrap();
     assert_eq!(&compiled.rules, active.host.rules());
     let error = prepare(
         &reload,
         &active,
         ConfigFiles {
             rules: renamed,
-            sidebar: file("sandbox-sidebar.ini", &sidebar),
+            sidebar: file("scenario-sidebar.ini", &sidebar),
             ..Default::default()
         },
     )
@@ -370,8 +366,8 @@ fn renaming_rule_button_revalidates_sidebar_reference() {
 
 #[test]
 fn equivalent_visual_text_updates_source_without_opening_the_archive() {
-    let (mut reload, active) = sandbox();
-    reload.accepted.visuals = file("sandbox-visuals.ini", HOUSE_COLORS);
+    let (mut reload, active) = scenario();
+    reload.accepted.visuals = file("scenario-visuals.ini", HOUSE_COLORS);
     let host = &active.host;
     let config = reload
         .accepted
@@ -384,10 +380,10 @@ fn equivalent_visual_text_updates_source_without_opening_the_archive() {
         .prepare(
             ConfigFiles {
                 rules: rule(BASE),
-                visuals: file("sandbox-visuals.ini", &changed),
+                visuals: file("scenario-visuals.ini", &changed),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &host.snapshot(),
@@ -410,18 +406,18 @@ fn equivalent_visual_text_updates_source_without_opening_the_archive() {
 
 #[test]
 fn replacing_strings_and_audio_keeps_the_active_capture() {
-    let (mut reload, mut active) = sandbox();
-    reload.accepted.sidebar = file("sandbox-sidebar.ini", LAB_SIDEBAR);
+    let (mut reload, mut active) = scenario();
+    reload.accepted.sidebar = file("scenario-sidebar.ini", LAB_SIDEBAR);
     let old_hash = active.host.sim().state_hash();
     let next = prepare(
         &reload,
         &active,
         ConfigFiles {
             rules: rule(BASE),
-            sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
-            strings: file("sandbox-strings.ini", "[Strings]\nUI:Lab=Local lab\n"),
+            sidebar: file("scenario-sidebar.ini", LAB_SIDEBAR),
+            strings: file("scenario-strings.ini", "[Strings]\nUI:Lab=Local lab\n"),
             audio: file(
-                "sandbox-audio.ini",
+                "scenario-audio.ini",
                 "[Sound:Ping]\nAsset=ping.wav\nDuration=3\n",
             ),
             ..Default::default()
@@ -466,8 +462,8 @@ fn an_inherited_anchor_follows_visual_reload_without_restarting() {
             "[Visual:Scout]\nKind=SHP\nImage=dot.shp\nPalette=dot.pal\nAnchor={anchor}\nDepthMode=Flat\nDepthBias=2\n[Layer:Scout:Panel]\nKind=SHP\nImage=dot.shp\nPalette=dot.pal\nDepthMode=Flat\nDepthOffset=1\n"
         )
     };
-    let (mut reload, active) = sandbox();
-    reload.accepted.visuals = file("sandbox-visuals.ini", &visual_ini("1,0"));
+    let (mut reload, active) = scenario();
+    reload.accepted.visuals = file("scenario-visuals.ini", &visual_ini("1,0"));
     let host = &active.host;
     let old = reload
         .accepted
@@ -482,10 +478,10 @@ fn an_inherited_anchor_follows_visual_reload_without_restarting() {
         .prepare(
             ConfigFiles {
                 rules: rule(BASE),
-                visuals: file("sandbox-visuals.ini", &visual_ini("3,-2")),
+                visuals: file("scenario-visuals.ini", &visual_ini("3,-2")),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &frame,
@@ -518,12 +514,12 @@ fn an_inherited_anchor_follows_visual_reload_without_restarting() {
 
 #[test]
 fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
-    let (reload, mut active) = sandbox();
+    let (reload, mut active) = scenario();
     let candidate = prepare(
         &reload,
         &active,
         ConfigFiles {
-            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\n"),
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\nMode=Ground\n[Entity:Scout]\nLocomotor=Ground\n"),
             ..Default::default()
         },
     )
@@ -553,13 +549,13 @@ fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
 
 #[test]
 fn gameplay_restart_preserves_background_recording_policy() {
-    let (reload, mut active) = sandbox_with_recording(true);
+    let (reload, mut active) = scenario_with_recording(true);
     assert!(active.host.recording_is_persistent());
     let mut next = prepare(
         &reload,
         &active,
         ConfigFiles {
-            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\n"),
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\nMode=Ground\n[Entity:Scout]\nLocomotor=Ground\n"),
             ..Default::default()
         },
     )
@@ -577,10 +573,10 @@ fn gameplay_restart_preserves_background_recording_policy() {
 
 #[test]
 fn strict_recording_after_empty_background_capture_stays_strict_on_restart() {
-    let (reload, initial) = sandbox();
+    let (reload, initial) = scenario();
     let mut active = ScenarioSession::from_compiled(
         initial.host.shared_map(),
-        compile_demo_rules(reload.accepted.rules.as_ref()).unwrap(),
+        compile_scenario_rules(reload.accepted.rules.as_ref()).unwrap(),
         reload.count,
         reload.scene.as_ref(),
     )
@@ -593,7 +589,7 @@ fn strict_recording_after_empty_background_capture_stays_strict_on_restart() {
         &reload,
         &active,
         ConfigFiles {
-            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\n"),
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeedPerTick=1.171875\nMode=Ground\n[Entity:Scout]\nLocomotor=Ground\n"),
             ..Default::default()
         },
     )
@@ -611,13 +607,13 @@ fn strict_recording_after_empty_background_capture_stays_strict_on_restart() {
 #[test]
 fn ai_config_error_keeps_session_and_valid_policy_restarts_recording() {
     let text = format!(
-        "{BASE}\n[Entity:Scout]\nAbilities=Ready\n[Ability:Ready]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,Scout,true)\n"
+        "{BASE}Abilities=Ready\n[Ability:Ready]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,Scout,true)\n"
     );
-    let (mut reload, initial) = sandbox();
+    let (mut reload, initial) = scenario();
     reload.accepted.rules = rule(&text);
     let mut active = ScenarioSession::from_compiled(
         initial.host.shared_map(),
-        compile_demo_rules(reload.accepted.rules.as_ref()).unwrap(),
+        compile_scenario_rules(reload.accepted.rules.as_ref()).unwrap(),
         0,
         reload.scene.as_ref(),
     )
@@ -627,14 +623,14 @@ fn ai_config_error_keeps_session_and_valid_policy_restarts_recording() {
     let old_hash = active.host.sim().state_hash();
     let candidate = |ai| ConfigFiles {
         rules: rule(&text),
-        ai: file("sandbox-ai.ini", ai),
+        ai: file("scenario-ai.ini", ai),
         ..Default::default()
     };
     let bad = "[Commander:0]\nPeriod=1\nWork=100\nOrders=Unknown\n";
     let error = prepare(&reload, &active, candidate(bad))
         .err()
         .expect("bad AI strategy");
-    assert!(error.to_string().contains("sandbox-ai.ini:4"));
+    assert!(error.to_string().contains("scenario-ai.ini:4"));
     assert_eq!(active.host.sim().state_hash(), old_hash);
     let good = "[Commander:0]\nPeriod=1\nWork=100\nOrders=Order\n[Order:Order]\nKind=Request\nCaster=Scout\nAbility=Ready\n";
     let mut restarted = prepare(&reload, &active, candidate(good))
@@ -658,7 +654,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
     };
     use std::sync::Arc;
     let scene = SceneFile::parse("retail-scene.ini", "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n").unwrap();
-    let text = "[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n";
+    let text = "[Entity:Scout]\n[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n";
     let map = StaticMap::from_cells(
         (0..4)
             .map(|x| {
@@ -707,7 +703,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
         ScenarioSession::from_retail_scene(imported, rule(text).as_ref(), &scene).unwrap();
     active.host.start_recording().unwrap();
     active.host.step(&[]).unwrap();
-    let reload = SandboxReload {
+    let reload = ScenarioReload {
         theater: None,
         paths: ConfigPaths::default(),
         accepted: ConfigFiles {
@@ -735,7 +731,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
         &active,
         ConfigFiles {
             rules: rule(&format!(
-                "{text}\n[Locomotor:Ground]\nSpeedPerTick=0.390625\n"
+                "{text}\n[Locomotor:Ground]\nMode=Ground\nSpeedPerTick=0.390625\n"
             )),
             ..Default::default()
         },
@@ -756,7 +752,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
 
 #[test]
 fn sidebar_without_cameos_does_not_open_language_archives() {
-    let (reload, active) = sandbox();
+    let (reload, active) = scenario();
     let host = &active.host;
     let result = reload
         .prepare(
@@ -765,7 +761,7 @@ fn sidebar_without_cameos_does_not_open_language_archives() {
                 sidebar: file("sidebar.ini", LAB_SIDEBAR),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &host.snapshot(),
@@ -786,7 +782,7 @@ fn sidebar_without_cameos_does_not_open_language_archives() {
 
 #[test]
 fn enabling_outside_terrain_on_an_unretained_map_requires_reopening() {
-    let (reload, active) = sandbox();
+    let (reload, active) = scenario();
     let files = ConfigFiles {
         rules: rule(&format!(
             "{BASE}\n[Tag:PermitOutside]\n[Pathfinding]\nOutsidePlayableTag=PermitOutside\n"

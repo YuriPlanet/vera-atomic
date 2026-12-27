@@ -125,6 +125,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
             pick_through: false,
             band: Default::default(),
             depth_offset: 0.0,
+            color_mask: [0; 3],
             ignore_fog: false,
         };
         for resource_name in ["OreField", "GemField"] {
@@ -156,6 +157,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                     pick_through: true,
                     band: Default::default(),
                     depth_offset: 0.0,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 };
                 if name == "HTNK" && amount == 12 {

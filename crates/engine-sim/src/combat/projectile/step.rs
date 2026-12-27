@@ -6,6 +6,32 @@ use crate::events::{Bucket, Event};
 use crate::vector_body::{VectorControl, VectorUpdate};
 use crate::vector_motion::{Vector3, VectorState};
 
+// Separate per-body samples. Tick zero is reserved for the lifetime draw.
+// Deferring a proposal or changing the worker count cannot consume a sample.
+fn motion_sample(entity: SlotHandle, age: u32) -> u64 {
+    let id = (u64::from(entity.slot) << 32) | u64::from(entity.generation);
+    engine_math::mix_u64(engine_math::mix_u64(id) ^ u64::from(age))
+}
+
+fn perturb_horizontal(
+    velocity: &mut Vector3,
+    drift: engine_schema::Drift,
+    limit: i64,
+    sample: u64,
+) {
+    if sample >> 32 >= drift.chance as u64 {
+        return;
+    }
+    let draw = sample as u32 % 6;
+    let axis = if draw < 3 {
+        &mut velocity.x
+    } else {
+        &mut velocity.y
+    };
+    let impulse = (i64::from(draw % 3) - 1) * drift.step;
+    *axis = axis.saturating_add(impulse).clamp(-limit, limit);
+}
+
 impl Sim {
     /// Prepare one projectile from the common frame snapshot. Returns `None`
     /// when a bounded tracking-permission query has no budget; the projectile
@@ -91,16 +117,14 @@ impl Sim {
                 .spatial_pose_slot(platform)
                 .filter(|_| self.owner_slot(platform) == Some(launch.caster_house))
             {
-                let mut offset = profile.launch_offset;
-                if launch.mirrored {
-                    offset.1 = -offset.1;
-                }
+                let offset = profile.muzzle_offset(launch.burst_index);
                 let facing = self.facing_slot(platform).unwrap_or(0);
                 let axis = self
                     .entities
                     .aim_axes
                     .get(platform.slot)
-                    .map_or(facing, |a| a.facing);
+                    .and_then(|a| a.facing)
+                    .unwrap_or(facing);
                 state.position = projectile_origin(
                     source,
                     point.aim,
@@ -147,6 +171,19 @@ impl Sim {
                     self.terrain_z(old.position)
                         .map_or(context.map_or(0, |l| l.origin_z.to_bits()), |h| h.to_bits()),
                 );
+                if a.descent == engine_schema::Descent::Blend {
+                    let capture = !body.motion.homing_active && old.z.to_bits() >= a.height;
+                    let point = body
+                        .point_guidance_mut()
+                        .expect("projectile point guidance");
+                    if capture {
+                        point.blend_span = vector_motion::planar_distance(
+                            vector(old.position, old.z),
+                            vector(point.aim, point.aim_z),
+                        );
+                    }
+                    params.blend_span = point.blend_span;
+                }
             }
             if params.homing_altitude > 0 {
                 params.homing_altitude = params
@@ -155,17 +192,32 @@ impl Sim {
             }
             if params.lift_rate > 0 {
                 params.preferred_height = params.preferred_height.saturating_add(
-                    self.terrain_z(old.position)
+                    self.support_height_below(old, budget)
+                        .ok()?
+                        .or_else(|| self.terrain_z(old.position))
                         .unwrap_or(SimFixed::from_bits(0))
                         .to_bits(),
                 );
             }
             Some(params)
         };
+        let mut state = VectorState::from_pose(old, body.motion);
+        let drift = locomotor.vector_motion.as_ref().and_then(|p| p.drift);
+        if let (Some(params), Some(drift)) = (&params, drift)
+            && body.age.is_multiple_of(u32::from(drift.interval))
+        {
+            perturb_horizontal(
+                &mut state.velocity,
+                drift,
+                params.speed_per_tick,
+                motion_sample(entity, body.age),
+            );
+        }
         Some(VectorControl {
-            vector: VectorState::from_pose(old, body.motion),
+            vector: state,
             params,
-            target,
+            // Free drift has no destination. Crossing the spawn point is not an impact.
+            target: target.filter(|_| drift.is_none()),
             profile: body.profile,
             ignore: context.and_then(|launch| launch.source),
             sweep: !(body.terminal || body.timed_out),
@@ -273,11 +325,19 @@ impl Sim {
             }
             self.detach_launch_link(entity, link);
         }
-        let lifetime = self.rules.locomotors[body.profile.0 as usize]
+        let profile = self.rules.locomotors[body.profile.0 as usize]
             .vector_motion
             .as_ref()
-            .expect("projectile profile")
-            .lifetime;
+            .expect("projectile profile");
+        let lifetime = profile.lifetime.map(|min| {
+            if body.age < min {
+                return min;
+            }
+            profile.lifetime_max.map_or(min, |max| {
+                let width = u64::from(u32::from(max) + 1 - min);
+                min + (motion_sample(entity, 0) % width) as u32
+            })
+        });
         let expired = !update.deferred
             && !body.terminal
             && !update.reached
@@ -427,12 +487,20 @@ impl Sim {
             .expect("live body")
             .impact_target = impact_target;
         if body.launcher.is_some() && self.presentation.is_some() {
+            // The flight pose must still match the projectile's destruction cue.
+            // Snapshot contact terrain at the actual support, not the victim's
+            // position or the surface under the last airborne sample.
+            let pose = self
+                .spatial_pose_slot(entity)
+                .expect("live projectile pose");
+            let contact_land = event
+                .target_surface
+                .and_then(|hit| self.surface_land(hit.node));
             self.record_presentation(PresentationEvent::ProjectileArrived {
+                contact_land,
                 projectile: self.registry.id(entity).expect("live projectile"),
                 template: self.entities.templates[entity.slot as usize],
-                pose: self
-                    .spatial_pose_slot(entity)
-                    .expect("live projectile pose"),
+                pose,
                 target: impact_target.and_then(|target| self.registry.id(target)),
             });
         }

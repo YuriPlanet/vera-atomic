@@ -96,7 +96,7 @@ fn scene_lighting_is_strict_atomic_visual_ini() {
 #[test]
 fn illumination_is_ini_only_and_validates_ranges() {
     let c = rules();
-    let ini = "[Illumination:Tank]\nExtraLight=150\nAirborneSteps=yes\nLightVisibility=512\nLightIntensity=.2\nLightRedTint=.1\nLightGreenTint=0\nLightBlueTint=-.1\n";
+    let ini = "[Illumination:Tank]\nExtraLight=150\nAirLevelScale=0.8\nLightVisibility=512\nLightIntensity=.2\nLightRedTint=.1\nLightGreenTint=0\nLightBlueTint=-.1\n";
     let config = VisualConfig::compile("visual.ini", ini, &c.rules, &c.symbols).unwrap();
     let style = config
         .illumination(c.symbols.template("Tank").unwrap().0)
@@ -104,13 +104,16 @@ fn illumination_is_ini_only_and_validates_ranges() {
     assert_eq!(style.extra_light, 150);
     assert_eq!(style.visibility, 512.0);
     assert_eq!(style.tint, [0.1, 0.0, -0.1]);
-    assert!(style.airborne_steps);
+    assert_eq!(style.air_level_scale, 0.8);
     assert!(!style.intensity_only);
     for bad in [
         "LightVisibility=8193",
         "LightIntensity=NaN",
         "ExtraLight=2001",
-        "AirborneSteps=maybe",
+        "AirborneSteps=yes",
+        "AirLevelScale=-0.01",
+        "AirLevelScale=2.01",
+        "AirLevelScale=NaN",
         "IntensityOnly=maybe",
     ] {
         assert!(
@@ -374,7 +377,8 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
     let entity = Handle(99);
     let impact = CueKind::DamageApplied {
         hit: engine_render_proto::fx::Hit {
-            environmental: false,
+            alerts_owner: true,
+            alerts_ally: false,
             warhead: None,
             previous: 10,
             current: 9,
@@ -393,7 +397,8 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
     };
     let unrelated = CueKind::DamageApplied {
         hit: engine_render_proto::fx::Hit {
-            environmental: false,
+            alerts_owner: true,
+            alerts_ally: false,
             warhead: None,
             previous: 10,
             current: 9,

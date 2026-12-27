@@ -92,8 +92,8 @@ impl<'a> LeaseTransaction<'a> {
         preferred: Option<SubSlot>,
     ) -> Option<CellLease> {
         let snapshot = self.snapshot_node(node)?;
-        let slot = snapshot.select(access, preferred)?;
-        snapshot.claim(access, slot).then_some(CellLease {
+        let slot = snapshot.claim_available(access, preferred)?;
+        Some(CellLease {
             surface: node.surface,
             cell: node.cell,
             slot,
@@ -162,6 +162,9 @@ impl<'a> LeaseTransaction<'a> {
         }
         let mut claims = Vec::with_capacity(cells.len());
         for &cell in cells {
+            if self.sim.movement.passage_owner(cell).is_some() {
+                return None;
+            }
             let wanted = if cell == center { preferred } else { None };
             let lease = self.select(cell, access, wanted)?;
             claims.push(lease);
@@ -300,9 +303,9 @@ impl Sim {
         if self.airborne_spawn_profile(template).is_some() {
             return self.air_spawn_pose(template, position).is_some();
         }
-        if self.map.is_none() {
+        let Some(map) = self.map.as_deref() else {
             return true;
-        }
+        };
         let def = &self.rules.templates()[template.0 as usize];
         if def.blueprint && !placed {
             // The temporary anchor belongs to the producer. The finished
@@ -319,20 +322,13 @@ impl Sim {
                     })
                     .is_some_and(|t| !t.blocked);
         }
-        let clearance_valid = def
-            .locomotor
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .is_none_or(|profile| {
-                profile.nav_clearance <= 1
-                    || self.map.as_ref().is_some_and(|map| {
-                        map.clearance(engine_map::SurfaceNode {
-                            surface: engine_map::SurfaceId(0),
-                            cell: position.cell_floor(),
-                        }) >= profile.nav_clearance
-                    })
-            });
         movement::ground_spawn_cell_at_center(position).is_some()
-            && clearance_valid
+            && super::template_clearance_allows_cell(
+                &self.rules,
+                template,
+                map,
+                position.cell_floor(),
+            )
             && self.template_terrain_allows(template, position.cell_floor())
     }
 

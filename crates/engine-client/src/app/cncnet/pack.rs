@@ -9,21 +9,27 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod forces;
+pub(crate) use forces::{Forces, Recruit};
+
 #[derive(Clone, Default)]
 pub(crate) struct Side {
     pub base: Vec<String>,
     pub base_spacing: u32,
-    pub units: Vec<String>,
+    pub forces: Vec<String>,
+    pub max_radius: Option<u32>,
 }
 
 #[derive(Clone)]
 pub(crate) struct Pack {
     pub money: String,
     pub crate_seed: Option<String>,
+    pub crates_enabled: Option<bool>,
     pub room_counters: BTreeMap<String, String>,
     pub seed_counter: Option<String>,
     aliases: BTreeMap<u32, u32>,
     pub sides: BTreeMap<String, Side>,
+    pub forces: Forces,
     pub retail: Option<RetailConfig>,
     pub compiled: Compilation,
 }
@@ -96,18 +102,37 @@ impl Pack {
             .symbols
             .template(name)
             .ok_or_else(|| io::Error::other(format!("unknown starting template {name}")))?;
+        self.check_start(template)?;
+        Ok(template)
+    }
+    fn check_start(&self, template: engine_schema::TemplateId) -> io::Result<()> {
         let definition = &self.compiled.rules.templates()[template.0 as usize];
-        if !definition.footprint.is_empty() && definition.footprint.as_slice() != [(0, 0)] {
+        if definition.blueprint
+            || definition.occupancy != engine_schema::CellOccupancy::Exclusive
+            || definition
+                .locomotor
+                .and_then(|id| self.compiled.rules.locomotors[id.0 as usize].mode)
+                .is_some_and(|mode| {
+                    matches!(
+                        mode,
+                        engine_schema::LocomotorMode::Flight
+                            | engine_schema::LocomotorMode::Ballistic
+                    )
+                })
+            || (!definition.footprint.is_empty() && definition.footprint.as_slice() != [(0, 0)])
+        {
             return Err(io::Error::other(
-                "starting unit must occupy at most one cell",
+                "starting unit must be a single-cell ground occupant",
             ));
         }
-        Ok(template)
+        Ok(())
     }
 
     pub(crate) fn read(dir: &Path, map_layer: &str, neutral: u32) -> io::Result<Self> {
         let Manifest {
+            forces,
             crate_seed,
+            crates_enabled,
             room_counters,
             seed_counter,
             money,
@@ -138,8 +163,10 @@ impl Pack {
             };
             compile_rules(base, map_layer, &presets)?
         };
-        Ok(Self {
+        let pack = Self {
+            forces,
             crate_seed,
+            crates_enabled,
             room_counters,
             seed_counter,
             money,
@@ -147,7 +174,9 @@ impl Pack {
             sides,
             retail,
             compiled,
-        })
+        };
+        pack.validate_forces()?;
+        Ok(pack)
     }
     /// Resolve once, before start assets, simulation and presentation read the house.
     pub(crate) fn assign_sides(&self, config: &mut super::MatchConfig) {
@@ -166,7 +195,9 @@ impl Pack {
 }
 
 pub(crate) struct Manifest {
+    forces: Forces,
     crate_seed: Option<String>,
+    crates_enabled: Option<bool>,
     room_counters: BTreeMap<String, String>,
     seed_counter: Option<String>,
     money: String,
@@ -182,9 +213,11 @@ impl Manifest {
         let sections = crate::ini::sections(&source, &text, 4096).map_err(io::Error::from)?;
         let mut money = None;
         let mut crate_seed = None;
+        let mut crates_enabled = None;
         let mut seed_counter = None;
         let mut room_counters = BTreeMap::new();
         let mut sides = BTreeMap::new();
+        let mut forces = Forces::default();
         let mut aliases = BTreeMap::new();
         let mut retail = None;
         let mut mappings = Vec::new();
@@ -192,6 +225,10 @@ impl Manifest {
             let name = &section.name;
             if name == "Skirmish" {
                 crate_seed = section.fields.remove("CrateSeedTemplate").map(|(_, x)| x);
+                if let Some((_, value)) = section.fields.remove("Crates") {
+                    crates_enabled =
+                        Some(super::optional_flag(Some(&value), name, "Crates", false)?);
+                }
                 seed_counter = section.fields.remove("SeedCounter").map(|(_, x)| x);
                 money = Some(
                     crate::ini::required(
@@ -203,6 +240,10 @@ impl Manifest {
                     )
                     .map_err(io::Error::from)?,
                 );
+            } else if name == "StartingForces" {
+                forces.settings(&mut section.fields)?;
+            } else if let Some(id) = name.strip_prefix("StartGroup:") {
+                forces.group(id, &mut section.fields)?;
             } else if name == "RoomSwitches" {
                 for (field, (_, counter)) in std::mem::take(&mut section.fields) {
                     let key = field.to_ascii_lowercase();
@@ -256,9 +297,10 @@ impl Manifest {
                             io::Error::other(format!("invalid BaseSpacing in {name}"))
                         })?,
                 };
-                let units = section
+                let max_radius = forces::max_radius(&mut section.fields)?;
+                let forces = section
                     .fields
-                    .remove("Units")
+                    .remove("Forces")
                     .map(|(_, v)| v.split(',').map(|s| s.trim().to_owned()).collect())
                     .unwrap_or_default();
                 sides.insert(
@@ -266,7 +308,8 @@ impl Manifest {
                     Side {
                         base,
                         base_spacing,
-                        units,
+                        forces,
+                        max_radius,
                     },
                 );
             } else if name == "Retail" {
@@ -313,6 +356,16 @@ impl Manifest {
                 )));
             }
         }
+        if crates_enabled.is_some() && room_counters.contains_key("crates") {
+            return Err(io::Error::other(
+                "[Skirmish] Crates conflicts with [RoomSwitches] Crates",
+            ));
+        }
+        if crates_enabled == Some(true) && (crate_seed.is_none() || retail.is_none()) {
+            return Err(io::Error::other(
+                "Crates=yes requires CrateSeedTemplate and [Retail]",
+            ));
+        }
         for (&from, &to) in &aliases {
             if !sides.contains_key(&from.to_string())
                 || !sides.contains_key(&to.to_string())
@@ -324,7 +377,9 @@ impl Manifest {
             }
         }
         Ok(Self {
+            forces,
             crate_seed,
+            crates_enabled,
             room_counters,
             seed_counter,
             money: money.ok_or_else(|| io::Error::other("missing [Skirmish] MoneyCounter"))?,

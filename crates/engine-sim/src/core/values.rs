@@ -86,9 +86,15 @@ pub(crate) fn value_supported_in_area(
     let mut count = 0usize;
     for op in &definition.ops {
         let operands = match *op {
-            ValueOp::OwnedCount(tag) if (tag.0 as usize) < rules.tag_count() => 0,
+            ValueOp::OwnedCount(tag) | ValueOp::AllianceCount(tag)
+                if (tag.0 as usize) < rules.tag_count() =>
+            {
+                0
+            }
+            ValueOp::ActiveCount(_) => 0,
             ValueOp::Integer(_)
             | ValueOp::Constant(_)
+            | ValueOp::TagDelta
             | ValueOp::HealAmount
             | ValueOp::Draw(..) => 0,
             ValueOp::Side(actor)
@@ -258,7 +264,11 @@ fn value_work(rules: &Rules, input: ValueInput) -> Result<usize, ()> {
             let ops = &rules.value_exprs.get(id.0 as usize).ok_or(())?.ops;
             Ok(ops
                 .iter()
-                .map(|op| if matches!(op, ValueOp::PowInt) { 64 } else { 1 })
+                .map(|op| match op {
+                    ValueOp::PowInt => 64,
+                    ValueOp::ActiveCount(_) => crate::MAX_PLAYERS as usize,
+                    _ => 1,
+                })
                 .sum())
         }
         ValueInput::Integer(_) | ValueInput::Counter(_, _) => Ok(0),
@@ -437,8 +447,20 @@ impl Sim {
                         crate::rules_eval::conditions::event_entropy(self.frame, event, salt);
                     integer_bits(((u128::from(sample) * (u128::from(max) + 1)) >> 64) as i64)
                 }
+                ValueOp::ActiveCount(group) => integer_bits(i64::from(self.active_count(group))),
                 ValueOp::OwnedCount(tag) => {
                     integer_bits(i64::from(self.house_tags.count(event.house(self)?, tag)))
+                }
+                ValueOp::AllianceCount(tag) => {
+                    // The alliance mask changes with diplomacy, independent of shared vision.
+                    let mut houses = self.allied_houses_mask(event.house(self)?)?;
+                    let mut total = 0_i64;
+                    while houses != 0 {
+                        let house = crate::HouseId(houses.trailing_zeros());
+                        total += i64::from(self.house_tags.count(house, tag));
+                        houses &= houses - 1;
+                    }
+                    integer_bits(total)
                 }
                 ValueOp::Integer(value) => integer_bits(value),
                 ValueOp::Constant(bits) => i128::from(bits),
@@ -517,6 +539,12 @@ impl Sim {
                         _ => return None,
                     };
                     integer_bits(i64::from(self.house_setup.get(owner.0 as usize)?.side))
+                }
+                ValueOp::TagDelta => {
+                    let Some(Bucket::HouseTagChanged(_, _, delta)) = event.bucket else {
+                        return None;
+                    };
+                    integer_bits(i64::from(delta))
                 }
                 ValueOp::HealAmount => {
                     let Some(Bucket::PostHeal(amount)) = event.bucket else {

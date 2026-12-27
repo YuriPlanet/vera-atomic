@@ -5,15 +5,16 @@ use super::*;
 
 #[path = "naval/grip.rs"]
 mod grip;
+#[path = "naval/parasites.rs"]
+mod parasites;
+#[path = "naval/sonar.rs"]
+mod sonar;
 #[path = "naval/waves.rs"]
 mod waves;
-
 fn coast(side: u32) -> (Sim, Symbols) {
-    let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
-    coast_input(side, input)
+    coast_input(side, PLAIN.clone())
 }
-fn coast_input(side: u32, input: Compilation) -> (Sim, Symbols) {
+pub(super) fn coast_input(side: u32, input: Compilation) -> (Sim, Symbols) {
     let cells = (0..56)
         .flat_map(|y| {
             (0..40).map(move |x| {
@@ -220,41 +221,53 @@ fn shipyard_access_requires_the_real_factory_and_radar_or_lab() {
             "",
         ),
     ] {
-        let (mut sim, s) = coast(side);
-        sim.step(&[spawn(&s, PLAYER, vehicle, 11, 11)]).unwrap();
-        let mobile = unit(&sim, &s, vehicle);
-        request(&mut sim, &s, mobile, deploy);
-        let base = unit(&sim, &s, yard);
-        build(&mut sim, &s, base, plant, 15, 10);
-        // SMIN provides PROC in mobile form, including for a captured yard.
-        sim.step(&[spawn(&s, PLAYER, "SMIN", 4, 6)]).unwrap();
-        let plan = build(&mut sim, &s, base, dock, 20, 10);
-        let action = format!("Train{ship}");
-        if !prerequisite.is_empty() {
-            let cash = funds(&sim, &s);
-            request(&mut sim, &s, plan, &action);
-            assert!(sim.production_queue(plan).is_empty());
-            assert_eq!(funds(&sim, &s), cash);
-            sim.step(&[spawn(&s, PLAYER, prerequisite, 6, 10)]).unwrap();
-            let tech = unit(&sim, &s, prerequisite);
-            place(&mut sim, &s, tech, 6, 10);
-        }
-        // Switching off must stop an accepted order until power is restored.
-        request(&mut sim, &s, plan, &action);
-        assert!(!sim.production_queue(plan).is_empty(), "{ship}");
-        request(&mut sim, &s, plan, "TogglePower");
-        tick(&mut sim, 1300);
-        assert!(find(&sim, &s, ship).is_empty());
-        assert_eq!(sim.production_queue(plan).len(), 1);
-        request(&mut sim, &s, plan, "TogglePower");
-        for _ in 0..5000 {
-            sim.step(&[]).unwrap();
-            if !find(&sim, &s, ship).is_empty() {
-                break;
+        for opt_in in [false, true] {
+            let (mut sim, s) = if opt_in {
+                coast_input(side, switchable_factories())
+            } else {
+                coast(side)
+            };
+            sim.step(&[spawn(&s, PLAYER, vehicle, 11, 11)]).unwrap();
+            let mobile = unit(&sim, &s, vehicle);
+            request(&mut sim, &s, mobile, deploy);
+            let base = unit(&sim, &s, yard);
+            build(&mut sim, &s, base, plant, 15, 10);
+            // SMIN provides PROC in mobile form, including for a captured yard.
+            sim.step(&[spawn(&s, PLAYER, "SMIN", 4, 6)]).unwrap();
+            let plan = build(&mut sim, &s, base, dock, 20, 10);
+            let action = format!("Train{ship}");
+            if !prerequisite.is_empty() {
+                let cash = funds(&sim, &s);
+                request(&mut sim, &s, plan, &action);
+                assert!(sim.production_queue(plan).is_empty());
+                assert_eq!(funds(&sim, &s), cash);
+                sim.step(&[spawn(&s, PLAYER, prerequisite, 6, 10)]).unwrap();
+                let tech = unit(&sim, &s, prerequisite);
+                place(&mut sim, &s, tech, 6, 10);
             }
+            // Switching off must stop an accepted order until power is restored.
+            request(&mut sim, &s, plan, &action);
+            assert!(!sim.production_queue(plan).is_empty(), "{ship}");
+            request(&mut sim, &s, plan, "TogglePower");
+            assert_eq!(
+                sim.has_tag(ScopeTarget::Entity(plan), s.tag("PowerOff").unwrap()),
+                opt_in
+            );
+            if opt_in {
+                tick(&mut sim, 1300);
+                assert!(find(&sim, &s, ship).is_empty());
+                assert_eq!(sim.production_queue(plan).len(), 1);
+                request(&mut sim, &s, plan, "TogglePower");
+            }
+            for _ in 0..5000 {
+                sim.step(&[]).unwrap();
+                if !find(&sim, &s, ship).is_empty() {
+                    break;
+                }
+            }
+            let hull = unit(&sim, &s, ship);
+            assert!(sim.spatial_pose(hull).unwrap().position.cell_floor().x >= 20);
         }
-        let hull = unit(&sim, &s, ship);
-        assert!(sim.spatial_pose(hull).unwrap().position.cell_floor().x >= 20);
     }
 }
 
@@ -694,4 +707,92 @@ fn elite_launch_holds_visible_pitch_then_releases_exactly_once_per_slot() {
         assert!(m.sims[0].held_direction(first).is_none());
         assert_eq!(launched.len(), slots);
     }
+}
+
+#[test]
+fn powered_identity_stations_detect_hidden_hulls_but_dog_identification_does_not() {
+    let paths = inputs();
+    let s = paths[0].symbols.clone();
+    let mut game = Match {
+        sims: paths.map(|input| coast_input(9, input).0),
+        frame: 1,
+    };
+    game.step(&[
+        spawn(&s, PLAYER, "MapNAPSIS", 16, 8),
+        spawn(&s, PLAYER, "YADOG", 19, 8),
+        // Sight without sonar. The station is centred in (17, 9), one cell
+        // beyond its origin, and strictly excludes a distance of 15 cells.
+        spawn(&s, PLAYER, "YHVR", 31, 4),
+        spawn(&s, HouseId(1), "SUB", 22, 8),
+        spawn(&s, HouseId(1), "SUB", 31, 9),
+        spawn(&s, HouseId(1), "SUB", 32, 9),
+        Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("PowerSupply").unwrap(),
+            delta: 100,
+        },
+    ]);
+    let station = unit(&game.sims[0], &s, "MapNAPSIS");
+    let targets = [(22, 8), (31, 9), (32, 9)].map(|(x, y)| {
+        let sim = &game.sims[0];
+        let cell = CellCoord { x, y };
+        let id = sim.entities().find(|&e| {
+            sim.template(e) == s.template("SUB") && sim.position(e).unwrap().cell_floor() == cell
+        });
+        (cell, id.expect("enemy submarine"))
+    });
+    for (i, active) in [true, false, true].into_iter().enumerate() {
+        if i != 0 {
+            game.step(&[Command::RequestAbility {
+                house: PLAYER,
+                caster: station.into(),
+                ability: s.ability("TogglePower").unwrap(),
+            }]);
+        }
+        game.step(&[]);
+        for sim in &game.sims {
+            for (cell, submarine) in targets {
+                assert_eq!(sim.fog_at(PLAYER, cell), Some(engine_sim::FogCell::Visible));
+                let access = sim.visibility_access(PLAYER, submarine, &mut 8192).unwrap();
+                let sensed = active && cell.x < 32;
+                assert_eq!(access.tracking, sensed, "{cell:?}, power={active}");
+                assert_eq!(access.visible, sensed, "{cell:?}, power={active}");
+            }
+        }
+    }
+
+    // A moving sensor updates when its centre enters a new cell. Fractional
+    // travel inside cell 24 must not give away the target at 32 prematurely.
+    let [(_, near), (_, inner), (_, edge)] = targets;
+    game.step(&[
+        Command::Despawn { entity: station },
+        Command::Despawn { entity: near },
+        Command::Despawn { entity: inner },
+        spawn(&s, PLAYER, "DLPH", 24, 9),
+    ]);
+    let scout = unit(&game.sims[0], &s, "DLPH");
+    let origin = game.sims[0].position(scout).unwrap();
+    game.step(&[Command::Move {
+        house: PLAYER,
+        entities: vec![scout],
+        target: CellCoord { x: 26, y: 9 },
+        append: false,
+    }]);
+    let mut within = false;
+    for _ in 0..60 {
+        let pos = game.sims[0].position(scout).unwrap();
+        let entered = pos.cell_floor().x == 25;
+        for sim in &game.sims {
+            let seen = sim.visibility_access(PLAYER, edge, &mut 8192).unwrap();
+            assert_eq!(seen.tracking, entered, "{pos:?}");
+            assert_eq!(seen.visible, entered, "{pos:?}");
+        }
+        if entered {
+            assert!(within, "expected subcell travel before crossing");
+            return;
+        }
+        within |= pos != origin;
+        game.step(&[]);
+    }
+    panic!("moving detector never entered sonar range");
 }

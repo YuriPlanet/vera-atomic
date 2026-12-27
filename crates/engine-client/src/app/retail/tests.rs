@@ -59,13 +59,6 @@ fn retail_anytown_raw_records() {
         largest = largest.max(count);
     }
     assert!(largest >= 1000, "largest component {largest}");
-    let dir = DirectorySource::open(root).unwrap();
-    let mix = MixArchive::from_shared(
-        dir.read("multimd.mix", 1024 * 1024 * 1024)
-            .unwrap()
-            .unwrap(),
-    )
-    .unwrap();
     let bytes = mix.read("XMP03T4.MAP", 16 * 1024 * 1024).unwrap().unwrap();
     let temp = std::env::temp_dir().join(format!("vera-map-smoke-{}.map", std::process::id()));
     std::fs::write(&temp, &*bytes).unwrap();
@@ -498,48 +491,7 @@ fn retail_anytown_ramp_overlap_matches_picking() {
     }
 }
 
-fn mix(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut result = Vec::new();
-    result.extend_from_slice(&0u16.to_le_bytes());
-    result.extend_from_slice(&0u16.to_le_bytes());
-    result.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    let body_len: usize = entries.iter().map(|(_, data)| data.len()).sum();
-    result.extend_from_slice(&(body_len as u32).to_le_bytes());
-    let mut offset = 0u32;
-    for (name, data) in entries {
-        result.extend_from_slice(&engine_assets::mix_hash::mix_hash(name).to_le_bytes());
-        result.extend_from_slice(&offset.to_le_bytes());
-        result.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        offset += data.len() as u32;
-    }
-    for (_, data) in entries {
-        result.extend_from_slice(data);
-    }
-    result
-}
-
-struct TempDir(std::path::PathBuf);
-impl TempDir {
-    fn new() -> Self {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "vera-retail-stack-{}-{}",
-            std::process::id(),
-            SEQUENCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-    fn put(&self, name: &str, data: &[u8]) {
-        std::fs::write(self.0.join(name), data).unwrap();
-    }
-}
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
+use super::fixtures::{TempDir, mix};
 
 #[test]
 fn retail_stack_preserves_loose_patch_child_and_outer_precedence() {

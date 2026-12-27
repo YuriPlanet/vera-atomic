@@ -33,6 +33,34 @@ impl<'a> Batches<'a> {
             self.count += 1;
         }
     }
+    pub(super) fn numbers(
+        &mut self,
+        scene: &'a SceneVisuals,
+        bar: &crate::visuals::HealthBar,
+        origin: [f32; 2],
+        (hp, max): (i64, i64),
+    ) {
+        let Some(d) = scene.config().and_then(|c| c.insignia.digits.as_ref()) else {
+            return;
+        };
+        // A missing glyph must not change the apparent value of the counter.
+        if max <= 0 {
+            return;
+        }
+        const DIGITS: usize = 2 * (i64::MAX.ilog10() as usize + 1) + 1;
+        let mut glyphs = [(0, [0.; 2]); DIGITS];
+        let mut size = 0;
+        for (i, point) in d.layout(bar, hp, max, origin) {
+            if self.count + size >= MAX_OVERLAYS || scene.overlay_frame(&d.art, i).is_none() {
+                return;
+            }
+            glyphs[size] = (i, point);
+            size += 1;
+        }
+        for &(i, p) in &glyphs[..size] {
+            self.add(&d.art, i, p);
+        }
+    }
     pub(super) fn health(
         &mut self,
         scene: &SceneVisuals,
@@ -92,18 +120,33 @@ impl<'a> Batches<'a> {
         if !crate::window::controls::tactical::disclosed(frame, entity) {
             return;
         }
+        let Some(owner) = entity.identity.known_house().map(engine_sim::HouseId) else {
+            return;
+        };
         let layout = &config.insignia;
+        let center = |id| {
+            let [dx, dy] = super::super::center_delta(host.sim(), id);
+            let offset = project(dx, dy, 0.);
+            [origin[0] + offset[0], origin[1] + offset[1]]
+        };
         if layout.owner_marks.iter().any(Option::is_some)
             && let Some(id) = EntityId::from_wire(entity.handle.0)
             && let Some(binding) = host.sim().owner_binding(id)
         {
             let index = usize::from(binding == engine_sim::OwnerBinding::Permanent);
             if let Some(m) = &layout.owner_marks[index] {
-                let top = layout.health.get(&entity.template_id).map_or(0, |h| h.rise);
-                let at = [
-                    origin[0] + f32::from(m.offset[0]),
-                    origin[1] + f32::from(m.offset[1]) - f32::from(top),
-                ];
+                let rise = layout.health.get(&entity.template_id).map_or(0, |h| h.rise);
+                let mut at = if rise > 0 {
+                    let [x, y] = center(id);
+                    [x, y - f32::from(rise)]
+                } else {
+                    [
+                        origin[0],
+                        origin[1] + project(0., 0., f32::from(m.height) / 256.)[1],
+                    ]
+                };
+                at[0] += f32::from(m.offset[0]);
+                at[1] += f32::from(m.offset[1]);
                 self.add(
                     &m.art,
                     ((frame.frame / m.ticks) % u64::from(m.frames)) as u16,
@@ -112,6 +155,21 @@ impl<'a> Batches<'a> {
             }
         }
 
+        if !layout.cycles.is_empty()
+            && entity.identity.identified()
+            && let Some(id) = EntityId::from_wire(entity.handle.0)
+        {
+            for b in &layout.cycles {
+                if let Some(phase) = host.sim().observe_status_cycle(id, b.status) {
+                    let anchor = if b.center { center(id) } else { origin };
+                    self.add(
+                        &b.art,
+                        b.index(frame.frame, phase),
+                        std::array::from_fn(|i| anchor[i] + f32::from(b.offset[i])),
+                    );
+                }
+            }
+        }
         for b in layout
             .badges
             .iter()
@@ -126,7 +184,6 @@ impl<'a> Batches<'a> {
         // The row follows the body's projected position, independently of
         // the sprite crop, rank marker, health art and selection bracket.
         let local = crate::window::sidebar::LOCAL_HOUSE;
-        let owner = engine_sim::HouseId(entity.house);
         if (selected || hovered)
             && let Some(style) = layout.pips.get(&entity.template_id)
             && (selected || style.show_on_hover)

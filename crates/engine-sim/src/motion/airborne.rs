@@ -205,17 +205,62 @@ impl Sim {
             2 => Bucket::MotionTimeout,
             _ => Bucket::ReachTarget,
         };
+        self.publish_air_event(entity, bucket, cell, target, None, None);
+    }
+
+    fn queue_landing(
+        &mut self,
+        entity: SlotHandle,
+        node: engine_map::SurfaceNode,
+        source: Option<SlotHandle>,
+        landed: bool,
+    ) {
+        let (bucket, target) = if landed {
+            (Bucket::Landed, None)
+        } else {
+            // Named surfaces and current occupants only. A reservation in
+            // front of a moving actor is not an entity standing underneath.
+            let occupant = self
+                .actual_ground_occupants_node(node)
+                .into_iter()
+                .flatten()
+                .find(|&other| other != entity);
+            (Bucket::LandingBlocked, occupant)
+        };
+        let surface = crate::SurfaceTarget {
+            node,
+            position: Position::at_cell_center(node.cell),
+        };
+        self.publish_air_event(
+            entity,
+            bucket,
+            Some(node.cell),
+            target,
+            Some(surface),
+            source.filter(|&actor| self.is_alive_slot(actor)),
+        );
+    }
+
+    fn publish_air_event(
+        &mut self,
+        entity: SlotHandle,
+        bucket: Bucket,
+        target_cell: Option<CellCoord>,
+        target: Option<SlotHandle>,
+        target_surface: Option<crate::SurfaceTarget>,
+        source: Option<SlotHandle>,
+    ) {
         self.queue_vector_event(
             MotionPhase::Body,
             self.frame,
             Event {
                 bucket: Some(bucket),
                 subject: SlotTarget::Entity(entity),
-                source: None,
-                caster_house: self.owner_slot(entity),
+                source,
+                caster_house: self.owner_slot(source.unwrap_or(entity)),
                 target,
-                target_cell: cell,
-                target_surface: None,
+                target_cell,
+                target_surface,
                 depth: 0,
                 sequence_parent: None,
             },

@@ -16,6 +16,7 @@ pub enum DiscoveryMode {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VoxelParts {
     pub auto: bool,
+    pub shadows: bool,
     pub alternate_tag: Option<TagId>,
     pub generated: bool,
 }
@@ -27,16 +28,17 @@ pub(super) fn voxel_parts(
     symbols: &Symbols,
     primary_vxl: bool,
 ) -> Result<VoxelParts, IniError> {
-    let auto = match fields.remove("VoxelParts") {
-        None => false,
-        Some((_, value)) if value == "yes" => true,
-        Some((_, value)) if value == "no" => false,
+    let (auto, shadows) = match fields.remove("VoxelParts") {
+        None => (false, false),
+        Some((_, value)) if value == "yes" => (true, false),
+        Some((_, value)) if value == "WithShadows" => (true, true),
+        Some((_, value)) if value == "no" => (false, false),
         Some((line, _)) => {
             return Err(diagnostic(
                 source,
                 section,
                 line,
-                "VoxelParts must be yes or no",
+                "VoxelParts must be yes, WithShadows or no",
             ));
         }
     };
@@ -58,6 +60,7 @@ pub(super) fn voxel_parts(
     }
     Ok(VoxelParts {
         auto,
+        shadows,
         alternate_tag,
         generated: false,
     })
@@ -98,7 +101,7 @@ pub(super) fn expand(config: &mut super::VisualConfig) {
             def.body_half = false;
             def.shadow_index = 0;
             if part != "WO" {
-                def.shadow = false;
+                def.shadow = source.voxel_parts.shadows && !source.no_shadow;
                 def.alpha = None;
                 def.idle = super::FrameLayout {
                     start: 0,

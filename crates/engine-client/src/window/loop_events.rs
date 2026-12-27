@@ -5,7 +5,6 @@ mod redraw;
 
 use super::{
     App, WorldPress,
-    input::skill_rejected,
     overlay::{self, EscapeRoute},
     sidebar::LOCAL_HOUSE,
     waits_for_first_order,
@@ -70,7 +69,7 @@ impl ApplicationHandler for App {
                 .frame
                 .entities
                 .iter()
-                .find(|entity| entity.house == LOCAL_HOUSE.0)
+                .find(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
         {
             camera.center = project_entity(unit);
             camera.zoom = camera.zoom.max(1.5);
@@ -99,10 +98,14 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.comms_input(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
                 self.focused = false;
+                self.controls.type_key = Default::default();
                 if let Some(gpu) = &self.gpu {
                     gpu.window.set_cursor_visible(true);
                 }
@@ -277,6 +280,17 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
                 if let PhysicalKey::Code(code) = event.physical_key
+                    && self.controls.type_key.release(code, Instant::now())
+                    && !self.canvas.modal()
+                    && !self.controls.confirm_exit
+                    && !self.controls.diplomacy
+                    && !self.hotkeys.editing()
+                {
+                    self.key(super::controls::WindowKey::Action(
+                        super::controls::Action::SelectType,
+                    ));
+                }
+                if let PhysicalKey::Code(code) = event.physical_key
                     && self.formation_key == Some(code)
                 {
                     self.formation_key = None;
@@ -365,7 +379,7 @@ impl ApplicationHandler for App {
                         KeyCode::F6 => self.change_speed(false),
                         KeyCode::F7 => self.change_speed(true),
                         KeyCode::F3 if self.reload.is_some() => self.toggle_inspector(),
-                        KeyCode::F5 if self.reload.is_some() => self.reload_sandbox(),
+                        KeyCode::F5 if self.reload.is_some() => self.reload_scenario(),
                         KeyCode::Escape => match overlay::escape_route(
                             false,
                             self.reload_notice.is_some(),
@@ -412,7 +426,17 @@ impl ApplicationHandler for App {
                                         self.formation_key = Some(code);
                                     }
                                 } else {
-                                    self.key(key);
+                                    if key
+                                        == super::controls::WindowKey::Action(
+                                            super::controls::Action::SelectType,
+                                        )
+                                    {
+                                        if !is_synthetic {
+                                            self.controls.type_key.press(code, Instant::now());
+                                        }
+                                    } else {
+                                        self.key(key);
+                                    }
                                 }
                             }
                         }
@@ -483,18 +507,7 @@ impl ApplicationHandler for App {
                     let commands = input
                         .as_ref()
                         .map_or(&[][..], |(commands, _)| commands.as_slice());
-                    let receipts = if commands.first().is_some_and(|c| {
-                        matches!(
-                            c,
-                            engine_sim::Command::DispatchAbility { .. }
-                                | engine_sim::Command::RequestAbility { .. }
-                        )
-                    }) {
-                        Some(self.session.host.step_with_ability_receipts(commands)?)
-                    } else {
-                        self.session.host.step(commands)?;
-                        None
-                    };
+                    let receipts = self.session.host.step_with_ability_receipts(commands)?;
                     Ok((input, receipts))
                 });
             let (input, receipts) = match result {
@@ -507,30 +520,24 @@ impl ApplicationHandler for App {
             if let Some(inspector) = &mut self.inspector {
                 inspector.observe(&self.session.host);
             }
-            let tracked_request = receipts.is_some();
             self.canvas_cast.after_step(
                 &self.session.host,
                 input.as_ref().and_then(|(commands, _)| commands.first()),
-                receipts.as_ref().and_then(|r| r.single(0)),
+                receipts.single(0),
             );
             self.canvas_cast
                 .submit_context(&self.session.host, &mut self.orders);
             if let Some((commands, target)) = input
                 && let Some(command) = commands.first()
             {
-                let skill_rejected = if let Some(receipts) = receipts {
-                    receipts.for_command(0).len() == 0
-                } else {
-                    skill_rejected(&self.session.host, command)
-                };
-                let mut rejected = skill_rejected;
+                let rejection = receipts.rejection(0);
+                let failed = rejection.is_some();
                 if let Some(sidebar) = &mut self.sidebar {
-                    rejected = sidebar.command_submitted(command, &self.session.host, rejected);
+                    sidebar.command_submitted(command, &self.session.host, failed);
                 }
                 if let Some((step, target)) = target {
                     self.canvas_cast.target_submitted(step, target);
                 }
-                let failed = rejected || (!tracked_request && self.session.order_rejected());
                 self.order_rejected = target.is_none() && failed;
                 if let Some(style) = self.visuals.config().and_then(|c| c.tactical.as_ref()) {
                     self.controls.tactical.submitted(
@@ -542,8 +549,12 @@ impl ApplicationHandler for App {
                     );
                 }
                 if self.audio.is_some() {
-                    self.audio_feedback
-                        .submitted(&self.session.host, &self.frame, command, failed);
+                    self.audio_feedback.submitted(
+                        &self.session.host,
+                        &self.frame,
+                        command,
+                        rejection,
+                    );
                 }
             }
             if let Some(feedback) = self
@@ -584,22 +595,16 @@ impl ApplicationHandler for App {
                 self.fail(event_loop, error);
                 return;
             }
-            let live: BTreeSet<_> = self
+            let owned: BTreeSet<_> = self
                 .frame
                 .entities
                 .iter()
+                .filter(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
                 .map(|entity| entity.handle)
                 .collect();
-            self.selected.retain(|handle| live.contains(handle));
+            self.selected.retain(|handle| owned.contains(handle));
             self.refresh_formation_selection();
             if !self.formation_locks.is_empty() {
-                let owned = self
-                    .frame
-                    .entities
-                    .iter()
-                    .filter(|entity| entity.house == LOCAL_HOUSE.0)
-                    .map(|entity| entity.handle)
-                    .collect();
                 self.formation_locks.retain(&owned);
             }
             self.ticks += 1;

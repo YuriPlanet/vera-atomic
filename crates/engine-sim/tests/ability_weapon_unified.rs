@@ -14,6 +14,8 @@ mod burst;
 mod queue;
 #[path = "ability_weapon_unified/selection.rs"]
 mod selection;
+#[path = "ability_weapon_unified/sustain.rs"]
+mod sustain;
 
 fn spawn_at(symbols: &engine_schema::Symbols, name: &str, house: u32, x: i32) -> Command {
     Command::Spawn {

@@ -5,7 +5,7 @@
 
 use super::{HouseId, Sim, TagId};
 use crate::events::{Bucket, Event};
-use engine_schema::{EventKind, Rules};
+use engine_schema::{EventKind, HouseTagEdge, Rules};
 
 const PAGE_SIZE: usize = 256;
 type CountPage = Box<[u32; PAGE_SIZE]>;
@@ -15,8 +15,9 @@ type CountPage = Box<[u32; PAGE_SIZE]>;
 struct HouseTagPages(Vec<Option<CountPage>>);
 #[derive(Clone, Copy, Default)]
 struct WatchState {
-    /// The existence bit before this frame's first effective change.
-    before: Option<bool>,
+    /// Count at the first effective change, rebased on any earlier delivery.
+    before: Option<u32>,
+    pending_from: u32,
     pending: bool,
     prev: Option<usize>,
     next: Option<usize>,
@@ -25,6 +26,7 @@ struct WatchState {
 pub(crate) struct HouseTags {
     houses: Vec<HouseTagPages>,
     watched: Vec<TagId>,
+    any_change: Vec<bool>,
     states: Vec<WatchState>,
     dirty: Vec<usize>,
     first: Option<usize>,
@@ -36,6 +38,7 @@ impl HouseTags {
         Self {
             houses: (0..houses).map(|_| HouseTagPages::default()).collect(),
             watched: Vec::new(),
+            any_change: Vec::new(),
             states: Vec::new(),
             dirty: Vec::new(),
             first: None,
@@ -49,12 +52,20 @@ impl HouseTags {
             .rules()
             .iter()
             .filter_map(|rule| match rule.event {
-                EventKind::HouseTagLost(tag) if rule.global => Some(tag),
+                EventKind::HouseTagChanged(tag, _) if rule.global => Some(tag),
                 _ => None,
             })
             .collect();
         self.watched.sort_unstable();
         self.watched.dedup();
+        self.any_change = vec![false; self.watched.len()];
+        for rule in rules.rules() {
+            if rule.global
+                && let EventKind::HouseTagChanged(tag, HouseTagEdge::Any) = rule.event
+            {
+                self.any_change[self.watched.binary_search(&tag).expect("subscribed tag")] = true;
+            }
+        }
         self.states = vec![WatchState::default(); self.houses.len() * self.watched.len()];
     }
 
@@ -64,7 +75,7 @@ impl HouseTags {
         {
             let key = house.0 as usize * self.watched.len() + index;
             if self.states[key].before.is_none() {
-                self.states[key].before = Some(self.contains(house, tag));
+                self.states[key].before = Some(self.count(house, tag));
                 self.dirty.push(key);
             }
         }
@@ -147,10 +158,11 @@ impl HouseTags {
         self.states[key].next = None;
     }
 
-    fn enqueue(&mut self, key: usize) {
+    fn enqueue(&mut self, key: usize, before: u32) {
         if self.states[key].pending {
             return;
         }
+        self.states[key].pending_from = before;
         self.states[key].pending = true;
         self.states[key].prev = self.last;
         if let Some(last) = self.last {
@@ -167,13 +179,23 @@ impl HouseTags {
         for key in dirty.drain(..) {
             let before = self.states[key].before.take().expect("dirty watch");
             let (house, tag) = self.key_parts(key);
-            if self.contains(house, tag) {
+            let from = if self.states[key].pending {
+                self.states[key].pending_from
+            } else {
+                before
+            };
+            let after = self.count(house, tag);
+            if self.interested(key, from, after) {
+                self.enqueue(key, from);
+            } else {
                 self.unlink(key);
-            } else if before {
-                self.enqueue(key);
             }
         }
         self.dirty = dirty;
+    }
+
+    fn interested(&self, key: usize, before: u32, after: u32) -> bool {
+        before != after && (after == 0 || self.any_change[key % self.watched.len()])
     }
 
     pub(crate) fn hash_pending(&self, hash: &mut crate::hash::Fnv) {
@@ -182,7 +204,7 @@ impl HouseTags {
             let (house, tag) = self.key_parts(key);
             hash.u32(house.0);
             hash.u32(tag.0);
-            hash.u8(u8::from(self.states[key].before.expect("dirty watch")));
+            hash.u32(self.states[key].before.expect("dirty watch"));
         }
         let mut count = 0u64;
         let mut cursor = self.first;
@@ -196,6 +218,7 @@ impl HouseTags {
             let (house, tag) = self.key_parts(key);
             hash.u32(house.0);
             hash.u32(tag.0);
+            hash.u32(self.states[key].pending_from);
             cursor = self.states[key].next;
         }
     }
@@ -207,8 +230,8 @@ impl Sim {
     }
 
     /// Processes at most the remaining frame-derived budget; pending pairs are
-    /// retained until delivered or their tag is restored at a later barrier.
-    pub(crate) fn settle_house_tag_lost<const TRACE: bool>(
+    /// retained until delivered or their original count is restored.
+    pub(crate) fn settle_house_tag_changes<const TRACE: bool>(
         &mut self,
         derived: &mut usize,
         fused: &mut bool,
@@ -227,15 +250,27 @@ impl Sim {
                 break;
             };
             let (house, tag) = self.house_tags.key_parts(key);
+            let before = self.house_tags.states[key].pending_from;
             self.house_tags.unlink(key);
-            // Earlier notifications in this drain may have restored the tag.
-            if self.house_tags.contains(house, tag) {
+            // Earlier subscribers may have changed this same pair after the
+            // barrier. Fold the change into this delivery, never the next two.
+            let after = self.house_tags.count(house, tag);
+            if let Some(dirty) = self.house_tags.states[key].before.as_mut() {
+                *dirty = after;
+            }
+            if !self.house_tags.interested(key, before, after) {
                 continue;
             }
+            let edge = if after == 0 {
+                HouseTagEdge::Lost
+            } else {
+                HouseTagEdge::Any
+            };
+            let delta = after as i32 - before as i32;
             *derived += 1;
             self.drain_immediate::<TRACE>(
                 Event {
-                    bucket: Some(Bucket::HouseTagLost(tag)),
+                    bucket: Some(Bucket::HouseTagChanged(tag, edge, delta)),
                     subject: super::SlotTarget::House(house),
                     source: None,
                     caster_house: None,
@@ -277,8 +312,8 @@ mod tests {
         let compiled = compile_ini(
             "watches.ini",
             "[Tag:A]\n[Tag:B]\n\
-[Event:WatchA]\nGlobal=yes\nEvent=OnHouseTagLost(A)\n\
-[Event:WatchB]\nGlobal=yes\nEvent=OnHouseTagLost(B)\n",
+[Event:WatchA]\nGlobal=yes\nEvent=OnHouseTagChanged(A,Lost)\n\
+[Event:WatchB]\nGlobal=yes\nEvent=OnHouseTagChanged(B,Lost)\n",
         )
         .unwrap();
         let a = compiled.symbols.tag("A").unwrap();
@@ -314,7 +349,7 @@ mod tests {
             "watch-budget.ini",
             "[Tag:T]\n\
 [Counter:Notices]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
-[Event:Watch]\nGlobal=yes\nEvent=OnHouseTagLost(T)\nEffect=Eff_AddCounter(OwnerHouse,Notices,1)\n",
+[Event:Watch]\nGlobal=yes\nEvent=OnHouseTagChanged(T,Lost)\nEffect=Eff_AddCounter(OwnerHouse,Notices,1)\n",
         )
         .unwrap();
         let tag = compiled.symbols.tag("T").unwrap();
@@ -326,7 +361,7 @@ mod tests {
         sim.house_tags.change(HouseId(0), tag, false);
         let mut used = crate::MAX_FRAME_DERIVED_EVENTS;
         let mut fused = false;
-        sim.settle_house_tag_lost::<false>(&mut used, &mut fused);
+        sim.settle_house_tag_changes::<false>(&mut used, &mut fused);
         assert!(sim.house_tags.first.is_some());
         assert_ne!(sim.state_hash(), before_loss);
         assert_eq!(
@@ -335,7 +370,7 @@ mod tests {
         );
         sim.house_tags.change(HouseId(0), tag, true);
         used = 0;
-        sim.settle_house_tag_lost::<false>(&mut used, &mut fused);
+        sim.settle_house_tag_changes::<false>(&mut used, &mut fused);
         assert!(sim.house_tags.first.is_none());
         assert_eq!(sim.state_hash(), before_loss);
         assert_eq!(
@@ -343,7 +378,7 @@ mod tests {
             Some(0)
         );
         sim.house_tags.change(HouseId(0), tag, false);
-        sim.settle_house_tag_lost::<false>(&mut used, &mut fused);
+        sim.settle_house_tag_changes::<false>(&mut used, &mut fused);
         assert_eq!(
             sim.counter(ScopeTarget::House(HouseId(0)), notices),
             Some(1)

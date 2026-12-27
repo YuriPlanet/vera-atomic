@@ -10,7 +10,7 @@ fn retail_roster_cameos_decode() {
     let root = std::env::var_os("VERA_ASSET_ROOT").expect("VERA_ASSET_ROOT");
     let source = crate::app::retail::open_cameo_sources(Path::new(&root)).unwrap();
     let pal = Palette::from_bytes(&source.read("cameo.pal", 768).unwrap().unwrap()).unwrap();
-    let roster = include_str!("../../../../../docs/reference/m8-roster.csv");
+    let roster = include_str!("../../../../../docs/reference/unit-registry.csv");
     let mut errors = Vec::new();
     let mut counts = [0; 2];
     for line in roster.lines().skip(1) {

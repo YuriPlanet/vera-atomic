@@ -227,7 +227,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,

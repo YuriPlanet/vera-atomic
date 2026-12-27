@@ -5,6 +5,18 @@
 use super::super::terrain::{LandType, LandTypeMask, SurfaceMask};
 use super::*;
 
+impl Decode for IntentSignal {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let impact = bool::decode(r)?;
+        let tag = TagId::decode(r)?;
+        Ok(if impact {
+            Self::Impact(tag)
+        } else {
+            Self::Orders(tag)
+        })
+    }
+}
+
 impl Decode for LandTypeMask {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let value = u16::decode(r)?;
@@ -111,7 +123,7 @@ impl Decode for EntityDef {
             return Err("invalid attachment record tag");
         }
         let attachment_offset: Option<(i64, i64, i64)> = if attachment_tag & 1 != 0 {
-            Some((i64::decode(r)?, i64::decode(r)?, i64::decode(r)?))
+            Some(r.attachment_offset()?)
         } else {
             None
         };
@@ -140,6 +152,7 @@ impl Decode for EntityDef {
         let production_limit = (flags & 2 != 0).then(|| i16::decode(r)).transpose()?;
         let aim = if flags & 8 != 0 {
             Some(crate::AimAxis {
+                initial_facing: u8::decode(r)?,
                 turn_rate: u8::decode(r)?,
                 tolerance: u8::decode(r)?,
                 hold_frames: u16::decode(r)?,
@@ -151,10 +164,46 @@ impl Decode for EntityDef {
         let assistance = (flags & 16 != 0)
             .then(|| crate::Assistance::decode(r))
             .transpose()?;
-        let placement = if bool::decode(r)? {
+        let foundation = u8::decode(r)?;
+        let acquire = match foundation >> 5 {
+            0 => crate::Acquisition::Always,
+            1 => crate::Acquisition::Stationary,
+            2 => crate::Acquisition::CombatOrder,
+            _ => return Err("invalid targeting acquisition"),
+        };
+        let placement = if foundation & 1 != 0 {
             Some((Decode::decode(r)?, Decode::decode(r)?))
         } else {
             None
+        };
+        let footprint_passable = if foundation & 2 != 0 {
+            let cells = Vec::<(i32, i32)>::decode(r)?;
+            if cells.is_empty() {
+                return Err("empty passage list");
+            }
+            cells
+        } else {
+            Vec::new()
+        };
+        let surface_service = if foundation & 4 != 0 {
+            Some(crate::SurfaceServiceDef {
+                slots: Decode::decode(r)?,
+                start_delay: Decode::decode(r)?,
+                period: Decode::decode(r)?,
+                pulse: Decode::decode(r)?,
+                complete: Decode::decode(r)?,
+            })
+        } else {
+            None
+        };
+        let track_body = if foundation & 16 != 0 {
+            let list = Vec::<crate::AbilityId>::decode(r)?;
+            if list.is_empty() {
+                return Err("empty body tracking list");
+            }
+            list
+        } else {
+            Vec::new()
         };
         let visibility_hidden_tag = Decode::decode(r)?;
         let visibility_detector_tag = Decode::decode(r)?;
@@ -163,32 +212,54 @@ impl Decode for EntityDef {
         let collision_height = collider & !Self::LINKED_CONTACT;
         let linked_contact = collider & Self::LINKED_CONTACT != 0;
         let sub_cell_slots = Decode::decode(r)?;
-        let vision_radius = Decode::decode(r)?;
-        let vision_sensors = Decode::decode(r)?;
+        let sight = u16::decode(r)?;
+        let vision_radius = sight & 0x7fff;
+        let public_sight = sight & 0x8000 != 0;
+        let sensor_word = u16::decode(r)?;
+        let vision_sensors = sensor_word & !IdentityDef::PRESENT;
+        let identity = if sensor_word & IdentityDef::PRESENT == 0 {
+            IdentityDef::default()
+        } else {
+            let value = IdentityDef {
+                detector_tag: Decode::decode(r)?,
+                exposed_tag: Decode::decode(r)?,
+                blink_tag: Decode::decode(r)?,
+                stationary_only: Decode::decode(r)?,
+                manual_attack: Decode::decode(r)?,
+                radius: Decode::decode(r)?,
+                intent_radius: Decode::decode(r)?,
+                intent: Decode::decode(r)?,
+                active_condition: Decode::decode(r)?,
+            };
+            if value == IdentityDef::default() || value.invalid(vision_sensors).is_some() {
+                return Err("invalid entity identity record");
+            }
+            value
+        };
         let sling = if capacity.is_some_and(|n| n & 0x2000 != 0) {
             Some(crate::SlingDef {
                 capacity: u16::decode(r)?,
                 size_limit: u16::decode(r)?,
                 range: u16::decode(r)?,
                 require_tags: Decode::decode(r)?,
-                offset: (i64::decode(r)?, i64::decode(r)?, i64::decode(r)?),
+                offset: r.attachment_offset()?,
             })
         } else {
             None
         };
-        let (muzzle_flh, alternate_flh) = if capacity.is_some_and(|n| n & 0x1000 != 0) {
-            let muzzle = Option::<(i64, i64, i64)>::decode(r)?;
+        let (muzzle, alternate_flh) = if capacity.is_some_and(|n| n & 0x1000 != 0) {
+            let muzzle = MuzzleOffset::decode(r)?;
             let count = u8::decode(r)?;
             if count > 5 {
                 return Err("too many AlternateFLH offsets");
             }
             let mut alternates = Vec::with_capacity(count as usize);
             for _ in 0..count {
-                alternates.push((i64::decode(r)?, i64::decode(r)?, i64::decode(r)?));
+                alternates.push(r.attachment_offset()?);
             }
             (muzzle, alternates)
         } else {
-            (None, Vec::new())
+            (MuzzleOffset::Center, Vec::new())
         };
         Ok(Self {
             occupancy,
@@ -207,7 +278,7 @@ impl Decode for EntityDef {
             fire_from_host,
             nested_fire,
             sling,
-            muzzle_flh,
+            muzzle,
             alternate_flh,
             cargo_size,
             container_size_limit,
@@ -216,11 +287,16 @@ impl Decode for EntityDef {
             attachment_foreign,
             attachment_exclusive,
             footprint,
+            footprint_passable,
+            surface_service,
             footprint_surfaces,
             footprint_adjacent,
             blueprint,
             production_limit,
             aim,
+            pursue_contact: foundation & 8 != 0,
+            track_body,
+            acquire,
             assistance,
             production_requires_placement: flags & 4 != 0,
             placement,
@@ -231,7 +307,9 @@ impl Decode for EntityDef {
             linked_contact,
             sub_cell_slots,
             vision_radius,
+            public_sight,
             vision_sensors,
+            identity,
             ..Default::default()
         })
     }
@@ -346,5 +424,16 @@ impl Decode for PassageRule {
             visibility: Decode::decode(r)?,
             decision: Decode::decode(r)?,
         })
+    }
+}
+
+impl Decode for AppearanceSource {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Clear),
+            1 => Ok(Self::Copy(Decode::decode(r)?)),
+            2 => Ok(Self::Template(Decode::decode(r)?, Decode::decode(r)?)),
+            _ => Err("invalid appearance source"),
+        }
     }
 }

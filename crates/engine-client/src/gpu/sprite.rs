@@ -27,11 +27,14 @@ struct OverlayInstance {
 struct WorldInstance {
     rect: [f32; 4],
     anchor: [f32; 2],
-    fog: [f32; 3],
+    fog: [f32; 2],
     depth_opacity: [f32; 2],
     tint: [f32; 3],
     lighting: [f32; 4],
     vertical: [f32; 3],
+    // One Uint8x4 attribute. Keep the original 84-byte instance stride.
+    color_mask: [u8; 3],
+    apply_fog: u8,
 }
 
 struct Prepared {
@@ -174,7 +177,7 @@ impl Sprites {
             ),
         });
         let overlay_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
-        let world_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x3, 3 => Float32x2, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3];
+        let world_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3, 7 => Uint8x4];
         let pipeline = |write, compare, darken, overlay, replace, color| {
             let vertex_layout = if overlay {
                 wgpu::VertexBufferLayout {
@@ -481,18 +484,19 @@ impl Sprites {
                 min[0] + item.frame.width as f32,
                 min[1] + item.frame.height as f32,
             ];
-            let kind = if item.ignore_fog { 0.0 } else { 1.0 };
             let start = self.world_instances.len() as u32;
             self.world_instances.push(WorldInstance {
                 rect: [min[0], min[1], max[0], max[1]],
                 anchor: position,
-                fog: [item.position[0], item.position[1], kind],
+                fog: [item.position[0], item.position[1]],
                 depth_opacity: [
                     mode.at(item.position)
                         + item.depth_offset
                         + f32::from(item.band.interval()) * depth_stride,
                     item.opacity,
                 ],
+                color_mask: item.color_mask,
+                apply_fog: u8::from(!item.ignore_fog),
                 tint: if item.frame.unlit { [1.; 3] } else { item.tint },
                 lighting: if item.frame.unlit {
                     [1.; 4]

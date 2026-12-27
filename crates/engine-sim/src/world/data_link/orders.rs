@@ -110,6 +110,7 @@ impl Sim {
         entities.sort_unstable();
         for child in children {
             if let Some(receiver) = self.registry.get(child)
+                && !self.orders_blocked(receiver)
                 && entities.binary_search(&receiver).is_err()
             {
                 issue(self, &[receiver]);

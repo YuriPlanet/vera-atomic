@@ -217,14 +217,35 @@ fn weather_has_separate_warning_activity_and_cloud_drain() {
 #[test]
 fn silo_launch_survives_loss_of_its_source_and_hits_once() {
     let (mut m, s, site) = charged_strike(5, "NAMISL");
-    m.step(&[spawn(&s, PLAYER, "AMCV", 28, 22)]);
+    let enemy = HouseId(1);
+    m.step(&[
+        spawn(&s, PLAYER, "AMCV", 28, 22),
+        spawn(&s, enemy, "MapNAPSIS", 16, 22),
+        Command::AddCounter {
+            target: ScopeTarget::House(enemy),
+            counter: s.counter("PowerSupply").unwrap(),
+            delta: 200,
+        },
+    ]);
+    let goal = Some(CellCoord { x: 28, y: 22 });
+    m.warning_at(enemy, None);
     let target = unit(&m.sims[0], &s, "AMCV");
     let hp = m.sims[0].health(target).unwrap().0;
     fire(&mut m, &s, site.into(), "NukeSpecial");
-    assert!(m.sims[0].has_tag(
-        ScopeTarget::Entity(site),
-        s.tag("NukeLaunchedNotice").unwrap()
-    ));
+    assert!(m.sims[0].broadcast_activations(enemy).next().is_none());
+    for viewer in [PLAYER, enemy] {
+        assert!(
+            m.sims[1]
+                .broadcast_activations(viewer)
+                .eq([s.ability("NukeSpecial").unwrap()])
+        );
+    }
+    assert!(
+        m.sims[1]
+            .broadcast_activations(HouseId(31))
+            .next()
+            .is_none()
+    );
     assert_eq!(find(&m.sims[0], &s, "NukeTargetSiren").len(), 1);
     assert_eq!(
         unit_charge(&m.sims[0], &s, site, "NAMISLCharge"),
@@ -233,12 +254,25 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         m.sims[0].diagnostics()
     );
     let ascent = unit(&m.sims[0], &s, "NuclearAscent");
+    m.warning_at(enemy, goal);
+    m.warning_at(PLAYER, None);
     let origin = m.sims[0].position(ascent).unwrap();
     let silo = m.sims[0].position(site).unwrap();
     assert_eq!(origin.x.to_bits() - silo.x.to_bits(), 375 << 24);
     assert_eq!(origin.y.to_bits() - silo.y.to_bits(), 375 << 24);
     m.step(&[Command::Despawn { entity: site }]);
-    m.until(m.frame + 187);
+    assert!(m.sims[1].broadcast_activations(enemy).next().is_none());
+    m.warning_at(enemy, goal);
+    let power = |delta| Command::AddCounter {
+        target: ScopeTarget::House(enemy),
+        counter: s.counter("GridOutage").unwrap(),
+        delta,
+    };
+    m.step(&[power(1)]);
+    m.warning_at(enemy, None);
+    m.step(&[power(-1)]);
+    m.warning_at(enemy, goal);
+    m.until(m.frame + 185);
     assert_eq!(m.sims[0].position(ascent), Some(origin));
     assert!(m.sims[0].projectile_altitude(ascent).unwrap() > SimFixed::from_int(75));
     assert!(find(&m.sims[0], &s, "NuclearPayload").is_empty());
@@ -249,10 +283,12 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         m.sims[0].diagnostics()
     );
     let missile = unit(&m.sims[0], &s, "NuclearPayload");
+    m.warning_at(enemy, goal);
     let aim = m.sims[0].position(target).unwrap().cell_floor();
     assert_eq!(m.sims[0].position(missile).unwrap().cell_floor(), aim);
     assert!(m.sims[0].projectile_altitude(missile).unwrap() >= SimFixed::from_int(78));
-    m.until(m.frame + 2002);
+    m.until(m.frame + 810);
+    m.warning_at(enemy, goal);
     assert_eq!(m.sims[0].position(missile).unwrap().cell_floor(), aim);
     assert_eq!(m.sims[0].health(target).unwrap().0, hp);
     m.until(m.frame + 2);
@@ -267,12 +303,14 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         "{:?}",
         m.sims[0].diagnostics()
     );
-    assert!(find(&m.sims[0], &s, "NuclearFlash").is_empty());
+    m.warning_at(enemy, None);
+    assert_eq!(find(&m.sims[0], &s, "NuclearFlash").len(), 1);
+    assert!(find(&m.sims[0], &s, "NuclearMushroom").is_empty());
     assert_eq!(m.sims[0].health(target).unwrap().0, hp);
     let mut burst = None;
     for _ in 0..25 {
         m.step(&[]);
-        if !find(&m.sims[0], &s, "NuclearFlash").is_empty() {
+        if !find(&m.sims[0], &s, "NuclearMushroom").is_empty() {
             burst = Some(m.frame);
             break;
         }
@@ -286,12 +324,18 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         m.sims[0].diagnostics()
     );
     assert_eq!(
+        find(&m.sims[0], &s, "NuclearMushroom").len(),
+        1,
+        "{:?}",
+        m.sims[0].diagnostics()
+    );
+    assert_eq!(
         m.sims[0].counter(ScopeTarget::Global, s.counter("FlashCount").unwrap()),
         Some(1)
     );
     assert_eq!(
         m.sims[0].counter(ScopeTarget::Global, s.counter("NukeFlashPhase").unwrap()),
-        Some(1)
+        Some(21)
     );
     assert!(m.sims[0].health(target).is_none_or(|(v, _)| v <= hp - 600));
     let field = engine_schema::CellFieldId(
@@ -315,14 +359,14 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         assert!((1..500).contains(&world.field_level(edge, field)));
         assert_eq!(world.field_level(outside, field), 0);
     }
-    m.until(burst + 44);
+    m.until(burst + 24);
     assert_eq!(
         find(&m.sims[0], &s, "NuclearFlash").len(),
         1,
         "{:?}",
         m.sims[0].diagnostics()
     );
-    m.until(burst + 45);
+    m.until(burst + 25);
     assert!(find(&m.sims[0], &s, "NuclearFlash").is_empty());
     assert_eq!(
         m.sims[0].counter(ScopeTarget::Global, s.counter("FlashCount").unwrap()),
@@ -332,6 +376,21 @@ fn silo_launch_survives_loss_of_its_source_and_hits_once() {
         m.sims[0].counter(ScopeTarget::Global, s.counter("NukeFlashPhase").unwrap()),
         Some(0)
     );
+    assert_eq!(
+        find(&m.sims[0], &s, "NuclearMushroom").len(),
+        1,
+        "{:?}",
+        m.sims[0].diagnostics()
+    );
+    m.until(burst + 77);
+    assert_eq!(
+        find(&m.sims[0], &s, "NuclearMushroom").len(),
+        1,
+        "{:?}",
+        m.sims[0].diagnostics()
+    );
+    m.until(burst + 78);
+    assert!(find(&m.sims[0], &s, "NuclearMushroom").is_empty());
     m.until(burst + 91);
     assert_eq!(m.sims[0].field_level(aim, field), 400);
     m.until(burst + 500);
@@ -426,7 +485,7 @@ fn nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls() {
     m.until(m.frame + 187);
     m.until(m.frame + 2);
     let missile = unit(&m.sims[0], &s, "NuclearPayload");
-    m.until(m.frame + 2002);
+    m.until(m.frame + 810);
     m.until(m.frame + 2);
     assert!(
         m.sims[0].position(missile).is_none(),
@@ -434,7 +493,8 @@ fn nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls() {
         m.sims[0].diagnostics()
     );
     assert_eq!(find(&m.sims[0], &s, "NukeBall").len(), 1);
-    assert!(find(&m.sims[0], &s, "NuclearFlash").is_empty());
+    assert_eq!(find(&m.sims[0], &s, "NuclearFlash").len(), 1);
+    assert!(find(&m.sims[0], &s, "NuclearMushroom").is_empty());
     for &wall in &[allied, soviet, yuri] {
         assert_eq!(
             m.sims[0].health(wall),
@@ -444,12 +504,13 @@ fn nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls() {
     }
     for _ in 0..25 {
         m.step(&[]);
-        if !find(&m.sims[0], &s, "NuclearFlash").is_empty() {
+        if find(&m.sims[0], &s, "NukeBall").is_empty() {
             break;
         }
     }
     assert_eq!(find(&m.sims[0], &s, "NukeBall").len(), 0);
     assert_eq!(find(&m.sims[0], &s, "NuclearFlash").len(), 1);
+    assert_eq!(find(&m.sims[0], &s, "NuclearMushroom").len(), 1);
     // Retail NUKE is WallAbsoluteDestroyer: the 8% Concrete blast hit alone
     // (at most 48) leaves a 300 HP wall standing, so removal is absolute.
     for &wall in &[allied, soviet, yuri] {

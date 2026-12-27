@@ -21,7 +21,8 @@ pub(super) struct Sample {
     pub pose: VisualPose,
     pub layer: Option<usize>,
     pub turret: bool,
-    pub shadow: bool,
+    pub shadow_index: Option<usize>,
+    pub height_above_ground: Option<u32>,
     pub ramp: Option<u8>,
     pub alternate: bool,
 }
@@ -55,7 +56,9 @@ impl SceneVisuals {
                 sprites.instances.get_mut(sprite_index),
                 frame.entities.get(entity_index),
             ) {
-                sprite.frame = self.markers.frame(entity.facing, entity.house);
+                sprite.frame = self
+                    .markers
+                    .frame(entity.facing, entity.identity.display_house());
             }
         }
     }
@@ -106,6 +109,7 @@ impl SceneVisuals {
                         .overrides(def, &entity, facing, Some(sample.previous), alpha)
                 })
                 .unwrap_or_default();
+            overrides.height_above_ground = sample.height_above_ground;
             overrides.ground_gradient = sample.ground_pose.map(|(previous, current)| {
                 super::ground_pose::interpolate(previous, current, alpha)
             });
@@ -141,13 +145,10 @@ impl SceneVisuals {
                     overrides,
                 )?
             };
-            if sample.shadow {
-                if let Some(shadow) = resolved.shadow {
-                    sprites.instances[sample.index].frame = shadow;
-                }
-            } else {
-                sprites.instances[sample.index].frame = resolved.frame;
+            if let (Some(index), Some(shadow)) = (sample.shadow_index, resolved.shadow) {
+                sprites.instances[index].frame = shadow;
             }
+            sprites.instances[sample.index].frame = resolved.frame;
         }
         Ok(())
     }
@@ -203,6 +204,7 @@ mod tests {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             }],
         };

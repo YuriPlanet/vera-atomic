@@ -10,7 +10,7 @@ use crate::{
 use std::{sync::Arc, time::Instant};
 
 impl SceneVisuals {
-    pub(super) fn overlay_frame(
+    pub(in crate::window) fn overlay_frame(
         &self,
         art: &OverlayArt,
         index: u16,
@@ -22,10 +22,15 @@ impl SceneVisuals {
         &self,
         geometry: &mut Geometry<'_>,
         cells: &[crate::sidebar_render::PreviewCell],
+        preview_visible: bool,
     ) {
         let art = self
             .config()
-            .and_then(|c| c.tactical.as_ref()?.placement.as_ref());
+            .and_then(|c| c.tactical.as_ref()?.placement.as_ref())
+            .map(|variants| &variants[usize::from(preview_visible)]);
+        if art.is_some_and(|image| image.opacity == 0) {
+            return;
+        }
         for cell in cells {
             let Some(image) =
                 art.and_then(|a| self.overlay_frame(a, if cell.valid { 0 } else { 2 }))

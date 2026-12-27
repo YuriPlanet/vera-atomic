@@ -226,6 +226,6 @@ fn atomic_structure_rules_capture_income_and_replay_share_one_plan() {
         session.host.verify(&replay).unwrap().last().copied(),
         Some(session.host.sim().state_hash())
     );
-    let recompiled = compile_demo_rules(Some(&layer)).unwrap();
+    let recompiled = compile_scenario_rules(Some(&layer)).unwrap();
     assert_eq!(&recompiled.rules, session.host.rules());
 }

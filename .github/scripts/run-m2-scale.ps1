@@ -91,6 +91,7 @@ foreach ($entry in $plan.Goldens) {
         if ($LASTEXITCODE) { $failures.Add("golden $stem $action failed") }
     }
 }
-Invoke-IgnoredTests -Tier scale | Tee-Object -FilePath (Join-Path $destination 'transform.log')
+$scaleTests = @(Get-IgnoredTests -Scale)
+Invoke-IgnoredTests -Tier scale -Inventory $scaleTests | Tee-Object -FilePath (Join-Path $destination 'transform.log')
 if ($failures.Count) { throw "Scale scenarios failed: $($failures -join '; ')" }
 & "$PSScriptRoot/compare-scale.ps1" -Directory $destination -Suite $Suite

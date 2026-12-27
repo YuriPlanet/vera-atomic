@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Atomic-authored SHP animation clips and typed cue bindings.
+mod attached;
 mod hit;
 mod opacity;
 mod sampling;
+mod subjects;
+mod trail;
 
 use super::{VisualDef, resources};
 use crate::ini::{self, IniError, diagnostic as error, number, required};
@@ -22,6 +25,7 @@ pub(crate) enum Mode {
 pub(crate) struct Clip {
     pub name: String,
     pub visual: VisualDef,
+    pub palette_fallback: Option<String>,
     ticks: u16,
     ticks_by_rate: Option<[u16; 6]>,
     loop_start: u32,
@@ -44,19 +48,25 @@ pub(crate) enum Trigger {
     EntityDestroyed,
     Attached,
     FlightTrail,
+    TagEntered,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Binding {
     pub trigger: Trigger,
+    pub contact_land: Option<engine_schema::LandTypeMask>,
+    pub status: Option<engine_schema::StatusId>,
+    pub rows: Option<attached::Rows>,
+    pub pulse: Option<attached::Pulse>,
     pub warhead: Option<u32>,
     pub hit: hit::HitPattern,
     pub replaces_body: bool,
     pub by_facing: bool,
     pub at_aim: bool,
     pub clips: Vec<usize>,
+    pub flash_ticks: u16,
     pub follow: bool,
-    pub trail: Option<(u16, [i16; 3])>,
+    pub trail: Option<trail::Trail>,
     pub footprint: Vec<(i32, i32)>,
     pub delay: u16,
 }
@@ -66,6 +76,8 @@ pub(crate) struct Animations {
     pub fragments: super::fragments::Catalog,
     pub clips: Vec<Clip>,
     pub bindings: Vec<Binding>,
+    pub watched_tags: Vec<u32>,
+    pub attached_status: BTreeMap<engine_schema::StatusId, Vec<usize>>,
     pub by_damage_warhead: BTreeMap<u32, Vec<usize>>,
     pub by_key: BTreeMap<(Trigger, u32), Vec<usize>>,
 }
@@ -300,10 +312,29 @@ pub(super) fn compile(
             visual.idle.frames,
             reverse || repeats != 1,
         )?;
+        let palette_fallback = section
+            .fields
+            .remove("PaletteFallback")
+            .map(|(at, name)| {
+                if !name.to_ascii_lowercase().ends_with(".pal")
+                    || name.len() <= 4
+                    || name.eq_ignore_ascii_case(&visual.palette)
+                {
+                    return Err(error(
+                        source,
+                        &section.name,
+                        at,
+                        "PaletteFallback requires a distinct palette file",
+                    ));
+                }
+                Ok(name)
+            })
+            .transpose()?;
         unknown(source, &section)?;
         names.insert(name.clone(), result.clips.len());
         result.clips.push(Clip {
             name,
+            palette_fallback,
             visual,
             ticks,
             ticks_by_rate,
@@ -351,6 +382,7 @@ pub(super) fn compile(
             "EntityDestroyed" => Trigger::EntityDestroyed,
             "Attached" => Trigger::Attached,
             "FlightTrail" => Trigger::FlightTrail,
+            "TagEntered" => Trigger::TagEntered,
             _ => {
                 return Err(error(
                     source,
@@ -367,29 +399,28 @@ pub(super) fn compile(
             section.line,
             "Subject",
         )?;
-        let kind = if trigger == Trigger::WeaponFired {
-            RuleKind::Ability
-        } else {
-            RuleKind::Entity
-        };
-        let subject = if subject == "*" && trigger == Trigger::DamageApplied {
-            None
-        } else {
-            Some(
-                symbols
-                    .iter()
-                    .find(|s| s.kind == kind && s.name == subject)
-                    .ok_or_else(|| {
-                        error(
-                            source,
-                            &section.name,
-                            section.line,
-                            "unknown animation subject",
-                        )
-                    })?
-                    .id,
-            )
-        };
+        let kind = trigger.subject_kind();
+        let mut subjects = subject.split(',');
+        let first = subjects.next().unwrap().trim();
+        let subject =
+            if first == "*" && matches!(trigger, Trigger::DamageApplied | Trigger::Attached) {
+                None
+            } else {
+                Some(
+                    symbols
+                        .iter()
+                        .find(|s| s.kind == kind && s.name == first)
+                        .ok_or_else(|| {
+                            error(
+                                source,
+                                &section.name,
+                                section.line,
+                                "unknown animation subject",
+                            )
+                        })?
+                        .id,
+                )
+            };
         let warhead = section
             .fields
             .remove("Warhead")
@@ -456,12 +487,15 @@ pub(super) fn compile(
         let follow = match section.fields.remove("Follow") {
             None => false,
             Some((line, value)) => {
-                if !matches!(trigger, Trigger::WeaponFired | Trigger::DamageApplied) {
+                if !matches!(
+                    trigger,
+                    Trigger::WeaponFired | Trigger::DamageApplied | Trigger::TagEntered
+                ) {
                     return Err(error(
                         source,
                         &section.name,
                         line,
-                        "Follow requires WeaponFired or DamageApplied",
+                        "Follow requires WeaponFired, DamageApplied or TagEntered",
                     ));
                 }
                 match value.as_str() {
@@ -544,63 +578,89 @@ pub(super) fn compile(
             ));
         }
         let trail = if trigger == Trigger::FlightTrail {
-            let interval = number(
+            Some(trail::Trail::read(&mut section, source, rules, subject)?)
+        } else {
+            None
+        };
+        let (status, rows) = if trigger == Trigger::Attached {
+            let gate = super::state_tint::status_gate(
                 &mut section.fields,
                 source,
                 &section.name,
-                "Interval",
-                1_u16,
+                symbols,
             )?;
-            let invalid = || {
-                error(
-                    source,
-                    &section.name,
-                    section.line,
-                    "FlightTrail needs Interval=1..600 and Offset=x,y,z in leptons",
-                )
-            };
-            if interval == 0 || interval > 600 {
-                return Err(invalid());
-            }
-            let offset = if let Some((_, s)) = section.fields.remove("Offset") {
-                s.split(',')
-                    .map(|v| v.trim().parse())
-                    .collect::<Result<Vec<i16>, _>>()
-                    .map_err(|_| invalid())?
-                    .try_into()
-                    .map_err(|_| invalid())?
-            } else {
-                [0; 3]
-            };
-            Some((interval, offset))
+            (
+                gate,
+                attached::Rows::read(&mut section, source, &clips, &result.clips)?,
+            )
+        } else {
+            (None, None)
+        };
+        let pulse = if trigger == Trigger::Attached {
+            attached::Pulse::read(&mut section, source, rows.is_some())?
         } else {
             None
         };
         let hit = hit::HitPattern::read(trigger, &mut section, source)?;
+        let flash_ticks = if trigger == Trigger::TagEntered {
+            super::effects::bounded(
+                &mut section.fields,
+                source,
+                &section.name,
+                "FlashTicks",
+                0,
+                0..=3600,
+            )?
+        } else {
+            0
+        };
+        let contact_land = if trigger == Trigger::ProjectileArrived {
+            section
+                .fields
+                .remove("ContactLand")
+                .map(|(at, s)| {
+                    s.parse()
+                        .map_err(|reason: String| error(source, &section.name, at, &reason))
+                })
+                .transpose()?
+        } else {
+            None
+        };
         unknown(source, &section)?;
-        let ids = match subject {
-            Some(id) => result.by_key.entry((trigger, id)).or_default(),
-            None => {
-                let id = warhead.ok_or_else(|| {
+        if trigger == Trigger::Attached && subject.is_none() {
+            let gate = status
+                .filter(|_| subjects.next().is_none())
+                .ok_or_else(|| {
                     error(
                         source,
                         &section.name,
                         section.line,
-                        "Subject=* requires Warhead",
+                        "Attached Subject=* requires When.Status and no other subject",
                     )
                 })?;
-                result.by_damage_warhead.entry(id).or_default()
-            }
-        };
-        ids.push(result.bindings.len());
+            result
+                .attached_status
+                .entry(gate)
+                .or_default()
+                .push(result.bindings.len());
+        } else {
+            result.bind_subjects(
+                source, &section, symbols, trigger, subject, subjects, warhead,
+            )?;
+        }
         result.bindings.push(Binding {
             trigger,
+            contact_land,
+            status,
+            rows,
+            pulse,
             warhead,
             hit,
             replaces_body,
             by_facing,
             at_aim,
             clips,
+            flash_ticks,
             follow,
             trail,
             footprint,
@@ -617,45 +677,6 @@ struct Run {
     speed: u16,
     tail: u32,
     ticks: u16,
-}
-impl Run {
-    fn read(
-        source: &str,
-        s: &mut ini::Section,
-        len: u32,
-        conflict: bool,
-    ) -> Result<Option<Self>, IniError> {
-        if !s.fields.contains_key("RunFrames") {
-            return Ok(None);
-        }
-        let frames = number(&mut s.fields, source, &s.name, "RunFrames", 0_u32)?;
-        let elapsed = number(&mut s.fields, source, &s.name, "RunDuration", 0_u64)?;
-        let speed = number(&mut s.fields, source, &s.name, "RunSpeed", 0_u16)?;
-        let ticks = number(&mut s.fields, source, &s.name, "RunTicks", 1_u16)?;
-        let tail = number(&mut s.fields, source, &s.name, "TailStart", 0_u32)?;
-        if conflict
-            || frames == 0
-            || frames > tail / 8
-            || tail >= len
-            || !(1..=600).contains(&elapsed)
-            || ticks == 0
-            || !(1..=256).contains(&speed)
-        {
-            return Err(error(
-                source,
-                &s.name,
-                s.line,
-                "expected eight directional strips, duration, speed and a final strip",
-            ));
-        }
-        Ok(Some(Self {
-            frames,
-            elapsed,
-            speed,
-            tail,
-            ticks,
-        }))
-    }
 }
 // Lower per-visual substitutions through the ordinary checked cue compiler.
 pub(super) fn death_clips(

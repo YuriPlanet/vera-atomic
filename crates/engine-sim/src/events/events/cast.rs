@@ -187,7 +187,7 @@ pub(super) fn cast_effect_problem_for(
                         | Effect::EnterContainer(..)
                         | Effect::ExitContainer(..)
                         | Effect::AttachEntity(..)
-                        | Effect::DetachEntity(_)
+                        | Effect::DetachEntity(..)
                         | Effect::PlaceBlueprint(_)
                         | Effect::TransformEntity(..)
                         | Effect::TransferToTaggedHouse(..)

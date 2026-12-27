@@ -41,7 +41,7 @@ fn entity(template_id: u32) -> Entity {
         layer: Layer::Air,
         surface_id: 0,
         facing: 0,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         template_id,
         blueprint_pending: false,
         health: None,
@@ -55,6 +55,7 @@ fn arrived(template: u32) -> Cue {
         frame: 1,
         sequence: 0,
         kind: CueKind::ProjectileArrived {
+            contact_land: None,
             projectile: Handle(1),
             template,
             pose: Pose {
@@ -89,6 +90,7 @@ fn ini_is_opt_in_and_rejects_invalid_bounds() {
         "Light.Trigger=ProjectileArrived\nLight.Intensity=201",
         "Light.Trigger=ProjectileArrived\nLight.Origin=Aim",
         "Light.Trigger=ProjectileArrived\nLight.Size=20",
+        "Light.Trigger=ProjectileArrived\nLight.Size=20\nLight.Curve=5\nLight.Color=000000",
         "Light.Trigger=ProjectileArrived\nLight.Curve=20",
         "Light.Trigger=ProjectileArrived\nLight.Size=20\nLight.Curve=0,0",
         "Light.Trigger=ProjectileArrived\nLight.Size=20\nLight.Curve=65",
@@ -450,6 +452,153 @@ fn visible_directional_impulses_are_surface_local_weighted_and_one_shot() {
                 height: 1,
                 cells: vec![1].into(),
             });
+        }
+    }
+}
+
+#[test]
+fn skirmish_heat_ray_red_pulse_uses_aim_and_expires_under_fog() {
+    use crate::app::skirmish::pack::{scenario_file, session};
+    let session = session();
+    let host = &session.host;
+    let config = VisualConfig::compile(
+        "visuals.ini",
+        &VisualConfig::read(scenario_file("visuals.ini")).unwrap(),
+        host.rules(),
+        host.symbols(),
+    )
+    .unwrap();
+    let pose = |x| Pose {
+        position: Point { x, y: 0, z: 0 },
+        layer: Layer::Ground,
+        surface_id: 0,
+    };
+    let fire = Cue {
+        frame: 1,
+        sequence: 0,
+        kind: CueKind::WeaponFired {
+            source: Handle(1),
+            source_template: host.symbols().template("MGTK").unwrap().0,
+            ability: host.symbols().ability("MGTKPrimary").unwrap().0,
+            source_pose: pose(0),
+            facing: 0,
+            port: None,
+            target: Some(Handle(2)),
+            aim: pose(1 << 32),
+        },
+    };
+    for (name, color) in [("MGTK", [255, 0, 0]), ("SREF", [255; 3])] {
+        for (rank, peak) in [("Primary", 25), ("Elite", 37)] {
+            let mut shot = fire.kind;
+            let CueKind::WeaponFired {
+                source_template,
+                ability,
+                ..
+            } = &mut shot
+            else {
+                unreachable!()
+            };
+            *source_template = host.symbols().template(name).unwrap().0;
+            *ability = host.symbols().ability(&format!("{name}{rank}")).unwrap().0;
+            let light = config.light(&shot).unwrap();
+            let crate::visuals::LightShape::Mask {
+                curve,
+                color: actual,
+            } = light.shape
+            else {
+                panic!("expected pulse")
+            };
+            assert_eq!((curve[2], actual, light.ticks), (peak, color, 10));
+        }
+    }
+    let mut frame = RenderFramePacket {
+        frame: 1,
+        ..Default::default()
+    };
+    let mut state = Impacts::default();
+    state.update(&frame, &[fire], Some(&config), bounds());
+    let scene = crate::sprite::SpriteScene::default();
+    let draw = |f: &RenderFramePacket| {
+        let mut g = Geometry::empty(&scene);
+        state.stamp(&mut g, f, [-200.; 2], [200.; 2]);
+        g.light_stamps
+    };
+    frame.frame = 3;
+    let stamps = draw(&frame);
+    assert_eq!(stamps.len(), 1);
+    let pulse = &stamps[0];
+    assert_eq!(pulse.color, [255, 0, 0]);
+    let p = project(1., 0., 0.);
+    assert_eq!(
+        pulse.origin,
+        std::array::from_fn(|i| p[i] as i32 - pulse.size[i] as i32 / 2)
+    );
+    frame.fog = Some(FogView {
+        observer: 0,
+        allied_houses: 1,
+        mode: engine_render_proto::fog::FogMode::ShroudAndFog,
+        min: [0; 2],
+        width: 2,
+        height: 1,
+        cells: vec![2, 1].into(),
+    });
+    assert!(draw(&frame).is_empty());
+    frame.fog = None;
+    frame.frame = 11;
+    assert!(draw(&frame).is_empty());
+}
+
+#[test]
+fn contact_size_overrides_require_mounted_weapon_and_complete_mask() {
+    let defs = engine_schema::compile_ini(
+        "r",
+        "[Entity:Tank]\nAbilities=Shot\n[Ability:Shot]\n[Ability:Other]\n",
+    )
+    .unwrap();
+    let compile = |name: &str, size: u16, base: &str| {
+        VisualConfig::compile(
+            "v",
+            &format!("[VisualEffects:Tank]\n{base}\nLight.Size.{name}={size}\n"),
+            &defs.rules,
+            &defs.symbols,
+        )
+    };
+    let mask = "Light.Trigger=WeaponFired\nLight.Size=20\nLight.Curve=15,63";
+    assert!(compile("Shot", 37, mask).is_ok());
+    for (name, size, base) in [
+        ("Unknown", 37, mask),
+        ("Other", 37, mask),
+        ("Shot", 0, mask),
+        ("Shot", 64, mask),
+        ("Shot", 20, "Light.Trigger=WeaponFired\nLight.Ticks=3"),
+        (
+            "Shot",
+            20,
+            "Light.Trigger=ProjectileArrived\nLight.Size=20\nLight.Curve=5",
+        ),
+    ] {
+        assert!(compile(name, size, base).is_err(), "{name} {size} {base}");
+    }
+}
+
+#[test]
+fn light_detail_hides_pulses_without_changing_independent_area_lights() {
+    let mask = "Light.Trigger=ProjectileArrived\nLight.Size=40\nLight.Curve=1,4,0";
+    let grid = "Light.Trigger=ProjectileArrived\nLight.Color=80AFFF\nLight.Ticks=3";
+    let red = format!("{mask}\nLight.Color=FF0000");
+    for (quality, white, colored) in [
+        ("Level=2\nCombatMinimum=2", true, true),
+        ("Level=1\nCombatMinimum=2", false, true),
+        (
+            "Level=0\nCombatMinimum=1\nCombatMinimum.ApplyColored=yes",
+            false,
+            false,
+        ),
+        ("Level=2\nCombatMinimum=1\nHideFlashes=yes", false, false),
+    ] {
+        for (style, visible) in [(mask, white), (grid, true), (&red, colored)] {
+            let (defs, id) = config(&format!("{style}\n[LightDetail]\n{quality}"));
+            assert_eq!(defs.light(&arrived(id).kind).is_some(), visible);
         }
     }
 }

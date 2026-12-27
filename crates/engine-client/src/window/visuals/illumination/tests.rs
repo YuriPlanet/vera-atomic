@@ -126,7 +126,7 @@ fn gpu_transient_light_changes_terrain_pixels_and_expiry_restores_them() {
 #[test]
 fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     let rules = engine_schema::compile_ini("r", "[Entity:Lamp]\n").unwrap();
-    let config = VisualConfig::compile("v", "[Illumination:Lamp]\nLightVisibility=256\nLightIntensity=.5\nExtraLight=100\nAirborneSteps=yes\nIntensityOnly=yes\n", &rules.rules, &rules.symbols).unwrap();
+    let config = VisualConfig::compile("v", "[Illumination:Lamp]\nLightVisibility=256\nLightIntensity=.5\nExtraLight=100\nAirLevelScale=0.8\nIntensityOnly=yes\n", &rules.rules, &rules.symbols).unwrap();
     let terrain = TerrainPacket {
         cells: vec![Cell {
             x: -1,
@@ -144,7 +144,7 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
         layer: Layer::Air,
         surface_id: 0,
         facing: 0,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         template_id: rules.symbols.template("Lamp").unwrap().0,
         blueprint_pending: false,
         health: None,
@@ -183,6 +183,7 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
             pick_through: false,
             band: Default::default(),
             depth_offset: 0.0,
+            color_mask: [0; 3],
             ignore_fog: false,
         }],
     };
@@ -194,7 +195,7 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     assert_eq!(state.samples.len(), 1);
     assert_eq!(scene.instances[0].lighting[..3], [1.; 3]);
     assert_eq!(scene.instances[1].lighting[..3], [0.3, 0.4, 0.75]);
-    assert!((scene.instances[0].lighting[3] - 1.4).abs() < 0.00001);
+    assert!((scene.instances[0].lighting[3] - 1.38).abs() < 0.00001);
     entity.x = 1_i64 << 32;
     frame.frame += 1;
     frame.entities[0] = entity;
@@ -202,7 +203,7 @@ fn moving_and_removing_source_relights_and_air_uses_ground_relative_height() {
     assert_eq!(state.dirty.len(), 2);
     assert!(state.samples.is_empty());
     state.apply(&index, &mut scene);
-    assert!((scene.instances[0].lighting[3] - 0.9).abs() < 0.00001);
+    assert!((scene.instances[0].lighting[3] - 0.88).abs() < 0.00001);
     entity.x = -(1_i64 << 31);
     frame.entities[0] = entity;
     state.invalidate();

@@ -17,6 +17,7 @@ struct Slot {
     visibility: SourceVisibility,
     follow: Option<u64>,
     renewed: bool,
+    moving_until: Option<u64>,
 }
 
 /// At most one buffer of requests can wait behind one mixer of live voices.
@@ -34,18 +35,21 @@ impl Sources {
         follow: Option<u64>,
         cell: [i32; 2],
         visibility: SourceVisibility,
+        moving_until: Option<u64>,
     ) -> Option<Arc<AtomicBool>> {
         if let Some(&i) = follow.as_ref().and_then(|id| self.loops.get(id)) {
             let slot = &mut self.slots[i];
             slot.cell = cell;
             slot.renewed = true;
             slot.visibility = visibility;
+            slot.moving_until = moving_until;
             return Some(slot.alive.clone());
         }
         let i = if let Some(i) = self.free.pop() {
             let slot = &mut self.slots[i];
             slot.alive.store(true, Ordering::Release);
             slot.follow = follow;
+            slot.moving_until = moving_until;
             slot.cell = cell;
             slot.renewed = true;
             slot.visibility = visibility;
@@ -61,6 +65,7 @@ impl Sources {
                 visibility,
                 follow,
                 renewed: true,
+                moving_until,
             });
             i
         };
@@ -188,16 +193,28 @@ impl AudioPlayer {
                 continue;
             }
             let id = e.handle.0;
+            let mut moving_until = None;
             if ambient.is_none() {
-                let Some(o) = old
-                    .get(&e.handle)
-                    .filter(|o| o.template_id == e.template_id)
-                else {
+                // Gaps, teleports and identity changes are discontinuities.
+                // Let finish revoke the old loop without a false landing tail.
+                let Some(o) = old.get(&e.handle).filter(|o| {
+                    previous.frame.checked_add(1) == Some(frame.frame)
+                        && crate::presentation::can_interpolate(o, e)
+                }) else {
                     continue;
                 };
-                if (o.x, o.y, o.z) == (e.x, e.y, e.z) {
-                    self.sources.stop(id, cell, self.sender.as_ref());
-                    continue;
+                if (o.x, o.y, o.z) != (e.x, e.y, e.z) {
+                    moving_until = Some(config.movement_until(frame.frame));
+                } else {
+                    moving_until = self
+                        .sources
+                        .loops
+                        .get(&id)
+                        .and_then(|&slot| self.sources.slots[slot].moving_until);
+                    if moving_until.is_none_or(|until| until < frame.frame) {
+                        self.sources.stop(id, cell, self.sender.as_ref());
+                        continue;
+                    }
                 }
             }
             if active >= VOICES / 2 {
@@ -216,7 +233,10 @@ impl AudioPlayer {
                 self.open();
             }
             let Some(sender) = &self.sender else { break };
-            let Some(grant) = self.sources.bind(Some(id), cell, spatial.visibility) else {
+            let Some(grant) = self
+                .sources
+                .bind(Some(id), cell, spatial.visibility, moving_until)
+            else {
                 continue;
             };
             let seed = id as usize;

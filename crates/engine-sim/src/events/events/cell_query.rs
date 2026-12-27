@@ -15,6 +15,16 @@ fn spend(remaining: &mut usize) -> Result<(), ()> {
 }
 
 impl Sim {
+    pub(super) fn event_pose(&self, event: Event, actor: ActorSelector) -> Option<SpatialPose> {
+        if actor == ActorSelector::FootprintCenter {
+            return self.footprint_center(event);
+        }
+        let SlotTarget::Entity(id) = self.actor_target(event, actor)? else {
+            return None;
+        };
+        self.spatial_pose_slot(id)
+    }
+
     pub(super) fn footprint_center(&self, event: Event) -> Option<SpatialPose> {
         let entity = event.entity()?;
         self.spatial.center(

@@ -51,7 +51,7 @@ fn retail_reload_reuses_atomic_rules_and_honors_authored_change() {
         },
     };
     let text = format!(
-        "[Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=0\n[Armor:ClassicStructure]\n[Tag:RetailCaptureTarget]\n[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=ExcludeSceneryHouse\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n{}",
+        "[Entity:Scout]\n[Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=0\n[Armor:ClassicStructure]\n[Tag:RetailCaptureTarget]\n[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=ExcludeSceneryHouse\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n{}",
         include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/classic-rules/retail-oil.ini"))
     )
     .replace("\r\n", "\n")
@@ -61,7 +61,7 @@ fn retail_reload_reuses_atomic_rules_and_honors_authored_change() {
         ScenarioSession::from_retail_scene(imported, rule(&text).as_ref(), &scene).unwrap();
     active.host.start_recording().unwrap();
     active.host.step(&[]).unwrap();
-    let reload = SandboxReload {
+    let reload = ScenarioReload {
         theater: None,
         paths: ConfigPaths::default(),
         accepted: ConfigFiles {

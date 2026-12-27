@@ -32,6 +32,8 @@ Effects=Eff_DealDamage(Target,20)
 fn axis_primitives_are_typed_and_require_an_acquisition_source() {
     for field in [
         "Aim.HoldFrames=1",
+        "Aim.InitialFacing=160",
+        "Aim.TurnRate=1\nAim.InitialFacing=256",
         "Aim.TurnRate=0",
         "Aim.TurnRate=129",
         "Aim.TurnRate=1\nAim.Tolerance=129",
@@ -42,6 +44,40 @@ fn axis_primitives_are_typed_and_require_an_acquisition_source() {
         assert!(compile_ini("bad.ini", &input).is_err(), "{field}");
     }
     assert!(compile_ini("unmounted.ini", &AIM.replace("Abilities=Fire\n", "")).is_err());
+}
+
+#[test]
+fn independent_heading_changes_first_shot_without_turning_the_body() {
+    for (heading, delay) in [(0, 4), (160, 1), (255, 4)] {
+        let input = AIM
+            .replace("Aim.ReturnRate=16\nAim.HoldFrames=3", "Aim.ReturnRate=0")
+            .replace(
+                "Aim.TurnRate=32",
+                &format!("Aim.TurnRate=32\nAim.InitialFacing={heading}"),
+            );
+        let (mut sim, ids) = setup_at(&input, false, 6);
+        let turret = ids[0];
+        assert_eq!(sim.aim_facing(turret), Some(heading << 8));
+        for frame in 1..=delay {
+            let credit = Command::AddCounter {
+                target: ScopeTarget::House(HouseId(0)),
+                counter: engine_schema::CounterId(0),
+                delta: 1,
+            };
+            sim.step(if frame == 1 {
+                std::slice::from_ref(&credit)
+            } else {
+                &[]
+            })
+            .unwrap();
+            assert_eq!(
+                sim.health(ids[1]).unwrap().0,
+                if frame == delay { 80 } else { 100 },
+                "{heading}/{frame}"
+            );
+            assert_eq!(sim.facing(turret), Some(0));
+        }
+    }
 }
 
 #[test]
@@ -71,9 +107,21 @@ fn shared_turn_budget_precedes_payment_and_idle_return_uses_the_last_commit() {
     }
     let hash = sim.state_hash();
     let slot = sim.registry.get(turret).unwrap().slot;
-    sim.entities.aim_axes.get_mut(slot).unwrap().facing += 1;
+    *sim.entities
+        .aim_axes
+        .get_mut(slot)
+        .unwrap()
+        .facing
+        .as_mut()
+        .unwrap() += 1;
     assert_ne!(sim.state_hash(), hash);
-    sim.entities.aim_axes.get_mut(slot).unwrap().facing -= 1;
+    *sim.entities
+        .aim_axes
+        .get_mut(slot)
+        .unwrap()
+        .facing
+        .as_mut()
+        .unwrap() -= 1;
     assert_eq!(sim.state_hash(), hash);
     sim.step(&[Command::SetAlliance {
         house: HouseId(1),
@@ -264,4 +312,91 @@ fn cooldown_turns_toward_a_moving_contact_without_acquiring_a_new_one() {
         "{angles:?}"
     );
     assert_eq!(sim.health(ids[1]), Some((80, 100)));
+}
+
+const STEERING: &str = "
+[Locomotor:Track]
+Mode=Ground
+SpeedPerTick=0.25
+TurnSpeed=0.03125
+[Entity:Tower]
+Locomotor=Track
+Targeting.TrackBody=Fire
+Abilities=Fire,Launcher
+[Entity:Victim]
+Vitality.MaxHP=100
+[Entity:Worker]
+[SearchArea:Range]
+Radius=8
+[Ability:Fire]
+SearchArea=Range
+TriggerMode=Auto
+Cooldown=30
+Effects=Eff_DealDamage(Target,20)
+[Ability:Launcher]
+SearchArea=Range
+TriggerMode=Auto
+Cooldown=30
+CooldownKey=Fire
+Effects=Eff_DealDamage(Target,20)
+";
+
+#[test]
+fn tracking_is_bounded_by_the_mount_and_does_not_add_an_independent_axis() {
+    for (ability, rotates) in [("Launcher", false), ("Fire", true)] {
+        let input = STEERING.replace("TrackBody=Fire", &format!("TrackBody={ability}"));
+        for ordered in [true, false] {
+            let (mut sim, ids) = setup_at(&input, true, 6);
+            let chassis = ids[0];
+            let target = ids[1];
+            let mut commands = vec![Command::SetAlliance {
+                house: HouseId(1),
+                alliance: 1,
+            }];
+            if ordered {
+                commands.push(Command::Attack {
+                    house: HouseId(0),
+                    entities: vec![chassis],
+                    target,
+                });
+            }
+            sim.step(&commands).unwrap();
+            assert_eq!(sim.health(target), Some((80, 100)));
+            let at = sim.position(chassis);
+            assert_eq!(sim.facing(chassis), Some(0));
+            sim.step(&[]).unwrap();
+            assert_eq!(sim.aim_facing(chassis), None);
+            assert_eq!(
+                sim.facing(chassis),
+                Some(if rotates { 0u16.wrapping_sub(2048) } else { 0 }),
+                "{ability} ordered={ordered}"
+            );
+            assert_eq!(sim.position(chassis), at);
+            assert_eq!(sim.health(target), Some((80, 100)));
+        }
+    }
+}
+
+#[test]
+fn invalid_tracking_rejected_instead_of_silent_fallback() {
+    for bad in [
+        "Targeting.TrackBody=Fire,Fire",
+        "Targeting.TrackBody=Launcher",
+        "Targeting.TrackBody=Fire\\nAim.TurnRate=1",
+        "Targeting.TrackBody=unknown",
+        "Targeting.Acquire=unknown",
+    ] {
+        let input = STEERING
+            .replace("Targeting.TrackBody=Fire", bad)
+            .replace("Abilities=Fire,Launcher", "Abilities=Fire");
+        assert!(compile_ini("wrong.ini", &input).is_err(), "{bad}");
+    }
+    for bad in [
+        STEERING.replace("TurnSpeed=0.03125", "TurnSpeed=0"),
+        STEERING.replace("Locomotor=Track", ""),
+        STEERING.replace("Abilities=Fire,Launcher", "Abilities=Launcher"),
+        RULES.replace("Abilities=Fire", "Abilities=Fire\\nAttackMove.Pursue=yes"),
+    ] {
+        assert!(compile_ini("stationary.ini", &bad).is_err(), "{bad}");
+    }
 }

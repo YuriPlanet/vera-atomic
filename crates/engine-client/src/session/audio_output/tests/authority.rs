@@ -37,7 +37,7 @@ fn packet(t: u64, x: i32, state: engine_render_proto::fog::FogCell) -> RenderFra
     let entity = Entity {
         handle: Handle(17),
         template_id: 1,
-        house: 1,
+        identity: engine_render_proto::Identity::trusted(1),
         x: i64::from(x) << 32,
         y: 0,
         z: 0,
@@ -264,5 +264,61 @@ fn standalone_submissions_recycle_finished_grants() {
         m.receive(&rx);
         assert_eq!(m.voices.len(), 1);
         m.voices.clear();
+    }
+}
+
+#[test]
+fn jumps_and_missing_ticks_neither_start_nor_resume_a_motion_loop() {
+    for gap in [true, false] {
+        let (mut cfg, mut player, mut mixer, rx) = fixture(8);
+        cfg.move_hold_frames = 3;
+        let start = packet(0, 0, Visible);
+        let moving = packet(1, 1, Visible);
+        player.follow_motion(&cfg, &start, &moving);
+        mixer.receive(&rx);
+        assert_eq!(mixer.voices.len(), 1);
+        let mut jumped = packet(if gap { 3 } else { 2 }, 2, Visible);
+        if !gap {
+            jumped.entities[0].teleport_seq = Some(1);
+        }
+        player.follow_motion(&cfg, &moving, &jumped);
+        mixer.receive(&rx);
+        assert!(
+            mixer.voices.is_empty(),
+            "active loop must not travel over a discontinuity"
+        );
+        let mut idle = jumped.clone();
+        idle.frame += 1;
+        player.follow_motion(&cfg, &jumped, &idle);
+        mixer.receive(&rx);
+        assert!(mixer.voices.is_empty(), "stationary arrival is silent");
+        let mut next = idle.clone();
+        next.frame += 1;
+        next.entities[0].z += 1 << 30;
+        player.follow_motion(&cfg, &idle, &next);
+        mixer.receive(&rx);
+        assert_eq!(mixer.voices.len(), 1, "fresh vertical motion starts again");
+    }
+}
+
+#[test]
+fn movement_loops_share_the_grace_period_but_drop_immediately_on_concealment() {
+    for hidden in [false, true] {
+        let (mut c, mut p, mut m, rx) = fixture(8);
+        c.move_hold_frames = 3;
+        let mut last = packet(0, 0, Visible);
+        for tick in 1..=5 {
+            let hide = hidden && tick == 3;
+            let next = packet(tick, 2, if hide { Fog } else { Visible });
+            p.follow_motion(&c, &last, &next);
+            m.receive(&rx);
+            if hide {
+                assert!(m.voices.is_empty());
+                break;
+            }
+            assert_eq!(m.voices.len(), 1);
+            assert_eq!(m.voices[0].request.follow, (tick < 5).then_some(17));
+            last = next;
+        }
     }
 }

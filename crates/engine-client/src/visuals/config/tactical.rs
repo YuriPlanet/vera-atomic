@@ -15,23 +15,55 @@ pub(crate) struct Gesture {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WarningClip {
+    pub art: super::OverlayArt,
+    pub start: u16,
+    pub frames: u16,
+    pub ticks: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SignalLine {
+    pub dash: u16,
+    pub gap: u16,
+    pub step_ms: u16,
+    pub pulse_ms: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TacticalStyle {
+    pub signal_line: Option<SignalLine>,
+    pub impact_warning: Option<WarningClip>,
     pub cheer: Option<Gesture>,
     pub(crate) removals: crate::presentation::RemovalFilter,
+    pub clock_percent: bool,
     pub public_clocks: BTreeMap<u32, String>,
     pub receipts: BTreeMap<u32, (u32, Vec<u32>)>,
     pub combine: u64,
     pub lifetime: u64,
     pub positive: [u8; 3],
     pub negative: [u8; 3],
+    pub selection_flash_ticks: u16,
+    pub inspect_ranges: bool,
+    pub range_disabled: Option<engine_schema::TagId>,
     pub rings: BTreeMap<u32, RangeStyle>,
     pub radar_events: Vec<u32>,
+    pub collector_templates: Vec<u32>,
+    pub base_suppress_ticks: u64,
+    pub detection_radius: u16,
+    pub detection_color: Option<[u8; 3]>,
+    pub site_color: Option<[u8; 3]>,
+    pub locate_events: Vec<u32>,
     pub pulse_ticks: u64,
     pub suppress_ticks: u64,
+    pub combat_alert_interval: u64,
     pub radius: u16,
     pub pulse_color: [u8; 3],
     pub spin: u16,
-    pub placement: Option<super::OverlayArt>,
+    /// [grid alone, grid under a visible blueprint].
+    pub placement: Option<[super::OverlayArt; 2]>,
+    pub preview_opacity: u8,
+    pub preview_last_build: bool,
     pub click_ms: u64,
     pub click_start: u8,
     pub click_end: u8,
@@ -40,11 +72,19 @@ pub(crate) struct TacticalStyle {
     pub line_ticks: u64,
     pub link_ticks: u64,
     pub link_color: [u8; 3],
+    pub link_height: i16,
+    pub link_remap: bool,
+    pub link_lift: u16,
+    pub link_segments: u8,
+    pub link_flow: bool,
     pub moves: [u8; 3],
     pub attacks: [u8; 3],
     pub groups: bool,
     pub group_x: i16,
     pub group_y: i16,
+    pub tip_opacity: u8,
+    pub tip_blur: u16,
+    pub tip_width: u16,
     pub tip_border: [u8; 3],
     pub tip_fill: [u8; 3],
     pub tip_text: [u8; 3],
@@ -56,6 +96,7 @@ pub(crate) struct TacticalStyle {
     pub delay_ms: u64,
     pub duration_ms: u64,
     pub names: BTreeMap<u32, Name>,
+    captures: BTreeMap<u32, Name>,
     pub limit: usize,
     pub message_ms: u64,
     pub ready: Option<String>,
@@ -72,6 +113,14 @@ pub(crate) struct Name {
 
 #[cfg(feature = "window")]
 impl TacticalStyle {
+    pub fn capture_message(&self, template: u32) -> Option<&str> {
+        self.captures.get(&template).map(|name| name.text.as_str())
+    }
+
+    pub fn has_captures(&self) -> bool {
+        !self.captures.is_empty()
+    }
+
     pub fn label(&self, template: u32) -> Option<&str> {
         self.names.get(&template).map(|name| name.text.as_str())
     }
@@ -86,7 +135,7 @@ impl TacticalStyle {
     }
 
     pub(crate) fn localize(&mut self, strings: &crate::sidebar::StringTable) {
-        for name in self.names.values_mut() {
+        for name in self.names.values_mut().chain(self.captures.values_mut()) {
             if let Some(key) = name.key.take() {
                 name.text = strings.text(&key, &name.text).to_owned();
             }
@@ -146,12 +195,63 @@ pub(super) fn parse(
             })
         }
     };
+    let suppress_ticks = bounded(&mut fields, source, section, "RadarSuppress", 400, 0..=3600)?;
+    let radius = bounded(&mut fields, source, section, "RadarDistance", 8, 0..=256)?;
     let mut style = TacticalStyle {
+        signal_line: None,
+        impact_warning: None,
         link_ticks: bounded(&mut fields, source, section, "LinkTicks", 0, 0..=3600)?,
         link_color: color(&mut fields, source, section, "LinkColor", [255; 3])?,
+        link_height: bounded(&mut fields, source, section, "LinkHeight", 0, -4096..=4096)?,
+        link_remap: super::effects::flag(&mut fields, source, section, "LinkRemap")?,
+        link_lift: bounded(&mut fields, source, section, "LinkLift", 0, 0..=4096)?,
+        link_segments: bounded(&mut fields, source, section, "LinkSegments", 1, 1..=64)?,
+        link_flow: super::effects::flag(&mut fields, source, section, "LinkFlow")?,
         cheer,
+        clock_percent: match fields.remove("ClockFormat") {
+            None => false,
+            Some((_, v)) if v == "Time" => false,
+            Some((_, v)) if v == "Percent" => true,
+            Some((at, _)) => {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    "ClockFormat expects Time or Percent",
+                ));
+            }
+        },
         public_clocks: BTreeMap::new(),
         receipts: BTreeMap::new(),
+        selection_flash_ticks: bounded(
+            &mut fields,
+            source,
+            section,
+            "SelectionFlashTicks",
+            0,
+            0..=600,
+        )?,
+        inspect_ranges: match fields.remove("RangeVisibility") {
+            None => false,
+            Some((_, v)) if v == "Owner" => false,
+            Some((_, v)) if v == "All" => true,
+            Some((at, _)) => {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    "RangeVisibility expects Owner or All",
+                ));
+            }
+        },
+        range_disabled: fields
+            .remove("RangeDisabledTag")
+            .map(|(at, name)| {
+                symbols
+                    .tag(&name)
+                    .ok_or_else(|| diagnostic(source, section, at, "unknown RangeDisabledTag"))
+            })
+            .transpose()?,
         rings: BTreeMap::new(),
         combine: bounded(&mut fields, source, section, "AmountInterval", 18, 1..=3600)?,
         lifetime: bounded(&mut fields, source, section, "AmountTicks", 75, 1..=3600)?,
@@ -159,8 +259,41 @@ pub(super) fn parse(
         negative: color(&mut fields, source, section, "AmountDebit", [255, 0, 0])?,
         removals: crate::presentation::RemovalFilter::parse(&mut fields, source, section, symbols)?,
         pulse_ticks: bounded(&mut fields, source, section, "RadarVisible", 200, 1..=3600)?,
-        suppress_ticks: bounded(&mut fields, source, section, "RadarSuppress", 400, 0..=3600)?,
-        radius: bounded(&mut fields, source, section, "RadarDistance", 8, 0..=256)?,
+        combat_alert_interval: bounded(
+            &mut fields,
+            source,
+            section,
+            "OffscreenHitInterval",
+            0,
+            0..=3600,
+        )?,
+        suppress_ticks,
+        radius,
+        base_suppress_ticks: bounded(
+            &mut fields,
+            source,
+            section,
+            "BaseAlertSuppress",
+            suppress_ticks,
+            0..=3600,
+        )?,
+        detection_radius: bounded(
+            &mut fields,
+            source,
+            section,
+            "RadarDetectionDistance",
+            radius,
+            0..=256,
+        )?,
+        detection_color: fields
+            .contains_key("RadarDetectionColor")
+            .then(|| color(&mut fields, source, section, "RadarDetectionColor", [0; 3]))
+            .transpose()?,
+        site_color: fields
+            .contains_key("RadarSiteColor")
+            .then(|| color(&mut fields, source, section, "RadarSiteColor", [0; 3]))
+            .transpose()?,
+        collector_templates: Vec::new(),
         pulse_color: color(&mut fields, source, section, "RadarColor", [255, 40, 10])?,
         spin: bounded(
             &mut fields,
@@ -170,9 +303,45 @@ pub(super) fn parse(
             50,
             0..=1000,
         )?,
+        preview_opacity: bounded(&mut fields, source, section, "PreviewOpacity", 50, 0..=100)?,
+        preview_last_build: match fields.remove("PreviewFrame") {
+            None => false,
+            Some((_, v)) if v == "Idle" => false,
+            Some((_, v)) if v == "LastBuild" => true,
+            Some((at, _)) => {
+                return Err(diagnostic(
+                    source,
+                    section,
+                    at,
+                    "PreviewFrame expects Idle or LastBuild",
+                ));
+            }
+        },
         placement: match (fields.remove("PlaceImage"), fields.remove("PlacePalette")) {
             (None, None) => None,
-            (Some((_, image)), Some((_, palette))) => Some(super::OverlayArt { image, palette }),
+            (Some((_, image)), Some((_, palette))) => {
+                let normal = bounded(
+                    &mut fields,
+                    source,
+                    section,
+                    "PlaceOpacity",
+                    100u16,
+                    0..=100,
+                )?;
+                let preview = bounded(
+                    &mut fields,
+                    source,
+                    section,
+                    "PlaceWithPreviewOpacity",
+                    normal,
+                    0..=100,
+                )?;
+                Some([normal, preview].map(|p| super::OverlayArt {
+                    image: image.to_ascii_lowercase(),
+                    palette: palette.to_ascii_lowercase(),
+                    opacity: ((255 * p + 50) / 100) as u8,
+                }))
+            }
             _ => {
                 return Err(diagnostic(
                     source,
@@ -216,11 +385,22 @@ pub(super) fn parse(
         tip_y: bounded(&mut fields, source, section, "TipY", 22, -512..=512)?,
         tip_scale: bounded(&mut fields, source, section, "TipScale", 150, 50..=400)?,
         tip_fill: color(&mut fields, source, section, "TipFill", [3, 3, 2])?,
+        tip_opacity: bounded(&mut fields, source, section, "TipOpacity", 100, 0..=100)?,
+        tip_blur: bounded(
+            &mut fields,
+            source,
+            section,
+            "TipBlurHundredths",
+            0,
+            0..=200,
+        )?,
+        tip_width: bounded(&mut fields, source, section, "TipMaxWidth", 0, 0..=4096)?,
         tip_border: color(&mut fields, source, section, "TipBorder", [209, 173, 77])?,
         tip_text: color(&mut fields, source, section, "TipText", [255, 240, 145])?,
         group_color: color(&mut fields, source, section, "GroupColor", [240, 248, 64])?,
         group_fill: color(&mut fields, source, section, "GroupFill", [0; 3])?,
         radar_events: Vec::new(),
+        locate_events: Vec::new(),
         delay_ms: bounded(
             &mut fields,
             source,
@@ -238,6 +418,7 @@ pub(super) fn parse(
             0..=60_000,
         )?,
         names: BTreeMap::new(),
+        captures: BTreeMap::new(),
         limit: bounded(&mut fields, source, section, "MessageLines", 6, 1..=14)?,
         message_ms: bounded(
             &mut fields,
@@ -252,6 +433,14 @@ pub(super) fn parse(
         lost: None,
         rejected: None,
     };
+    if style.link_segments < 2 && (style.link_lift > 0 || style.link_flow) {
+        return Err(diagnostic(
+            source,
+            section,
+            0,
+            "LinkLift and LinkFlow require at least two link segments",
+        ));
+    }
     for (key, (line, value)) in fields {
         let err = |message: &str| diagnostic(source, section, line, format!("{key}: {message}"));
         if value.is_empty() || value.chars().any(char::is_control) || value.chars().count() > 111 {
@@ -266,6 +455,63 @@ pub(super) fn parse(
         };
         use engine_schema::RuleKind;
         match key.as_str() {
+            "IntentLine" => {
+                let bad = || {
+                    err("IntentLine requires dash,gap (1..=128 px),step_ms,pulse_ms (1..=60000 ms)")
+                };
+                let parts: Vec<_> = value.split(',').map(str::trim).collect();
+                let [dash, gap, step, pulse] = parts.as_slice() else {
+                    return Err(bad());
+                };
+                let read = |n: &str, max: u16| {
+                    n.parse::<u16>()
+                        .ok()
+                        .filter(|v| (1..=max).contains(v))
+                        .ok_or_else(bad)
+                };
+                style.signal_line = Some(SignalLine {
+                    dash: read(dash, 128)?,
+                    gap: read(gap, 128)?,
+                    step_ms: read(step, 60000)?,
+                    pulse_ms: read(pulse, 60000)?,
+                });
+            }
+            "ImpactWarning" => {
+                let bad = || {
+                    err(
+                        "ImpactWarning requires image,palette,start,frames (1..=256),ticks (1..=36000)",
+                    )
+                };
+                let parts: Vec<_> = value.split(',').map(str::trim).collect();
+                let [image, palette, start, frames, ticks] = parts.as_slice() else {
+                    return Err(bad());
+                };
+                let start = start.parse::<u16>().map_err(|_| bad())?;
+                let frames = frames
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|n| (1..=256).contains(n))
+                    .ok_or_else(bad)?;
+                let ticks = ticks
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|n| (1..=36000).contains(n))
+                    .ok_or_else(bad)?;
+                if image.is_empty() || palette.is_empty() || start.checked_add(frames - 1).is_none()
+                {
+                    return Err(bad());
+                }
+                style.impact_warning = Some(WarningClip {
+                    art: super::OverlayArt {
+                        image: image.to_ascii_lowercase(),
+                        palette: palette.to_ascii_lowercase(),
+                        opacity: 255,
+                    },
+                    start,
+                    frames,
+                    ticks,
+                });
+            }
             _ if key.starts_with("Clock.") => {
                 let id = resolve(&key[6..], RuleKind::UiBinding)?;
                 if !matches!(
@@ -358,20 +604,28 @@ pub(super) fn parse(
             "Message.Placed" => style.placed = Some(value),
             "Message.Lost" => style.lost = Some(value),
             "Message.Rejected" => style.rejected = Some(value),
-            "RadarEvent" => {
+            "RadarEvent" | "LocateEvent" | "CollectorAlerts" => {
+                let events = match key.as_str() {
+                    "RadarEvent" => &mut style.radar_events,
+                    "LocateEvent" => &mut style.locate_events,
+                    _ => &mut style.collector_templates,
+                };
                 for name in value.split(',').map(str::trim) {
                     let template = resolve(name, RuleKind::Entity)?;
-                    if style.radar_events.len() >= 16 {
-                        return Err(err("RadarEvent accepts at most 16 templates"));
+                    if events.len() >= 16 || events.contains(&template) {
+                        return Err(err("expected at most 16 distinct event templates"));
                     }
-                    if !style.radar_events.contains(&template) {
-                        style.radar_events.push(template);
-                    }
+                    events.push(template);
                 }
             }
             _ => {
-                let template = key
-                    .strip_prefix("Name.")
+                let (entries, symbol) =
+                    if let Some(name) = key.strip_prefix("Message.OwnershipGained.") {
+                        (&mut style.captures, Some(name))
+                    } else {
+                        (&mut style.names, key.strip_prefix("Name."))
+                    };
+                let template = symbol
                     .and_then(|name| symbols.template(name))
                     .ok_or_else(|| err("unknown option or entity template"))?;
                 let name = if let Some((key, fallback)) = value.split_once('|') {
@@ -392,7 +646,7 @@ pub(super) fn parse(
                         text: value,
                     }
                 };
-                style.names.insert(template.0, name);
+                entries.insert(template.0, name);
             }
         }
     }

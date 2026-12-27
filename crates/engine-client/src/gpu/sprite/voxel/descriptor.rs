@@ -95,7 +95,7 @@ impl Draw {
             d.mount = quad(t.pose.turret_offset, 0.);
         }
         if let Some(r) = plan.receiver {
-            d.receiver = [r.slope.x, r.slope.y, r.factor(), f32::from(part.columns)];
+            d.receiver = [r.slope.x, r.slope.y, r.scale, f32::from(part.columns)];
         }
         if let Some(paint) = &image.paint {
             d.step[3] = f32::from(paint.gradient as i8);

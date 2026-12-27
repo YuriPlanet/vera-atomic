@@ -29,6 +29,21 @@ impl Sim {
         }
     }
 
+    /// Remaining frames until the next active pulse and the configured cycle.
+    /// The caller must check disclosure before projecting a record into a view.
+    pub fn observe_status_cycle(&self, id: EntityId, status: StatusId) -> Option<(u64, u64)> {
+        let entity = self.registry.get(id)?;
+        if !self.active_status(entity, status) {
+            return None;
+        }
+        let period = self.rules.statuses.get(status.0 as usize)?.period?;
+        let due = self.entities.statuses.timers.due(
+            TimerTarget::Entity(entity),
+            TimerKind::Signal(EventId(status.0)),
+        )?;
+        Some((due.saturating_sub(self.frame), period))
+    }
+
     /// Remaining and configured total frames for an active, finite status.
     pub fn observe_status_remaining(
         &self,

@@ -255,7 +255,7 @@ pub(super) fn entity(handle: u64, template_id: u32, x: i64, y: i64) -> Entity {
         surface_id: 0,
         facing: 0,
         turret_facing: None,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         blueprint_pending: false,
         health: None,
         teleport_seq: Some(0),
@@ -453,6 +453,66 @@ fn default_voxel_turns_per_tick_and_zero_override_is_immediate() {
 }
 
 mod aim;
+
+#[test]
+fn independent_loop_ticks_use_local_age_and_a_stable_interval() {
+    let Fixture { bounds, tank, .. } = fixture();
+    let c = compile_ini(
+        "test",
+        "[Entity:Scout]\n[Entity:Tank]\nAbilities=Gun\n[Ability:Gun]\n",
+    )
+    .unwrap();
+    let build = |raw: &str| VisualConfig::compile("test", raw, &c.rules, &c.symbols);
+    let text = INI.replacen(
+        "Anchor=5,8",
+        "Anchor=5,8\nIdle.Frames=8\nIdle.Ticks=2\nIdle.TicksMax=4",
+        1,
+    );
+    for bad in ["0", "1", "601", "4.5"] {
+        assert!(build(&text.replace("TicksMax=4", &format!("TicksMax={bad}"))).is_err());
+    }
+    for bad in [
+        "Idle.Frames=1",
+        "Idle.Frames=8\nMove.Frames=2",
+        "Idle.Frames=8\nFire.Frames=2",
+    ] {
+        assert!(build(&text.replace("Idle.Frames=8", bad)).is_err());
+    }
+    let invalid_layer = INI.replacen(
+        "Idle.Facings=8",
+        "Idle.Facings=8\nIdle.Frames=2\nIdle.TicksMax=4",
+        1,
+    );
+    assert!(build(&invalid_layer).is_err());
+    let mut view = SceneVisuals::load(build(&text).unwrap(), &Practice, bounds).unwrap();
+    let mut units = (1..=20)
+        .map(|id| entity(id, tank, 0, 0))
+        .collect::<Vec<_>>();
+    update(&mut view, 101, &units, &[]);
+    let zero = image(&view, units[0], 0);
+    let mut intervals = vec![None; units.len()];
+    for tick in [1, 2, 2, 3, 4] {
+        for unit in &mut units {
+            unit.x = tick as i64 * CELL / 16;
+        }
+        update(&mut view, 101 + tick, &units, &[]);
+        for (&unit, slot) in units.iter().zip(&mut intervals) {
+            if !Arc::ptr_eq(&image(&view, unit, 0), &zero) {
+                slot.get_or_insert(tick);
+            } else {
+                assert!(slot.is_none());
+            }
+        }
+    }
+    for dt in 2..=4 {
+        assert!(intervals.contains(&Some(dt)), "{intervals:?}");
+    }
+    update(&mut view, 106, &[], &[]);
+    update(&mut view, 107, &units, &[]);
+    for &unit in &units {
+        assert!(Arc::ptr_eq(&image(&view, unit, 0), &zero));
+    }
+}
 
 #[test]
 fn infantry_uses_motion_fire_and_a_non_interactive_death_clip_after_slot_reuse() {

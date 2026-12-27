@@ -7,11 +7,13 @@ mod assets;
 mod building_depth;
 mod config;
 #[cfg(feature = "window")]
+pub(crate) use config::alpha::{Mask as AlphaMask, Projection as LightProjection};
+#[cfg(feature = "window")]
 pub(crate) use config::animations::{
     Clip as AnimationClip, Mode as AnimationMode, Trigger as AnimationTrigger,
 };
 #[cfg(feature = "window")]
-pub(crate) use config::beam::{BeamKind, BeamStyle};
+pub(crate) use config::beam::{BeamKind, BeamStyle, ChargeArc};
 #[cfg(feature = "window")]
 pub(crate) use config::building::{Audience, Placement, Playback};
 #[cfg(feature = "window")]

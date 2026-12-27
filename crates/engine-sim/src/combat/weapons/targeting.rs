@@ -8,10 +8,17 @@ use super::*;
 use engine_schema::{AbilityDef, SearchAreaDef};
 
 #[derive(Clone, Copy)]
+enum TargetIntent {
+    Automatic,
+    Response,
+    Command,
+}
+
+#[derive(Clone, Copy)]
 struct EntityTargetCheck {
     require_range: bool,
     default_relation: Option<Relation>,
-    aim_at_target: bool,
+    intent: TargetIntent,
 }
 
 impl Sim {
@@ -47,7 +54,7 @@ impl Sim {
                 EntityTargetCheck {
                     require_range: true,
                     default_relation: None,
-                    aim_at_target: true,
+                    intent: TargetIntent::Command,
                 },
                 budget,
             )
@@ -79,16 +86,10 @@ impl Sim {
         trigger: crate::operation_store::WeaponTrigger,
         ability: AbilityId,
         source_owner: HouseId,
+        channel: Option<engine_schema::SustainDef>,
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let shooter = trigger.shooter;
-        if self.owner_slot(shooter) != Some(source_owner)
-            || self.weapon_origin_and_port(shooter) != (trigger.origin, trigger.port)
-            || (trigger.port.is_some() && !self.port_ready(shooter))
-            || self.weapon_pose(shooter).is_none()
-        {
-            return Ok(false);
-        }
         let Some(template) = self.template_slot(shooter) else {
             return Ok(false);
         };
@@ -103,7 +104,7 @@ impl Sim {
         if !mounted {
             return Ok(false);
         }
-        self.validate_mounted_weapon_trigger(trigger, ability, source_owner, budget)
+        self.validate_mounted_weapon_trigger(trigger, ability, source_owner, channel, budget)
     }
 
     /// The caller has just checked the live template's authored ability index.
@@ -112,12 +113,13 @@ impl Sim {
         trigger: crate::operation_store::WeaponTrigger,
         ability: AbilityId,
         source_owner: HouseId,
+        channel: Option<engine_schema::SustainDef>,
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let shooter = trigger.shooter;
         if self.owner_slot(shooter) != Some(source_owner)
             || self.weapon_origin_and_port(shooter) != (trigger.origin, trigger.port)
-            || (trigger.port.is_some() && !self.port_ready(shooter))
+            || (trigger.port.is_some() && !self.port_available(shooter, channel.is_some()))
             || self.weapon_pose(shooter).is_none()
         {
             return Ok(false);
@@ -125,13 +127,19 @@ impl Sim {
         let Some(definition) = self.rules.abilities.get(ability.0 as usize) else {
             return Ok(false);
         };
-        let Some(area) = definition
-            .search_area
+        let Some(area) = channel
+            .map(|s| s.area)
+            .or(definition.search_area)
             .and_then(|id| self.rules.search_areas.get(id.0 as usize))
             .copied()
         else {
             return Ok(false);
         };
+        if channel.is_some()
+            && self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)? == 0
+        {
+            return Ok(false);
+        }
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
         let area = (area, self.weapon_radius(shooter, area.radius, range));
         match trigger.target {
@@ -152,7 +160,11 @@ impl Sim {
                         default_relation: (trigger.automatic
                             || matches!(trigger.target, ForceTarget::HostileEntity(_)))
                         .then_some(Relation::Enemy),
-                        aim_at_target: !trigger.automatic,
+                        intent: if trigger.automatic {
+                            TargetIntent::Automatic
+                        } else {
+                            TargetIntent::Command
+                        },
                     },
                     budget,
                 )? || (trigger.automatic
@@ -294,7 +306,13 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         spend(budget)?;
-        if !self.visible_to_slot(self.entities.owners[shooter.slot as usize], target, budget)? {
+        if !self.identity_permits_attack(
+            self.entities.owners[shooter.slot as usize],
+            shooter,
+            target,
+            matches!(check.intent, TargetIntent::Command),
+            budget,
+        )? {
             return Ok(false);
         }
         let (area, base_range) = area;
@@ -331,7 +349,7 @@ impl Sim {
                 subject: SlotTarget::Entity(shooter),
                 source: Some(shooter),
                 caster_house: self.owner_slot(shooter),
-                target: check.aim_at_target.then_some(target),
+                target: (!matches!(check.intent, TargetIntent::Automatic)).then_some(target),
                 target_cell: None,
                 target_surface: None,
                 depth: 0,
@@ -390,100 +408,95 @@ impl Sim {
         budget: &mut usize,
         require_range: bool,
     ) -> Result<bool, ()> {
-        self.weapon_entity_valid(
+        self.weapon_for_target(
+            shooter,
+            ForceTarget::HostileEntity(target),
+            budget,
+            require_range,
+            TargetIntent::Response,
+        )
+        .map(|slot| slot.is_some())
+    }
+
+    pub(crate) fn force_target_valid(
+        &self,
+        shooter: SlotHandle,
+        target: ForceTarget,
+        budget: &mut usize,
+        require_range: bool,
+    ) -> Result<bool, ()> {
+        self.weapon_for_target(
             shooter,
             target,
             budget,
-            EntityTargetCheck {
-                require_range,
-                default_relation: Some(Relation::Enemy),
-                aim_at_target: true,
-            },
+            require_range,
+            TargetIntent::Command,
         )
+        .map(|slot| slot.is_some())
     }
 
-    pub(crate) fn force_attack_entity_valid(
+    /// Read-only preview for a single shooter. A disguise must never change
+    /// the cursor based on the target's undisclosed weapon eligibility.
+    pub fn preview_order_weapon(
         &self,
-        shooter: SlotHandle,
-        target: SlotHandle,
-        budget: &mut usize,
-        require_range: bool,
-    ) -> Result<bool, ()> {
-        self.weapon_entity_valid(
-            shooter,
-            target,
-            budget,
-            EntityTargetCheck {
-                require_range,
-                default_relation: None,
-                aim_at_target: true,
-            },
-        )
-    }
-
-    pub(crate) fn force_attack_cell_valid(
-        &self,
-        shooter: SlotHandle,
-        cell: CellCoord,
-        budget: &mut usize,
-        require_range: bool,
-    ) -> Result<bool, ()> {
-        let Some(template) = self.template_slot(shooter) else {
-            return Ok(false);
-        };
-        let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
-        for &id in &self.rules.templates()[template.0 as usize].abilities {
-            spend(budget)?;
-            let ability = &self.rules.abilities[id.0 as usize];
-            if ability.search_area.is_none() {
-                continue;
+        viewer: HouseId,
+        actor: EntityId,
+        target: AbilityTarget,
+        forced: bool,
+    ) -> Option<(AbilityId, bool)> {
+        let shooter = self.registry.get(actor)?;
+        if self.owner_slot(shooter) != Some(viewer)
+            || !self.accepts_weapon_order(shooter)
+            || self.orders_blocked(shooter)
+        {
+            return None;
+        }
+        let mut budget = PER_SHOOTER;
+        let target = match self.resolve_attack_target(viewer, target)? {
+            ForceTarget::Entity(id) => {
+                let access = self.access_for_slot(viewer, id, &mut budget).ok()?;
+                if !access.visible || !access.identified {
+                    return None;
+                }
+                if forced {
+                    ForceTarget::Entity(id)
+                } else {
+                    ForceTarget::HostileEntity(id)
+                }
             }
-            let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
-            let area = (area, self.weapon_radius(shooter, area.radius, range));
-            if self.weapon_cell_matches(
-                shooter,
-                cell,
-                (id, ability),
-                area,
-                require_range,
-                budget,
-            )? {
-                return Ok(true);
+            t if forced => t,
+            _ => return None,
+        };
+        if !self
+            .ordered_attack_target_valid(shooter, target, &mut budget)
+            .ok()?
+        {
+            return None;
+        }
+        for near in [true, false] {
+            if let Some(id) = self
+                .weapon_for_target(shooter, target, &mut budget, near, TargetIntent::Command)
+                .ok()?
+            {
+                return Some((id, near));
             }
         }
-        Ok(false)
+        None
     }
 
-    pub(crate) fn force_attack_surface_valid(
-        &self,
-        shooter: SlotHandle,
-        target: SurfaceTarget,
-        budget: &mut usize,
-        require_range: bool,
-    ) -> Result<bool, ()> {
-        let Some(template) = self.template_slot(shooter) else {
-            return Ok(false);
-        };
-        let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
-        for &id in &self.rules.templates()[template.0 as usize].abilities {
-            spend(budget)?;
-            let ability = &self.rules.abilities[id.0 as usize];
-            if ability.search_area.is_none() {
-                continue;
-            }
-            let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
-            let area = (area, self.weapon_radius(shooter, area.radius, range));
-            if self.weapon_surface_matches(
-                shooter,
-                target,
-                (id, ability),
-                area,
-                require_range,
-                budget,
-            )? {
-                return Ok(true);
-            }
+    /// Local acknowledgement for a live, accepted attack order. Never inspect a
+    /// hidden target, expose a different player's command, or charge frame work.
+    pub fn ordered_weapon(&self, viewer: HouseId, actor: EntityId) -> Option<AbilityId> {
+        let shooter = self.registry.get(actor)?;
+        if self.owner_slot(shooter)? != viewer {
+            return None;
         }
-        Ok(false)
+        let target = self.force_attack_target(shooter)?;
+        let mut budget = PER_SHOOTER;
+        if self.ordered_attack_target_valid(shooter, target, &mut budget) != Ok(true) {
+            return None;
+        }
+        self.weapon_for_target(shooter, target, &mut budget, false, TargetIntent::Command)
+            .ok()?
     }
 }

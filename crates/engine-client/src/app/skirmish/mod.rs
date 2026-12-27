@@ -3,4 +3,4 @@
 
 mod ai_skirmish;
 mod demo_recording_tests;
-pub(crate) mod yr_sandbox_behavior;
+pub(crate) mod pack;

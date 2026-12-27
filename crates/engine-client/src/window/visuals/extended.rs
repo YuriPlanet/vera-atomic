@@ -165,6 +165,11 @@ impl Debris {
             let origin = super::world(point);
             let mut position = origin;
             position[2] += f32::from(part.motion.lift) / 256.;
+            let spin = ((seed >> 32) as u16 % 2048) + 256;
+            let spin = match part.image {
+                Image::Voxel { spin_scale, .. } => (f32::from(spin) * spin_scale).round() as u16,
+                Image::Sheet { .. } => spin,
+            };
             self.0.push(Fragment {
                 settle_phase: Default::default(),
                 part,
@@ -173,7 +178,7 @@ impl Debris {
                 velocity: launch(part.motion, seed),
                 frame: cue.frame,
                 facing: seed as u16,
-                spin: ((seed >> 32) as u16 % 2048) + 256,
+                spin,
                 settle_ticks,
                 surface: cue_surface(cue),
                 landing: None,
@@ -328,6 +333,7 @@ impl Debris {
                         voxel,
                         tumble,
                         scale_percent,
+                        ..
                     },
                 ) => {
                     let available = |id| {
@@ -348,11 +354,9 @@ impl Debris {
                         _ => voxel,
                     };
                     let pose_tick = landed.map_or(elapsed, |(tick, _)| u64::from(tick));
-                    let facing = entry
-                        .facing
-                        .wrapping_add(entry.spin.wrapping_mul(pose_tick as u16));
-                    let orientation = tumble.then(|| {
-                        let rotation = entry.spin.wrapping_mul(pose_tick as u16);
+                    let rotation = entry.spin.wrapping_mul(pose_tick as u16);
+                    let facing = entry.facing.wrapping_add(rotation);
+                    let orientation = tumble.then_some({
                         (
                             facing & 0xff00,
                             (rotation & 0x3f00) as i16,
@@ -366,10 +370,8 @@ impl Debris {
                         facing,
                         VoxelOverrides {
                             orientation,
-                            ground_gradient: None,
-                            body_rock: None,
-                            firer: None,
                             scale_percent: (scale_percent != 100).then_some(scale_percent),
+                            ..Default::default()
                         },
                     )?
                 }
@@ -391,6 +393,7 @@ impl Debris {
                 pick_through: true,
                 band,
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             });
         }
@@ -530,6 +533,9 @@ mod tests {
             "Debris.Scale=0\n",
             "Debris.Scale=401\n",
             "Debris.Tumble=maybe\n",
+            "Debris.SpinScale=NaN\n",
+            "Debris.SpinScale=-1\n",
+            "Debris.SpinScale=9\n",
             "Debris.SettleTicks=601\n",
         ] {
             assert!(
@@ -644,7 +650,7 @@ mod tests {
             [FragmentSet:Metal]\nChip=Common,1,4,Chip,Chip,2\n\
             [Animation:Chip]\nImage=s.shp\nPalette=a.pal\nFrames=15\nTicksPerFrame=1\n\
             [VisualEffects:X]\nDebris.Trigger=EntityDestroyed\nDebris.Set=Metal\nDebris.Count=1\n\
-            [VisualEffects:Y]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\nDebris.Motion=Common\nDebris.Landing=Chip\nDebris.Trail=Chip,2\nDebris.Count=1\n\
+            [VisualEffects:Y]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\nDebris.Motion=Common\nDebris.SpinScale=0.3\nDebris.Landing=Chip\nDebris.Trail=Chip,2\nDebris.Count=1\n\
             [Visual:Part]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=x.pal\n";
         let compile = |input: &str| VisualConfig::compile("v", input, &c.rules, &c.symbols);
         let cfg = compile(text).unwrap();
@@ -672,6 +678,7 @@ mod tests {
         }
         let (sheet, voxel) = (&debris.0[0], &debris.0[1]);
         assert_ne!(sheet.part.image, voxel.part.image);
+        assert_eq!(voxel.spin, (f32::from(sheet.spin) * 0.3).round() as u16);
         assert_eq!(sheet.part.landing, voxel.part.landing);
         assert_eq!(sheet.part.trail, voxel.part.trail);
         let (mut sheet, mut voxel) = (*sheet, *voxel);

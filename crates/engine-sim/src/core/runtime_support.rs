@@ -14,6 +14,7 @@ pub enum RuntimeUnsupported {
     Ability(AbilityId),
     Pathfinding,
     FogOfWar,
+    Diplomacy,
     Event(EventId),
     Counter(CounterId),
     Entity(TemplateId),

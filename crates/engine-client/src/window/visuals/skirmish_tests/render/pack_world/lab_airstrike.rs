@@ -4,6 +4,8 @@
 //! J39 real-retail-map offscreen frame sequences for secret lab authorization and
 //! BORIS airstrike. Saved only when VERA_TEST_ARTIFACT_DIR points to a local folder.
 
+mod markers;
+
 use super::beams::{place, spawn};
 use super::*;
 
@@ -26,9 +28,9 @@ fn focus(w: &mut World, id: EntityId) {
     w.camera.size = [560., 340.];
 }
 
-fn sync_draw(w: &mut World, group: &str, name: &str) -> Vec<u8> {
+fn lab_frame(w: &mut World, seq: u32, keyframe: bool) -> Option<Vec<u8>> {
     w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
-    w.draw(group, name)
+    w.draw_sample("secret_lab", &format!("f{seq:03}"), keyframe)
 }
 
 fn cash_of(w: &World) -> i64 {
@@ -81,10 +83,10 @@ fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
         "SNIPE denied on PLAYER barracks before capture"
     );
 
-    let px_pre = sync_draw(&mut w, "secret_lab", "f000");
+    let px_pre = lab_frame(&mut w, 0, true).unwrap();
     for i in 1..10 {
         w.host.step(&[]).unwrap();
-        sync_draw(&mut w, "secret_lab", &format!("f{i:03}"));
+        lab_frame(&mut w, i, false);
     }
 
     w.host
@@ -94,7 +96,7 @@ fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
             ability: capture_ab,
         }])
         .unwrap();
-    sync_draw(&mut w, "secret_lab", "f010");
+    lab_frame(&mut w, 10, false);
     let cast = w
         .host
         .sim()
@@ -113,12 +115,13 @@ fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
         }])
         .unwrap();
 
-    sync_draw(&mut w, "secret_lab", "f011");
+    lab_frame(&mut w, 11, false);
     let mut capture_seq = None;
     for seq in 12..262_u32 {
         w.host.step(&[]).unwrap();
-        sync_draw(&mut w, "secret_lab", &format!("f{seq:03}"));
-        if w.host.sim().owner(snipe_lab) == Some(PLAYER) {
+        let captured = w.host.sim().owner(snipe_lab) == Some(PLAYER);
+        lab_frame(&mut w, seq, captured);
+        if captured {
             capture_seq = Some(seq);
             break;
         }
@@ -139,13 +142,15 @@ fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
         Ok(true),
         "SNIPE admitted after lab capture"
     );
-    let mut px_grant = Vec::new();
-    for seq in (capture_seq + 1)..(capture_seq + 12) {
+    let grant_seq = capture_seq + 11;
+    for seq in (capture_seq + 1)..grant_seq {
         w.host.step(&[]).unwrap();
-        px_grant = sync_draw(&mut w, "secret_lab", &format!("f{seq:03}"));
+        lab_frame(&mut w, seq, false);
     }
-    assert_ne!(
-        px_pre, px_grant,
+    w.host.step(&[]).unwrap();
+    let px_grant = lab_frame(&mut w, grant_seq, true).unwrap();
+    assert!(
+        px_pre != px_grant,
         "captured lab differs from pre-capture pixels"
     );
 
@@ -157,11 +162,11 @@ fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
             ability: snipe_ab,
         }])
         .unwrap();
-    let base_seq = capture_seq + 12;
-    sync_draw(&mut w, "secret_lab", &format!("f{base_seq:03}"));
+    let base_seq = grant_seq + 1;
+    lab_frame(&mut w, base_seq, true);
     for seq in base_seq + 1..(base_seq + 20) {
         w.host.step(&[]).unwrap();
-        sync_draw(&mut w, "secret_lab", &format!("f{seq:03}"));
+        lab_frame(&mut w, seq, false);
     }
     assert!(cash_of(&w) < cash_before, "SNIPE charge debited Money");
     let loss_seq = base_seq + 20;
@@ -169,7 +174,7 @@ fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
         .step(&[Command::Despawn { entity: snipe_lab }])
         .unwrap();
     for seq in loss_seq..(loss_seq + 12) {
-        sync_draw(&mut w, "secret_lab", &format!("f{seq:03}"));
+        lab_frame(&mut w, seq, seq == loss_seq);
         w.host.step(&[]).unwrap();
     }
     assert_eq!(
@@ -199,6 +204,18 @@ fn retail_boris_airstrike_sortie_frames() {
         w.host.step(&[]).unwrap();
     }
     let boris = spawn(&mut w, "BORIS", OPPONENT, [10, 5]);
+    let aim = AbilityTarget::Entity(target);
+    let (preview, _) = w
+        .host
+        .sim()
+        .preview_order_weapon(OPPONENT, boris, aim, true)
+        .unwrap();
+    assert_eq!(Some(preview), w.host.symbols().ability("MarkSite"));
+    let cfg = w.visuals.config().unwrap();
+    assert_eq!(
+        cfg.cursors.clips[&cfg.ability_cursor(preview).unwrap()].start,
+        480
+    );
     focus(&mut w, target);
     // Include the approach above the target as well as the ground impact.
     w.camera.size = [720., 480.];
@@ -248,7 +265,12 @@ fn retail_boris_airstrike_sortie_frames() {
         }
         // Simulate ingress from the map edge, capture the uninterrupted target pass.
         if seq >= APPROACH {
-            let pixels = sync_draw(&mut w, "boris_airstrike", &format!("f{seq:03}"));
+            w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
+            let mut pixels = w.draw_sample(
+                "boris_airstrike",
+                &format!("f{seq:03}"),
+                seq == APPROACH || first_round == Some(seq) || planes == 0,
+            );
             for plane in w
                 .frame
                 .entities
@@ -269,6 +291,8 @@ fn retail_boris_airstrike_sortie_frames() {
                 {
                     continue;
                 }
+                // Share the unmodified image between all body probes on this frame.
+                let full = pixels.get_or_insert_with(|| w.render_scene());
                 let sprites = w.visuals.sprites.instances.clone();
                 w.visuals
                     .sprites
@@ -276,7 +300,7 @@ fn retail_boris_airstrike_sortie_frames() {
                     .retain(|s| s.entity != plane || !s.primary);
                 let without_body = w.render_scene();
                 w.visuals.sprites.instances = sprites;
-                if pixels != without_body {
+                if *full != without_body {
                     visible_aircraft.insert(plane);
                 }
             }

@@ -3,14 +3,11 @@
 
 use super::*;
 
-fn profile() -> [Compilation; 3] {
-    static INPUTS: OnceLock<[Compilation; 3]> = OnceLock::new();
-    INPUTS.get_or_init(|| profile_inputs(&["storage"])).clone()
-}
+static STORAGE: LazyLock<[Compilation; 3]> = LazyLock::new(|| profile_inputs(&["storage"]));
 
 #[test]
 fn storage_profile_three_paths_real_deliveries() {
-    exercise(profile());
+    exercise(STORAGE.clone());
 }
 
 #[test]
@@ -20,7 +17,7 @@ fn storage_profile_workers_keep_mixed_stock_across_pack_and_unpack() {
             (9..14).map(move |y| (x, y, if y % 2 == 0 { "OreField" } else { "GemField" }))
         })
         .collect();
-    let (mut sim, s) = match_with(profile()[0].clone(), 9, 5200, &map);
+    let (mut sim, s) = match_with(STORAGE[0].clone(), 9, 5200, &map);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let pcv = unit(&sim, &s, "PCV");
     request(&mut sim, &s, pcv, "DeployYard");
@@ -54,7 +51,7 @@ fn storage_profile_workers_keep_mixed_stock_across_pack_and_unpack() {
 
 #[test]
 fn storage_profile_distributes_on_sale_and_lights_only_follow_owned_stock() {
-    let (mut sim, s) = match_with(profile()[0].clone(), 0, 0, &[]);
+    let (mut sim, s) = match_with(STORAGE[0].clone(), 0, 0, &[]);
     sim.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]).unwrap();
     let mcv = unit(&sim, &s, "AMCV");
     request(&mut sim, &s, mcv, "Deploy");
@@ -109,7 +106,7 @@ fn storage_profile_full_depot_releases_and_resumes_both_routes() {
         (5, "SMCV", "DeploySoviet", "NAREFN", "HARV", "WarOre", 40),
     ] {
         let ore: Vec<_> = (13..24).map(|x| (x, 17, "OreField")).collect();
-        let (mut sim, s) = match_with(profile()[0].clone(), side, 0, &ore);
+        let (mut sim, s) = match_with(STORAGE[0].clone(), side, 0, &ore);
         sim.step(&[spawn(&s, PLAYER, mcv, 11, 11)]).unwrap();
         let id = unit(&sim, &s, mcv);
         request(&mut sim, &s, id, deploy);

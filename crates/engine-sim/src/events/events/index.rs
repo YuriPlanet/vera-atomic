@@ -21,9 +21,12 @@ pub(crate) enum Bucket {
     CellContact,
     CellEntered,
     Fire(Option<HouseId>),
+    Sustain(engine_schema::AbilityId),
     Counter(CounterId),
     HouseDefeated,
-    HouseTagLost(TagId),
+    Watch(EventId, Option<crate::watch::WatchHandle>),
+    Receipt(EventId, engine_schema::ReceiptStage),
+    HouseTagChanged(TagId, engine_schema::HouseTagEdge, i32),
     Timer(TimerKind),
     TilePulse(EventId),
     StatusPulse,
@@ -54,7 +57,9 @@ impl Buckets {
     pub(super) fn get(&self, bucket: Bucket) -> &[usize] {
         let bucket = match bucket {
             Bucket::Fire(_) => Bucket::Fire(None),
+            Bucket::Watch(id, _) => Bucket::Watch(id, None),
             Bucket::PostHeal(_) => Bucket::PostHeal(0),
+            Bucket::HouseTagChanged(tag, edge, _) => Bucket::HouseTagChanged(tag, edge, 0),
             Bucket::OwnerChanged(_) => Bucket::OwnerChanged(None),
             other => other,
         };
@@ -129,10 +134,23 @@ impl EventRules {
                     Bucket::CellEntered
                 }
                 EventKind::Fire => Bucket::Fire(None),
+                EventKind::Sustain(id) => Bucket::Sustain(id),
                 EventKind::StatusExpired(status) => Bucket::StatusExpired(status),
                 EventKind::CounterChanged(id) => Bucket::Counter(id),
+                EventKind::Watch(_) => Bucket::Watch(EventId(index as u32), None),
+                EventKind::Receipt(id, stage) => Bucket::Receipt(id, stage),
                 EventKind::HouseDefeated => Bucket::HouseDefeated,
-                EventKind::HouseTagLost(tag) => Bucket::HouseTagLost(tag),
+                EventKind::HouseTagChanged(tag, edge) => {
+                    // Last loss is also a count change. Index both subscriptions
+                    // into one bucket so both see the same pre-commit state.
+                    if rule.global && edge == engine_schema::HouseTagEdge::Any {
+                        result.global.add(
+                            Bucket::HouseTagChanged(tag, engine_schema::HouseTagEdge::Lost, 0),
+                            index,
+                        );
+                    }
+                    Bucket::HouseTagChanged(tag, edge, 0)
+                }
                 EventKind::PeriodicTick(interval) if interval > 0 => {
                     Bucket::Timer(TimerKind::Periodic(interval as u64))
                 }

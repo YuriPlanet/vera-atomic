@@ -51,7 +51,10 @@ impl super::super::App {
         frame: &engine_render_proto::RenderFramePacket,
         sprites: &crate::sprite::SpriteScene,
     ) -> Option<EntityId> {
-        select_visible_excluding(
+        if frame.observer != self.frame.observer {
+            return None;
+        }
+        let picked = select_visible_excluding(
             camera,
             &self.terrain_index,
             &frame.entities,
@@ -60,8 +63,18 @@ impl super::super::App {
             self.cursor,
             self.cursor,
         )
-        .first()
-        .and_then(|handle| EntityId::from_wire(handle.0))
+        .into_iter()
+        .next()?;
+        // Pointer input can run between a simulation tick and its redraw.
+        // Keep the pixel hit only if its disclosure is still the same.
+        if frame.frame != self.frame.frame {
+            let displayed = frame.entities.iter().find(|e| e.handle == picked)?;
+            let current = self.frame.entities.iter().find(|e| e.handle == picked)?;
+            if displayed.observed_key() != current.observed_key() {
+                return None;
+            }
+        }
+        EntityId::from_wire(picked.0)
     }
 }
 const Q32: f64 = 4_294_967_296.0;
@@ -422,6 +435,7 @@ mod tests {
             pick_through: true,
             band: Default::default(),
             depth_offset: 0.,
+            color_mask: [0; 3],
             ignore_fog: false,
         };
         for (dx, expected) in [(0.5, 0), (1.5, 7)] {

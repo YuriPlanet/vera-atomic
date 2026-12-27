@@ -16,6 +16,7 @@ mod lab_airstrike;
 mod motion;
 mod mounts;
 mod selection;
+mod sensors;
 mod showcase;
 mod strategic;
 mod surfaces;
@@ -43,7 +44,7 @@ impl World {
             layer,
             surface_id: 0,
             facing,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: id,
             blueprint_pending: false,
             health: None,
@@ -110,7 +111,14 @@ impl World {
             .read(entry, 16 * 1024 * 1024)
             .unwrap()
             .unwrap();
-        let config = cncnet::parse(settings, "").unwrap();
+        // Pixel probes rely on fixed map geometry, object handles and shot timing.
+        // Request explicit waypoints and no random crate spawners; the launcher's
+        // automatic start allocation is tested separately by the pack sessions.
+        let mut config = cncnet::parse(settings, "").unwrap();
+        for player in &mut config.players {
+            player.start = Some(player.slot);
+        }
+        config.switches.push(("crates".into(), false));
         let (_, session, art) =
             cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
         crate::sidebar::bitmap::install_font(Some(art.source()));
@@ -132,8 +140,9 @@ impl World {
         let mut visual_ini = VisualConfig::read(pack.join("visuals.ini")).unwrap();
         visual_ini.push('\n');
         edit(&mut visual_ini);
+        // The Allied canvas test already runs the isolated airfield pad probes.
         let (terrain, visuals, _) =
-            super::canvas_world::prepare(&host, &frame, &art, &index, &visual_ini);
+            super::canvas_world::scene(&host, &frame, &art, &index, &visual_ini);
         let lighting = SceneLighting::from_map(visuals.config(), art.lighting);
         let camera = Camera {
             center: project_cell(anchor.x + 1, anchor.y + 1, index.height(anchor.x, anchor.y)),
@@ -155,6 +164,11 @@ impl World {
     }
 
     fn draw(&mut self, group: &str, name: &str) -> Vec<u8> {
+        self.draw_sample(group, name, true).unwrap()
+    }
+
+    // Advance the presentation on every frame, including frames between pixel probes.
+    fn draw_sample(&mut self, group: &str, name: &str, keyframe: bool) -> Option<Vec<u8>> {
         self.visuals
             .update_with_terrain(
                 &self.frame,
@@ -164,9 +178,13 @@ impl World {
                 Some(&self.host),
             )
             .unwrap();
+        if !keyframe && std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_none() {
+            self.observe_view();
+            return None;
+        }
         let pixels = self.render_scene();
         capture::png(group, name, self.camera.size.map(|v| v as u32), &pixels);
-        pixels
+        Some(pixels)
     }
 
     fn render_scene(&mut self) -> Vec<u8> {
@@ -179,12 +197,34 @@ impl World {
         self.render_view(show_lights, focus, None)
     }
 
+    fn observe_view(&mut self) {
+        let Self {
+            host,
+            frame,
+            visuals,
+            terrain,
+            lighting,
+            ..
+        } = self;
+        lighting.set_scene(visuals.config().and_then(|cfg| {
+            let base = cfg
+                .explicit_lighting()
+                .unwrap_or_else(|| lighting.base_lighting());
+            cfg.scene_override_over(host.sim(), base)
+                .or_else(|| cfg.explicit_lighting())
+        }));
+        lighting.update(frame, visuals.config());
+        lighting.relight(terrain, host.terrain());
+        visuals.observe_cloak(frame, host);
+    }
+
     fn render_view(
         &mut self,
         show_lights: bool,
         focus: Option<selection::Focus<'_>>,
         pointer: Option<(crate::visuals::CursorState, std::time::Instant)>,
     ) -> Vec<u8> {
+        self.observe_view();
         let Self {
             host,
             frame,
@@ -196,18 +236,11 @@ impl World {
             ..
         } = self;
         let mut sprites = visuals.sprites.clone();
-        lighting.set_scene(visuals.config().and_then(|cfg| {
-            let base = cfg
-                .explicit_lighting()
-                .unwrap_or_else(|| lighting.base_lighting());
-            cfg.scene_override_over(host.sim(), base)
-                .or_else(|| cfg.explicit_lighting())
-        }));
-        lighting.update(frame, visuals.config());
-        lighting.relight(terrain, host.terrain());
         lighting.apply(index, &mut sprites);
+        visuals.apply_cloak(&mut sprites, frame.frame, 1.0);
         let empty = BTreeSet::new();
         let selected = focus.as_ref().map_or(&empty, |o| o.selected);
+        visuals.apply_flashes(frame, selected, false, &mut sprites);
         let fallback = visuals.fallback_selection(frame, selected);
         let mut geom = geometry::build_with_sprites_and_hidden(
             camera,
@@ -285,7 +318,7 @@ fn retail_skirmish_fog_sweep() {
         .iter_mut()
         .find(|e| e.handle == w.yard)
         .unwrap()
-        .house = 1;
+        .identity = engine_render_proto::Identity::trusted(1);
     let record = std::env::var_os("VERA_TEST_ARTIFACT_DIR").is_some();
     let mut darkest = usize::MAX;
     let mut last_fog = None;
@@ -333,7 +366,7 @@ fn retail_skirmish_world_two_visibility_boundaries() {
         .iter_mut()
         .find(|e| e.handle == w.yard)
         .unwrap();
-    yard.house = 1;
+    yard.identity = engine_render_proto::Identity::trusted(1);
 
     w.mask(Visible, Visible);
     let seen = w.draw("fog", "01-clear");

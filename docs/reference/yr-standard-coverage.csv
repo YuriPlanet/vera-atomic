@@ -1,0 +1,147 @@
+File,Line,Class,Condition,Module,Preset,Evidence
+extenginerules.ini,4,off,AI 并行队列关闭,M11,-,负开关，保留统一生产队列
+extenginerules.ini,6,external,三个 AI 难度均禁止越过生产上限,M11,-,AI 编译和下令共用实际工厂准入
+extenginerules.ini,"8,10",conditional,超武栏和受控选择快捷键,engine-client,hotkeys.ini,可绑定开关、十个槽位及临时受控对象。永久归属排除，默认未绑
+extenginerules.ini,14,default,科技树电厂组只含三方基础电厂,skirmish-pack,PowerTechnology,standard.rs 核电供电与电厂前置分离、夺回和出售
+extenginerules.ini,15-18,default,实际持有且已落位,skirmish-pack,rules/requirements.ini,静态核对各厂、兵营、雷达和研究设施的组合条件
+extenginerules.ini,19,default,保留主表独立的移动替代项,skirmish-pack,rules/requirements.ini,standard.rs 矿场收放和最后来源消失
+extenginerules.ini,23,default,战败时归还中立设施,engine-sim,rules,room/outcomes.rs，原归属、实际占领与战败归还
+extenginerules.ini,25,external,组队反击,M11,-,队伍编译与应变，不改变玩家逐个下令
+extenginerules.ini,27,dependency,有空投舱来源才发射,engine-client,-,烟迹动画引用
+extenginerules.ini,29,off,同类选择不自动合并部署态,engine-client,-,独立分组声明另见 828–853
+extenginerules.ini,31,conditional,仅允许主动断电的建筑,yr-core,yr-core/power.ini,field.rs 手动拉闸与全局低电分开校验
+extenginerules.ini,"33,186",external,AI 的断电决策周期和门槛,M11,-,不作为玩家按钮冷却
+extenginerules.ini,35,dependency,离地状态与隐形,engine-sim,-,仅作用于隐形发生器。标准开局没有 CloakGenerator=yes，独立隐形潜艇不套用此阈值
+extenginerules.ini,"37,39",dependency,隐形及地下目标播报,engine-client,Event:Detected,在线雷达实际发现隐形目标才允许按模板播报。可用声音冷却 900/270 帧，未提供对应播报或地下单位时静默
+extenginerules.ini,41,dependency,不要求赏金启用建筑,skirmish-pack,-,空列表不限制启用者，仍需对象主动声明赏金
+extenginerules.ini,"43,45,47",conditional,多工程师房间，科技建筑例外,skirmish-pack,rules/economy.ini,room.rs 占领前生命、非整除和连续攻击
+extenginerules.ini,51,off,关闭旧混色修正,engine-client,-,不复刻低精度混色
+extenginerules.ini,"53,55,57",default,建筑排队、同类选择和图标排序,engine-client+engine-sim,sidebar/panels.ini,建筑按队列派工，允许同类选择，图标按分组、等级、实际报价、名称和稳定 ID 排序。HTNK 实测 900→675→900
+extenginerules.ini,59,conditional,单位有用电声明时,engine-sim,YRMobilePower,testing/mobile-power.ini，按归属计数变化维护发电与用电，非开局注入
+extenginerules.ini,61,conditional,图像重定向,M14+engine-client,视觉模板,明文预设在装配时解析二次 Image 引用，保留 YURIPR 到 YURIX 等映射。原版整包导入归 M14
+extenginerules.ini,63,conditional,连发重算,engine-sim,CooldownKey,b4_cooldown_retry.rs，连发中断保留原键已产生的短间隔。按项目约定不重置已提交时钟，不承诺扩展的全部延时算法
+extenginerules.ini,65,default,狂乱选敌,engine-sim,ChaosFoot / ChaosHull,confusion_rejects_orders_and_ignores_the_enemy_until_an_ally_arrives，队友范围、到期及不可控
+extenginerules.ini,67,external,AI 超武延迟,M11,-,AI 调度
+extenginerules.ini,"69,71",default,超时空状态显示,engine-client,AnimationBinding:ActiveDisplacement,CHRONOSK 每 6 帧采样建筑和实际载位，敌方无权看见的载员不生成附着
+extenginerules.ini,73,dependency,仓储资源索引,engine-sim,rules/profiles,默认直接入账，无启用仓储的矿厂。独立仓储由 storage.rs 复验余货和容量
+extenginerules.ini,75,default,受控基地车部署,engine-sim,YR-Core 部署,control.rs，三方受控基地车展开保留关联，释放后才能收起。显式标准开关优先
+extenginerules.ini,77,off,弹痕不销毁矿物,engine-client,-,表现不写资源账本
+extenginerules.ini,79,external,AI 步兵自动部署,M11,-,不改变手动部署，见 Phobos Fixed-or-Improved-Logics 的 InfantryAutoDeploy
+extenginerules.ini,81,default,按 IFV 载员模式同类选取,engine-client,Select,实际载位及 16 种模式分组，不读取对手私有乘员
+extenginerules.ini,"83,85,87",default,卸载后扫描、无炮塔跟踪与心控威胁,engine-sim,RouteCycle / Targeting,采完卸货重新找矿，无炮塔单位朝向目标，心控断联的 15 帧宽限按控制关系复核
+extenginerules.ini,"89,91,93",default,匍匐、不可匍匐及受损速度,engine-sim,YR-Core 速度与姿态,drive_ship_and_prone_rates_follow_committed_health_and_stack_with_rank，匍匐 0.8、不匍匐 1.5、受损 0.8
+extenginerules.ini,"95,97,101",default,跳跃飞行器爬升与悬停,engine-sim,Locomotor,以真实屋顶高度预判并连续爬升。跳跃飞行与悬停回归，个体忽略建筑另见第 182 行
+extenginerules.ini,99,off,默认爬升不忽略建筑,engine-sim,-,仅 DISK 有独立覆盖
+extenginerules.ini,"103,105",dependency,地下移动参数,engine-sim,-,标准包没有使用地下运动的出场对象，不能以潜艇代替地下测试
+extenginerules.ini,"107,109",default,进入与卸载的等候规则,engine-sim,rules/passengers.ini,相邻趋近与批量释放复用现有装卸事务，field.rs 和 ports.rs 验证空位与占用
+extenginerules.ini,"111,115,117,119",external,AI 超时空与清盘决策,M11,-,AI 策略由 M11 承接
+extenginerules.ini,121,external,AI 展开后集结,M11,-,由队伍任务解释，不向玩家基地强加命令
+extenginerules.ini,123,default,分帧自动选敌,engine-sim,Diplomacy.InitialScanSpread,field/acquisition.rs，首次扫描分散到 15 帧，按槽位及代际保持稳定，显式下令不等待
+extenginerules.ini,125,off,未限定仅 AI 分帧,engine-sim,-,与 123 一起解释
+extenginerules.ini,"127,129",default,水陆装卸,engine-sim,rules/passengers.ini,swimmers_board_and_unload_in_open_water_with_each_transport 覆盖海豹和谭雅
+extenginerules.ini,131,off,攻击移动不默认强追,engine-sim,-,另查单位级例外
+extenginerules.ini,"133,135,137,178",default,攻击移动与追击,engine-sim,Targeting / AttackMove.Pursue,mixed_attack_move_holds_waypoints_pursues_a_live_contact_then_resumes 验证保持路径及更新目标
+extenginerules.ini,"139,141",off,常规和 AI 均关闭无威胁建筑开关,engine-sim+M11,-,不自行扩展目标资格
+extenginerules.ini,143,default,扩展飞行任务,engine-sim,服务预约,空中等待和基地失效按服务槽可用性重试，堵塞不误扣，不强制掉血
+extenginerules.ini,145,off,无法降落的附加伤害为零,engine-sim,-,与平台失效分开
+extenginerules.ini,147,off,被动阵营不取得自愈,engine-sim,-,不隐式授予中立方
+extenginerules.ini,149,external,战役控制方自愈,M12,-,标准对战不映射战役控制方
+extenginerules.ini,151,default,同盟自愈,engine-sim,医疗设施,medical_pulses_read_live_alliances_and_each_staffed_provider_once 按当前联盟生效
+extenginerules.ini,153,default,载员掩体状态更新,engine-sim,rules/garrisons.ini,ports.rs，出入和失去宿主后按帧复核实际载位
+extenginerules.ini,"155,159,161",conditional,单机聊天与信标,engine-client,ui/commands.ini,本地实时对局 J 放信标，第四个替换最早者。聊天只验证本地输入，不提供联网收发
+extenginerules.ini,157,off,副武器动画不限定在陆地,engine-client,-,还需合法的动作段
+extenginerules.ini,"163,165",default,空降首尾延迟,engine-sim,SendFlight,support/airdrop.rs，按 5 帧间隔实投，清空后走出图航线，不附加等待
+extenginerules.ini,167,external,解放后的 AI 招募资格,M11,-,随队伍编译核对
+extenginerules.ini,169,default,建筑初始朝向,engine-sim,YREmplacementNorth,emplacements_mount_facing_screen_north_without_rotating_their_foundation，六种固定炮位初始指向屏幕北
+extenginerules.ini,"171,175",off,关闭随机朝向和默认区域警戒,engine-sim,-,不影响显式警戒命令
+extenginerules.ini,182,default,DISK 自身爬升覆盖,engine-sim,DISK,移动高度忽略建筑，保留其他飞行器使用建筑高度的正反例
+extenginerules.ini,190,off,刷箱不限定陆地,engine-sim,-,仍受有效落位约束
+extenginerules.ini,"192,194,196",conditional,工具箱上限与补基地车,skirmish-pack,工具箱,supply.rs，按车辆资格及 1499、1500、1501 边界验证基地车补发，房间开关独立
+extenginerules.ini,"200,202",conditional,双向变形仅继承剩余期限,engine-sim+skirmish-pack,rules/grid.ini,standard.rs 部署和还原共用截止帧
+extenginerules.ini,"204,206",conditional,有生目标受铁幕保护，力场忽略,skirmish-pack,rules/grid.ini,standard.rs 同区域步兵和车辆受击
+extenginerules.ini,"208,245",default,无隐式射速抖动,engine-sim,Ability.Cooldown,mirage.rs 逐帧冷却，两个不同节的声明分别保留
+extenginerules.ini,210,off,不启用针对围墙的武器切换,engine-sim,-,E 另核正常命中
+extenginerules.ini,212,default,定时炸弹附着点,engine-client,Badge:TimedCharge,授权状态周期驱动六段动画，FootprintCenter 与建筑占地同心
+extenginerules.ini,214,off,邻接墙额外伤害为零,engine-sim,-,不等于禁用范围伤害
+extenginerules.ini,"216,218",default,狂乱目标与任务,engine-sim,ChaosFoot / ChaosHull,实际命中可作用于己方，区域警戒期间只从合法候选选敌，终止后恢复控制
+extenginerules.ini,"223,225",dependency,空投舱与大气层进入动画,engine-client,-,核对动画声明及实际触发者
+extenginerules.ini,227,dependency,存在赏金授权时,engine-client,金额显示,标准包未给出实际赏金支付源，不伪造飘字。第 41 行仅定义启用者
+extenginerules.ini,"229,231,233,235",dependency,默认不可见动画占位,engine-client,-,区分通用火焰与逐建筑火点
+extenginerules.ini,239,default,飞碟光束,engine-client,DISKPrimary,ChargeArc 与激光按真实蓄能、开火触发。DiskWH 没有 AnimList，不额外生成爆炸
+extenginerules.ini,241,conditional,触电死亡,skirmish-pack,ELECTRO,实战死亡动画配置，独立于伤害
+extenginerules.ini,"247,249,251,253",conditional,用户开启放置预览,engine-client,visuals/hud/tactical.ini,建造末帧和两种预览格不透明度均 25%，格网最大 alpha 为 64，不阻断拾取
+extenginerules.ini,"255,257,259,261",default,高度及保护效果着色,engine-client,AirLevelScale / StateTint,战机和跳跃飞行高度 0.8/0.6，铁幕与护盾附加强度 0.5/0.3，失效恢复
+extenginerules.ini,"263,265",dependency,缺省重映射色和计时闪色,engine-client,ColorScheme,LightGold 和 LightGrey 是色表引用。公示数字与默认动画色分别核对，未逐项截图验证
+extenginerules.ini,"269,271",default,悬浮提示背景,engine-client,visuals/hud/tactical.ini,提示框不透明度 40%，文字之前仅在框内模糊 0.80
+extenginerules.ini,"273,275,277,279",default,飞行阴影和炮塔投影,engine-client,飞行投影,起始 0.7，最小 0.1，实测高度变化与炮塔投影，连续 30 帧无间断
+extenginerules.ini,"281,283,285",conditional,命中光照与细节级别,engine-client,光照细节,闪光和战斗光细节阈值均 1。脉冲合成与普通光源、粒子运动分离
+extenginerules.ini,287,conditional,寄生缠绕动画,engine-client,SQDG,retail_visible_ship_plays_one_status_attachment_until_released，持续 78 帧，解脱撤销
+extenginerules.ini,289,conditional,已识别且获准观察的对象,engine-client,RangeVisibility,可检查外方建筑，禁止用迷雾残影获取实时状态
+extenginerules.ini,291,conditional,用户启用选中闪烁,engine-client,visuals/hud/tactical.ini,15 帧，重选和失去身份清除，普通选中与晋升分别计时
+extenginerules.ini,293,off,超武独立侧栏默认关闭,engine-client,-,仅启用对象另看 445–521
+extenginerules.ini,295,dependency,指定目标范围提示,engine-client,-,支持开关依赖实际指示者。主表无有效指示者且 DesignatorRange 为 0，不泛画范围圈
+extenginerules.ini,297,conditional,实际入账的可见收入,skirmish-pack,visuals.ini,已有油井与卸矿绑定，未发生收支不播
+extenginerules.ini,299,off,不为 AI 显示收入,engine-client+M11,-,后续区分控制来源
+extenginerules.ini,301,conditional,缺图后备,engine-client,sidebar/panels.ini,XXICON.SHP 零售 60×48，正常 Cameo 不替换，后备也缺失才显示文字
+extenginerules.ini,303,conditional,战术视口外本方受敌击中,engine-client,audio,独立 150 帧抑制。受击应答缺失用攻击应答，友伤无播报
+extenginerules.ini,"305,307",conditional,观察到晋升边沿,engine-client,Animation:RankRise,普通和精英共用 VETERAN，首次观察与代际复用不触发
+extenginerules.ini,309,default,有效机群与标定目标,engine-client,BeamVisual:StrikeDesignation,标定线 FF1919；建筑颜色另由主表 HighRed 指定。无激光也独立验证建筑变色
+extenginerules.ini,311,default,弹头动画深度,engine-client,Animation,impact_depth_uses_the_clip_value_without_an_extra_legacy_bias，额外偏移 0 保留片段自身深度
+extenginerules.ini,313,conditional,超武计时百分比,engine-client,PublicTimer,仅公示获准的六项战略技能，按真实状态向下取整，不公布设施坐标
+extenginerules.ini,315,off,飞机不强制使用待机朝向停靠,engine-sim,-,核查具体机位声明
+extenginerules.ini,319-320,conditional,心控光环和连线,engine-client,Badge / LinkHeight,临时及永久光环底值 140，线端底值 70，显式局部挂点单独换算
+extenginerules.ini,322,dependency,色表继承,M14+engine-client,TargetMask,继承 ColorAdd565，LaserTargetColor=4 对应 HighRed，保留 8 位原画的其他色位
+extenginerules.ini,"327-356,359-404",conditional,鼠标指针、动画时钟和小地图,engine-client,visuals/hud/cursors.ini,核对鼠标表，65 个原生指针节和小地图片段复用。只绑定已有指令，未开放玩法不创建命令
+extenginerules.ini,357-358,conditional,维修命令可使用时，交互取舍,engine-client,visuals/hud/cursors.ini,按本项目真人确认，工具按钮用 170 普通扳手，工程师用 150 带箭头扳手，明确与标准表互换
+extenginerules.ini,408-424,conditional,框选包含高优先对象且用户启用过滤,engine-client,sidebar/commands.ini,按真实选中资格过滤，编队内存在高优先对象时才排除低优先；未出场的附属模板无按钮
+extenginerules.ini,"427,429",conditional,矿车区域警戒需要目标,engine-sim,HARV,links.rs，区域警戒需要有效目标，确认空岗才恢复采矿
+extenginerules.ini,"434,438,440",default,运输机和任务机飞行及坠落,engine-sim+engine-client,SHAD / SPYP / PDPLANE,retail_skirmish_flight_clock_and_impact 验证悬停旋翼连续，任务机坠落旋转系数分别 0.3 和 0.2
+extenginerules.ini,"445,447,450,452",conditional,力场及普通伞兵独立侧栏,engine-client,ui/support.ini,力场取实际重置项，三方普通伞降分开绑定；房间禁用和设施丢失撤销
+extenginerules.ini,"455-459,478-482,501-505",dependency,三方侧栏图片组,engine-client,-,按各阵营声明检查素材来源
+extenginerules.ini,"462-475,485-498,508-521",conditional,按许可国家和优先级启用,engine-client,ui/support.ini,本方真正持有的技能按 Side、许可与重要性排序，屏幕和键盘共用
+extenginerules.ini,"533,536,539",dependency,阵营工程师引用,skirmish-pack,rules/economy.ini,不同工程师模板共用占领资格
+extenginerules.ini,543-570,external,国家旗帜,CnCNet,-,局外选择由启动器负责，局内复用另验
+extenginerules.ini,576-779,dependency,显式追加武器注册列表,M14+skirmish-pack,-,按条目追加，不按键覆盖，不等同可发射
+extenginerules.ini,783-786,dependency,追加动画注册,M14+engine-client,-,与美术扩展及实际触发分开
+extenginerules.ini,"789,792",default,桥头设施独立护甲,engine-sim+skirmish-pack,HutArmor,桥头设施单独护甲和 2000 生命，弹头实际伤害按独立倍率验证
+extenginerules.ini,795,conditional,油井真实入账,skirmish-pack,visuals.ini,核对收入来源，与 297 同时生效
+extenginerules.ini,"798,801",dependency,地下占位音和核弹启动警报,engine-client,-,逐项区分无声引用和有效音效
+extenginerules.ini,805-813,off,五类飞机不弹出机组,skirmish-pack,-,不影响运输载荷处理
+extenginerules.ini,817,off,哨戒炮不要求电力,skirmish-pack,NALASR,逐设施供电与主动断电分开
+extenginerules.ini,821-822,default,武装直升机死亡武器,skirmish-pack,SCHP,BlimpBombEffect 按 0.1 倍结算 25，避免坠毁时误用主武器
+extenginerules.ini,"828,832,835,839,842,846,849,853",default,基地车与矿场收放识别同组,engine-client,sidebar/commands.ini,显式关联三方基地车及两种矿场形态。双击同类跨形态
+extenginerules.ini,"829,836,843,850",conditional,混选时降低部署优先级,engine-client,sidebar/commands.ini,混选优先普通部署，单独选中仍可收放
+extenginerules.ini,"858-860,863-865,867-869,871-873",default,美国和三方普通伞降,skirmish-pack,伞降技能,support/airdrop.rs 实际验证 PDPLANE，美国 8 名、普通盟军 6 名、苏军 9 名、尤里 6 名
+extenginerules.ini,"887,891,894",conditional,就绪和启动语音,engine-client,audio/eva.ini,按归属分别订阅库存增加和实际发动事件，伞降就绪、力场护盾与侦察机按三方选音
+extenginerules.ini,"898,901-904,907",conditional,数字显示类型、默认使用者和图片,engine-client,HealthDigits,用户开启数字显示并提供 digits.shp 才绘制。扩展 MIX 悬停与选中实测，标准安装缺图时保留原血条
+extenginerules.ini,"911,913-929",default,自定义陆基火箭,skirmish-pack,V3,静置与离架、引擎点火、混合下降和命中。速度 38 leptons/帧，音画按挂载与释放分段
+extenginerules.ini,"912,933",off,两种弹道均不启用巡航,skirmish-pack,-,独立于实际转弯参数
+extenginerules.ini,"932,934-944,946-950",default,自定义舰载火箭,skirmish-pack,DRED,20 帧初始等待和 60 帧升起，速度 46 leptons/帧，使用弹体伤害，命中和拦截分别验证
+extenginerules.ini,"945,967",off,不使用延缓转向,skirmish-pack,-,后者受 953 总开关约束
+extenginerules.ini,953,off,潜射导弹不启用自定义段,skirmish-pack,-,回到主表运动声明
+extenginerules.ini,"954,956-966,968-969,971-974",dependency,仅自定义开关生效时使用,M14+skirmish-pack,-,953 已关闭，保留条件依赖，不强制应用
+extenginerules.ini,977,off,战斗要塞不主动碾压寻敌,engine-sim,-,正常移动接触另验
+extengineart.ini,4,dependency,继承组共用调色板,engine-client,animts.pal,扩展 MIX 色盘与缺失回退分验，损坏时拒绝伪回退
+extengineart.ini,"7-14,24-25",dependency,动画继承,engine-client,animts.pal,九项表图解码，重复 CHRONOBM 不派生第二份效果。美术引用不授予玩法
+extengineart.ini,15-22,conditional,缠绕八方向图,engine-client,SQDG,八方向表图与色盘解码，实战附着和撤销回归
+extengineart.ini,29,default,磁电副武器发射位置,engine-client+skirmish-pack,TELE,炮塔偏移和主副发射点分离，0 与 90 度复验局部坐标
+extengineart.ini,33-34,default,雷鸣潜艇两发的副武器发射位置,engine-client+skirmish-pack,BSUB,两个挂点共享姿态，第二发纵向偏移 -70。离架时才开始每枚 80 帧补充
+extengineart.ini,39,conditional,通用动画速率,engine-client,FLHAEANIM,按原生时钟配置。零售表图和独立片段验证，不据此开放新技能
+extengineart.ini,"49-51,55-57",dependency,两种数字动画,engine-client,-,独立图像、速率及调色板，不混同数字血量
+uiext.ini,3,external,局外主菜单快速退出,CnCNet,-,Ares ui-features/exit.html，局内菜单保留退出确认
+uiext.ini,4,conditional,允许设置多工程师,CnCNet+engine-client,rules/economy.ini,由房间协议设置，不强制打开
+uiext.ini,"7-9,11-13",conditional,采矿及电力计数器,engine-client,ui/radar.ini,用户开关、矿车工作比、供用电阈值及低电测试。宿主和矿工只计一处
+uiext.ini,15,default,局内暂停菜单,engine-client,ui/menus.ini,按 Anchor=Center 居中，不将零售背景图列为已验
+uiext.ini,17,conditional,页签生产进度,engine-client,ui,只取已开工订单，tab00pp 至 tab03pp 素材缺失，验证颜色回退
+uiext.ini,19-23,conditional,独立超武栏启用时,engine-client,ui/support.ini,首列 3 项后折列，3+2 真实会话。10 个侧边 PCX 缺失走后备，普通生产栏单列
+uiext.ini,27,off,不锚定提示,engine-client,-,不改变提示内容
+uiext.ini,29-30,conditional,扩展提示,engine-client,sidebar,提示浮动，宽度零由视口约束，无内部诊断，显示实际报价与电力
+uiext.ini,33,external,加载界面空出生点,CnCNet,-,局外显示由启动器负责
+uiext.ini,37,default,玩家颜色槽位总数,CnCNet+engine-client,visuals/world/environment.ini,14 个颜色槽与 32 个玩家槽独立，按实际启动索引映射
+uiext.ini,38-79,default,玩家显示色、色表与提示,CnCNet+engine-client,visuals/world/environment.ini,14 组标准颜色生成 0–13 号重映射。启动色和局内显示分别核验，局外色名由启动器呈现
+uiext.ini,80-82,external,观察席颜色,M13+CnCNet,-,观察席准入和显示独立验收
+rulesmd.ini,683,overridden,扩展 798 覆盖,engine-client,-,地下声音占位
+rulesmd.ini,808,overridden,扩展 194 覆盖,skirmish-pack,-,工具箱补车开关
+rulesmd.ini,3103,overridden,扩展 186 覆盖,M11,-,AI 指令条件
+rulesmd.ini,"10629,10789,11315,11361,11573",overridden,扩展 805–813 按注册名匹配,skirmish-pack,-,五类飞机逐一覆盖
+rulesmd.ini,12896,overridden,扩展 817 覆盖,skirmish-pack,NALASR,无需耗电

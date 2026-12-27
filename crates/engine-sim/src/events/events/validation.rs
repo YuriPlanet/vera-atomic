@@ -47,7 +47,19 @@ pub(crate) fn compute_unsupported(
 ) -> InitError {
     let mut unsupported = InitError::default();
     validate_pathfinding(&rules.pathfinding, &mut unsupported);
-    if let Some(condition) = rules.fog_of_war().radar_condition {
+    for (kind, condition) in [
+        (
+            RuntimeUnsupported::FogOfWar,
+            rules.fog_of_war().radar_condition,
+        ),
+        (
+            RuntimeUnsupported::Diplomacy,
+            rules.diplomacy.and_then(|policy| policy.change_condition),
+        ),
+    ] {
+        let Some(condition) = condition else {
+            continue;
+        };
         let mut budget = crate::world::ui_view::MAX_UI_BUTTON_CONDITION_WORK;
         if conditions::supported_list_bounded(
             rules,
@@ -58,7 +70,7 @@ pub(crate) fn compute_unsupported(
         .is_err()
         {
             unsupported.reject(
-                RuntimeUnsupported::FogOfWar,
+                kind,
                 None,
                 RuntimeUnsupportedReason::Condition(Condition::Ref(condition)),
             );
@@ -292,12 +304,15 @@ pub(crate) fn compute_unsupported(
                 | EventKind::EnterContainer
                 | EventKind::ExitContainer
                 | EventKind::Fire
+                | EventKind::Sustain(_)
                 | EventKind::OrderAccepted
                 | EventKind::MotionTimeout
                 | EventKind::StatusExpired(_)
                 | EventKind::CounterChanged(_)
                 | EventKind::HouseDefeated
-                | EventKind::HouseTagLost(_)
+                | EventKind::Watch(_)
+                | EventKind::Receipt(..)
+                | EventKind::HouseTagChanged(..)
                 | EventKind::CustomSignal(_)
         ) || (has_map
             && matches!(
@@ -312,9 +327,24 @@ pub(crate) fn compute_unsupported(
             || damage_event
             || e.event == EventKind::ReachTarget;
         let condition = e.conditions.iter().copied().find(|&condition| {
-            !primitives::condition_supported(rules, condition, damage_event)
-                || (e.event != EventKind::OwnerChanged
-                    && primitives::snapshot_condition(rules, condition))
+            !primitives::condition_supported_with_target(
+                rules,
+                condition,
+                damage_event,
+                true,
+                has_map
+                    && matches!(
+                        e.event,
+                        EventKind::ReachTarget
+                            | EventKind::Contact
+                            | EventKind::MotionTimeout
+                            | EventKind::Fire
+                            | EventKind::OrderAccepted
+                            | EventKind::LandingBlocked
+                            | EventKind::CustomSignal(_)
+                    ),
+            ) || (e.event != EventKind::OwnerChanged
+                && primitives::snapshot_condition(rules, condition))
         });
         let entity_subject = match e.event {
             EventKind::Spawn
@@ -326,6 +356,7 @@ pub(crate) fn compute_unsupported(
             | EventKind::CellEntered
             | EventKind::CellContact
             | EventKind::Fire
+            | EventKind::Sustain(_)
             | EventKind::Landed
             | EventKind::LandingBlocked
             | EventKind::OrderAccepted
@@ -333,6 +364,7 @@ pub(crate) fn compute_unsupported(
             | EventKind::Contact
             | EventKind::StatusExpired(_) => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
+            EventKind::Watch(watch) => watch.scope == engine_schema::WatchScope::Entity,
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global || status_event,
             _ if damage_event || e.event == EventKind::ReachTarget => true,
             _ => false,
@@ -441,7 +473,7 @@ pub(crate) fn compute_unsupported(
             Some(RuntimeUnsupportedReason::Trigger(e.event))
         } else if matches!(
             e.event,
-            EventKind::HouseDefeated | EventKind::HouseTagLost(_)
+            EventKind::HouseDefeated | EventKind::HouseTagChanged(..)
         ) && !e.global
         {
             Some(RuntimeUnsupportedReason::Field(

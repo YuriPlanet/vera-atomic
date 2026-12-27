@@ -23,11 +23,13 @@ pub(crate) fn validate_library(sections: &Sections, errors: &mut Vec<Diagnostic>
                 Ok(kinds)
                     if !kinds.is_empty()
                         && kinds.iter().copied().collect::<BTreeSet<_>>().len() == kinds.len()
-                        && kinds.iter().all(|kind| HOST_KINDS.contains(kind)) => {}
+                        && kinds
+                            .iter()
+                            .all(|kind| super::super::schema::host_fields(kind).is_some()) => {}
                 _ => fail(
                     errors,
                     &field.location,
-                    "HostKinds must contain distinct Entity, Ability, Effect or Locomotor names",
+                    "HostKinds requires distinct native preset hosts",
                 ),
             }
         }

@@ -65,6 +65,13 @@ pub enum RuleTraceEvent {
         stage: u16,
         outcome: CastTraceOutcome,
     },
+    /// Trusted diagnostics only. This correlation token is not a command ID.
+    WatchReceipt {
+        rule: EventId,
+        house: HouseId,
+        stage: engine_schema::ReceiptStage,
+        operation: Option<u64>,
+    },
     Bucket {
         trigger: Option<EventKind>,
         depth: u8,
@@ -243,7 +250,7 @@ impl Sim {
             target: event.target.and_then(|target| self.registry.id(target)),
         });
         if record_trigger {
-            let trigger = event.bucket.and_then(Self::trace_trigger);
+            let trigger = event.bucket.and_then(|b| self.trace_trigger(b));
             self.trace_event(RuleTraceEvent::Bucket {
                 trigger,
                 depth: event.depth,
@@ -252,8 +259,11 @@ impl Sim {
         previous
     }
 
-    fn trace_trigger(bucket: Bucket) -> Option<EventKind> {
+    fn trace_trigger(&self, bucket: Bucket) -> Option<EventKind> {
         Some(match bucket {
+            Bucket::Watch(id, _) => self.rules.rules()[id.0 as usize].event,
+            Bucket::Receipt(id, stage) => EventKind::Receipt(id, stage),
+            Bucket::Sustain(id) => EventKind::Sustain(id),
             Bucket::Spawn => EventKind::Spawn,
             Bucket::ProducedFromFactory => EventKind::ProducedFromFactory,
             Bucket::EnterContainer => EventKind::EnterContainer,
@@ -272,7 +282,7 @@ impl Sim {
             Bucket::StatusExpired(id) => EventKind::StatusExpired(id),
             Bucket::Counter(counter) => EventKind::CounterChanged(counter),
             Bucket::HouseDefeated => EventKind::HouseDefeated,
-            Bucket::HouseTagLost(tag) => EventKind::HouseTagLost(tag),
+            Bucket::HouseTagChanged(tag, edge, _) => EventKind::HouseTagChanged(tag, edge),
             Bucket::Timer(TimerKind::Periodic(period)) => EventKind::PeriodicTick(period as i64),
             Bucket::TilePulse(id) | Bucket::Timer(TimerKind::Signal(id)) => {
                 EventKind::CustomSignal(id)
@@ -290,7 +300,7 @@ impl Sim {
     }
 
     pub(crate) fn trace_timer(&self, kind: TimerKind, source: Option<SlotHandle>, depth: u8) {
-        let trigger = Self::trace_trigger(Bucket::Timer(kind));
+        let trigger = self.trace_trigger(Bucket::Timer(kind));
         self.trace_record(RuleTraceEvent::Bucket { trigger, depth }, |mut context| {
             context.source = source.and_then(|source| self.registry.id(source));
             context
@@ -380,10 +390,10 @@ impl Sim {
         }
     }
 
-    pub(crate) fn trace_command_diagnostics(
+    pub(super) fn trace_command_diagnostics(
         &self,
         command: &Command,
-        offsets: &mut (usize, usize),
+        offsets: &super::receipts::CommandDiagnostics,
     ) {
         let subject = match *command {
             Command::RequestAbility { caster, .. }
@@ -409,7 +419,7 @@ impl Sim {
         };
         let production = self.production_diagnostics();
         let abilities = self.ability_diagnostics();
-        for diagnostic in &production[offsets.0..] {
+        for diagnostic in &production[offsets.production..] {
             self.trace_subject(
                 subject,
                 RuleTraceEvent::ProductionDiagnostic {
@@ -418,7 +428,7 @@ impl Sim {
                 },
             );
         }
-        for diagnostic in &abilities[offsets.1..] {
+        for diagnostic in &abilities[offsets.ability..] {
             self.trace_subject(
                 subject,
                 RuleTraceEvent::AbilityDiagnostic {
@@ -427,7 +437,6 @@ impl Sim {
                 },
             );
         }
-        *offsets = (production.len(), abilities.len());
     }
 
     pub(crate) fn trace_frame_diagnostics(&self, frame_fused: bool) {

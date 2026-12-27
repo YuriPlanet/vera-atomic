@@ -2,37 +2,70 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use std::sync::LazyLock;
 
 #[path = "battle.rs"]
 mod battle;
 #[path = "field.rs"]
 mod field;
+#[path = "launches.rs"]
+mod launches;
 #[path = "links.rs"]
 mod links;
 #[path = "naval.rs"]
 mod naval;
 #[path = "networks.rs"]
 mod networks;
+#[path = "pace.rs"]
+mod pace;
 
+#[path = "armament.rs"]
+mod armament;
+#[path = "authority.rs"]
+mod authority;
 #[path = "control.rs"]
 mod control;
 #[path = "handoff.rs"]
 mod handoff;
+#[path = "ordnance.rs"]
+mod ordnance;
 #[path = "ports.rs"]
 mod ports;
+#[path = "repairs.rs"]
+mod repairs;
 #[path = "room.rs"]
 mod room;
 #[path = "service_limits.rs"]
 mod service_limits;
+#[path = "standard.rs"]
+mod standard;
 #[path = "storage.rs"]
 mod storage;
 #[path = "support.rs"]
 mod support;
 const PLAYER: HouseId = HouseId(0);
-fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
+
+// Single-input fixtures keep independent simulations without launching the
+// three-path export checks when running one filtered scenario.
+static PLAIN: LazyLock<Compilation> = LazyLock::new(|| compile_plain(None));
+
+fn compile_plain(extra: Option<IniLayer<'_>>) -> Compilation {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
-    match_with(input, side, cash, ore)
+    compile_layers(&source.layers().chain(extra).collect::<Vec<_>>()).unwrap()
+}
+
+fn switchable_factories() -> Compilation {
+    static INPUT: LazyLock<Compilation> = LazyLock::new(|| {
+        compile_plain(Some(IniLayer {
+            name: "switchable-factories.ini",
+            text: include_str!("../../scenarios/skirmish-pack/testing/switchable-factories.ini"),
+        }))
+    });
+    INPUT.clone()
+}
+
+fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
+    match_with(PLAIN.clone(), side, cash, ore)
 }
 fn match_with(
     input: Compilation,
@@ -129,6 +162,22 @@ fn request(sim: &mut Sim, s: &Symbols, caster: EntityId, name: &str) {
 fn funds(sim: &Sim, s: &Symbols) -> i64 {
     sim.counter(ScopeTarget::House(PLAYER), s.counter("Money").unwrap())
         .unwrap()
+}
+/// The command only starts travel. Even an adjacent visitor must spend a
+/// movement leg entering the footprint before the effect can commit.
+fn wait_for_entry(sim: &mut Sim, member: EntityId) {
+    assert!(sim.is_alive(member));
+    for _ in 0..64 {
+        tick(sim, 1);
+        if !sim.is_alive(member) {
+            return;
+        }
+    }
+    panic!(
+        "entry stalled at {:?}: {:?}",
+        sim.position(member),
+        sim.ability_diagnostics()
+    );
 }
 fn tick(sim: &mut Sim, n: u64) {
     for _ in 0..n {
@@ -455,9 +504,7 @@ fn profile_inputs(names: &[&str]) -> [Compilation; 3] {
 mod supply;
 
 fn blocked_migration(manual: bool) -> (Sim, Symbols, EntityId, EntityId, CellCoord) {
-    let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
-    let mut layers = source.layers().collect::<Vec<_>>();
-    layers.push(IniLayer {
+    const CAPTURE: IniLayer<'static> = IniLayer {
         name: "capture.ini",
         text: "
 [Entity:ProbeCaptor]
@@ -475,13 +522,9 @@ Effect=Eff_SearchArea(Self,CloseMobile,TakeNow)
 [Effect:TakeNow]
 Op=Eff_TransferOwner(Target,OwnerHouse)
 ",
-    });
-    let (mut sim, s) = match_with(
-        compile_layers(&layers).unwrap(),
-        9,
-        5200,
-        &[(38, 14, "GemField")],
-    );
+    };
+    static INPUT: LazyLock<Compilation> = LazyLock::new(|| compile_plain(Some(CAPTURE)));
+    let (mut sim, s) = match_with(INPUT.clone(), 9, 5200, &[(38, 14, "GemField")]);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let pcv = unit(&sim, &s, "PCV");
     request(&mut sim, &s, pcv, "DeployYard");

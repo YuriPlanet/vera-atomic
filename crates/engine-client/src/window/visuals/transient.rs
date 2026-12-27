@@ -39,6 +39,7 @@ impl SceneVisuals {
                 animation_pool::Input {
                     frame,
                     cues,
+                    sim: host.map(|h| h.sim()),
                     muzzles: &muzzles,
                     bounds: self.bounds,
                 },

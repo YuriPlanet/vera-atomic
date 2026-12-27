@@ -31,13 +31,15 @@ fn resolve(
         CursorKind::Move => State::Move,
         CursorKind::Gather if picked => State::Enter,
         CursorKind::Gather => State::Gather,
-        CursorKind::Blocked => tool.map_or(State::NoMove, |(_, denied)| denied),
+        CursorKind::Blocked => {
+            cast.unwrap_or_else(|| tool.map_or(State::NoMove, |(_, denied)| denied))
+        }
         CursorKind::Attack => State::Attack,
         CursorKind::ForceAttack => State::ForceAttack,
         CursorKind::AttackMove => State::AttackMove,
         CursorKind::Guard => State::Guard,
         CursorKind::Rally => State::Rally,
-        CursorKind::Deploy => State::Deploy,
+        CursorKind::Deploy => cast.unwrap_or(State::Deploy),
         CursorKind::NoDeploy => State::NoDeploy,
         CursorKind::Tool => tool.map_or(State::Default, |(valid, _)| valid),
         CursorKind::Skill => cast.unwrap_or(State::Default),
@@ -93,10 +95,10 @@ impl crate::window::App {
         };
         let kind = self.context_cursor(camera, picked);
         let target = self.canvas_cast.prompt(&self.session.host);
-        let cast = target
-            .map(|t| t.ability)
-            .or_else(|| self.approach_input(picked?).map(|(_, ability)| ability))
-            .and_then(|id| self.visuals.config()?.ability_cursor(id));
+        let Some(config) = self.visuals.config() else {
+            return State::Default;
+        };
+        let cursors = &config.cursors;
         let tool = if target.is_some() || self.sidebar.as_ref().is_some_and(|s| s.preview.is_some())
         {
             None
@@ -106,36 +108,79 @@ impl crate::window::App {
                     return None;
                 };
                 let (id, _) = self.sidebar.as_ref()?.tool(name)?;
-                let config = self.visuals.config()?;
                 Some((
                     config.ability_cursor(id).unwrap_or(State::Default),
-                    config
-                        .cursors
-                        .denied
-                        .get(&id.0)
-                        .copied()
-                        .unwrap_or(State::NoMove),
+                    cursors.denied.get(&id.0).copied().unwrap_or(State::NoMove),
                 ))
             })
         };
-        let state = resolve(kind, picked.is_some(), tool, cast);
-        let configured = |s| {
-            self.visuals
-                .config()
-                .is_some_and(|cfg| cfg.cursors.clips.contains_key(&s))
+        let cast = match kind {
+            CursorKind::Blocked => target.and_then(|p| cursors.denied.get(&p.ability.0).copied()),
+            CursorKind::Skill
+                if target.is_none() && self.target_mode == Some(TargetMode::Beacon) =>
+            {
+                Some(State::Beacon)
+            }
+            CursorKind::Skill => target
+                .map(|p| p.ability)
+                .or_else(|| self.context_ability(picked?).map(|(_, id)| id))
+                .and_then(|id| config.ability_cursor(id)),
+            CursorKind::Deploy => picked
+                .and_then(|id| {
+                    self.sidebar.as_ref()?.available_tactical_ability(
+                        &self.session.host,
+                        id,
+                        TacticalAbility::Deploy,
+                    )
+                })
+                .and_then(|id| config.ability_cursor(id)),
+            _ => None,
         };
+        let interactive = picked.is_some_and(|id| {
+            kind != CursorKind::Select
+                || self
+                    .frame
+                    .entities
+                    .iter()
+                    .any(|e| e.handle.0 == id.to_wire() && e.identity.display_house().is_some())
+        });
+        let mut state = resolve(kind, interactive, tool, cast);
+        let configured = |s| cursors.clips.contains_key(&s);
+        if matches!(kind, CursorKind::Attack | CursorKind::ForceAttack)
+            && self.selected.len() == 1
+            && let Some(actor) = self.selected.first().and_then(|h| EntityId::from_wire(h.0))
+            && let Some(destination) = picked
+                .map(AbilityTarget::Entity)
+                .or_else(|| self.pick_force_attack_target(camera))
+            && let Some((ability, near)) = self.session.host.sim().preview_order_weapon(
+                LOCAL_HOUSE,
+                actor,
+                destination,
+                kind == CursorKind::ForceAttack,
+            )
+        {
+            if let Some(art) = config.ability_cursor(ability) {
+                state = art;
+            } else if !near && configured(State::AttackFar) {
+                state = State::AttackFar;
+            }
+        }
         if !over_world {
+            if let Some(&mini) = cursors.radar.get(&state) {
+                return mini;
+            }
             let mini = match state {
-                State::Attack | State::AttackMove | State::ForceAttack => State::MiniAttack,
+                State::Attack | State::AttackFar | State::AttackMove | State::ForceAttack => {
+                    State::MiniAttack
+                }
                 State::NoMove => State::MiniBlocked,
                 State::Enter | State::Capture => State::MiniEnter,
                 State::Guard => State::MiniGuard,
                 State::Move | State::Rally => State::MiniMove,
-                _ => State::MiniDefault,
+                State::Default => State::MiniDefault,
+                _ => return state,
             };
-            if configured(mini) {
-                return mini;
-            }
+            return if configured(mini) { mini } else { state };
         }
         if state == State::Move
             && configured(State::FogMove)
@@ -145,30 +190,6 @@ impl crate::window::App {
             })
         {
             return State::FogMove;
-        }
-        if matches!(state, State::Attack | State::ForceAttack)
-            && configured(State::AttackFar)
-            && self.selected.len() == 1
-            && let Some(actor) = self
-                .frame
-                .entities
-                .iter()
-                .find(|e| self.selected.contains(&e.handle))
-            && let Some(cell) = self.terrain_index.pick_cell(camera, self.cursor)
-        {
-            let rules = self.session.host.rules();
-            let range = rules.templates()[actor.template_id as usize]
-                .abilities
-                .iter()
-                .filter_map(|id| rules.abilities[id.0 as usize].search_area)
-                .map(|id| rules.search_areas[id.0 as usize].radius)
-                .max()
-                .unwrap_or(0);
-            let dx = actor.x as f64 / crate::Q32 - f64::from(cell.0) - 0.5;
-            let dy = actor.y as f64 / crate::Q32 - f64::from(cell.1) - 0.5;
-            if range > 0 && dx.hypot(dy) > range as f64 / crate::Q32 {
-                return State::AttackFar;
-            }
         }
         state
     }

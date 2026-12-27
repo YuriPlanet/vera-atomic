@@ -7,7 +7,10 @@ use crate::ini::{Fields, IniError, diagnostic, number};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Illumination {
     pub extra_light: i32,
-    pub airborne_steps: bool,
+    /// Local projection receiver plane above the visible footprint, in leptons.
+    pub receiver_height: u16,
+    /// Scale of the altitude contribution only. Ambient and ground lighting stay unchanged.
+    pub air_level_scale: f32,
     /// Preserve palette hues while retaining the cell brightness.
     pub intensity_only: bool,
     /// Visibility is in leptons, 256 per cell. Zero disables the source.
@@ -19,7 +22,7 @@ pub struct Illumination {
 #[cfg(feature = "window")]
 impl Illumination {
     pub(crate) fn modifies_sample(&self) -> bool {
-        self.extra_light != 0 || self.airborne_steps || self.intensity_only
+        self.extra_light != 0 || self.air_level_scale > 0.0 || self.intensity_only
     }
 }
 
@@ -38,19 +41,6 @@ pub(super) fn compile(
             "ExtraLight must be -2000..=2000",
         ));
     }
-    let airborne_steps = match fields.remove("AirborneSteps") {
-        None => false,
-        Some((_, value)) if value.eq_ignore_ascii_case("yes") => true,
-        Some((_, value)) if value.eq_ignore_ascii_case("no") => false,
-        Some((at, _)) => {
-            return Err(diagnostic(
-                source,
-                section,
-                at,
-                "AirborneSteps must be yes or no",
-            ));
-        }
-    };
     let visibility: f32 = number(fields, source, section, "LightVisibility", 0.0)?;
     let intensity: f32 = number(fields, source, section, "LightIntensity", 0.0)?;
     let tint = [
@@ -75,7 +65,22 @@ pub(super) fn compile(
     }
     Ok(Illumination {
         extra_light,
-        airborne_steps,
+        receiver_height: super::effects::bounded(
+            fields,
+            source,
+            section,
+            "ReceiverHeight",
+            0u16,
+            0..=8192,
+        )?,
+        air_level_scale: super::effects::bounded(
+            fields,
+            source,
+            section,
+            "AirLevelScale",
+            0.0,
+            0.0..=2.0,
+        )?,
         intensity_only: super::effects::flag(fields, source, section, "IntensityOnly")?,
         visibility,
         intensity,

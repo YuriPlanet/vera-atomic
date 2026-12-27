@@ -155,6 +155,12 @@ fn take(m: &mut Match, s: &Symbols, factory: EntityId) -> EntityId {
         .entities()
         .find(|&id| m.sims[0].template(id) == s.template("YURIPR"))
         .unwrap();
+    // Production sites are not passive threats. Order the capture explicitly.
+    m.step(&[Command::Attack {
+        house: OTHER,
+        entities: vec![source],
+        target: factory,
+    }]);
     for _ in 0..12 {
         if m.sims[0].owner(factory) == Some(OTHER) {
             break;
@@ -169,6 +175,8 @@ fn take(m: &mut Match, s: &Symbols, factory: EntityId) -> EntityId {
 #[test]
 fn only_the_paid_exit_moves_between_two_house_queues() {
     let (mut m, s) = fixture(0, twins);
+    // Keep the product's new owner in the match after the temporary lease ends.
+    m.step(&[spawn(&s, OTHER, "PCV", 45, 35)]);
     let ids = find(&m.sims[0], &s, "GAWEAP");
     let (a, b) = (ids[0], ids[1]);
     let [old, rival] = money(&m, &s);
@@ -293,16 +301,24 @@ fn destruction_of_transferred_exit_does_not_refund_or_cancel_the_other_line() {
     let ids = find(&m.sims[0], &s, "GAWEAP");
     let (a, b) = (ids[0], ids[1]);
     let [old, rival] = money(&m, &s);
+    let start = m.sims[0].frame();
     request_order(&mut m, &s, a);
     request_order(&mut m, &s, b);
     let q = m.sims[0].production_queue(a);
     advance(&mut m, q[0].due_frame.unwrap());
+    // The second order is queued (no deadline) until the first exit
+    // changes owner. Compare with the actual duration of the same product
+    // on the paired line, independent of the factory bonus polling phase.
+    assert_eq!(q[1].due_frame, None);
+    let paired_ticks = q[0].due_frame.unwrap() - start;
     let source = take(&mut m, &s, a);
     let other = m.sims[0].production_queue(b);
+    assert_eq!(other[0].id, q[1].id);
+    let resumed = m.sims[0].frame();
     m.step(&[Command::Despawn { entity: a }]);
     assert_eq!(m.sims[0].owner_link_count(source), 0);
     let finish = single_line_finish(&mut m, b, other[0]);
-    assert!(finish > other[0].due_frame.unwrap());
+    assert!(finish > resumed + paired_ticks);
     advance(&mut m, finish + 39);
     assert_eq!(tanks(&m, &s), [PLAYER]);
     assert_eq!(money(&m, &s), [old - 1400, rival]);
@@ -319,13 +335,26 @@ fn four_contenders_cannot_duplicate_a_paid_release() {
     advance(&mut m, finish);
     let challenges = [(1, 8), (2, 10), (3, 12), (4, 14)]
         .map(|(house, x)| spawn(&s, HouseId(house), "YURIPR", x, 2));
-    m.step(&challenges);
+    let bases = (1..=4).map(|h| spawn(&s, HouseId(h), "PCV", 43 + h as i32 * 3, 35));
+    m.step(&challenges.into_iter().chain(bases).collect::<Vec<_>>());
     let sim = &m.sims[0];
     let owners: Vec<_> = sim
         .entities()
         .filter(|&id| sim.template(id) == s.template("YURIPR"))
         .collect();
     assert_eq!(owners.len(), 4);
+    // Initial automatic scans are intentionally staggered. Issue four real
+    // simultaneous orders so the contested handoff still tests one bucket.
+    let orders = owners
+        .iter()
+        .map(|&id| Command::Attack {
+            house: sim.owner(id).unwrap(),
+            entities: vec![id],
+            target: a,
+        })
+        .collect::<Vec<_>>();
+    m.step(&orders);
+    let sim = &m.sims[0];
     let winner = sim.owner(a).unwrap();
     assert_eq!(winner, OTHER);
     for &id in &owners {
@@ -339,6 +368,16 @@ fn four_contenders_cannot_duplicate_a_paid_release() {
     assert_eq!(queue[0].id, order.id);
     assert_eq!(queue[0].initiator_house, winner);
     assert_eq!(queue[0].payer, None);
+    // Release the losing manual targets before a product appears. The
+    // surviving lease must not be contested a second time.
+    let stops = owners
+        .iter()
+        .map(|&id| Command::Stop {
+            house: sim.owner(id).unwrap(),
+            entities: vec![id],
+        })
+        .collect::<Vec<_>>();
+    m.step(&stops);
     advance(&mut m, finish + 38);
     assert!(tanks(&m, &s).is_empty());
     m.step(&[]);

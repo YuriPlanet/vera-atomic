@@ -5,12 +5,7 @@ use super::{Part, PresetPack, Record};
 use crate::{Diagnostic, IniLayer, rule_compiler::load_sections};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn singleton(kind: &str) -> bool {
-    matches!(
-        kind,
-        "Pathfinding" | "EntityDefaults" | "ElevationModel" | "FogOfWar"
-    )
-}
+use crate::rule_compiler::singleton;
 
 fn variable_suffix(name: &str) -> Option<Vec<String>> {
     let mut rest = name;
@@ -64,10 +59,17 @@ fn reference_field(key: &str) -> bool {
         key,
         "Tags"
             | "RequireTags"
-            | "ExcludeTags"
+            | "ForbidTags"
             | "IndexTag"
             | "Counters"
             | "Events"
+            | "Watch.Filter"
+            | "Watch.Enabled"
+            | "All"
+            | "Any"
+            | "Not"
+            | "Sequence"
+            | "Set"
             | "Abilities"
             | "Statuses"
             | "UiBindings"
@@ -75,6 +77,8 @@ fn reference_field(key: &str) -> bool {
             | "TargetFilter"
             | "SearchArea"
             | "AutoSearchArea"
+            | "Sustain.Area"
+            | "Sustain.Key"
             | "CaptureArea"
             | "QueueManager"
             | "Locomotor"
@@ -87,10 +91,22 @@ fn reference_field(key: &str) -> bool {
 fn literal_field(kind: &str, key: &str) -> bool {
     matches!(
         (kind, key),
-        ("Locomotor", "InitialAim") | ("Filter", "AllowRelation") | ("Filter", "DenyRelation")
+        ("Locomotor", "InitialAim") | ("Filter", "AllowRelation")
     ) || matches!(
         key,
-        "Scope" | "Mode" | "TriggerMode" | "CostMode" | "Shape" | "Layer" | "Ensure"
+        "Scope"
+            | "Mode"
+            | "TriggerMode"
+            | "CostMode"
+            | "Shape"
+            | "Layer"
+            | "Ensure"
+            | "Watch.Scope"
+            | "Watch.Edge"
+            | "Watch.Initial"
+            | "Watch.Quota"
+            | "Watch.Disable"
+            | "Watch.Until"
     )
 }
 
@@ -124,20 +140,22 @@ fn default_usage(
                 if !field.value.contains(&variable) {
                     continue;
                 }
-                let reference = if kind == "PresetBinding"
-                    && key == "Value"
-                    && reference_field(binding_field)
-                    || reference_field(key)
-                {
-                    Some(true)
-                } else if key == "Name"
-                    || literal_field(actual_kind, key)
-                    || kind == "PresetBinding" && key == "Value" && binding_field == "InitialAim"
-                {
-                    Some(false)
-                } else {
-                    None
-                };
+                let reference =
+                    if kind == "PresetBinding" && key == "Value" && reference_field(binding_field)
+                        || reference_field(key)
+                    {
+                        Some(true)
+                    } else if key == "Name"
+                        || literal_field(actual_kind, key)
+                        || kind == "PresetBinding"
+                            && key == "Value"
+                            && (binding_field == "InitialAim"
+                                || literal_field(actual_kind, binding_field))
+                    {
+                        Some(false)
+                    } else {
+                        None
+                    };
                 let reference = reference?;
                 if usage.is_some_and(|previous| previous != reference) {
                     return None;
@@ -436,6 +454,11 @@ pub(super) fn compile(layers: &[IniLayer<'_>]) -> Result<PresetPack, Vec<Diagnos
                             }
                         }
                     };
+                    let field_key = if section.kind == "PresetBinding" && key == "Value" {
+                        binding_field.as_str()
+                    } else {
+                        key.as_str()
+                    };
                     let public_value = matches!(
                         key.as_str(),
                         "Kind"
@@ -451,7 +474,7 @@ pub(super) fn compile(layers: &[IniLayer<'_>]) -> Result<PresetPack, Vec<Diagnos
                         || key.starts_with("Min.")
                         || key.starts_with("Max.")
                         || key == "Select" && field.value == "Self"
-                        || literal_field(&effective_kind, &key);
+                        || literal_field(&effective_kind, field_key);
                     let default_usage = defaults.get(&(section.name.clone(), key.clone()));
                     let value = if public_value || default_usage == Some(&Some(false)) {
                         vec![Part::Text(field.value)]
@@ -459,19 +482,20 @@ pub(super) fn compile(layers: &[IniLayer<'_>]) -> Result<PresetPack, Vec<Diagnos
                         let automatic = section.kind == "Preset"
                             && matches!(key.as_str(), "Templates" | "Bindings")
                             || section.kind == "PresetSection" && key == "Name"
-                            || section.kind == "PresetBinding"
-                                && key == "Value"
-                                && reference_field(&binding_field)
-                            || reference_field(&key)
+                            || reference_field(field_key)
                             || default_usage == Some(&Some(true));
-                        let expression = matches!(
-                            key.as_str(),
-                            "Event" | "Effect" | "Condition" | "Op" | "Expr" | "Source"
-                        ) || section.kind == "PresetBinding"
-                            && key == "Value"
-                            && matches!(binding_field.as_str(), "Op" | "Effects");
-                        let parsed = if expression && !automatic {
-                            super::expression::expression(&field.value, &names)
+                        let parsed = if !automatic
+                            && matches!(
+                                field_key,
+                                "Event"
+                                    | "Effect"
+                                    | "Effects"
+                                    | "Condition"
+                                    | "Op"
+                                    | "Expr"
+                                    | "Source"
+                            ) {
+                            super::expression::expression(field_key, &field.value, &names)
                         } else {
                             tokenize(&field.value, &names, automatic)
                         };

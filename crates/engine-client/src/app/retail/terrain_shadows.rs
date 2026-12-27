@@ -146,6 +146,7 @@ impl TerrainShadows {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             });
         }

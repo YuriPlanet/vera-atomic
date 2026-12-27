@@ -60,3 +60,34 @@ pub(super) fn reserve(r: &mut Reader<'_>) -> Option<Reserve> {
             overflow: r.optional("Reserve.Overflow").unwrap_or_default(),
         })
 }
+
+/// After reverse subscriptions and cycle checks, resolve diagnostics to the source field.
+pub(super) fn validate_events(
+    tables: &TypedTables,
+    ordered: &[&Section],
+    errors: &mut Vec<Diagnostic>,
+) {
+    for (section, event) in ordered
+        .iter()
+        .filter(|s| s.kind == "Event")
+        .zip(&tables.events)
+    {
+        if let Err(message) = event.validate_watch(tables) {
+            let l = &section.fields["Event"].location;
+            errors.push(error(&l.source, &l.section, l.line, message));
+        }
+    }
+    if let Err((kind, index, message)) = tables.validate_sustains()
+        && let Some(s) = ordered.iter().filter(|s| s.kind == kind).nth(index)
+    {
+        let l = s
+            .fields
+            .get(if kind == "Event" {
+                "Event"
+            } else {
+                "Sustain.Area"
+            })
+            .map_or(&s.location, |f| &f.location);
+        errors.push(error(&l.source, &l.section, l.line, message));
+    }
+}

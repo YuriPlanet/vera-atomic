@@ -93,7 +93,7 @@ impl ArchiveSource for Source {
 
 #[test]
 fn profile_switch_f5_uses_same_binary_discovery_as_initial_load() {
-    let (mut reload, active) = super::tests::sandbox();
+    let (mut reload, active) = super::tests::scenario();
     let host = &active.host;
     let text = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\n[Visual:Scout]\nKind=SHP\nImage=gtank.shp\nPalette=unit.pal\nImageDiscovery=Both\n";
     let file = |text: String| {
@@ -113,13 +113,11 @@ fn profile_switch_f5_uses_same_binary_discovery_as_initial_load() {
     let staged = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
-                ),
+                rules: super::tests::rule(super::tests::BASE),
                 visuals: file(text.replace("Second=A", "Second=B")),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &frame,
@@ -149,7 +147,7 @@ fn visuals(tag: &str) -> String {
 
 #[test]
 fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
-    let (mut reload, active) = super::tests::sandbox();
+    let (mut reload, active) = super::tests::scenario();
     let host = &active.host;
     let config = VisualConfig::compile(
         "visuals.ini",
@@ -187,13 +185,11 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
     let next = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
-                ),
+                rules: super::tests::rule(super::tests::BASE),
                 visuals: file(changed),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &frame,
@@ -218,13 +214,13 @@ fn replacement_uses_live_tag_and_f5_staging_uses_the_same_selection() {
     );
     let failed = reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n"),
+            rules: super::tests::rule(super::tests::BASE),
             visuals: file(
                 visuals("Scout").replace("Palette=unit.pal", "Palette=unit.pal\nAnchor=2,0"),
             ),
             ..Default::default()
         },
-        CurrentSandbox {
+        CurrentScenario {
             terrain: None,
             host,
             frame: &frame,

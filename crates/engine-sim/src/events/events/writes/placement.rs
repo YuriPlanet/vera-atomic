@@ -53,6 +53,43 @@ fn profile_key(profile: &CellPlacementDef) -> impl Ord + use<> {
     )
 }
 
+fn no_cell(
+    write: &mut PendingWrite,
+    profile: &CellPlacementDef,
+    budget: &mut DerivedBudget,
+    diagnostics: &mut Vec<(EffectOrigin, DiagnosticKind)>,
+) -> BucketResult {
+    let Write::PlaceEntity(id, None) = write.op else {
+        unreachable!()
+    };
+    if let Some(signal) = profile.no_cell_signal {
+        // Reserve on the same chain before committing any writes. Each failed
+        // placement queues its own signal, never a coalesced timer per house.
+        budget.reserve(write.rule)?;
+        write.op = Write::PlacementSignal(id, signal);
+    } else {
+        diagnostics.push((write.rule, DiagnosticKind::PlacementNoLegalCell));
+    }
+    Ok(())
+}
+
+pub(super) fn placement_signal(write: PendingWrite, signal: EventId) -> Event {
+    let SlotTarget::House(house) = write.target else {
+        unreachable!()
+    };
+    Event {
+        bucket: Some(Bucket::Timer(TimerKind::Signal(signal))),
+        subject: write.target,
+        source: None,
+        caster_house: Some(house),
+        target: None,
+        target_cell: None,
+        target_surface: None,
+        depth: write.event.depth + 1,
+        sequence_parent: write.event.sequence_parent,
+    }
+}
+
 impl Sim {
     pub(super) fn prepare_placements(
         &self,
@@ -85,6 +122,7 @@ impl Sim {
                 w.event.target,
                 w.event.target_cell,
                 w.event.caster_house,
+                id,
             )
         });
         let mut claims = self.prepared_topology_cells(topology);
@@ -125,7 +163,7 @@ impl Sim {
                 let profile = self.rules.cell_placements[id.0 as usize];
                 budget.spend_topology(self.houses.len(), write.rule)?;
                 if self.house_tags.total(profile.count_tag) < profile.max_existing {
-                    diagnostics.push((write.rule, DiagnosticKind::PlacementNoLegalCell));
+                    no_cell(&mut writes[index], &profile, budget, &mut diagnostics)?;
                 }
             }
             return Ok(diagnostics);
@@ -271,15 +309,10 @@ impl Sim {
                 budget.reserve(w.rule)?;
                 writes[i].op = Write::PlaceEntity(id, Some(cell));
                 births.push(cell.1);
+            } else if profile.max_candidates as usize >= len {
+                no_cell(&mut writes[i], &profile, budget, &mut diagnostics)?;
             } else {
-                diagnostics.push((
-                    w.rule,
-                    if profile.max_candidates as usize >= len {
-                        DiagnosticKind::PlacementNoLegalCell
-                    } else {
-                        DiagnosticKind::PlacementSearchExhausted
-                    },
-                ));
+                diagnostics.push((w.rule, DiagnosticKind::PlacementSearchExhausted));
             }
         }
         Ok(diagnostics)

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 pub struct OverlayArt {
     pub image: String,
     pub palette: String,
+    pub(crate) opacity: u8,
 }
 impl OverlayArt {
     pub(super) fn read(source: &str, entry: &mut Section) -> Result<Self, IniError> {
@@ -21,6 +22,7 @@ impl OverlayArt {
         Ok(Self {
             image: name("Image")?,
             palette: name("Palette")?,
+            opacity: 255,
         })
     }
 }
@@ -41,7 +43,7 @@ macro_rules! cursor_states {
 }
 cursor_states! {
     Default, Select, Move, NoMove, Attack, ForceAttack, AttackMove, Guard, Deploy, NoDeploy,
-    Enter, Capture, Repair, NoRepair, Sell, NoSell, Gather, Rally,
+    Enter, Capture, Repair, NoRepair, Sell, NoSell, Gather, Rally, Beacon,
     ScrollN, ScrollNE, ScrollE, ScrollSE, ScrollS, ScrollSW, ScrollW, ScrollNW,BlockedN,BlockedNE,BlockedE,BlockedSE,BlockedS,BlockedSW,BlockedW,BlockedNW,MiniDefault,MiniMove,MiniAttack,MiniGuard,MiniEnter,MiniBlocked,AttackFar,FogMove,
 }
 
@@ -90,6 +92,7 @@ pub(crate) struct Cursors {
     pub clips: BTreeMap<CursorState, CursorClip>,
     pub abilities: BTreeMap<u32, CursorState>,
     pub denied: BTreeMap<u32, CursorState>,
+    pub radar: BTreeMap<CursorState, CursorState>,
 }
 
 fn check_fields(source: &str, entry: Section) -> Result<(), IniError> {
@@ -192,17 +195,42 @@ pub(super) fn compile(
                 }
             }
         }
+        let alternate = if fields.contains_key("MiniStart") {
+            let index = ini::required(fields, source, section, entry.line, "MiniStart")?
+                .parse::<u16>()
+                .map_err(|_| error("invalid MiniStart"))?;
+            let length = bounded(fields, source, section, "MiniFrames", 1u16, 1..=256)?;
+            index
+                .checked_add(length - 1)
+                .ok_or_else(|| error("minimap frame range overflow"))?;
+            Some((index, length))
+        } else {
+            None
+        };
+        let clip = CursorClip {
+            art,
+            start,
+            frames,
+            ticks,
+            hotspot,
+        };
         check_fields(source, entry)?;
-        out.clips.insert(
-            state,
-            CursorClip {
-                art,
-                start,
-                frames,
-                ticks,
-                hotspot,
-            },
-        );
+        out.clips.insert(state, clip.clone());
+        if let Some((start, frames)) = alternate {
+            let key = CursorState::Bound(
+                u16::try_from(out.clips.len())
+                    .map_err(|_| diagnostic(source, "Cursor", 0, "too many cursor clips"))?,
+            );
+            out.radar.insert(state, key);
+            out.clips.insert(
+                key,
+                CursorClip {
+                    start,
+                    frames,
+                    ..clip
+                },
+            );
+        }
     }
     Ok(out)
 }
@@ -228,6 +256,9 @@ mod tests {
             ("89", "65535"),
             ("Frames=10", "Frames=0"),
             ("Ticks=4", "Ticks=0"),
+            ("Ticks=4", "MiniFrames=2"),
+            ("Ticks=4", "MiniStart=65535\nMiniFrames=2"),
+            ("Ticks=4", "MiniStart=1\nMiniFrames=0"),
             ("Center,Far", "-1,1"),
             ("Center,Far", "1,2,3"),
             ("Start", "Strat"),

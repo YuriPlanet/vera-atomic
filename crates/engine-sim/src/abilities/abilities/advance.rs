@@ -128,6 +128,11 @@ impl Sim {
             self.finish_session_cast(handle, false, true);
             return CastProgress::Settled;
         }
+        if session.shot_committed
+            && let Some(channel) = self.channel_for(handle)
+        {
+            return self.advance_channel::<TRACE>(handle, channel, frame_derived, frame_fused);
+        }
         let mut visibility_budget = self.area_work_remaining;
         let capture_visible = self
             .operation_store
@@ -214,7 +219,7 @@ impl Sim {
                         )
                     )
                 }),
-                approach_adjacent: step.approach_adjacent(),
+                admission: step.admission,
                 input: step.input,
                 target_filter: step.target_filter,
                 capture: step.capture,
@@ -315,7 +320,7 @@ impl Sim {
                     CastTraceOutcome::Rejected(AbilityDiagnosticKind::InvalidTarget),
                 );
             }
-            if replaying_inputs || step.is_some_and(|s| s.approach_adjacent) {
+            if replaying_inputs || step.is_some_and(|s| s.admission.requires_approach()) {
                 self.finish_session_cast(handle, false, true);
                 return CastProgress::Settled;
             }
@@ -346,7 +351,7 @@ impl Sim {
             if let Some(entity) = selection.entity {
                 let Some(position) = self.position_slot(entity) else {
                     self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                    if replaying_inputs || step.approach_adjacent {
+                    if replaying_inputs || step.admission.requires_approach() {
                         self.finish_session_cast(handle, false, true);
                         return CastProgress::Settled;
                     }
@@ -390,7 +395,7 @@ impl Sim {
                             CastTraceOutcome::Rejected(error),
                         );
                     }
-                    if replaying_inputs || step.approach_adjacent {
+                    if replaying_inputs || step.admission.requires_approach() {
                         self.finish_session_cast(handle, false, true);
                         return CastProgress::Settled;
                     }
@@ -401,7 +406,9 @@ impl Sim {
                     return CastProgress::Settled;
                 }
             };
-            if step.approach_adjacent && !self.approach_cast(&session, selection) {
+            if step.admission.requires_approach()
+                && !self.approach_cast(&session, selection, step.admission)
+            {
                 return CastProgress::Settled;
             }
             if let Some(captured) = captured {

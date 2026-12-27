@@ -88,6 +88,7 @@ fn flight_trail_uses_previous_position_once_then_outlives_handle() {
             Input {
                 frame: &frame,
                 cues: &[],
+                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -163,6 +164,7 @@ fn death_substitution_is_exclusive_and_does_not_change_additive_bindings() {
             let input = Input {
                 frame: &frame,
                 cues: std::slice::from_ref(&cue),
+                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             };
@@ -462,6 +464,7 @@ fn trail_candidates_advance_once_per_emission_slot() {
             Input {
                 frame: &frame,
                 cues: &[],
+                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },

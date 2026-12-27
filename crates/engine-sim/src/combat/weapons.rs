@@ -14,6 +14,7 @@ mod operations;
 mod orders;
 mod origin;
 mod selection;
+mod sustain;
 mod targeting;
 #[cfg(test)]
 mod targeting_determinism_tests;
@@ -26,6 +27,7 @@ use super::{
     storage::{BitSet, DenseSparseSet},
     *,
 };
+use crate::slot_deadline::{EntityDeadline, SlotDeadlineHeap};
 use engine_schema::{AbilityId, CastInput, CostMode, ModifierKind, Relation};
 
 /// Enumerate target-acquiring abilities in their authored priority order.
@@ -130,6 +132,7 @@ pub(crate) struct Weapons {
     engagement_observed: Vec<bool>,
     first_input_step: Vec<Option<usize>>,
     active: BitSet,
+    first_scan: SlotDeadlineHeap<EntityDeadline>,
     active_count: usize,
     cursor: Option<u32>,
     diagnostics: Vec<WeaponDiagnostic>,
@@ -245,6 +248,7 @@ impl Weapons {
                 })
                 .collect(),
             active: BitSet::default(),
+            first_scan: SlotDeadlineHeap::default(),
             active_count: 0,
             cursor: None,
             diagnostics: Vec::new(),
@@ -282,13 +286,24 @@ impl Weapons {
             self.suppressed_slots.remove(slot);
         }
     }
-    pub(crate) fn spawn(&mut self, entity: SlotHandle, count: usize) {
-        if count > 0 {
-            self.active.set(entity.slot as usize, true);
-            self.active_count += 1;
+    pub(crate) fn spawn(&mut self, entity: SlotHandle, armed: bool, frame: u64, spread: u8) {
+        if !armed {
+            return;
+        }
+        self.active.set(entity.slot as usize, true);
+        self.active_count += 1;
+        // Distribute a birth wave evenly without advancing the scenario RNG.
+        let delay =
+            (u64::from(entity.slot) + u64::from(entity.generation)) % (u64::from(spread) + 1);
+        if delay != 0 {
+            self.first_scan.set(EntityDeadline {
+                owner: entity,
+                due: frame.saturating_add(delay),
+            });
         }
     }
     pub(crate) fn despawn(&mut self, entity: SlotHandle) {
+        self.first_scan.remove(entity);
         self.operations.retire_shooter(entity);
         if self.active.contains(entity.slot as usize) {
             self.active.set(entity.slot as usize, false);
@@ -298,11 +313,25 @@ impl Weapons {
             self.cursor = None;
         }
     }
-    pub(crate) fn hash(&self, h: &mut Fnv) {
+    pub(crate) fn hash(&self, h: &mut Fnv, generations: &[u32]) {
         self.operations.hash_schedule(h);
         h.u64(self.active_count as u64);
         for slot in self.active.iter_from(0) {
             h.u32(slot as u32);
+        }
+        // Slot order, never heap layout. Tags 0/1 below terminate the list.
+        if self.first_scan.len() != 0 {
+            for slot in self.active.iter_from(0) {
+                let owner = SlotHandle {
+                    slot: slot as u32,
+                    generation: generations[slot],
+                };
+                if let Some(deadline) = self.first_scan.get(owner) {
+                    h.u8(2);
+                    h.u32(owner.slot);
+                    h.u64(deadline.due);
+                }
+            }
         }
         match self.cursor {
             Some(slot) => {
@@ -380,6 +409,12 @@ pub(crate) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
                 .search_area
                 .and_then(|id| rules.search_areas.get(id.0 as usize))
                 .is_some_and(|&area| area_effects::supported(rules, area))
+            && ability.activation.sustain.is_none_or(|s| {
+                rules
+                    .search_areas
+                    .get(s.area.0 as usize)
+                    .is_some_and(|&area| area_effects::supported(rules, area))
+            })
             && ability
                 .select_conditions
                 .iter()

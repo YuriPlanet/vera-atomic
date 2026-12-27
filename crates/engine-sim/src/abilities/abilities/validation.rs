@@ -221,6 +221,6 @@ pub(crate) fn validate_automatic_cast_fields(
     Ok(())
 }
 
-fn admission_condition_available(rules: &Rules, condition: Condition) -> bool {
+pub(super) fn admission_condition_available(rules: &Rules, condition: Condition) -> bool {
     conditions::actor_inputs_available(rules, condition, &|actor| actor != ActorSelector::Target)
 }

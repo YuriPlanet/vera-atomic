@@ -12,13 +12,15 @@ impl SidebarLayout {
             .map_or(1, |(_, _, count)| *count)
     }
 
-    pub fn tooltip(&self, point: [f32; 2]) -> Vec<SidebarDraw> {
-        let Some((_, lines, _)) = self
-            .details
+    pub(crate) fn tip_lines(&self, point: [f32; 2]) -> Option<&[String]> {
+        self.details
             .iter()
             .rev()
             .find(|(rect, _, _)| contains(*rect, point))
-        else {
+            .map(|(_, lines, _)| lines.as_slice())
+    }
+    pub fn tooltip(&self, point: [f32; 2]) -> Vec<SidebarDraw> {
+        let Some(lines) = self.tip_lines(point) else {
             return Vec::new();
         };
         let width = match self.tooltip_viewport {

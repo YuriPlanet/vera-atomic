@@ -166,6 +166,14 @@ impl SpatialIndex {
             .unwrap_or(0);
     }
 
+    /// Locator keys store anchors. A cell-radius lookup uses center cells
+    /// and floors both positions. Bound the extra distance independently for
+    /// each indexed template, not by the largest unrelated footprint.
+    pub(crate) fn cell_lookup_radius(&self, id: usize, radius: u16) -> i64 {
+        let (dx, dy) = self.centers[id];
+        let slack = dx.saturating_abs().saturating_add(dy.saturating_abs());
+        ((i64::from(radius) + 2) << 32).saturating_add(slack)
+    }
     pub(crate) fn center(&self, id: usize, mut pose: SpatialPose) -> Option<SpatialPose> {
         let &(dx, dy) = self.centers.get(id)?;
         let position = &mut pose.position;

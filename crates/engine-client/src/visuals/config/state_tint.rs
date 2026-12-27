@@ -13,8 +13,27 @@ pub(crate) struct StateStyle {
     pub owner_compare: Option<(CounterId, CounterId, bool)>,
     pub tint: [f32; 3],
     pub brightness: f32,
+    pub brightness_offset: f32,
     pub envelope: Option<std::sync::Arc<Envelope>>,
     pub pulse: Option<(u16, u16)>,
+}
+
+pub(super) fn status_gate(
+    fields: &mut crate::ini::Fields,
+    source: &str,
+    section: &str,
+    symbols: &Symbols,
+) -> Result<Option<StatusId>, IniError> {
+    fields
+        .remove("When.Status")
+        .map(|(at, name)| {
+            symbols
+                .iter()
+                .find(|item| item.kind == RuleKind::Status && item.name == name)
+                .map(|item| StatusId(item.id))
+                .ok_or_else(|| diagnostic(source, section, at, "unknown When.Status"))
+        })
+        .transpose()
 }
 
 pub(super) fn compile(
@@ -60,16 +79,7 @@ pub(super) fn compile(
                     .ok_or_else(|| diagnostic(source, section, at, "unknown When.Tag"))
             })
             .transpose()?;
-        let status = fields
-            .remove("When.Status")
-            .map(|(at, name)| {
-                symbols
-                    .iter()
-                    .find(|item| item.kind == RuleKind::Status && item.name == name)
-                    .map(|item| StatusId(item.id))
-                    .ok_or_else(|| diagnostic(source, section, at, "unknown When.Status"))
-            })
-            .transpose()?;
+        let status = status_gate(fields, source, section, symbols)?;
         let owner_compare = super::building::comparison(
             fields, source, section, entry.line, rules, symbols, "When",
         )?;
@@ -88,14 +98,10 @@ pub(super) fn compile(
         } else {
             [1.0; 3]
         };
-        let brightness = if let Some((at, text)) = fields.remove("Brightness") {
-            text.parse::<f32>()
-                .ok()
-                .filter(|n| n.is_finite() && (0.0..=2.0).contains(n))
-                .ok_or_else(|| diagnostic(source, section, at, "Brightness must be within 0..2"))?
-        } else {
-            1.0
-        };
+        let brightness =
+            super::effects::bounded(fields, source, section, "Brightness", 1., 0.0..=2.0)?;
+        let brightness_offset =
+            super::effects::bounded(fields, source, section, "BrightnessOffset", 0., -2.0..=2.0)?;
         let parse_tick = |item: Option<(usize, String)>,
                           key: &str|
          -> Result<Option<u16>, IniError> {
@@ -129,11 +135,7 @@ pub(super) fn compile(
                 "wildcard StateTint requires When.Status",
             ));
         }
-        let mut curve = |key| {
-            fields.remove(key).map(|(at,v)|{
-            Curve::parse(&v).ok_or_else(||diagnostic(source,section,at,format!("{key} needs 2..32 ordered tick:brightness keys starting at zero in 0..2")))
-        }).transpose()
-        };
+        let mut curve = |key| read_curve(fields, source, section, key);
         let envelope = match (
             curve("Brightness.Start")?,
             curve("Brightness.Loop")?,
@@ -178,6 +180,7 @@ pub(super) fn compile(
                 owner_compare,
                 tint,
                 brightness,
+                brightness_offset,
                 envelope: envelope.clone(),
                 pulse,
             });
@@ -186,7 +189,73 @@ pub(super) fn compile(
     Ok(result)
 }
 
-#[derive(Debug, PartialEq)]
+fn read_curve(
+    fields: &mut crate::ini::Fields,
+    source: &str,
+    section: &str,
+    key: &str,
+) -> Result<Option<Curve>, IniError> {
+    fields
+        .remove(key)
+        .map(|(at, v)| {
+            Curve::parse(&v).ok_or_else(|| {
+                diagnostic(
+                    source,
+                    section,
+                    at,
+                    format!(
+                        "{key} needs 2..32 ordered tick:brightness keys starting at zero in 0..2"
+                    ),
+                )
+            })
+        })
+        .transpose()
+}
+
+/// A target connection has an observed start and no predicted end.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TargetTint {
+    pub mask: [u8; 3],
+    pub envelope: Option<Envelope>,
+}
+impl TargetTint {
+    pub(super) fn compile(
+        fields: &mut crate::ini::Fields,
+        source: &str,
+        section: &str,
+        line: usize,
+        output: &mut Vec<Self>,
+    ) -> Result<Option<std::num::NonZeroU16>, IniError> {
+        let color = fields.contains_key("TargetMask");
+        let mask = super::effects::color(fields, source, section, "TargetMask", [0; 3])?;
+        let start = read_curve(fields, source, section, "TargetBrightness.Start")?;
+        let repeat = read_curve(fields, source, section, "TargetBrightness.Loop")?;
+        if !color && start.is_none() && repeat.is_none() {
+            return Ok(None);
+        }
+        if start.is_some() && repeat.is_none() {
+            return Err(diagnostic(
+                source,
+                section,
+                line,
+                "TargetBrightness.Start requires TargetBrightness.Loop",
+            ));
+        }
+        let index = u16::try_from(output.len() + 1)
+            .map_err(|_| diagnostic(source, section, line, "too many target tints"))?;
+        output.push(Self {
+            mask,
+            envelope: repeat.map(|repeat| Envelope {
+                start,
+                repeat,
+                end: None,
+            }),
+        });
+        Ok(std::num::NonZeroU16::new(index))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Envelope {
     start: Option<Curve>,
     repeat: Curve,
@@ -200,7 +269,10 @@ impl Envelope {
         {
             return end.sample(end.duration() - left);
         }
-        let mut age = total.saturating_sub(left);
+        self.at_age(total.saturating_sub(left))
+    }
+
+    pub fn at_age(&self, mut age: u64) -> f32 {
         if let Some(start) = &self.start {
             if age < start.duration() {
                 return start.sample(age);
@@ -211,7 +283,7 @@ impl Envelope {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Curve(Vec<(u16, f32)>);
 impl Curve {
     fn parse(input: &str) -> Option<Self> {

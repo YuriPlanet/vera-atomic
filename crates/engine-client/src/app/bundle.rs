@@ -3,7 +3,7 @@
 
 //! Self-contained, application-owned snapshot of a projected simulation map.
 
-use crate::app::session::{RuleLayerFile, compile_demo_rules};
+use crate::app::session::{RuleLayerFile, compile_scenario_rules};
 use engine_map::{
     CellCoord, NodeIndex, StaticMap, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode, TerrainCell,
 };
@@ -251,7 +251,7 @@ pub(crate) fn decode_map(bytes: &[u8]) -> io::Result<StaticMap> {
 /// Verify rules, initial scene, map identity and every recorded frame without assets.
 pub fn verify(directory: &Path) -> io::Result<Vec<u64>> {
     let layer = RuleLayerFile::read(&directory.join("runtime.vrules"))?;
-    let rules = compile_demo_rules(Some(&layer))?.rules;
+    let rules = compile_scenario_rules(Some(&layer))?.rules;
     let replay = Replay::read_file(directory.join("session.vareplay"))?;
     let file = fs::File::open(directory.join("map.vamap"))?;
     if file.metadata()?.len() > LIMIT as u64 {

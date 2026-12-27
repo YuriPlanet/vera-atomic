@@ -323,6 +323,54 @@ impl DataLinks {
 }
 
 impl Sim {
+    /// Avoid a second snapshot walk when no shared endpoints can exist.
+    pub fn has_link_sources(&self) -> bool {
+        !self.entities.data_links.sources.slots.is_empty()
+    }
+
+    /// Publish a visible, current source → target pair only while a live,
+    /// same-owner dependent carries the same committed aim. The dependent's
+    /// identity, location, resource counters and order stay private. The caller
+    /// binds the relation explicitly and still resolves both ends in its frame.
+    pub fn shared_aim_target(
+        &self,
+        viewer: Option<HouseId>,
+        source: EntityId,
+        link: DataLinkId,
+        budget: &mut usize,
+    ) -> Option<EntityId> {
+        let actor = self.registry.get(source)?;
+        let owner = self.owner_slot(actor)?;
+        let target = match self.force_attack_target(actor) {
+            Some(order) => order.entity()?,
+            None => self.live_combat_target(actor)?,
+        };
+        if !self.is_alive_slot(target) || !self.is_spatial(actor) || !self.is_spatial(target) {
+            return None;
+        }
+        let children = self.entities.data_links.sources.get(actor.slot)?;
+        *budget = budget.checked_sub(children.len())?;
+        if !self.spatial_links(actor).any(|(other, relation)| {
+            relation == link
+                && self.owner_slot(other) == Some(owner)
+                && self
+                    .force_attack_target(other)
+                    .and_then(|order| order.entity())
+                    == Some(target)
+        }) {
+            return None;
+        }
+        if let Some(observer) = viewer {
+            for endpoint in [actor, target] {
+                let access = self.access_for_slot(observer, endpoint, budget).ok()?;
+                if !access.visible || !access.identified {
+                    return None;
+                }
+            }
+        }
+        self.registry.id(target)
+    }
+
     /// Keep may retain a modifier after loss, but never grants the old slot
     /// authority over a new occupant. Each link belongs to the child's birth.
     pub(crate) fn active_link_source(
@@ -338,7 +386,25 @@ impl Sim {
         self.is_alive_slot(link.source).then_some(link.source)
     }
 
-    /// The reverse index is swap-removed, so it must never define effect order.
+    /// The reverse index is swap-removed. Consumers must aggregate or sort
+    /// the result before using it to order effects.
+    pub(crate) fn spatial_links(
+        &self,
+        source: SlotHandle,
+    ) -> impl Iterator<Item = (SlotHandle, DataLinkId)> + '_ {
+        let links = &self.entities.data_links;
+        links
+            .sources
+            .get(source.slot)
+            .into_iter()
+            .flatten()
+            .filter_map(move |&(child, index)| {
+                let link = links.children.get(child.slot)?.links.get(index)?;
+                (link.source == source && link.active && self.position_slot(child).is_some())
+                    .then_some((child, link.id))
+            })
+    }
+
     pub(crate) fn spatial_link_targets(
         &self,
         source: SlotHandle,
@@ -350,20 +416,10 @@ impl Sim {
             return Some(Vec::new());
         };
         *remaining = remaining.checked_sub(refs.len())?;
-        let mut members = Vec::new();
-        for &(child, index) in refs {
-            if let Some(link) = links
-                .children
-                .get(child.slot)
-                .and_then(|c| c.links.get(index))
-                && link.id == id
-                && link.source == source
-                && link.active
-                && self.position_slot(child).is_some()
-            {
-                members.push(child);
-            }
-        }
+        let mut members: Vec<_> = self
+            .spatial_links(source)
+            .filter_map(|(child, kind)| (kind == id).then_some(child))
+            .collect();
         members.sort_unstable_by_key(|child| child.slot);
         members.dedup();
         Some(members)
@@ -508,6 +564,10 @@ impl Sim {
         }
         let house = self.entities.owners[child.slot as usize];
         self.house_tags.change(house, tag, present);
+        if let Some(w) = &mut self.watches {
+            w.owned(house, tag);
+            w.tag(SlotTarget::Entity(child), tag);
+        }
         self.auto_production.wake_tag(house, tag);
         let position = self.entities.positions[child.slot as usize];
         let indexed = self.is_spatial(child);

@@ -9,18 +9,68 @@ pub(super) enum Alert {
     Combat,
     Base,
     Collector,
+    AlliedBase,
+    Detected,
 }
-pub(super) fn attack_class(rules: &engine_schema::Rules, template: u32) -> Alert {
-    let Some(def) = rules.templates().get(template as usize) else {
-        return Alert::Combat;
-    };
-    if def.route_cycle.is_some() {
+
+pub(super) fn attack_class(
+    rules: &engine_schema::Rules,
+    template: u32,
+    allied: bool,
+    style: Option<&crate::visuals::TacticalStyle>,
+) -> Option<Alert> {
+    let def = rules.templates().get(template as usize)?;
+    let building = def.locomotor.is_none() && !def.footprint.is_empty();
+    if allied {
+        return building.then_some(Alert::AlliedBase);
+    }
+    let collector = style
+        .filter(|s| !s.collector_templates.is_empty())
+        .map_or_else(
+            || def.route_cycle.is_some(),
+            |s| s.collector_templates.contains(&template),
+        );
+    Some(if collector {
         Alert::Collector
-    } else if def.locomotor.is_none() && !def.footprint.is_empty() {
+    } else if building {
         Alert::Base
     } else {
         Alert::Combat
-    }
+    })
+}
+
+/// Consult tags only for authorized, visible entities in the listener's snapshot.
+pub(super) fn sensed_contact(
+    host: &crate::session::SessionHost,
+    frame: &RenderFramePacket,
+    e: &engine_render_proto::Entity,
+) -> bool {
+    let Some(tag) = host
+        .rules()
+        .templates()
+        .get(e.template_id as usize)
+        .and_then(|d| d.visibility_hidden_tag)
+    else {
+        return false;
+    };
+    frame.observer == Some(LOCAL_HOUSE.0)
+        && frame.radar_enabled
+        && !e.blueprint_pending
+        && e.identity.known_house().is_some_and(|owner| {
+            host.sim()
+                .houses_are_allied(LOCAL_HOUSE, engine_sim::HouseId(owner))
+                == Some(false)
+        })
+        && super::minimap::point_visible(
+            frame.fog.as_ref(),
+            engine_render_proto::fx::Point {
+                x: e.x,
+                y: e.y,
+                z: e.z,
+            },
+        )
+        && engine_sim::EntityId::from_wire(e.handle.0)
+            .is_some_and(|id| host.sim().has_tag(engine_sim::ScopeTarget::Entity(id), tag))
 }
 
 const PRESENTATION_HZ: f32 = 15.;
@@ -324,7 +374,7 @@ impl App {
                 &self.previous_frame,
                 &self.frame,
                 &[],
-                Instant::now(),
+                self.visuals.config().and_then(|cfg| cfg.tactical.as_ref()),
             );
             if !extra.is_empty() {
                 self.play_audio(&[], &extra);
@@ -333,91 +383,184 @@ impl App {
     }
 
     pub(super) fn tactical_events(&mut self, cues: &[Cue]) -> Vec<Cue> {
-        if self.frame.observer != self.previous_frame.observer
-            || self.frame.observer.is_some_and(|o| o != LOCAL_HOUSE.0)
-        {
-            self.controls.events = Default::default();
-            return Vec::new();
-        }
         let style = self.visuals.config().and_then(|cfg| cfg.tactical.as_ref());
-        let mut before = None;
-        let mut events = Vec::new();
-        for &cue in cues {
-            let (id, p) = match cue.kind {
-                CueKind::UnitProduced { entity, pose, .. }
-                | CueKind::BlueprintPlaced { entity, pose, .. }
-                | CueKind::EntityDestroyed {
-                    entity,
-                    pose: Some(pose),
-                    ..
-                }
-                | CueKind::DamageApplied {
-                    hit:
-                        engine_render_proto::fx::Hit {
-                            environmental: false,
-                            ..
-                        },
-                    entity,
-                    pose: Some(pose),
-                    ..
-                } => (entity, pose.position),
-                CueKind::WeaponFired {
-                    source,
-                    source_pose,
-                    ..
-                } => (source, source_pose.position),
-                _ => continue,
-            };
-            let Some(handle) = EntityId::from_wire(id.0) else {
-                continue;
-            };
-            let owned = self.session.host.sim().owner(handle).map_or_else(
-                || {
-                    before
-                        .get_or_insert_with(|| {
-                            self.previous_frame
-                                .entities
-                                .iter()
-                                .filter(|e| e.house == LOCAL_HOUSE.0 && !e.blueprint_pending)
-                                .map(|e| e.handle)
-                                .collect::<std::collections::HashSet<_>>()
-                        })
-                        .contains(&id)
-                },
-                |o| o == LOCAL_HOUSE,
-            );
-            if !owned || !super::minimap::point_visible(self.frame.fog.as_ref(), p) {
-                continue;
-            }
-            if let Some(s) = style {
-                let alert = match cue.kind {
-                    CueKind::DamageApplied { template, .. } => {
-                        Some(attack_class(self.session.host.rules(), template))
-                    }
-                    CueKind::WeaponFired { .. } => Some(Alert::Combat),
-                    _ => None,
-                };
-                if let Some(class) = alert
-                    && !self.controls.events.accept(
-                        cue.frame,
-                        class,
-                        [(p.x >> 32) as i32, (p.y >> 32) as i32],
-                        s.suppress_ticks,
-                        s.radius,
-                    )
-                {
-                    continue;
-                }
-            }
-            if style.is_none_or(|s| s.removals.accepts(&cue.kind))
-                && self.session.host.sim().is_blueprint_pending(handle) != Some(true)
+        let viewport = self.camera.as_ref().map(|c| {
+            (
+                c,
+                self.hud_layout()
+                    .map_or([0., 0., c.size[0], c.size[1]], |l| l.tactical),
+            )
+        });
+        let events = collect_events(
+            &mut self.controls.events,
+            &self.previous_frame,
+            &self.frame,
+            self.session.host.rules(),
+            style,
+            viewport,
+            cues,
+        );
+        if let Some(map) = &mut self.minimap {
+            map.observe_events(self.frame.frame, &events, &self.frame, style);
+            if self.frame.observer == self.previous_frame.observer
+                && let Some(style) = style
             {
-                self.controls.events.push(project_point(p));
+                map.observe_signals(
+                    &mut self.controls.events,
+                    &self.session.host,
+                    &self.frame,
+                    style,
+                );
             }
-            events.push(cue);
         }
         events
     }
+}
+
+/// The session already restricted cues to this observer. Ordinary combat
+/// notifications additionally require control of the affected unit. Emissions
+/// are public at a visible point and opt into location history and radar separately.
+pub(super) fn collect_events(
+    history: &mut controls::EventHistory,
+    previous: &RenderFramePacket,
+    frame: &RenderFramePacket,
+    rules: &engine_schema::Rules,
+    style: Option<&crate::visuals::TacticalStyle>,
+    viewport: Option<(&Camera, [f32; 4])>,
+    cues: &[Cue],
+) -> Vec<Cue> {
+    if frame.observer != previous.observer
+        || frame.observer.is_some_and(|o| o != LOCAL_HOUSE.0)
+        || frame
+            .fog
+            .as_ref()
+            .is_some_and(|view| Some(view.observer) != frame.observer)
+    {
+        *history = Default::default();
+        return Vec::new();
+    }
+    let owners = |packet: &engine_render_proto::RenderFramePacket| {
+        packet
+            .entities
+            .iter()
+            .map(|e| {
+                (
+                    e.handle,
+                    (e.identity.controlled_by(LOCAL_HOUSE.0), e.blueprint_pending),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let (mut before, mut current) = (None, None);
+    let mut events = Vec::new();
+    for &cue in cues {
+        if let CueKind::Emitted { template, pose, .. } = cue.kind {
+            if let Some(style) = style
+                && super::minimap::point_visible(frame.fog.as_ref(), pose.position)
+            {
+                if style.locate_events.contains(&template) {
+                    history.push(project_point(pose.position));
+                }
+                if style.radar_events.contains(&template) {
+                    events.push(cue);
+                }
+            }
+            continue;
+        }
+        let (id, p) = match cue.kind {
+            CueKind::UnitProduced { entity, pose, .. }
+            | CueKind::BlueprintPlaced { entity, pose, .. }
+            | CueKind::EntityDestroyed {
+                entity,
+                pose: Some(pose),
+                ..
+            } => (entity, pose.position),
+            CueKind::DamageApplied {
+                hit,
+                entity,
+                pose: Some(pose),
+                ..
+            } if hit.alerts_owner || hit.alerts_ally => (entity, pose.position),
+            CueKind::WeaponFired {
+                source,
+                source_pose,
+                ..
+            } => (source, source_pose.position),
+            _ => continue,
+        };
+        // A lethal hit and removal can share a frame. Prefer the live
+        // disclosure (including an ownership change), then the last
+        // authorized owner for already removed, fielded objects.
+        let Some(&(owned, pending)) = current
+            .get_or_insert_with(|| owners(frame))
+            .get(&id)
+            .or_else(|| {
+                before
+                    .get_or_insert_with(|| owners(previous))
+                    .get(&id)
+                    .filter(|(_, pending)| !pending)
+            })
+        else {
+            continue;
+        };
+        let allied = matches!(cue.kind, CueKind::DamageApplied { hit, .. } if hit.alerts_ally && !hit.alerts_owner);
+        if owned == allied
+            || (allied && pending)
+            || !super::minimap::point_visible(frame.fog.as_ref(), p)
+        {
+            continue;
+        }
+        if let Some(s) = style {
+            let alert = match cue.kind {
+                CueKind::DamageApplied { template, .. } => {
+                    let Some(class) = attack_class(rules, template, allied, style) else {
+                        continue;
+                    };
+                    match class {
+                        Alert::Combat => {
+                            let Some((camera, rect)) = viewport else {
+                                continue;
+                            };
+                            if pending
+                                || !history.accept_offscreen_hit(
+                                    cue.frame,
+                                    s.combat_alert_interval,
+                                    camera.screen(project_point(p)),
+                                    rect,
+                                )
+                            {
+                                continue;
+                            }
+                            None
+                        }
+                        class => Some(class),
+                    }
+                }
+                CueKind::WeaponFired { .. } => Some(Alert::Combat),
+                _ => None,
+            };
+            if let Some(class) = alert
+                && !history.accept(
+                    cue.frame,
+                    class,
+                    [(p.x >> 32) as i32, (p.y >> 32) as i32],
+                    if matches!(class, Alert::Base | Alert::AlliedBase) {
+                        s.base_suppress_ticks
+                    } else {
+                        s.suppress_ticks
+                    },
+                    s.radius,
+                )
+            {
+                continue;
+            }
+        }
+        if !pending && style.is_none_or(|s| s.removals.accepts(&cue.kind)) {
+            history.push(project_point(p));
+        }
+        events.push(cue);
+    }
+    events
 }
 
 fn radar_drag_allowed(previously_disabled: bool, disabled_now: bool, radar_enabled: bool) -> bool {

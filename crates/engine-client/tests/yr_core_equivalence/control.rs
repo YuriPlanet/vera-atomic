@@ -19,10 +19,15 @@ fn single_controller_returns_a_live_vehicle_and_rejects_immune_units() {
         assert!(find(&sim, &s, "BRUTE").is_empty());
         let vehicle = unit(&sim, &s, "AMCV");
         request(&mut sim, &s, vehicle, "Deploy");
-        assert_eq!(sim.template(vehicle), s.template("AMCV"));
+        let yard = unit(&sim, &s, "GACNST");
+        assert!(sim.owner_bound(yard));
+        assert_eq!(sim.owner_link_count(source), 1);
+        // A controlled vehicle may deploy, but may not repack its yard.
+        request(&mut sim, &s, yard, "RepackAllied");
+        assert!(sim.is_alive(yard));
         sim.step(&[Command::Despawn { entity: source }]).unwrap();
-        assert_eq!(sim.owner(vehicle), Some(HouseId(1)));
-        assert!(!sim.owner_bound(vehicle));
+        assert_eq!(sim.owner(yard), Some(HouseId(1)));
+        assert!(!sim.owner_bound(yard));
     }
 }
 
@@ -83,7 +88,12 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
     for input in inputs() {
         let (mut sim, s) = match_with(input, 0, 10000, &[]);
         let rival = HouseId(1);
-        sim.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]).unwrap();
+        // The rival must survive losing its borrowed factory in a short game.
+        sim.step(&[
+            spawn(&s, PLAYER, "AMCV", 11, 11),
+            spawn(&s, rival, "PCV", 45, 35),
+        ])
+        .unwrap();
         let mcv = unit(&sim, &s, "AMCV");
         request(&mut sim, &s, mcv, "Deploy");
         for (name, x, y) in [("GAPOWR", 15, 10), ("GAWEAP", 10, 5)] {
@@ -104,7 +114,13 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
             .entities()
             .find(|&id| sim.template(id) == s.template("YURIPR"))
             .unwrap();
-        tick(&mut sim, 12);
+        sim.step(&[Command::Attack {
+            house: rival,
+            entities: vec![source],
+            target: factory,
+        }])
+        .unwrap();
+        tick(&mut sim, 11);
         assert_eq!(sim.owner(factory), Some(rival), "{:?}", sim.diagnostics());
         assert_eq!(sim.owner_link_count(source), 1);
         while sim.frame() < finish + 39 {
@@ -136,17 +152,20 @@ fn both_pulses_exclude_friendlies_and_only_the_strong_one_damages_armor() {
         ])
         .unwrap();
         let source = unit(&sim, &s, name);
+        let infantry = unit(&sim, &s, "GI");
+        request(&mut sim, &s, infantry, "GIDeploy");
         tick(&mut sim, 10);
+        let ally = unit(&sim, &s, "GI_Deployed");
         let other = sim
             .entities()
             .find(|&id| sim.owner(id) == Some(HouseId(1)))
             .unwrap();
         // The infantry subcell offset participates in the 85% edge falloff.
         let health = sim.health(other).unwrap().0;
-        let ally = unit(&sim, &s, "GI");
-        let old = sim.health(ally);
+        assert_eq!(sim.owner(ally), Some(PLAYER));
+        let old = sim.health(ally).unwrap();
         request(&mut sim, &s, source, ability);
-        assert_eq!(sim.health(ally), old);
+        assert_eq!(sim.health(ally), Some(old));
         assert_eq!(
             sim.health(other).unwrap().0,
             health - loss,
@@ -348,5 +367,123 @@ fn dropping_links_before_the_overload_deadline_uses_the_remaining_band() {
     for &id in &victims[4..] {
         assert_eq!(m.sims[0].owner(id), Some(HouseId(1)));
         assert!(!m.sims[0].owner_bound(id));
+    }
+}
+
+#[test]
+fn all_yards_keep_the_lease_on_deploy_and_require_release_before_repack() {
+    let paths = inputs();
+    let s = paths[0].symbols.clone();
+    for (mcv, deploy, yard, repack) in [
+        ("AMCV", "Deploy", "GACNST", "RepackAllied"),
+        ("SMCV", "DeploySoviet", "NACNST", "RepackSoviet"),
+        ("PCV", "DeployYard", "YACNST", "RepackYard"),
+    ] {
+        let mut m = Match {
+            sims: paths.clone().map(new_match),
+            frame: 0,
+        };
+        let original = HouseId(1);
+        m.step(&[
+            spawn(&s, PLAYER, "YURI", 12, 12),
+            spawn(&s, original, mcv, 15, 12),
+            spawn(&s, original, "E2", 29, 27),
+            spawn(&s, PLAYER, "GI", 2, 2),
+        ]);
+        let source = unit(&m.sims[0], &s, "YURI");
+        m.until(12);
+        let change = |house: HouseId, caster: EntityId, action: &str| Command::RequestAbility {
+            caster: caster.into(),
+            house,
+            ability: s.ability(action).unwrap(),
+        };
+        let held = unit(&m.sims[0], &s, mcv);
+        assert!(m.sims[0].owner_bound(held), "{mcv}");
+        m.step(&[change(PLAYER, held, deploy)]);
+        let building = unit(&m.sims[0], &s, yard);
+        assert!(!m.sims[0].is_alive(held));
+        m.step(&[change(PLAYER, building, repack)]);
+        assert_eq!(m.sims[0].owner(building), Some(PLAYER));
+        assert!(m.sims[0].owner_bound(building));
+        assert_eq!(m.sims[0].owner_link_count(source), 1);
+        m.step(&[Command::Despawn { entity: source }]);
+        assert_eq!(m.sims[0].owner(building), Some(original));
+        assert!(!m.sims[0].owner_bound(building));
+        m.step(&[change(original, building, repack)]);
+        assert!(!m.sims[0].is_alive(building), "{yard}");
+        assert!(
+            m.sims[0]
+                .entities()
+                .any(|id| m.sims[0].template(id) == s.template(mcv)
+                    && m.sims[0].owner(id) == Some(original)
+                    && !m.sims[0].owner_bound(id))
+        );
+    }
+}
+
+#[test]
+fn lease_grace_is_for_former_allies_and_does_not_restart_at_deployment() {
+    // The standard unarmed yard is exempt even after the grace period.
+    // Isolate the lease clock for the same transformation with only neutral
+    // owners exempt, without changing its weapons or its control effects.
+    for (paths, exempt) in [
+        (inputs(), true),
+        (
+            overlays::compile_scenario(IniLayer {
+                name: "testing/lease-exemption.ini",
+                text: "[Diplomacy]\nAutoTargetExemptTag=NeutralHouse\n",
+            }),
+            false,
+        ),
+    ] {
+        let s = paths[0].symbols.clone();
+        let original = HouseId(1);
+        let bystander = HouseId(2);
+        let access = |m: &Match, observer, id| {
+            let v = m.sims[0]
+                .visibility_access(observer, id, &mut 4096)
+                .unwrap();
+            assert!(
+                v.visible && v.identified && v.manual_attack,
+                "frame {} {observer:?} {v:?}",
+                m.frame
+            );
+            v.auto_attack
+        };
+        let mut m = Match {
+            sims: paths.map(new_match),
+            frame: 0,
+        };
+        m.step(&[
+            spawn(&s, PLAYER, "YURI", 12, 12),
+            spawn(&s, original, "AMCV", 15, 12),
+            spawn(&s, original, "SMCV", 18, 11),
+            spawn(&s, bystander, "PCV", 14, 15),
+        ]);
+        while m.frame < 10 && !m.sims[0].entities().any(|id| m.sims[0].owner_bound(id)) {
+            m.step(&[]);
+        }
+        let held = unit(&m.sims[0], &s, "AMCV");
+        let since = m.frame;
+        assert!(!access(&m, original, held));
+        assert!(access(&m, bystander, held));
+        m.step(&[Command::RequestAbility {
+            house: PLAYER,
+            caster: held.into(),
+            ability: s.ability("Deploy").unwrap(),
+        }]);
+        let yard = unit(&m.sims[0], &s, "GACNST");
+        assert!(!access(&m, original, yard));
+        assert_eq!(access(&m, bystander, yard), !exempt);
+        m.step(&[Command::SetAlliance {
+            house: bystander,
+            alliance: 5,
+        }]);
+        assert!(!access(&m, bystander, yard));
+        m.until(since + 14);
+        assert!(!access(&m, original, yard));
+        m.step(&[]);
+        assert_eq!(access(&m, original, yard), !exempt);
+        assert_eq!(access(&m, bystander, yard), !exempt);
     }
 }

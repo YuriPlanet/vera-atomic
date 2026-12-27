@@ -16,8 +16,10 @@ use crate::{
     },
 };
 use engine_sim::ScopeTarget;
+mod marks;
 
 pub(super) struct Focus<'a> {
+    pub(super) health_numbers: bool,
     pub selected: &'a BTreeSet<Handle>,
     pub(super) hover: Option<Handle>,
     pub(super) groups: &'a ControlGroups,
@@ -34,6 +36,7 @@ impl Focus<'_> {
         sprites: &SpriteScene,
     ) {
         let mut hud = Hud {
+            health_numbers: self.health_numbers,
             style: scene.config().unwrap().tactical.as_ref().unwrap(),
             frame,
             groups: self.groups,
@@ -46,6 +49,7 @@ impl Focus<'_> {
             camera,
             &hud,
             Orders {
+                scene,
                 sim: host.sim(),
                 terrain: index,
                 selection: self.selected,
@@ -105,6 +109,7 @@ fn retail_skirmish_unit_group_rank_and_cargo() {
         let pixels = w.render_focus(
             true,
             Some(Focus {
+                health_numbers: false,
                 selected: &BTreeSet::from([member]),
                 hover: None,
                 groups: &team,
@@ -209,6 +214,7 @@ fn check_status(w: &mut World, unit: EntityId, rank_name: &str, slots: u8, group
             let pixels = w.render_focus(
                 true,
                 Some(Focus {
+                    health_numbers: false,
                     selected,
                     hover,
                     groups,
@@ -227,6 +233,7 @@ fn check_status(w: &mut World, unit: EntityId, rank_name: &str, slots: u8, group
         let unranked = w.render_focus(
             true,
             Some(Focus {
+                health_numbers: false,
                 selected: &sel,
                 hover: None,
                 groups: &team,
@@ -235,6 +242,7 @@ fn check_status(w: &mut World, unit: EntityId, rank_name: &str, slots: u8, group
         let unranked_idle = w.render_focus(
             true,
             Some(Focus {
+                health_numbers: false,
                 selected: &empty,
                 hover: None,
                 groups: &team,
@@ -451,6 +459,7 @@ fn review_rows(w: &mut World) {
         let pixels = w.render_focus(
             true,
             Some(Focus {
+                health_numbers: false,
                 selected: &BTreeSet::from([member]),
                 hover: None,
                 groups: &ControlGroups::default(),
@@ -483,6 +492,7 @@ fn review_structure(w: &mut World, member: Handle, group: &str, rows: i32, rise:
         let pixels = w.render_focus(
             true,
             Some(Focus {
+                health_numbers: false,
                 selected: &selected,
                 hover,
                 groups: &ControlGroups::with_number(member, 0),

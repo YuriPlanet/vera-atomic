@@ -231,3 +231,79 @@ fn landing_and_managed_strafe_share_the_same_clock_on_all_three_paths() {
     assert!(launches > 0);
     assert!(sim.health(target).unwrap().0 < hp);
 }
+
+#[test]
+fn vertical_lift_reads_five_cells_ahead_and_can_ignore_roofs_on_all_three_paths() {
+    let inputs = inputs();
+    let symbols = inputs[0].symbols.clone();
+    let rules = &inputs[0].rules;
+    let template = |name: &str| &rules.entities[symbols.template(name).unwrap().0 as usize];
+    use engine_schema::ClearanceSource::{Occupied, Surface};
+    for (name, source, climb) in [
+        ("JUMPJET", Occupied, 20),
+        ("SHAD", Occupied, 10),
+        ("HIND", Occupied, 50),
+        ("ZEP", Occupied, 6),
+        ("SCHP", Occupied, 10),
+        ("DISK", Surface, 8),
+    ] {
+        let flight = &rules.locomotors[template(name).locomotor.unwrap().0 as usize];
+        let probe = flight.response.lookahead.unwrap();
+        assert_eq!((probe.steps, probe.source), (5, source), "{name}");
+        assert_eq!(
+            flight.vector_motion.as_ref().unwrap().lift_rate,
+            i64::from(climb) << 24
+        );
+    }
+    let roof = engine_math::TERRAIN_LEVEL_Q32 * 4;
+    assert_eq!(template("GACNST").collision_height, roof);
+    let mut game = Match {
+        sims: inputs.map(new_match),
+        frame: 0,
+    };
+    game.sims[1].set_presentation_enabled(true);
+    let house = HouseId(0);
+    game.step(&[
+        spawn(&symbols, house, "GACNST", 6, 2),
+        spawn(&symbols, house, "ZEP", 1, 3),
+        spawn(&symbols, house, "DISK", 1, 4),
+    ]);
+    let find = |name: &str| {
+        game.sims[0]
+            .entities()
+            .find(|&id| game.sims[0].template(id) == symbols.template(name))
+            .unwrap()
+    };
+    let (airship, disk) = (find("ZEP"), find("DISK"));
+    let pose = |sim: &Sim, id| sim.spatial_pose(id).unwrap();
+    let before = pose(&game.sims[0], airship);
+    let fly = |id, y| Command::Move {
+        house,
+        entities: vec![id],
+        target: CellCoord { x: 16, y },
+        append: false,
+    };
+    game.step(&[fly(airship, 3), fly(disk, 4)]);
+    let climb = 6_i64 << 24;
+    assert_eq!(
+        pose(&game.sims[0], airship).z.to_bits(),
+        before.z.to_bits() + climb
+    );
+    let mut previous = before.position.x;
+    for _ in 0..80 {
+        let ascent = pose(&game.sims[0], airship);
+        assert!(
+            ascent.position.x > previous,
+            "climb cut out on tick {}",
+            game.frame
+        );
+        previous = ascent.position.x;
+        assert_eq!(pose(&game.sims[0], disk).z, before.z);
+        game.step(&[]);
+    }
+    assert_eq!(
+        pose(&game.sims[0], airship).z.to_bits(),
+        before.z.to_bits() + roof
+    );
+    assert!(pose(&game.sims[0], disk).position.cell_floor().x >= 6);
+}

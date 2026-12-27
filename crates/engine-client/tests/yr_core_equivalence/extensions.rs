@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+
+static DRIVERS: LazyLock<[Compilation; 3]> = LazyLock::new(|| profile_inputs(&["drivers"]));
+static FENCE: LazyLock<[Compilation; 3]> = LazyLock::new(|| profile_inputs(&["fence"]));
+
 fn cast(sim: &mut Sim, s: &Symbols, who: EntityId, skill: &str, target: EntityId) {
     request(sim, s, who, skill);
     if let Some(cast) = sim.cast_sessions(who).first().map(|c| c.id) {
@@ -17,10 +21,12 @@ fn cast(sim: &mut Sim, s: &Symbols, who: EntityId, skill: &str, target: EntityId
 }
 #[test]
 fn driver_changes_revoke_the_old_controller_and_allow_recovery() {
-    for input in profile_inputs(&["drivers"]) {
-        let (mut sim, s) = match_with_houses(input, 0, 0, &[], true);
+    for input in DRIVERS.iter() {
+        let (mut sim, s) = match_with_houses(input.clone(), 0, 0, &[], true);
         sim.step(&[
             spawn(&s, HouseId(2), "NeutralMarker", 1, 1),
+            spawn(&s, PLAYER, "AMCV", 40, 30),
+            spawn(&s, HouseId(1), "SMCV", 40, 35),
             spawn(&s, HouseId(1), "HTNK", 10, 10),
             spawn(&s, PLAYER, "ENGINEER", 11, 10),
         ])
@@ -57,8 +63,7 @@ fn driver_changes_revoke_the_old_controller_and_allow_recovery() {
 #[test]
 fn tagged_transfer_requires_one_receiver_and_two_thieves_cannot_claim_one_hull() {
     for (n, tank) in [(0, "GTNK"), (2, "LTNK")] {
-        let (mut sim, s) =
-            match_with_houses(profile_inputs(&["drivers"])[0].clone(), 0, 0, &[], true);
+        let (mut sim, s) = match_with_houses(DRIVERS[0].clone(), 0, 0, &[], true);
         for i in 0..n {
             sim.step(&[spawn(&s, HouseId(i + 1), "NeutralMarker", 1, 1)])
                 .unwrap();
@@ -148,8 +153,8 @@ fn guest_pair_is_not_in_the_tech_tree_and_drives_two_distinct_guns() {
 
 #[test]
 fn powered_links_close_over_occupants_then_retract_and_rebuild() {
-    for input in profile_inputs(&["fence"]) {
-        let (mut sim, s) = match_with_houses(input, 5, 10000, &[], true);
+    for input in FENCE.iter() {
+        let (mut sim, s) = match_with_houses(input.clone(), 5, 10000, &[], true);
         sim.step(&[spawn(&s, PLAYER, "NACNST", 9, 9)]).unwrap();
         let yard = unit(&sim, &s, "NACNST");
         build(&mut sim, &s, yard, "NAPOWR", 6, 9);
@@ -193,8 +198,7 @@ fn powered_links_close_over_occupants_then_retract_and_rebuild() {
 #[test]
 fn a_retracted_span_cannot_intercept_a_shell() {
     for closed in [false, true] {
-        let [input, ..] = profile_inputs(&["fence"]);
-        let (mut sim, s) = match_with_houses(input, 5, 10000, &[], true);
+        let (mut sim, s) = match_with_houses(FENCE[0].clone(), 5, 10000, &[], true);
         sim.step(&[spawn(&s, PLAYER, "NACNST", 9, 9)]).unwrap();
         let yard = unit(&sim, &s, "NACNST");
         build(&mut sim, &s, yard, "NAPOWR", 6, 9);

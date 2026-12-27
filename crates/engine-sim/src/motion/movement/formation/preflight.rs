@@ -5,12 +5,94 @@
 use super::*;
 
 impl Sim {
+    /// A terminal approach can enter the destination footprint, never an
+    /// unrelated lease. Keep the last free lease for interruption or retreat.
+    pub(crate) fn entry_crossing_allowed(
+        &self,
+        actor: SlotHandle,
+        target: SlotHandle,
+        from: CellCoord,
+        goal: CellCoord,
+    ) -> bool {
+        if from == goal
+            || from.x.abs_diff(goal.x) > 1
+            || from.y.abs_diff(goal.y) > 1
+            || self.movement.occupant(goal) != Some(target)
+        {
+            return false;
+        }
+        let Some(map) = self.map.as_ref() else {
+            return false;
+        };
+        let Some(loco) = self
+            .effective_ground_locomotor(actor)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+        else {
+            return false;
+        };
+        if loco.mode != Some(engine_schema::LocomotorMode::Ground)
+            || loco.speed_per_tick.is_none_or(|n| n <= 0)
+            || self.combined_modifier(actor, engine_schema::ModifierKind::MoveSpeed) <= 0
+        {
+            return false;
+        }
+        straight::open_cross_configured(
+            map,
+            from,
+            goal,
+            loco.surfaces.0,
+            &loco.speed_by_land,
+            (loco.nav_clearance, self.rules.pathfinding.corner_mode),
+            |c| c != goal && self.movement.cell_occupied(c),
+        )
+    }
+
+    pub(crate) fn entry_route_valid(
+        &self,
+        actor: SlotHandle,
+        target: SlotHandle,
+        goal: CellCoord,
+    ) -> bool {
+        let [Some(origin), None] = self.movement.entity_leases(actor) else {
+            return false;
+        };
+        self.movement.units.get(actor.slot).is_some()
+            && origin.surface.0 == 0
+            && self.entry_crossing_allowed(actor, target, origin.cell, goal)
+    }
+
+    pub(crate) fn entry_in_progress(&self, actor: SlotHandle) -> bool {
+        self.movement.units.get(actor.slot).is_some_and(|unit| {
+            unit.straight()
+                && unit
+                    .orders
+                    .front()
+                    .is_some_and(|order| order.kind == OrderKind::Stopping)
+        })
+    }
     /// Cast approaches require a reachable cell, not merely a free endpoint.
     /// Probe in caller-sorted order with one budget for all alternatives.
     pub(crate) fn approach_destination(
         &mut self,
         actor: SlotHandle,
         start: CellCoord,
+        candidates: Vec<(u64, i32, i32)>,
+    ) -> Result<Option<CellCoord>, ()> {
+        self.approach_on_surface(
+            actor,
+            start,
+            engine_map::SurfaceId(self.entities.surfaces[actor.slot as usize]),
+            candidates,
+        )
+    }
+
+    pub(crate) fn approach_on_surface(
+        &mut self,
+        actor: SlotHandle,
+        start: CellCoord,
+        destination: engine_map::SurfaceId,
         candidates: Vec<(u64, i32, i32)>,
     ) -> Result<Option<CellCoord>, ()> {
         use crate::search::{SearchFailure, SearchProfile, SearchWorkspace};
@@ -29,7 +111,10 @@ impl Sim {
             nav_clearance: loco.nav_clearance,
         };
         let surface = engine_map::SurfaceId(self.entities.surfaces[actor.slot as usize]);
-        let node = |cell| engine_map::SurfaceNode { cell, surface };
+        let origin = engine_map::SurfaceNode {
+            cell: start,
+            surface,
+        };
         let mut budget = self.area_work_remaining;
         let mut search = SearchWorkspace::default();
         let mut checks = 0;
@@ -38,8 +123,12 @@ impl Sim {
             for (_, x, y) in candidates {
                 let cell = CellCoord { x, y };
                 let mut claims = crate::topology::lease::LeaseTransaction::new(self, &[actor]);
+                let goal = engine_map::SurfaceNode {
+                    cell,
+                    surface: destination,
+                };
                 if self
-                    .preflight_destination(actor, cell, &mut claims, &mut budget, false)?
+                    .preflight_on_surface(actor, goal, &mut claims, &mut budget, false)?
                     .is_none()
                 {
                     continue;
@@ -48,7 +137,7 @@ impl Sim {
                     self,
                     &mut search,
                     actor,
-                    (node(start), node(cell), None),
+                    (origin, goal, None),
                     &profile,
                     (&mut budget, &mut checks, &mut scratch),
                 ) {
@@ -102,6 +191,24 @@ impl Sim {
         remaining: &mut usize,
         expand: bool,
     ) -> Result<Option<(CellCoord, Option<CellLease>)>, ()> {
+        if !self.is_alive_slot(entity) {
+            return Ok(None);
+        }
+        let target_node = engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]),
+            cell: target,
+        };
+        self.preflight_on_surface(entity, target_node, claims, remaining, expand)
+    }
+
+    fn preflight_on_surface(
+        &self,
+        entity: SlotHandle,
+        target_node: engine_map::SurfaceNode,
+        claims: &mut crate::topology::lease::LeaseTransaction<'_>,
+        remaining: &mut usize,
+        expand: bool,
+    ) -> Result<Option<(CellCoord, Option<CellLease>)>, ()> {
         let Some(map) = self.map.as_ref() else {
             return Ok(None);
         };
@@ -115,11 +222,8 @@ impl Sim {
         {
             return Ok(None);
         }
-        let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
-        let target_node = engine_map::SurfaceNode {
-            surface,
-            cell: target,
-        };
+        let surface = target_node.surface;
+        let target = target_node.cell;
         if (map.has_outside_playable_cells() && !self.path_cell_playable(entity, target_node))
             || !self.surface_enabled(target_node)
             || !map

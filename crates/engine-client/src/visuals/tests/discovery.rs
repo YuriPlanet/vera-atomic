@@ -5,18 +5,13 @@ use super::{
     Source, entity, rules, shp,
     voxel::{voxel_bytes, voxel_hva},
 };
+use crate::app::skirmish::pack::compiled_pack as skirmish_pack;
 use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
-use engine_schema::{Compilation, RuleSources, compile_ini, compile_layers};
+use engine_schema::{RuleSources, compile_ini, compile_layers};
 use std::{collections::BTreeMap, sync::Arc};
 
-fn skirmish_pack() -> Compilation {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/rules.ini");
-    let sources = RuleSources::read(&path).unwrap();
-    compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap()
-}
-
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
+mod cursors;
 mod roster;
 use roster::SKIRMISH_UNITS_AND_BUILDINGS;
 
@@ -143,29 +138,8 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             assert_eq!(visual.palette, palette);
             assert!(!visual.writes_depth);
         }
-        let clips = &config.cursors;
-        let ability_clip = |name: &str| {
-            let id = compiled.symbols.ability(name).unwrap();
-            &clips.clips[&config.ability_cursor(id).unwrap()]
-        };
-        for (name, start) in [("RepairBuilding", 170), ("EngineerRepair", 150)] {
-            let clip = ability_clip(name);
-            assert_eq!((clip.start, clip.frames), (start, 20));
-            assert_eq!(
-                [0, 63, 64, 1279, 1280].map(|ms| clip.frame(std::time::Duration::from_millis(ms))),
-                [start, start, start + 1, start + 19, start]
-            );
-        }
-        let repair = compiled.symbols.ability("RepairBuilding").unwrap().0;
-        assert_eq!(clips.clips[&clips.denied[&repair]].start, 190);
+        cursors::check(&config, &compiled.symbols, theater);
         let power = compiled.symbols.ability("TogglePower").unwrap();
-        let on = ability_clip("TogglePower");
-        assert_eq!((on.start, on.frames), (339, 1));
-        assert_eq!(clips.clips[&clips.denied[&power.0]].start, 384);
-        let disarm = ability_clip("DefuseBomb");
-        assert_eq!((disarm.start, disarm.frames), (369, 1));
-        assert_eq!(disarm.frame(std::time::Duration::from_secs(30)), 369);
-        assert_eq!(clips.clips.len(), 44);
         for (i, def) in compiled.rules.templates().iter().enumerate() {
             let marker = config
                 .layers(i as u32)
@@ -185,22 +159,10 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 assert!(!marker.pickable);
             }
         }
-        assert_eq!(
-            config.ability_cursor(compiled.symbols.ability("CaptureBuilding").unwrap()),
-            Some(crate::visuals::CursorState::Capture)
-        );
-        assert_eq!(config.insignia.badges.len(), 3);
+        assert_eq!(config.insignia.badges.len(), 2);
+        assert_eq!(config.insignia.cycles.len(), 1);
         assert!(config.insignia.owner_marks.iter().all(Option::is_some));
-        assert_eq!(config.insignia.pips.len(), 16 + 147);
-        for unit in ["CMIN", "HARV", "SLAV", "ORCA", "BEAG", "MIND", "YAPSYT"] {
-            assert!(
-                config
-                    .insignia
-                    .pips
-                    .contains_key(&compiled.symbols.template(unit).unwrap().0),
-                "{unit}"
-            );
-        }
+        roster::check_pip_coverage(&config, &compiled.symbols);
         assert_eq!(
             config.insignia.pips[&compiled.symbols.template("FV").unwrap().0].slots,
             1
@@ -307,6 +269,15 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             assert_eq!((p.empty, p.slots), (None, 1));
         }
         assert!(config.rally.is_some());
+        // The pack deliberately uses the standalone PSIWARN, not a cursor clip.
+        let feedback = config.tactical.as_ref().unwrap();
+        let impact = compiled.symbols.template("NukeBall").unwrap().0;
+        assert!(feedback.locate_events.contains(&impact));
+        assert!(!feedback.radar_events.contains(&impact));
+        let warning = feedback.impact_warning.as_ref().unwrap();
+        assert_eq!(warning.art.image, "psiwarn.shp");
+        assert_eq!(warning.art.palette, "anim.pal");
+        assert_eq!((warning.start, warning.frames, warning.ticks), (0, 15, 1));
         for name in SKIRMISH_UNITS_AND_BUILDINGS {
             let template = compiled.symbols.template(name).unwrap();
             assert!(config.definition(template.0).is_some(), "{theater} {name}");
@@ -359,36 +330,38 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                     .iter()
                     .filter(|&&i| config.animations.bindings[i].warhead.is_some())
                     .count(),
-                20
+                27
             );
         }
-        let virus = compiled
-            .symbols
-            .iter()
-            .find(|s| s.name == "Virus" && s.kind == engine_schema::RuleKind::Warhead)
-            .unwrap()
-            .id;
-        for (name, expected) in [
-            ("GI", Some("InfVirus")),
-            ("SENGINEER", Some("InfVirus")),
-            ("JUMPJET", Some("InfBlast")),
-            ("DOG", None),
-            ("ADOG", None),
-        ] {
-            let entity = compiled.symbols.template(name).unwrap().0;
-            let selected = config
-                .animations
-                .by_key
-                .get(&(
-                    crate::visuals::config::animations::Trigger::EntityDestroyed,
-                    entity,
-                ))
-                .into_iter()
-                .flatten()
-                .map(|&i| &config.animations.bindings[i])
-                .find(|b| b.replaces_body && b.warhead == Some(virus))
-                .map(|b| config.animations.clips[b.clips[0]].name.as_str());
-            assert_eq!(selected, expected, "{theater} {name}");
+        for cause in ["Virus", "VirusGas"] {
+            let virus = compiled
+                .symbols
+                .iter()
+                .find(|s| s.name == cause && s.kind == engine_schema::RuleKind::Warhead)
+                .unwrap()
+                .id;
+            for (name, expected) in [
+                ("GI", Some("InfVirus")),
+                ("SENGINEER", Some("InfVirus")),
+                ("JUMPJET", Some("InfBlast")),
+                ("DOG", None),
+                ("ADOG", None),
+            ] {
+                let entity = compiled.symbols.template(name).unwrap().0;
+                let selected = config
+                    .animations
+                    .by_key
+                    .get(&(
+                        crate::visuals::config::animations::Trigger::EntityDestroyed,
+                        entity,
+                    ))
+                    .into_iter()
+                    .flatten()
+                    .map(|&i| &config.animations.bindings[i])
+                    .find(|b| b.replaces_body && b.warhead == Some(virus))
+                    .map(|b| config.animations.clips[b.clips[0]].name.as_str());
+                assert_eq!(selected, expected, "{theater} {name} {cause}");
+            }
         }
         for (names, expected) in [
             (
@@ -453,9 +426,10 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             );
             if matches!(name, "GrizzlyShell" | "RhinoShell") {
                 let light = visual.light.unwrap();
-                let super::super::LightShape::Mask(curve) = light.shape else {
+                let super::super::LightShape::Mask { curve, color } = light.shape else {
                     panic!("expected contact mask")
                 };
+                assert_eq!(color, [255; 3]);
                 assert_eq!(light.ticks, 10);
                 assert_eq!(curve[2], if name == "RhinoShell" { 22 } else { 21 });
             } else {
@@ -513,9 +487,29 @@ fn spawn_colors_follow_dense_house_order() {
     assert_eq!([red.r, red.g, red.b], [154, 24, 24]);
     let local = *config.house_colors(1).unwrap();
     let ai = *config.house_colors(5).unwrap();
-    config.apply_house_color_indices(&[1, 5]);
+    let expected = [
+        [0xa2, 0x7c, 0xe9], // NeonBlue
+        [0x8f, 0xfa, 0xe5], // LightBlue
+        [0xfa, 0xee, 0x83], // Yellow
+        [0x35, 0xbf, 0x73], // Green
+        [0xb4, 0x6b, 0x2a], // Red
+        [0x80, 0x80, 0x80], // Grey
+    ];
+    let extra: Vec<_> = (8..14).map(|i| *config.house_colors(i).unwrap()).collect();
+    for (ramp, sample) in extra.iter().zip(expected) {
+        let [first, ..] = ramp;
+        assert_eq!([first.r, first.g, first.b], sample);
+        assert!(ramp.windows(2).all(|pair| {
+            let brightness = |v: &engine_assets::pal_file::Color| v.r.max(v.g).max(v.b);
+            brightness(&pair[0]) > brightness(&pair[1])
+        }));
+    }
+    config.apply_house_color_indices(&[1, 5, 8, 9, 10, 11, 12, 13]);
     assert_eq!(*config.house_colors(0).unwrap(), local);
     assert_eq!(*config.house_colors(1).unwrap(), ai);
+    for (i, ramp) in extra.iter().enumerate() {
+        assert_eq!(config.house_colors(i as u32 + 2), Some(ramp));
+    }
 }
 
 mod retail;

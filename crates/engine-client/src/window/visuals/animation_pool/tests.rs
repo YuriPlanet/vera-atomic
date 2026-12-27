@@ -9,6 +9,7 @@ use engine_render_proto::{Layer, fx::Pose};
 use engine_schema::compile_ini;
 use std::sync::Arc;
 
+mod status;
 struct Source;
 impl ArchiveSource for Source {
     fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
@@ -87,6 +88,7 @@ fn authored_stepped_opacity_drives_sprite_and_rejects_invalid_value() {
         frame: 4,
         sequence: 0,
         kind: CueKind::ProjectileArrived {
+            contact_land: None,
             projectile: Handle(10),
             template: shell,
             pose: pose(0, 0),
@@ -106,6 +108,7 @@ fn authored_stepped_opacity_drives_sprite_and_rejects_invalid_value() {
             Input {
                 frame: &frame,
                 cues: &cues,
+                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -138,6 +141,7 @@ fn arrivals_targeted_and_untargeted_start_and_expire_once() {
             frame: 4,
             sequence: sequence as u32,
             kind: CueKind::ProjectileArrived {
+                contact_land: None,
                 projectile: Handle(10 + sequence as u64),
                 template: shell,
                 pose: pose(sequence as i64, 0),
@@ -153,6 +157,7 @@ fn arrivals_targeted_and_untargeted_start_and_expire_once() {
             Input {
                 frame: &frame,
                 cues: &cues,
+                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds)
             },
@@ -181,6 +186,7 @@ fn arrivals_targeted_and_untargeted_start_and_expire_once() {
         Input {
             frame: &frame,
             cues: &[],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -237,7 +243,10 @@ fn animation_config_rejects_ignored_fields_and_unobservable_warhead_at_field_lin
             .unwrap_err();
         assert_eq!(
             (error.line, error.message.as_str()),
-            (11, "Follow requires WeaponFired or DamageApplied")
+            (
+                11,
+                "Follow requires WeaponFired, DamageApplied or TagEntered"
+            )
         );
     }
     let fired = CONFIG.replace(
@@ -325,6 +334,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
             Input {
                 frame: &frame,
                 cues: &[cue],
+                sim: None,
                 muzzles: &positions,
                 bounds: Some(bounds)
             },
@@ -352,6 +362,7 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
         Input {
             frame: &frame,
             cues: &[outside],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -397,6 +408,7 @@ fn muzzle_animation_binding_ignores_a_different_ability() {
         Input {
             frame: &frame,
             cues: &[cue],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -415,6 +427,7 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
             frame: 1,
             sequence: 0,
             kind: CueKind::ProjectileArrived {
+                contact_land: None,
                 projectile: Handle(1),
                 template: shell,
                 pose: pose(0, 0),
@@ -434,6 +447,7 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
             Input {
                 frame: &frame,
                 cues: &[cue],
+                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -469,6 +483,7 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
         Input {
             frame: &frame,
             cues: &[],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -493,6 +508,7 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
         Input {
             frame: &frame,
             cues: &[],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -510,6 +526,7 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
         Input {
             frame: &frame,
             cues: &[],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -563,6 +580,7 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
         Input {
             frame: &frame,
             cues: &[cue],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -578,6 +596,7 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
         Input {
             frame: &frame,
             cues: &[],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -594,6 +613,7 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
         Input {
             frame: &frame,
             cues: &[],
+            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -610,6 +630,7 @@ fn same_config_f5_keeps_animation_clock_and_audio_once() {
         frame: 4,
         sequence: 7,
         kind: CueKind::ProjectileArrived {
+            contact_land: None,
             projectile: Handle(9),
             template: shell,
             pose: pose(0, 0),
@@ -662,6 +683,7 @@ fn gpu_flat_and_tiled_animations_draw_bounded_columns_offscreen() {
             frame: 1,
             sequence: 0,
             kind: CueKind::ProjectileArrived {
+                contact_land: None,
                 projectile: Handle(1),
                 template: shell,
                 pose: pose(0, 0),
@@ -681,6 +703,7 @@ fn gpu_flat_and_tiled_animations_draw_bounded_columns_offscreen() {
             Input {
                 frame: &frame,
                 cues: &[cue],
+                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -708,93 +731,8 @@ fn gpu_flat_and_tiled_animations_draw_bounded_columns_offscreen() {
     }
 }
 
-#[test]
-fn session_host_committed_weapon_and_arrival_start_authored_animations() {
-    use crate::app::{
-        scenario::SceneFile,
-        session::{RuleLayerFile, ScenarioSession},
-    };
-    let cells = (-3..=5)
-        .flat_map(|x| {
-            (-3..=5).map(move |y| {
-                (
-                    CellCoord { x, y },
-                    TerrainCell {
-                        ramp: 0,
-                        height: 0,
-                        blocked: false,
-                        edges: 15,
-                        land_type: 0,
-                    },
-                )
-            })
-        })
-        .collect();
-    let map = StaticMap::from_cells(cells).unwrap();
-    let rules = RuleLayerFile::new(
-        "combat.ini".into(),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/combat.ini"
-        ))
-        .into(),
-    );
-    let scene = SceneFile::parse("scene.ini", "[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=0\nAlliance=1\n[Spawn:Target]\nTemplate=FlightTarget\nHouse=1\nCell=2,0\n").unwrap();
-    let mut host = ScenarioSession::from_map_with_scene(map, Some(&rules), &scene)
-        .unwrap()
-        .host;
-    host.enable_presentation();
-    let text = "[Animation:Hit]\nImage=anim.shp\nPalette=anim.pal\nFrames=2\n[AnimationBinding:Impact]\nTrigger=ProjectileArrived\nSubject=CombatShell\nAnimList=Hit\n[AnimationBinding:Fire]\nTrigger=WeaponFired\nSubject=CombatFireShell\nAnimList=Hit\n";
-    let config = VisualConfig::compile("visuals.ini", text, host.rules(), host.symbols()).unwrap();
-    let mut visuals = SceneVisuals::load(config, &Source, host.map().bounds()).unwrap();
-    let spawn = engine_sim::Command::Spawn {
-        template: host.symbols().template("CombatShooter").unwrap(),
-        house: engine_sim::HouseId(0),
-        position: engine_sim::Position {
-            x: engine_math::SimFixed::from_bits(1 << 31),
-            y: engine_math::SimFixed::from_bits(1 << 31),
-        },
-    };
-    let mut fired = false;
-    let mut arrived = false;
-    for step in 0..30 {
-        host.step(if step == 0 {
-            std::slice::from_ref(&spawn)
-        } else {
-            &[]
-        })
-        .unwrap();
-        let frame = host.snapshot();
-        let matching: Vec<_> = frame
-            .transient_fx
-            .cues
-            .iter()
-            .filter(|cue| {
-                matches!(
-                    cue.kind,
-                    CueKind::WeaponFired { .. } | CueKind::ProjectileArrived { .. }
-                )
-            })
-            .copied()
-            .collect();
-        visuals.update(&frame, &matching, &[]).unwrap();
-        for cue in &matching {
-            if visuals.animation_pool.replaces(cue) {
-                fired |= matches!(cue.kind, CueKind::WeaponFired { .. });
-                arrived |= matches!(cue.kind, CueKind::ProjectileArrived { .. });
-            }
-        }
-        if fired && arrived {
-            break;
-        }
-    }
-    assert!(
-        fired && arrived,
-        "real committed weapon and arrival cues must both match fired={fired} arrived={arrived}"
-    );
-}
-
 mod clips;
 mod hits;
+mod launches;
 
 mod bursts;

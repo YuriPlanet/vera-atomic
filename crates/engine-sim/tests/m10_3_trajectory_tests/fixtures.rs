@@ -15,22 +15,16 @@ use std::sync::OnceLock;
 
 pub(super) fn pack() -> &'static Compilation {
     static PACK: OnceLock<Compilation> = OnceLock::new();
-    PACK.get_or_init(|| {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../engine-client/scenarios/skirmish-pack");
-        let sources = RuleSources::read(&root.join("rules.ini")).unwrap();
-        compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap()
-    })
+    PACK.get_or_init(|| compile_pack(None))
 }
 
-pub(super) fn sandbox() -> &'static Compilation {
-    static SANDBOX: OnceLock<Compilation> = OnceLock::new();
-    SANDBOX.get_or_init(|| {
-        let root =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine-client/scenarios/yr-sandbox");
-        let sources = RuleSources::read(&root.join("rules.ini")).unwrap();
-        compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap()
-    })
+pub(super) fn compile_pack(extra: Option<engine_schema::IniLayer<'_>>) -> Compilation {
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine-client/scenarios/skirmish-pack");
+    let sources = RuleSources::read(&root.join("rules.ini")).unwrap();
+    let mut layers: Vec<_> = sources.layers().collect();
+    layers.extend(extra);
+    compile_layers(&layers).unwrap()
 }
 
 pub(super) fn terrain_cell(land_type: u8) -> TerrainCell {

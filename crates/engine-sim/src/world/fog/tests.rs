@@ -468,7 +468,10 @@ fn container_and_attachment_spatial_transitions_update_sight() {
     assert_eq!(sim.fog_at(HouseId(0), cell(1, 1)), Some(FogCell::Fog));
     assert_eq!(sim.fog_at(HouseId(0), cell(6, 1)), Some(FogCell::Visible));
     let prepared = sim
-        .prepare_topology(&[TopologyOp::Detach { entity: child }])
+        .prepare_topology(&[TopologyOp::Detach {
+            entity: child,
+            stay: false,
+        }])
         .unwrap();
     sim.commit_topology(prepared);
     let prepared = sim

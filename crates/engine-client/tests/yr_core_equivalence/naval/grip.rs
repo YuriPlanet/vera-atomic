@@ -73,8 +73,8 @@ fn grip_has_a_catch_phase_then_crushes_and_culls_at_the_rank_threshold() {
     let paths = inputs();
     let xp = paths[0].symbols.counter("CombatXP").unwrap();
     for input in paths {
-        // EliteRank multiplies 40 by Q32.32 1.35, truncated to 53 on the current rules.
-        for (elite, damage, threshold) in [(false, 15, 75), (true, 53, 150)] {
+        // The elite weapon starts at 40 and keeps a single 1.1 firepower bonus.
+        for (elite, damage, threshold) in [(false, 15, 75), (true, 44, 150)] {
             let (mut sim, s) = coast_input(0, input.clone());
             sim.step(&[spawn(&s, HouseId(1), "SQD", 29, 12)]).unwrap();
             let member = sim

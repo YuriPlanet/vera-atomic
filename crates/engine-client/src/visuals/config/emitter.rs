@@ -3,13 +3,17 @@
 
 //! Continuous emitters and one-shot bursts share the same particle motion.
 use super::animations::Clip;
-use super::effects;
+use super::{
+    alpha::{LightDetail, Mask},
+    effects,
+};
 use crate::ini::{Fields, IniError, Section, diagnostic, required};
 use engine_schema::{Rules, Symbols, TagId};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ParticleMotion {
+    pub mask: Option<Mask>,
     pub animation: Option<usize>,
     pub repeat: bool,
     pub tail: Option<(usize, [u16; 2])>,
@@ -195,6 +199,7 @@ pub(super) fn compile(
     rules: &Rules,
     symbols: &Symbols,
     clips: &[Clip],
+    detail: LightDetail,
 ) -> Result<Vec<Vec<EmitterStyle>>, IniError> {
     let mut result = vec![Vec::new(); rules.templates().len()];
     let mut groups = BTreeMap::new();
@@ -337,7 +342,20 @@ pub(super) fn compile(
             groups.insert((template.0, name.to_owned()), group);
         }
         let span = Span::parse(fields, source, section, entry.line, mode)?;
-        let motion = particle_motion(fields, source, section, entry.line, clips, limit)?;
+        let mask = Mask::parse(fields, source, section, "AlphaImage")?;
+        let flash = if mask.is_some() && fields.contains_key("AlphaImage.LightFlash") {
+            effects::flag(fields, source, section, "AlphaImage.LightFlash")?
+        } else {
+            detail.warhead_particles && matches!(trigger, Trigger::Death { .. })
+        };
+        let mut motion = particle_motion(fields, source, section, entry.line, clips, limit, mask)?;
+        // Suppressing a pulse must not switch its carrier to a different integrator.
+        if flash
+            && !detail.flashes
+            && let Some(spec) = motion.as_mut()
+        {
+            Arc::make_mut(spec).mask = None;
+        }
         let period = effects::bounded(fields, source, section, "Period", 4, 1..=600)?;
         let count = effects::bounded(fields, source, section, "Count", 1, 1..=16)?;
         let min_count = effects::bounded(fields, source, section, "MinCount", count, 1..=count)?;
@@ -528,6 +546,7 @@ fn particle_motion(
     line: usize,
     clips: &[Clip],
     limit: u16,
+    mask: Option<Mask>,
 ) -> Result<Option<Arc<ParticleMotion>>, IniError> {
     let before = fields.len();
     let clip = |fields: &mut Fields, key: &str| {
@@ -643,10 +662,11 @@ fn particle_motion(
     } else {
         0
     };
-    if before == fields.len() && limit == 2048 {
+    if before == fields.len() && limit == 2048 && mask.is_none() {
         return Ok(None);
     }
     Ok(Some(Arc::new(ParticleMotion {
+        mask,
         repeat,
         tail,
         drift,

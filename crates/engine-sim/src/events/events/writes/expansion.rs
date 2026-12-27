@@ -48,8 +48,9 @@ impl Sim {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
                             }
-                            let selected = self.choose_weighted(event, id, rule, budget)?;
-                            stack.push((Effect::Ref(selected), depth + 1));
+                            self.choose_weighted(event, id, rule, budget, |selected| {
+                                stack.push((Effect::Ref(selected), depth + 1))
+                            })?;
                             continue;
                         }
                         Effect::Ref(id) => {
@@ -167,8 +168,9 @@ impl Sim {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
                             }
-                            let selected = self.choose_weighted(event, id, rule, budget)?;
-                            stack.push((event, Effect::Ref(selected), depth + 1, rebound));
+                            self.choose_weighted(event, id, rule, budget, |selected| {
+                                stack.push((event, Effect::Ref(selected), depth + 1, rebound))
+                            })?;
                         }
                         Effect::VisitOwned(actor, _, child)
                         | Effect::VisitLinks(actor, _, child)
@@ -178,63 +180,84 @@ impl Sim {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));
                             }
-                            let Some(SlotTarget::Entity(parent)) = self.actor_target(event, actor)
-                            else {
-                                continue;
-                            };
-                            let Some(center) = self.position_slot(parent) else {
-                                continue;
-                            };
-                            let targets = if let Effect::VisitOwned(_, tag, _) = effect {
-                                let Some(owner) = self.owner_slot(parent) else {
-                                    continue;
+                            let subject = self.actor_target(event, actor);
+                            let (center, targets) = if let Effect::VisitOwned(_, tag, _) = effect {
+                                let (owner, center) = match subject {
+                                    Some(SlotTarget::House(id)) => (id, None),
+                                    Some(SlotTarget::Entity(id)) => {
+                                        let (Some(owner), Some(pos)) =
+                                            (self.owner_slot(id), self.position_slot(id))
+                                        else {
+                                            continue;
+                                        };
+                                        (owner, Some(pos))
+                                    }
+                                    _ => continue,
                                 };
+                                if !self.house_has_tagged_entity(owner, tag) {
+                                    continue;
+                                }
                                 let mut members = Vec::new();
                                 for id in self.tagged_handles(tag) {
                                     spend_effect_work(&mut budget.effects, 1, rule)?;
                                     if self.owner_slot(id) == Some(owner)
-                                        && self.position_slot(id).is_some()
+                                        && (center.is_none() || self.position_slot(id).is_some())
                                     {
                                         members.push(id);
                                     }
                                 }
-                                members
-                            } else if let Effect::VisitLinks(_, id, _) = effect {
-                                self.spatial_link_targets(parent, id, &mut budget.effects)
-                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?
-                            } else if let Effect::VisitAttachmentHost(..) = effect {
-                                let Some(host) = self.attachment_host(parent) else {
+                                (center, members)
+                            } else {
+                                let Some(SlotTarget::Entity(parent)) = subject else {
                                     continue;
                                 };
-                                budget.effects = budget
-                                    .effects
-                                    .checked_sub(1)
-                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
-                                vec![host]
-                            } else if let Effect::VisitAttachments(_, _) = effect {
-                                let children = self.attachment_children(parent);
-                                budget.effects = budget
-                                    .effects
-                                    .checked_sub(children.len())
-                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
-                                children.to_vec()
-                            } else {
-                                let children = self.container_children(parent);
-                                budget.effects = budget
-                                    .effects
-                                    .checked_sub(children.len())
-                                    .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
-                                children.to_vec()
+                                let Some(center) = self.position_slot(parent) else {
+                                    continue;
+                                };
+                                let targets = if let Effect::VisitLinks(_, id, _) = effect {
+                                    self.spatial_link_targets(parent, id, &mut budget.effects)
+                                        .ok_or((rule, DiagnosticKind::EffectWorkLimit))?
+                                } else if let Effect::VisitAttachmentHost(..) = effect {
+                                    let Some(host) = self.attachment_host(parent) else {
+                                        continue;
+                                    };
+                                    budget.effects = budget
+                                        .effects
+                                        .checked_sub(1)
+                                        .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
+                                    vec![host]
+                                } else if let Effect::VisitAttachments(_, _) = effect {
+                                    let children = self.attachment_children(parent);
+                                    budget.effects = budget
+                                        .effects
+                                        .checked_sub(children.len())
+                                        .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
+                                    children.to_vec()
+                                } else {
+                                    let children = self.container_children(parent);
+                                    budget.effects = budget
+                                        .effects
+                                        .checked_sub(children.len())
+                                        .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
+                                    children.to_vec()
+                                };
+
+                                (Some(center), targets)
                             };
                             for target in targets.into_iter().rev() {
-                                // Suspended members are located at the host for area expressions.
-                                let pos = self.position_slot(target).unwrap_or(center);
-                                let dx = u128::from(pos.x.to_bits().abs_diff(center.x.to_bits()));
-                                let dy = u128::from(pos.y.to_bits().abs_diff(center.y.to_bits()));
-                                let distance = (dx * dx)
-                                    .saturating_add(dy * dy)
-                                    .isqrt()
-                                    .min(i64::MAX as u128);
+                                // House sets have no spatial origin. Suspended members
+                                // visited through their host inherit the host position.
+                                let distance = center.map_or(0, |center| {
+                                    let pos = self.position_slot(target).unwrap_or(center);
+                                    let dx =
+                                        u128::from(pos.x.to_bits().abs_diff(center.x.to_bits()));
+                                    let dy =
+                                        u128::from(pos.y.to_bits().abs_diff(center.y.to_bits()));
+                                    (dx * dx)
+                                        .saturating_add(dy * dy)
+                                        .isqrt()
+                                        .min(i64::MAX as u128)
+                                });
                                 stack.push((
                                     Event {
                                         target: Some(target),

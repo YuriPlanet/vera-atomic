@@ -249,7 +249,10 @@ impl crate::window::App {
             .frame
             .entities
             .iter()
-            .filter(|e| e.house == crate::window::sidebar::LOCAL_HOUSE.0)
+            .filter(|e| {
+                e.identity
+                    .controlled_by(crate::window::sidebar::LOCAL_HOUSE.0)
+            })
             .map(|e| e.handle)
             .collect();
         self.formation_locks.retain(&live);

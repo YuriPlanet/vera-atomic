@@ -108,7 +108,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         | Effect::CancelTimer(actor, ..)
         | Effect::AddTimerDuration(actor, ..)
         | Effect::ExitContainer(actor, _)
-        | Effect::DetachEntity(actor)
+        | Effect::DetachEntity(actor, _)
         | Effect::PlaceBlueprint(actor)
         | Effect::PlaceBlueprintAt(actor, ..)
         | Effect::DefeatHouse(actor)
@@ -133,6 +133,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
             engine_schema::CellSelector::Actor(actor) => bound(actor),
             engine_schema::CellSelector::TargetCell => true,
         },
+        Effect::SetAppearance(a, source) => bound(a) && source.selector().is_none_or(bound),
         Effect::TransferCounterScaled(from, _, to, ..)
         | Effect::EnterContainer(from, to)
         | Effect::AttachEntity(from, to)

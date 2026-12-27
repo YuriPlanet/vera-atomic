@@ -10,6 +10,7 @@ const ONE: i128 = 1 << 32;
 pub(crate) enum Number {
     Scalar(i128),
     Vector([i64; 3]),
+    Offset([i64; 3]),
 }
 impl Number {
     pub(crate) fn scalar(self) -> Result<i128, String> {
@@ -128,7 +129,7 @@ pub(super) fn binding(
     if !text.contains("Calc(") {
         return Ok(None);
     }
-    if text.starts_with("Vector3(") {
+    if text.starts_with("Vector3(") || text.starts_with("Offset3(") {
         let (_, parts) = call(text)?;
         if parts.len() != 3 {
             return Err("expected three vector components".into());
@@ -144,7 +145,11 @@ pub(super) fn binding(
                 *out = i64::try_from(expr.eval(args)?).map_err(|_| "Calc vector overflow")?;
             }
         }
-        Ok(Some(Number::Vector(vector)))
+        Ok(Some(if text.starts_with("Offset3(") {
+            Number::Offset(vector)
+        } else {
+            Number::Vector(vector)
+        }))
     } else {
         let expr = expression(text, def)?;
         vars.map(|args| expr.eval(args).map(Number::Scalar))

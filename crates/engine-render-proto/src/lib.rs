@@ -34,7 +34,7 @@ pub enum Layer {
     Subterranean,
 }
 
-/// Current and maximum logical health, in the rule's native integer units.
+/// Health in the visible template's units. Disguises expose only a ratio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gauge {
     pub current: i64,
@@ -60,6 +60,63 @@ pub struct MeterError {
     pub binding: Option<u32>,
 }
 
+/// The identity disclosed by this observation. Display colour never implies
+/// ownership. A substitute carries no logical owner or hidden template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Identity {
+    Known {
+        house: u32,
+        controllable: bool,
+        manual_attack: bool,
+    },
+    Appearance {
+        house: Option<u32>,
+        manual_attack: bool,
+    },
+}
+
+impl Identity {
+    /// Unfiltered inspection and synthetic scenes. Input must additionally
+    /// verify that the packet was produced for its observer.
+    pub const fn trusted(house: u32) -> Self {
+        Self::Known {
+            house,
+            controllable: true,
+            manual_attack: true,
+        }
+    }
+
+    pub const fn display_house(self) -> Option<u32> {
+        match self {
+            Self::Known { house, .. } => Some(house),
+            Self::Appearance { house, .. } => house,
+        }
+    }
+
+    pub const fn known_house(self) -> Option<u32> {
+        match self {
+            Self::Known { house, .. } => Some(house),
+            Self::Appearance { .. } => None,
+        }
+    }
+
+    pub const fn controlled_by(self, observer: u32) -> bool {
+        matches!(self, Self::Known { house, controllable: true, .. } if house == observer)
+    }
+
+    pub const fn identified(self) -> bool {
+        matches!(self, Self::Known { .. })
+    }
+
+    pub const fn manual_attack(self) -> bool {
+        match self {
+            Self::Known { manual_attack, .. } | Self::Appearance { manual_attack, .. } => {
+                manual_attack
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entity {
     pub handle: Handle,
@@ -69,16 +126,35 @@ pub struct Entity {
     pub layer: Layer,
     pub surface_id: u16,
     pub facing: u16,
-    pub house: u32,
-    /// Logical template ID for client presentation rules.
+    pub identity: Identity,
+    /// Authorized template for display. Never the concealed template.
     pub template_id: u32,
     /// True while this blueprint awaits placement.
     pub blueprint_pending: bool,
     pub health: Option<Gauge>,
-    /// None until independent turret facing is supported by the simulation.
+    /// Only disclosed when the independent aiming axis can be observed.
     pub turret_facing: Option<u16>,
     /// Observation-local discontinuity counter, scoped to the complete handle.
     pub teleport_seq: Option<u64>,
+}
+
+/// Stable within one observation stream. Pose caches and attached effects
+/// must not follow the same handle into a different disclosed identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObservedKey {
+    pub handle: Handle,
+    pub template_id: u32,
+    pub identity: Identity,
+}
+
+impl Entity {
+    pub const fn observed_key(&self) -> ObservedKey {
+        ObservedKey {
+            handle: self.handle,
+            template_id: self.template_id,
+            identity: self.identity,
+        }
+    }
 }
 
 /// Live resource amount on a map cell, shared by display and cell queries.
@@ -114,6 +190,18 @@ pub struct AimIntent {
     pub target: AimTarget,
 }
 
+/// A separate sensor grant. Contains no identity, selectable handle,
+/// internal route, launch platform or destination handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SensorContact {
+    Line {
+        from: fx::Point,
+        to: fx::Point,
+        house: u32,
+    },
+    Impact(fx::Point),
+}
+
 /// A visible cell sample. No site location, owner, lifetime or hidden contributions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldCell {
@@ -137,6 +225,8 @@ pub struct RenderFramePacket {
     pub resources: std::sync::Arc<[ResourceCell]>,
     pub fields: std::sync::Arc<[FieldCell]>,
     pub aim_intents: std::sync::Arc<[AimIntent]>,
+    pub sensor_contacts: std::sync::Arc<[SensorContact]>,
+    pub sensor_budget_exhausted: bool,
     pub meters: Vec<EntityMeter>,
     /// Handles whose configured meter bindings could not be observed.
     pub meter_errors: Vec<MeterError>,
@@ -156,6 +246,8 @@ impl Default for RenderFramePacket {
             resources: Default::default(),
             fields: Default::default(),
             aim_intents: Default::default(),
+            sensor_contacts: Default::default(),
+            sensor_budget_exhausted: false,
             meters: Vec::new(),
             meter_errors: Vec::new(),
             meter_budget_exhausted: false,

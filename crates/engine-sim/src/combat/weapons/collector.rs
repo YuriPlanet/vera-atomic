@@ -136,6 +136,9 @@ impl Sim {
                 break;
             }
             let forced = self.weapon_order(shooter);
+            if forced.is_none() && self.weapons.first_scan.get(shooter).is_some() {
+                continue;
+            }
             if let Some(crew) =
                 crew.filter(|_| forced.is_none() && output.remaining >= 2 * PER_SHOOTER)
             {
@@ -171,6 +174,9 @@ impl Sim {
                         break;
                     }
                     slots.next();
+                    if self.weapons.first_scan.get(next).is_some() {
+                        continue;
+                    }
                     group[count] = next;
                     count += 1;
                 }

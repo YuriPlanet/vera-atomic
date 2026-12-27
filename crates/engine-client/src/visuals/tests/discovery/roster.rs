@@ -144,3 +144,34 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
     "V3",
     "IVAN",
 ];
+
+pub(super) fn check_pip_coverage(config: &super::VisualConfig, symbols: &engine_schema::Symbols) {
+    let official = include_str!("../../../../../../docs/reference/garrison-buildings.csv");
+    let sites = official
+        .lines()
+        .skip(1)
+        .map(|row| row.split_once(',').unwrap().0)
+        .chain(["CARUS03", "CAWA2A", "CAWA2B"]);
+    let others = [
+        "ASW", "BEAG", "BFRT", "CMIN", "FV", "HARV", "HORNET", "HTK", "LCRF", "MIND", "NABNKR",
+        "NATBNK", "ORCA", "SAPC", "SHAD", "SLAV", "YAPSYT", "YHVR",
+    ];
+    let expected: std::collections::BTreeSet<_> = sites.chain(others).collect();
+    let actual: std::collections::BTreeSet<_> = config
+        .insignia
+        .pips
+        .keys()
+        .map(|&id| {
+            config.defs[id as usize]
+                .as_ref()
+                .unwrap()
+                .template_name
+                .as_str()
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    for name in ["CARUS03", "CAWA2A", "CAWA2B"] {
+        let id = symbols.template(name).unwrap().0;
+        assert_eq!(config.insignia.pips[&id].slots, 10, "{name}");
+    }
+}

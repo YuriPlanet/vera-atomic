@@ -33,15 +33,20 @@ struct RouteSignal {
 
 impl Sim {
     pub(crate) fn mount_route_cycle(&mut self, entity: SlotHandle, template: TemplateId) {
-        let Some(cycle) = self.rules.templates()[template.0 as usize]
+        if self.rules.templates()[template.0 as usize]
             .route_cycle
             .as_ref()
-        else {
-            return;
-        };
-        if !cycle.auto_start {
-            return;
+            .is_some_and(|route| route.starts.on_spawn)
+        {
+            self.begin_configured_route(entity, template);
         }
+    }
+
+    pub(crate) fn begin_configured_route(&mut self, entity: SlotHandle, template: TemplateId) {
+        let cycle = self.rules.templates()[template.0 as usize]
+            .route_cycle
+            .as_ref()
+            .expect("eligible route");
         let source = match &cycle.source {
             engine_schema::RouteCycleSource::TileResources(resources) => {
                 let Some(&resource) = resources.first() else {
@@ -288,9 +293,9 @@ impl Sim {
                 .copied()
                 .unwrap_or(0);
             let signal = cycle.signal;
-            let sortie = cycle.depot.sortie_radius;
+            let return_empty = cycle.depot.return_empty;
             let mut recalled = false;
-            if sortie.is_some() {
+            if return_empty {
                 let Some(source) = cycle
                     .depot
                     .link
@@ -345,7 +350,7 @@ impl Sim {
             // when a legal filter consumes its complete atomic allowance.
             let mut work = budget.min(WORK_PER_TASK.max(filter_work.saturating_add(2)));
             let before = work;
-            let carrying_or_recalled = has_any || sortie.is_some();
+            let carrying_or_recalled = has_any || return_empty;
             let at_destination = task.returning
                 && carrying_or_recalled
                 && task.destination == Some(current)
@@ -401,6 +406,10 @@ impl Sim {
                     task.service_since = None;
                     task.returning = false;
                     task.issued = None;
+                    if cycle.starts.rescan_after_unload {
+                        task.mine = None;
+                        task.excluded = None;
+                    }
                     if cycle.dock.is_some() && task.destination == Some(current) {
                         self.clear_route_dock(&task, current);
                     }
@@ -545,16 +554,19 @@ impl Sim {
                     replan = true;
                 }
                 if task.mine.is_none() {
-                    let radius = (has_any && cycle.continue_radius != 0)
-                        .then_some(cycle.continue_radius)
-                        .or(sortie);
+                    let continuing = has_any && cycle.continue_radius != 0;
+                    let radius = if continuing {
+                        Some(cycle.continue_radius)
+                    } else {
+                        cycle.starts.search_radius
+                    };
                     let alternatives = if cycle.mix_resources {
                         resources.as_slice()
                     } else {
                         &[]
                     };
                     if !self.choose_resource(&mut task, &mut work, radius, alternatives)
-                        && radius.is_some()
+                        && (continuing || return_empty)
                     {
                         task.returning = true;
                         task.issued = None;

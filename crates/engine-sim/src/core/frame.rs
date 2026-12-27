@@ -5,30 +5,7 @@ use super::*;
 use crate::frame_observer::{NoFrameObserver, detail, transition};
 use engine_schema::LinkOrders;
 
-/// Per-frame observations in command and stable receiver order. Only admitted
-/// requests produce entries. These are not inputs and never enter the hash.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AbilityReceipts(Vec<(usize, OperationId)>);
-
-impl AbilityReceipts {
-    pub fn for_command(&self, index: usize) -> impl ExactSizeIterator<Item = OperationId> + '_ {
-        let start = self.0.partition_point(|(i, _)| *i < index);
-        let end = self.0.partition_point(|(i, _)| *i <= index);
-        self.0[start..end].iter().map(|&(_, operation)| operation)
-    }
-
-    /// Callers tracking one targeting session cannot adopt a different actor
-    /// when multiple independent requests were admitted.
-    pub fn single(&self, index: usize) -> Option<OperationId> {
-        let mut it = self.for_command(index);
-        if it.len() == 1 { it.next() } else { None }
-    }
-
-    pub fn retain_prefix(&mut self, command_count: usize) {
-        self.0
-            .truncate(self.0.partition_point(|(i, _)| *i < command_count));
-    }
-}
+use super::receipts::CommandDiagnostics;
 
 impl Sim {
     pub(crate) fn issue_ability<const TRACE: bool, const RECEIPT: bool>(
@@ -66,7 +43,7 @@ impl Sim {
             admitted.map(|(cast, op)| (OperationId::Cast { caster, cast }, op))
         }?;
         if let Some(observations) = &mut self.presentation {
-            observations.watch_request(handle, house, self.frame, command, id);
+            observations.watch_request(handle, house, self.frame, command, id, ability);
         }
         Some(id)
     }
@@ -114,7 +91,7 @@ impl Sim {
             .map(|(frame, _)| frame)
     }
 
-    /// Return admitted operations indexed by the original command.
+    /// Return admissions and dispatch failures indexed by the original command.
     /// Admission is reported even if a later command or frame phase ends it.
     pub fn step_with_ability_receipts(
         &mut self,
@@ -209,9 +186,9 @@ impl Sim {
         self.begin_data_link_frame();
         self.finish_transits();
         self.remove_expired_statuses::<TRACE>();
-        let mut operation_diagnostics = (0, 0);
         let mut receipt = AbilityReceipts::default();
         for (command_index, command) in commands.iter().enumerate() {
+            let start = (TRACE || RECEIPT).then(|| CommandDiagnostics::start(self));
             let root = match *command {
                 Command::Spawn {
                     template,
@@ -259,18 +236,16 @@ impl Sim {
                         .then(|| Event::counter(target, counter, 0))
                 }
                 Command::SetAlliance { house, alliance } => {
-                    let Some(setup) = self.house_setup.get_mut(house.0 as usize) else {
+                    if self.house_setup.get(house.0 as usize).is_none() {
                         return Err(StepError::InvalidHouse(house));
-                    };
-                    let old_alliance = setup.alliance;
-                    setup.alliance = alliance;
-                    scopes::ensure_group(&mut self.alliances, alliance);
-                    if old_alliance != alliance
-                        && !self.house_setup.iter().any(|h| h.alliance == old_alliance)
-                    {
-                        scopes::remove_empty_group(&mut self.alliances, old_alliance);
                     }
-                    if old_alliance != alliance {
+                    if self.can_change_alliance(house, alliance) {
+                        let setup = &mut self.house_setup[house.0 as usize];
+                        let old_alliance = std::mem::replace(&mut setup.alliance, alliance);
+                        scopes::ensure_group(&mut self.alliances, alliance);
+                        if !self.house_setup.iter().any(|h| h.alliance == old_alliance) {
+                            scopes::remove_empty_group(&mut self.alliances, old_alliance);
+                        }
                         self.fog_refresh_alliances();
                     }
                     None
@@ -283,7 +258,7 @@ impl Sim {
                     let admitted =
                         self.issue_ability::<TRACE, RECEIPT>(house, caster, ability, command_index);
                     if RECEIPT && let Some(id) = admitted {
-                        receipt.0.push((command_index, id));
+                        receipt.admit(command_index, id);
                     }
                     None
                 }
@@ -301,7 +276,7 @@ impl Sim {
                         command_index,
                         |id| {
                             if RECEIPT {
-                                receipt.0.push((command_index, id));
+                                receipt.admit(command_index, id);
                             }
                         },
                     );
@@ -506,8 +481,13 @@ impl Sim {
                 self.roots.push(root);
             }
             self.roots.append(&mut self.operation_counter_events);
-            if TRACE {
-                self.trace_command_diagnostics(command, &mut operation_diagnostics);
+            if let Some(start) = start {
+                if TRACE {
+                    self.trace_command_diagnostics(command, &start);
+                }
+                if RECEIPT {
+                    receipt.finish(self, command_index, command, &start);
+                }
             }
         }
         for (index, spawn) in initial.iter().enumerate() {
@@ -536,6 +516,7 @@ impl Sim {
             }
         }
         self.roots = roots;
+        self.advance_watches::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_free_space::<TRACE, OBSERVE>(
             &mut frame_derived,
             &mut frame_fused,
@@ -589,7 +570,8 @@ impl Sim {
             stats.ability_oldest_due_lateness = self.ability_oldest_due_lateness();
         }
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
-        self.settle_house_tag_lost::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.settle_house_tag_changes::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.finish_watches::<TRACE>(&mut frame_derived, &mut frame_fused);
         if TRACE {
             self.trace_frame_diagnostics(frame_fused);
         }

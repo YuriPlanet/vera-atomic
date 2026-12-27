@@ -16,7 +16,7 @@ fn removal_by_bound_ability_plays_one_non_pickable_reverse_strip() {
     let cfg = VisualConfig::compile("v", &text, &c.rules, &c.symbols).unwrap();
     let mut assets = VisualAssets::load(&cfg, &Practice, Default::default()).unwrap();
     let mut e = entity(1, 0, 0, 0);
-    e.house = 1;
+    e.identity = engine_render_proto::Identity::trusted(1);
     let mut anim = Animation::default();
     anim.sample(&cfg, e, 1, None);
     let mut cue = placement(2, 1, 0);
@@ -62,7 +62,7 @@ fn removal_by_bound_ability_plays_one_non_pickable_reverse_strip() {
     for (tick, pending) in [(7, true), (8, false)] {
         new.blueprint_pending = pending;
         anim.begin(tick, Some(&cfg));
-        anim.index_targets(&packet(tick, &[new]));
+        anim.index_targets(&packet(tick, &[new]), None, None);
         let mut scene = SpriteScene::default();
         anim.append_deaths(&cfg, &mut assets, &mut scene, tick)
             .unwrap();

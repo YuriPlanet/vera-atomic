@@ -64,6 +64,7 @@ struct FogUniform {
     color_opacity: vec4<f32>,
     options: vec4<u32>,
     stamp_bounds: vec4<i32>,
+    stamp_mode: vec4<u32>,
 };
 @group(2) @binding(0) var<uniform> fog_uniform: FogUniform;
 @group(2) @binding(1) var fog_texture: texture_2d<u32>;
@@ -77,8 +78,9 @@ fn brightness(color: vec4<f32>, screen: vec2<f32>, pos: vec2<f32>) -> vec4<f32> 
     let uv = vec2<i32>(floor(world)) - bounds.xy;
     if (any(uv < vec2<i32>(0)) || any(uv >= bounds.zw)) { return color; }
     if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(pos))) != 2u) { return color; }
-    let weight = f32(textureLoad(stamp_pixels, uv, 0).r) / 127.0;
-    return vec4<f32>(world_light(color.rgb,vec3<f32>(weight)),color.a);
+    let light = textureLoad(stamp_pixels, uv, 0);
+    let channels = select(light.rrr,light.rgb, fog_uniform.stamp_mode.x != 0u);
+    return vec4<f32>(world_light(color.rgb,vec3<f32>(channels) / 127.0),color.a);
 }
 fn fog_state(cell: vec2<i32>) -> u32 {
     let at = cell - fog_uniform.bounds.xy;
@@ -227,6 +229,7 @@ struct FogUniform {
     color_opacity: [f32; 4],
     options: [u32; 4],
     stamp_bounds: [i32; 4],
+    stamp_mode: [u32; 4],
 }
 
 impl FogGpu {
@@ -314,8 +317,15 @@ impl FogGpu {
         fog
     }
     fn texture(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+        Self::world_texture(device, size, wgpu::TextureFormat::R8Uint)
+    }
+    fn world_texture(
+        device: &wgpu::Device,
+        size: [u32; 2],
+        format: wgpu::TextureFormat,
+    ) -> wgpu::Texture {
         device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("observer fog"),
+            label: Some("observer world mask"),
             size: wgpu::Extent3d {
                 width: size[0],
                 height: size[1],
@@ -324,7 +334,7 @@ impl FogGpu {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Uint,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         })
@@ -339,7 +349,7 @@ impl FogGpu {
         stamps: &stamps::Stamps,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("observer fog"),
+            label: Some("observer world mask"),
             layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -469,6 +479,7 @@ impl FogGpu {
         };
         let uniform = FogUniform {
             stamp_bounds: self.stamps.bounds,
+            stamp_mode: [u32::from(self.stamps.rgb()), 0, 0, 0],
             bounds: [min[0], min[1], size[0] as i32, size[1] as i32],
             color_opacity: [
                 to_linear(color[0]),

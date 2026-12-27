@@ -4,8 +4,8 @@
 #[cfg(test)]
 use engine_render_proto::fx::{Cue, CueKind};
 use engine_render_proto::{
-    AimIntent, AimTarget, Entity, EntityMeter, Gauge, Handle, Layer, MeterError, RenderFramePacket,
-    ResourceCell,
+    AimIntent, AimTarget, Entity, EntityMeter, Gauge, Handle, Identity, Layer, MeterError,
+    RenderFramePacket, ResourceCell, SensorContact,
 };
 use engine_sim::{HouseId, UiObservationError};
 
@@ -14,6 +14,8 @@ use crate::presentation::{AudioRule, audio_triggers};
 mod fog;
 #[cfg(test)]
 mod tests_fog;
+#[cfg(test)]
+mod tests_identity;
 
 pub(super) fn render_layer(layer: engine_sim::Layer) -> Layer {
     match layer {
@@ -99,6 +101,10 @@ impl SessionHost {
         });
         let mut resources = Vec::new();
         let mut aim_intents = Vec::new();
+        let mut sensor_contacts = Vec::new();
+        // A busy sensor may drop a line but never consume normal sight work.
+        let mut sensor_budget = visibility_budget;
+        let mut sensor_budget_exhausted = false;
         let mut fields = Vec::new();
         self.sim.visit_field_levels(|cell, id, level, maximum| {
             if fog
@@ -136,6 +142,26 @@ impl SessionHost {
             }
         });
         self.sim.visit_render_entities(|view| {
+            if let Some(house) = observer
+                && !sensor_budget_exhausted
+            {
+                use super::cues::point;
+                use engine_sim::{ObservedIntent, VisibilityError};
+                match view.observed_intent(house, &mut sensor_budget) {
+                    Ok(Some(ObservedIntent::Orders { origin, end, owner })) => {
+                        sensor_contacts.push(SensorContact::Line {
+                            from: point(origin.position, origin.z),
+                            to: point(end.position, end.z),
+                            house: owner.0,
+                        });
+                    }
+                    Ok(Some(ObservedIntent::Impact { end })) => {
+                        sensor_contacts.push(SensorContact::Impact(point(end.position, end.z)));
+                    }
+                    Err(VisibilityError::BudgetExceeded) => sensor_budget_exhausted = true,
+                    Ok(None) | Err(VisibilityError::InvalidObserverOrEntity) => {}
+                }
+            }
             if fog.as_ref().is_some_and(|fog| {
                 let allied = 1_u32
                     .checked_shl(view.owner.0)
@@ -148,13 +174,36 @@ impl SessionHost {
             if view.blueprint_pending && observer.is_some_and(|house| house != view.owner) {
                 return;
             }
-            if observer.is_some_and(|house| {
-                self.sim
-                    .visible_to(house, view.entity, &mut visibility_budget)
-                    != Ok(true)
-            }) {
-                return;
-            }
+            let (template, identity) = if let Some(house) = observer {
+                let Ok(access) =
+                    self.sim
+                        .visibility_access(house, view.entity, &mut visibility_budget)
+                else {
+                    return;
+                };
+                let Some(appearance) = access.appearance.filter(|_| access.visible) else {
+                    return;
+                };
+                let manual_attack = access.manual_attack;
+                let identity = if access.identified {
+                    let Some(owner) = appearance.owner else {
+                        return;
+                    };
+                    Identity::Known {
+                        house: owner.0,
+                        controllable: access.controllable,
+                        manual_attack,
+                    }
+                } else {
+                    Identity::Appearance {
+                        house: appearance.owner.map(|h| h.0),
+                        manual_attack,
+                    }
+                };
+                (appearance.template, identity)
+            } else {
+                (view.template, Identity::trusted(view.owner.0))
+            };
             if self.map().is_playable(view.pose.position.cell_floor()) == Some(false) {
                 return;
             }
@@ -167,7 +216,7 @@ impl SessionHost {
             let handle = Handle(view.entity.to_wire());
             // Visible orientation is physical. An outstanding order is private,
             // including when both endpoints are lit by an allied observer.
-            if observer.is_none_or(|house| house == view.owner)
+            if observer.is_none_or(|house| identity.controlled_by(house.0))
                 && let Some(target) = view.aim_target()
             {
                 let target = match target {
@@ -202,17 +251,32 @@ impl SessionHost {
                 z: view.pose.z.to_bits(),
                 layer: render_layer(view.pose.layer),
                 surface_id: view.pose.surface_id,
-                facing: view.facing,
-                house: view.owner.0,
-                template_id: view.template.0,
+                facing: if identity.display_house().is_some() {
+                    view.facing
+                } else {
+                    0
+                },
+                identity,
+                template_id: template.0,
                 blueprint_pending: view.blueprint_pending,
-                health: view
-                    .health
-                    .map(|(current, maximum)| Gauge { current, maximum }),
-                turret_facing: view.aim_facing,
-                teleport_seq: view.teleport_seq,
+                health: projected_health(
+                    identity,
+                    view.health,
+                    self.rules.templates()[template.0 as usize].max_hp,
+                ),
+                turret_facing: view.aim_facing.filter(|_| identity.identified()),
+                // A substitute must not disclose how often the actor teleported
+                // before observation. Only a visible discontinuity is relevant.
+                teleport_seq: if identity.identified() {
+                    view.teleport_seq
+                } else {
+                    view.teleport_seq
+                        .filter(|_| !view.teleported_this_frame)
+                        .map(|_| 0)
+                },
             });
-            if meter_budget_exhausted {
+            // Bindings describe the actor's internal counters, never a borrowed appearance.
+            if !identity.identified() || meter_budget_exhausted {
                 return;
             }
             let result = view.visit_bindings(&mut meter_budget, |value| match value {
@@ -239,7 +303,7 @@ impl SessionHost {
                 Ok(()) => {}
             }
         });
-        let mut transient_fx = self.presentation_frame();
+        let mut transient_fx = self.presentation_frame_for(pov.map(|(observer, _)| observer));
         if let Some((house, previous)) = pov {
             let previous = previous.filter(|old| {
                 old.observer == Some(house.0) && old.frame.checked_add(1) == Some(self.sim.frame())
@@ -272,12 +336,34 @@ impl SessionHost {
             resources: resources.into(),
             fields: fields.into(),
             aim_intents: aim_intents.into(),
+            sensor_contacts: sensor_contacts.into(),
+            sensor_budget_exhausted,
             meters,
             meter_errors,
             meter_budget_exhausted,
             transient_fx,
         };
     }
+}
+
+fn projected_health(
+    identity: Identity,
+    health: Option<(i64, i64)>,
+    public_max: Option<i64>,
+) -> Option<Gauge> {
+    let (current, maximum) = health?;
+    if identity.identified() {
+        return Some(Gauge { current, maximum });
+    }
+    // Ownerless scenery has no unit bar. Scale by the visible template so the
+    // logical MaxHP cannot identify the actor even to a packet reader.
+    identity.display_house()?;
+    let limit = public_max.filter(|&value| value > 0 && maximum > 0)?;
+    let fraction = i128::from(current.clamp(0, maximum)) * i128::from(limit) / i128::from(maximum);
+    Some(Gauge {
+        current: (fraction as i64).max(i64::from(current > 0)),
+        maximum: limit,
+    })
 }
 
 fn clear_packet(frame: &mut RenderFramePacket) {
@@ -310,7 +396,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house,
+            identity: engine_render_proto::Identity::trusted(house),
             template_id,
             blueprint_pending: false,
             health: None,
@@ -412,7 +498,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,
@@ -463,7 +549,7 @@ mod tests {
                 layer: Layer::Ground,
                 surface_id: 0,
                 facing: 0,
-                house: 1,
+                identity: engine_render_proto::Identity::trusted(1),
                 template_id: 0,
                 blueprint_pending: false,
                 health: None,
@@ -478,7 +564,8 @@ mod tests {
                 sequence: 0,
                 kind: CueKind::DamageApplied {
                     hit: engine_render_proto::fx::Hit {
-                        environmental: false,
+                        alerts_owner: true,
+                        alerts_ally: false,
                         warhead: None,
                         previous: 10,
                         current: 9,
@@ -505,7 +592,8 @@ mod tests {
                 sequence: 2,
                 kind: CueKind::DamageApplied {
                     hit: engine_render_proto::fx::Hit {
-                        environmental: false,
+                        alerts_owner: true,
+                        alerts_ally: false,
                         warhead: None,
                         previous: 10,
                         current: 9,

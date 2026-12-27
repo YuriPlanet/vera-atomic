@@ -13,7 +13,8 @@ impl Sim {
         id: WeightedChoiceId,
         origin: EffectOrigin,
         budget: &mut WriteBudget,
-    ) -> BucketResult<EffectId> {
+        mut push: impl FnMut(EffectId),
+    ) -> BucketResult {
         let choice = &self.rules.weighted_choices[id.0 as usize];
         spend_effect_work(&mut budget.effects, choice.choices.len(), origin)?;
         let total = choice
@@ -22,25 +23,51 @@ impl Sim {
             .try_fold(0_u64, |sum, item| sum.checked_add(item.weight))
             .filter(|&sum| sum != 0)
             .ok_or((origin, DiagnosticKind::EffectWorkLimit))?;
-        // Reject the short prefix so each residue is represented equally.
-        // There is no mutable RNG state to advance if the bucket is rejected.
-        let threshold = total.wrapping_neg() % total;
-        let mut sample = conditions::event_entropy(self.frame, event, choice.seed);
-        for _ in 0..64 {
-            spend_effect_work(&mut budget.effects, 1, origin)?;
-            if sample >= threshold {
-                let mut draw = sample % total;
-                for item in &choice.choices {
-                    spend_effect_work(&mut budget.effects, 1, origin)?;
-                    if draw < item.weight {
-                        return Ok(item.effect);
-                    }
-                    draw -= item.weight;
+        let sample = conditions::event_entropy(self.frame, event, choice.seed);
+        let width = u64::from(choice.max_draws - choice.min_draws) + 1;
+        let draws = choice.min_draws
+            + if width == 1 {
+                0
+            } else {
+                bounded(engine_math::mix_u64(!sample), width, origin, budget)? as u16
+            };
+        // Both expansion passes consume a LIFO stack. Preserve draw order,
+        // including the single-draw stream of a composition inside an area.
+        for ordinal in (0..draws).rev() {
+            let seed = if ordinal == 0 {
+                sample
+            } else {
+                engine_math::mix_u64(sample.wrapping_add(u64::from(ordinal)))
+            };
+            let mut draw = bounded(seed, total, origin, budget)?;
+            for item in &choice.choices {
+                spend_effect_work(&mut budget.effects, 1, origin)?;
+                if draw < item.weight {
+                    push(item.effect);
+                    break;
                 }
-                unreachable!("validated weighted choice")
+                draw -= item.weight;
             }
-            sample = engine_math::mix_u64(sample);
         }
-        Err((origin, DiagnosticKind::EffectWorkLimit))
+        Ok(())
     }
+}
+
+// Reject the short prefix so each residue is represented equally.
+// A failed bucket has no RNG state to roll back.
+fn bounded(
+    mut sample: u64,
+    total: u64,
+    origin: EffectOrigin,
+    budget: &mut WriteBudget,
+) -> BucketResult<u64> {
+    let threshold = total.wrapping_neg() % total;
+    for _ in 0..64 {
+        spend_effect_work(&mut budget.effects, 1, origin)?;
+        if sample >= threshold {
+            return Ok(sample % total);
+        }
+        sample = engine_math::mix_u64(sample);
+    }
+    Err((origin, DiagnosticKind::EffectWorkLimit))
 }

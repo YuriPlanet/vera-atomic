@@ -428,6 +428,33 @@ impl AudioPlayer {
             .count()
     }
 
+    #[cfg(test)]
+    pub(crate) fn decoded_variant(&self, sound: usize, variant: usize) -> Option<&AudioClip> {
+        self.clips.get(sound)?.get(variant)?.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decoded_usage(&self, config: &AudioConfig) -> (usize, Vec<String>) {
+        let mut seen = std::collections::HashSet::new();
+        let mut used = 0;
+        let mut missing = Vec::new();
+        for (sound, clips) in config.sounds.iter().zip(self.clips.iter()) {
+            for (name, clip) in sound.variants.iter().zip(clips) {
+                match clip {
+                    Some(clip)
+                        if sound.channel != AudioChannel::Music
+                            && seen.insert(Arc::as_ptr(clip)) =>
+                    {
+                        used += std::mem::size_of_val(clip.samples.as_slice());
+                    }
+                    Some(_) => {}
+                    None => missing.push(name.clone()),
+                }
+            }
+        }
+        (used, missing)
+    }
+
     /// Queue admitted starts without blocking the presentation thread.
     pub(crate) fn eva_busy(&self) -> bool {
         self.eva.load(Ordering::Acquire) != 0
@@ -497,6 +524,7 @@ impl AudioPlayer {
                                 None,
                                 spatial::cell(start.trigger.position),
                                 self.mix[index].1.visibility,
+                                None,
                             ) else {
                                 continue;
                             };

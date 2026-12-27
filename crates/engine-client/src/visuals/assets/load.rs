@@ -321,6 +321,18 @@ impl VisualAssets {
                     continue;
                 }
                 let mut resolved = authored.clone();
+                if layer == Some(usize::MAX - 2)
+                    && let Some(backup) = &config.animations.clips[template].palette_fallback
+                    && !read_optional_asset(
+                        source,
+                        &resolved.palette,
+                        &mut raw,
+                        &mut source_left,
+                        limits.max_asset_bytes.min(768),
+                    )?
+                {
+                    resolved.palette.clone_from(backup);
+                }
                 if let (Some(profile), Some(mode)) = (&config.asset_profile, authored.discovery) {
                     for candidate in profile.candidates(&authored.image, mode) {
                         if read_optional_asset(
@@ -647,6 +659,8 @@ impl VisualAssets {
                     front_arc: def.front_arc,
                     image,
                     palette: def.palette.to_ascii_lowercase(),
+                    primary_palette: (authored.palette != def.palette)
+                        .then(|| authored.palette.to_ascii_lowercase().into_boxed_str()),
                     palette_style: def.palette_style.clone(),
                     hva,
                     vpl: def.vpl.as_ref().map(|name| name.to_ascii_lowercase()),
@@ -726,10 +740,9 @@ impl VisualAssets {
                 out.fog_mask = Some(mask);
             }
         }
-        for def in config.alpha_images.values() {
-            let key = &def.image;
+        for (key, optional) in config.mask_files() {
             if out.alpha_masks.contains_key(key)
-                || (def.optional
+                || (optional
                     && !read_optional_asset(
                         source,
                         key,

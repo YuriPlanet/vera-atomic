@@ -42,7 +42,8 @@ fn draws_only_cues_inside_the_snapshot_bounds() {
         } else {
             CueKind::DamageApplied {
                 hit: engine_render_proto::fx::Hit {
-                    environmental: false,
+                    alerts_owner: true,
+                    alerts_ally: false,
                     warhead: None,
                     previous: 10,
                     current: 9,
@@ -86,7 +87,7 @@ fn blueprint() -> Entity {
         layer: Layer::Ground,
         surface_id: 0,
         facing: 0,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         template_id: 0,
         blueprint_pending: true,
         health: None,

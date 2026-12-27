@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod fog;
+mod signals;
 #[cfg(test)]
 use engine_render_proto::fx::CueFrame;
 pub(super) use fog::point_visible;
@@ -248,7 +249,7 @@ impl Minimap {
             .collect();
     }
 
-    fn screen(&self, rect: [f32; 4], world: [f32; 2]) -> [f32; 2] {
+    pub(super) fn screen(&self, rect: [f32; 4], world: [f32; 2]) -> [f32; 2] {
         let rect = self.content_rect(rect);
         [
             rect[0] + (world[0] - self.min[0]) / self.extent[0] * (rect[2] - rect[0]),
@@ -326,7 +327,7 @@ impl Minimap {
                 | CueKind::EntityTransformed { .. } => None,
             };
             if let Some(point) = point {
-                if !radar_event && !fog::point_visible(frame.fog.as_ref(), point) {
+                if !fog::point_visible(frame.fog.as_ref(), point) {
                     continue;
                 }
                 if style.is_some()
@@ -337,15 +338,16 @@ impl Minimap {
                 {
                     continue;
                 }
-                if self.pulses.len() == MAX_PULSES {
-                    self.pulses.pop_front();
-                }
                 let hit = match cue.kind {
+                    // Allied-base alerts carry a locator and voice only.
+                    CueKind::DamageApplied { hit, .. } if hit.alerts_ally && !hit.alerts_owner => {
+                        continue;
+                    }
                     CueKind::DamageApplied { entity, .. } => Some(entity),
                     _ => None,
                 };
                 let shown = style.map_or(PULSE_FRAMES, |s| s.pulse_ticks);
-                self.pulses.push_back(Pulse {
+                self.push_pulse(Pulse {
                     at: cue.frame,
                     point,
                     hit,
@@ -534,13 +536,21 @@ impl Minimap {
                 {
                     out.push(SidebarDraw::Rect {
                         rect: marker,
-                        color: if flashing.contains(&entity.handle) {
+                        color: if entity.identity.identified() && flashing.contains(&entity.handle)
+                        {
                             [1.; 4]
                         } else {
-                            self.house_colors
-                                .get(entity.house as usize)
-                                .copied()
-                                .unwrap_or_else(|| fallback_color(entity.house as usize))
+                            match entity.identity.display_house() {
+                                Some(house) => self
+                                    .house_colors
+                                    .get(house as usize)
+                                    .copied()
+                                    .unwrap_or_else(|| fallback_color(house as usize)),
+                                None => {
+                                    let [r, g, b] = crate::geometry::UNOWNED_RGB;
+                                    [r, g, b, 1.]
+                                }
+                            }
                         },
                     });
                 }
@@ -573,8 +583,8 @@ impl Minimap {
             let p = self.screen(rect, project_point(point));
             let t = age as f32 / shown as f32;
             let radius = 8. + 12. * (1. - t).powi(3);
-            let flash = if age % 10 < 5 { 0. } else { 0.35 };
-            let [r, g, b] = color.map(|v| f32::from(v) / 255.);
+            let flash: f32 = if age % 10 < 5 { 0. } else { 0.35 };
+            let [r, g, b] = color.map(|v| (f32::from(v) / 255.).max(flash));
             for i in 0..4 {
                 let (s, c) = (age as f32 * spin + i as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
                 let x = p[0] + radius * c;
@@ -582,7 +592,7 @@ impl Minimap {
                 if let Some(rect) = clip([x - 1.5, y - 1.5, x + 1.5, y + 1.5], content) {
                     out.push(SidebarDraw::Rect {
                         rect,
-                        color: [r, g.max(flash), b.max(flash), 1. - t],
+                        color: [r, g, b, 1. - t],
                     });
                 }
             }

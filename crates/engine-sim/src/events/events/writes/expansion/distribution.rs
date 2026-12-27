@@ -24,7 +24,7 @@ impl Sim {
             let (source, ability) = match rule {
                 EffectOrigin::Cast(_, _, a) => (event.entity()?, a),
                 EffectOrigin::Ability(a, source) => (source, a),
-                EffectOrigin::Event(_) => return None,
+                EffectOrigin::Event(_) | EffectOrigin::Retirement => return None,
             };
             Some((
                 self.registry.id(source)?,
@@ -61,7 +61,18 @@ impl Sim {
         let Some(map) = self.map.as_deref() else {
             return Ok(draws);
         };
-        let domain = if area.surface_source == engine_schema::AreaSurfaceSource::Contact {
+        let surface = if area.surface_source == engine_schema::AreaSurfaceSource::Support {
+            let Some((node, _)) = self
+                .support_below(pose, &mut budget.area)
+                .map_err(|()| (rule, DiagnosticKind::AreaWorkLimit))?
+            else {
+                return Ok(draws);
+            };
+            node.surface
+        } else {
+            SurfaceId(pose.surface_id)
+        };
+        let domain = if area.surface_source != engine_schema::AreaSurfaceSource::Fixed {
             let geometry = crate::spatial::SearchArea::world(
                 pose,
                 i64::from(radius) << 32,
@@ -70,7 +81,7 @@ impl Sim {
             .map_err(|()| (rule, DiagnosticKind::AreaWorkLimit))?;
             let start = SurfaceNode {
                 cell: center,
-                surface: SurfaceId(pose.surface_id),
+                surface,
             };
             Some(
                 crate::spatial::local_domain(
@@ -95,10 +106,7 @@ impl Sim {
                 continue;
             };
             let cell = crate::CellCoord { x, y };
-            let mut node = SurfaceNode {
-                cell,
-                surface: SurfaceId(pose.surface_id),
-            };
+            let mut node = SurfaceNode { cell, surface };
             if let Some(domain) = &domain
                 && !domain.contains(node)
             {

@@ -79,6 +79,44 @@ fn national_orders_share_one_admission_with_captured_factories_and_the_test_side
         };
         let actor = order(&mut sim, &s, host, &format!("Train{product}"), product);
         assert!(sim.spatial_pose(actor).is_some());
+
+        // The prerequisite is held by the house. A compatible factory may
+        // execute the order, but cannot substitute for the lost prerequisite.
+        let (prerequisite, executor, skill) = match side {
+            2 => (yard, unit(&sim, &s, "NACNST"), "BuildGTGCAN"),
+            3 => (armory, heavy, "TrainTNKD"),
+            4 => (allied, rival, "TrainSNIPE"),
+            5 => (heavy, armory, "TrainDTRUCK"),
+            6 => (rival, allied, "TrainDESO"),
+            7 => (rival, allied, "TrainTERROR"),
+            8 => (heavy, armory, "TrainTTNK"),
+            _ => continue,
+        };
+        let ability = s.ability(skill).unwrap();
+        let before = funds(&sim, &s);
+        assert_eq!(
+            sim.observe_production_admission(PLAYER, executor, ability, &mut 65_536),
+            Ok(true),
+            "{side} {skill} with the prerequisite"
+        );
+        request(&mut sim, &s, executor, skill);
+        tick(&mut sim, 30);
+        assert!(funds(&sim, &s) < before, "{skill} started");
+        sim.step(&[Command::Despawn {
+            entity: prerequisite,
+        }])
+        .unwrap();
+        tick(&mut sim, 3);
+        assert_eq!(
+            sim.observe_production_admission(PLAYER, executor, ability, &mut 65_536),
+            Ok(false),
+            "{side} {skill} without the prerequisite"
+        );
+        assert_eq!(funds(&sim, &s), before, "{skill} refund");
+        request(&mut sim, &s, executor, skill);
+        tick(&mut sim, 10);
+        assert!(sim.production_queue(executor).is_empty(), "{side} {skill}");
+        assert_eq!(funds(&sim, &s), before);
     }
 }
 
@@ -306,16 +344,37 @@ fn magnetic_orders_require_a_command_and_move_an_actual_hull() {
             }
         }
         assert!(lifted, "{:?}", sim.diagnostics());
+        // A controlled lift needs a live guide. Cancel during sustained motion,
+        // not on the first vertical step before any horizontal guidance.
+        tick(&mut sim, 75);
+        let airborne = sim.spatial_pose(target).unwrap();
+        assert_eq!(
+            sim.sustained_target(None, shooter).map(|p| p.1),
+            Some(target),
+            "start={start:?} pose={airborne:?} {:?}",
+            sim.diagnostics()
+        );
+        assert!(
+            airborne.z > start.z && airborne.position.x < start.position.x,
+            "{airborne:?}"
+        );
         sim.step(&[Command::Despawn { entity: shooter }]).unwrap();
-        tick(&mut sim, 40);
+        tick(&mut sim, 110);
         let end = sim.spatial_pose(target).unwrap();
         assert_eq!(end.z, start.z);
-        assert!(end.position.x < start.position.x);
+        assert!(
+            end.position.x < start.position.x,
+            "start={start:?}, air={airborne:?}, end={end:?}"
+        );
+        assert!(
+            (end.position.cell_floor().x - airborne.position.cell_floor().x).abs() <= 1,
+            "stop {airborne:?} end {end:?}"
+        );
         assert_eq!(sim.owner(target), Some(PLAYER));
         request(&mut sim, &s, target, "Deploy");
         let yard = unit(&sim, &s, "GACNST");
         let old = sim.health(yard).unwrap().0;
-        let another = fixture(&mut sim, &s, "TELE", 10, 10);
+        let another = fixture(&mut sim, &s, "TELE", 10, 16);
         sim.step(&[Command::ForceAttack {
             house: PLAYER,
             entities: vec![another],
@@ -330,4 +389,198 @@ fn magnetic_orders_require_a_command_and_move_an_actual_hull() {
             sim.diagnostics()
         );
     }
+}
+
+/// A drop after a manual cancellation keeps its source, including when
+/// the vehicle released above a soldier has to retry the ground lease.
+#[test]
+fn magnetic_release_lands_over_foot_units_and_crashes_on_a_hard_obstruction() {
+    let paths = inputs();
+    let xp = paths[0].symbols.counter("CombatXP").unwrap();
+    for input in paths {
+        for obstacle in ["ENGINEER", "SMCV"] {
+            let (mut sim, s) = match_with(input.clone(), 9, 15000, &[]);
+            // Losing the obstructing mobile construction vehicle must not
+            // end the match and retire the shooter through the defeat rule.
+            fixture(&mut sim, &s, "PCV", 30, 24);
+            let source = fixture(&mut sim, &s, "TELE", 10, 10);
+            assert_eq!(sim.counter(ScopeTarget::Entity(source), xp), Some(0));
+            sim.step(&[spawn(&s, HouseId(1), "AMCV", 17, 10)]).unwrap();
+            let cargo = sim
+                .entities()
+                .find(|&id| sim.template(id) == s.template("AMCV"))
+                .unwrap();
+            sim.step(&[Command::Attack {
+                house: PLAYER,
+                entities: vec![source],
+                target: cargo,
+            }])
+            .unwrap();
+            tick(&mut sim, 76);
+            let pos = sim.spatial_pose(cargo).unwrap();
+            assert_eq!(
+                pos.layer,
+                engine_sim::Layer::Air,
+                "{pos:?} {:?}",
+                sim.diagnostics()
+            );
+            // A client order must not turn the victim into the pilot of the lift.
+            sim.step(&[
+                Command::Move {
+                    house: HouseId(1),
+                    entities: vec![cargo],
+                    target: CellCoord { x: 29, y: 13 },
+                    append: false,
+                },
+                Command::Stop {
+                    house: PLAYER,
+                    entities: vec![source],
+                },
+            ])
+            .unwrap();
+            tick(&mut sim, 4);
+            let pos = sim.spatial_pose(cargo).unwrap();
+            assert_eq!(pos.layer, engine_sim::Layer::Air, "{pos:?}");
+            let cell = pos.position.cell_floor();
+            let unit = fixture(&mut sim, &s, obstacle, cell.x, cell.y);
+            let health = sim.health(unit).unwrap().0;
+            tick(&mut sim, 50);
+            assert!(!sim.has_sustained(), "{:?}", sim.diagnostics());
+            if obstacle == "ENGINEER" {
+                assert!(
+                    sim.spatial_pose(unit).is_none(),
+                    "{:?} {:?}",
+                    sim.spatial_pose(cargo),
+                    sim.diagnostics()
+                );
+                let pose = sim.spatial_pose(cargo).unwrap();
+                assert_eq!(pose.layer, engine_sim::Layer::Ground);
+                assert_eq!(pose.position.cell_floor(), cell);
+            } else {
+                assert!(
+                    sim.spatial_pose(cargo).is_none(),
+                    "{:?} {:?}",
+                    sim.spatial_pose(cargo),
+                    sim.diagnostics()
+                );
+                assert!(sim.health(unit).is_none_or(|(hp, _)| hp < health));
+                assert_eq!(
+                    sim.counter(ScopeTarget::Entity(source), xp),
+                    Some(3000),
+                    "{:?} {:?}",
+                    sim.diagnostics(),
+                    sim.health(unit)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn magnetic_ingress_completes_automatically_at_a_vacant_cell_and_releases_on_the_first_frame() {
+    for input in inputs() {
+        for immediate in [true, false] {
+            let (mut sim, s) = match_with(input.clone(), 9, 15000, &[]);
+            let shooter = fixture(&mut sim, &s, "TELE", 10, 10);
+            let cargo = fixture(&mut sim, &s, "AMCV", 17, 10);
+            sim.step(&[Command::ForceAttack {
+                house: PLAYER,
+                entities: vec![shooter],
+                target: AbilityTarget::Entity(cargo),
+            }])
+            .unwrap();
+            for _ in 0..50 {
+                if sim
+                    .spatial_pose(cargo)
+                    .is_some_and(|p| p.layer == engine_sim::Layer::Air)
+                {
+                    break;
+                }
+                tick(&mut sim, 1);
+            }
+            assert_eq!(
+                sim.spatial_pose(cargo).unwrap().layer,
+                engine_sim::Layer::Air
+            );
+            if immediate {
+                sim.step(&[Command::Despawn { entity: shooter }]).unwrap();
+            }
+            tick(&mut sim, 160);
+            let end = sim.spatial_pose(cargo).unwrap();
+            assert_eq!(
+                end.layer,
+                engine_sim::Layer::Ground,
+                "{end:?} {:?}",
+                sim.diagnostics()
+            );
+            let cell = end.position.cell_floor();
+            if immediate {
+                assert_eq!(cell, CellCoord { x: 17, y: 10 })
+            } else {
+                assert_eq!((cell.x - 10).abs() + (cell.y - 10).abs(), 1, "{cell:?}");
+            }
+            assert!(!sim.has_sustained());
+        }
+    }
+}
+
+#[test]
+fn confusion_rejects_orders_and_ignores_the_enemy_until_an_ally_arrives() {
+    let paths = inputs();
+    let s = paths[0].symbols.clone();
+    let mut m = Match {
+        sims: paths.map(new_match),
+        frame: 0,
+    };
+    let defender = HouseId(1);
+    let ally = HouseId(2);
+    m.step(&[
+        spawn(&s, PLAYER, "CAOS", 12, 12),
+        Command::SetAlliance {
+            house: ally,
+            alliance: 5,
+        },
+        spawn(&s, defender, "HTNK", 14, 12),
+    ]);
+    let drone = unit(&m.sims[0], &s, "CAOS");
+    let get = |m: &Match, name: &str| {
+        m.sims[0]
+            .entities()
+            .find(|&id| m.sims[0].template(id) == s.template(name))
+            .unwrap()
+    };
+    let gun = get(&m, "HTNK");
+    m.step(&[Command::RequestAbility {
+        house: PLAYER,
+        caster: drone.into(),
+        ability: s.ability("ChaosAttack").unwrap(),
+    }]);
+    let can_drive = |m: &Match| {
+        m.sims[0]
+            .visibility_access(defender, gun, &mut 4096)
+            .unwrap()
+            .controllable
+    };
+    assert!(!can_drive(&m));
+    let prey = spawn(&s, PLAYER, "AMCV", 15, 12);
+    m.step(&[Command::Despawn { entity: drone }, prey]);
+    let hostile = get(&m, "AMCV");
+    let hp = m.sims[0].health(hostile).unwrap().0;
+    m.step(&[Command::ForceAttack {
+        house: defender,
+        entities: vec![gun],
+        target: AbilityTarget::Entity(hostile),
+    }]);
+    m.until(90);
+    assert_eq!(m.sims[0].health(hostile).unwrap().0, hp);
+    m.step(&[spawn(&s, ally, "SMCV", 17, 12)]);
+    let friendly = get(&m, "SMCV");
+    let hp_ally = m.sims[0].health(friendly).unwrap().0;
+    m.until(170);
+    assert!(m.sims[0].health(friendly).unwrap().0 < hp_ally);
+    assert_eq!(m.sims[0].health(hostile).unwrap().0, hp);
+    m.until(305);
+    assert!(can_drive(&m));
+    m.until(395);
+    assert!(m.sims[0].health(hostile).unwrap().0 < hp);
 }

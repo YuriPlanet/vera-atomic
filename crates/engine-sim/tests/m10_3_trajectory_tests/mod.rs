@@ -16,7 +16,7 @@ mod harness;
 mod scenarios;
 
 use engine_schema::Compilation;
-use fixtures::{pack, sandbox};
+use fixtures::pack;
 use scenarios::*;
 use std::fs;
 use std::path::PathBuf;
@@ -50,11 +50,14 @@ fn first_difference(a: &[String], b: &[String]) -> Option<String> {
 }
 
 fn capture(name: &str, scenario: fn(&Compilation) -> Vec<String>) -> &'static str {
-    let (compiled, scenario) = if name.starts_with("sandbox_") {
-        (sandbox(), scenario)
-    } else {
-        (pack(), scenario)
-    };
+    capture_with(pack(), name, scenario)
+}
+
+fn capture_with(
+    compiled: &Compilation,
+    name: &str,
+    scenario: fn(&Compilation) -> Vec<String>,
+) -> &'static str {
     let first = scenario(compiled);
     let second = scenario(compiled);
     assert!(first.len() > 10, "{name}: trajectory is unexpectedly short");
@@ -130,8 +133,17 @@ fn a1_trajectory_ifv_tracking() {
 }
 
 #[test]
-fn a1_trajectory_sandbox_timed_arc() {
-    assert_eq!(capture("sandbox_timed_arc", sandbox_timed_arc), "equal");
+fn a1_trajectory_fixed_time_arc() {
+    let compiled = fixtures::compile_pack(Some(engine_schema::IniLayer {
+        name: "projectiles.ini",
+        text: include_str!(
+            "../../../engine-client/scenarios/skirmish-pack/testing/projectiles.ini"
+        ),
+    }));
+    assert_eq!(
+        capture_with(&compiled, "fixed_time_arc", htnk_cannon_arc),
+        "equal"
+    );
 }
 
 #[test]

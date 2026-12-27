@@ -52,9 +52,9 @@ impl AbilityDef {
                 .windows(2)
                 .all(|p| PaymentPlan::key(&p[0], counters) < PaymentPlan::key(&p[1], counters))
     }
-    /// An instant volley has no separate pre-fire phase for each shot.
-    pub fn instant_burst(&self) -> bool {
-        self.burst > 1 && self.immediate_effect()
+    /// A multi-step weapon with an immediate first shot retains its operation.
+    pub fn instant_operation(&self) -> bool {
+        (self.burst > 1 || self.activation.sustain.is_some()) && self.immediate_effect()
     }
 
     pub fn immediate_effect(&self) -> bool {
@@ -136,6 +136,9 @@ impl LocomotorDef {
                 || !(0..=(64_i64 << 32)).contains(&motion.scatter)
                 || motion.lifetime.is_some_and(|n| !(1..=65535).contains(&n))
                 || motion.flight_time > 65535
+                || motion
+                    .variation_error(self.mode, self.speed_per_tick)
+                    .is_some()
                 || !motion.valid_launch_offset(self.mode)
                 || !motion.valid_ballistic_aim(self.mode))
     }

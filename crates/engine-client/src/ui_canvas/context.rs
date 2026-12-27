@@ -8,6 +8,52 @@ use crate::sidebar::PanelInfo;
 use engine_schema::{CounterId, Rules, Scope};
 
 impl CanvasConfig {
+    pub fn validate_sidebar(
+        &self,
+        rules: &Rules,
+        sidebar: Option<&crate::sidebar::Sidebar>,
+    ) -> Result<(), IniError> {
+        let panels = sidebar.map(|s| s.panel_info());
+        self.validate_context(rules, panels.as_deref())?;
+        for node in &self.nodes {
+            let Widget::SlotGrid(grid) = &node.widget else {
+                continue;
+            };
+            let (Some(rail), PanelRef::Named(name), Some(sidebar)) =
+                (&grid.rail, &grid.panel, sidebar)
+            else {
+                continue;
+            };
+            let Some(panel) = sidebar.panel_id(name) else {
+                continue;
+            };
+            for (button, entry) in &rail.entries {
+                let ability = sidebar
+                    .canvas_button_ability(panel, *button)
+                    .and_then(|id| rules.abilities.get(id.0 as usize))
+                    .ok_or_else(|| {
+                        self.context_error(
+                            node,
+                            "Rail.Button",
+                            "the specified panel must contain that ability button",
+                        )
+                    })?;
+                if let Some(ordinal) = entry.timer
+                    && ability
+                        .observable_reset(&rules.cast_steps, ordinal)
+                        .is_none()
+                {
+                    return Err(self.context_error(
+                        node,
+                        "Rail.Button",
+                        "the ability has no matching owner/caster reset clock",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_context(
         &self,
         rules: &Rules,
@@ -42,6 +88,9 @@ impl CanvasConfig {
                 Widget::CounterText(text) => {
                     if let TextValue::Counter(id) = &text.value {
                         counter(id.id, "Value")?;
+                    }
+                    if let Some(offline) = &text.offline {
+                        counter(offline.flag.id, "OfflineCounter")?;
                     }
                     if let Some(id) = &text.compare {
                         counter(id.id, "Compare")?;

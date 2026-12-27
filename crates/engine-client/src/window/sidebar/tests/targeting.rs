@@ -93,6 +93,7 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
         cache: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
+        rail: Default::default(),
         presented_panels: None,
     };
     let ids: Vec<_> = host.sim().entities().collect();
@@ -316,6 +317,7 @@ Tags=FactoryEligible
         cache: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
+        rail: Default::default(),
         presented_panels: None,
     };
     let frame = host.snapshot();

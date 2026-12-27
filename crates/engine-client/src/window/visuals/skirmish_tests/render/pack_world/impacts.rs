@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod rotor;
 use super::beams::spawn;
 use super::*;
 
@@ -112,9 +113,13 @@ fn retail_skirmish_rhino_shell_contact() {
 const BATTLE: &str = "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n";
 
 fn duel(unit: &str, edit: impl FnOnce(&mut String)) -> (World, Handle) {
+    duel_at(unit, [5, 5], edit)
+}
+
+fn duel_at(unit: &str, at: [i32; 2], edit: impl FnOnce(&mut String)) -> (World, Handle) {
     let mut w = World::with_visuals(BATTLE, "SMCV", "DeploySoviet", "NACNST", edit);
     w.host.enable_presentation();
-    let actor = Handle(spawn(&mut w, unit, PLAYER, [5, 5]).to_wire());
+    let actor = Handle(spawn(&mut w, unit, PLAYER, at).to_wire());
     w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
     let body = w.frame.entities.iter().find(|e| e.handle == actor).unwrap();
     w.camera.center = project(
@@ -131,9 +136,9 @@ fn duel(unit: &str, edit: impl FnOnce(&mut String)) -> (World, Handle) {
 #[test]
 #[ignore = "requires local retail assets and GPU"]
 fn retail_skirmish_hit_infantry_clip() {
-    use crate::window::visuals::Shape;
     let mut w = World::match_view(BATTLE, "SMCV", "DeploySoviet", "NACNST");
     w.host.enable_presentation();
+    let clouds = ["Spore", "SporeTail"].map(|name| w.host.symbols().template(name).unwrap().0);
     // The victim must have been observed *before* a lethal instant shot.
     spawn(&mut w, "SMCV", PLAYER, [11, 9]);
     let victim = Handle(spawn(&mut w, "ENGINEER", OPPONENT, [10, 5]).to_wire());
@@ -195,47 +200,26 @@ fn retail_skirmish_hit_infantry_clip() {
             vec![]
         };
         let gas = w
-            .visuals
-            .effects
+            .frame
+            .entities
             .iter()
-            .filter_map(|effect| {
-                let Shape::Particle {
-                    origin,
-                    motion: Some(ref state),
-                    ..
-                } = effect.shape
-                else {
-                    return None;
-                };
-                if state.key.0 != victim || w.frame.frame < effect.frame {
-                    return None;
-                }
-                assert!((1050..=2098).contains(&effect.duration));
-                Some(origin)
-            })
+            .filter(|e| clouds.contains(&e.template_id))
             .collect::<Vec<_>>();
         if death_frame.is_some_and(|at| i >= at + 17) {
             assert_eq!(gas.len(), 3);
             gas_frames += 1;
-            let dx = gas[1][0] - gas[0][0];
-            let dy = gas[1][1] - gas[0][1];
+            let dx = (gas[1].x - gas[0].x) as f32 / crate::Q32 as f32;
+            let dy = (gas[1].y - gas[0].y) as f32 / crate::Q32 as f32;
             spread = f32::max(spread, dx.hypot(dy));
             if [37, 77, 127].contains(&i) {
-                let (config, assets) = w.visuals.assets.as_mut().unwrap();
-                let clip = config
-                    .animations
-                    .clips
-                    .iter()
-                    .position(|c| c.name == "VirusCloud")
-                    .unwrap();
-                let sprite = assets
-                    .resolve_animation(config, clip, (i - death_frame.unwrap() - 17) % 80)
-                    .unwrap();
                 let saved = w.visuals.sprites.instances.clone();
-                w.visuals
-                    .sprites
-                    .instances
-                    .retain(|s| !std::sync::Arc::ptr_eq(&s.frame, &sprite.frame));
+                w.visuals.sprites.instances.retain(|part| {
+                    if gas.iter().any(|cloud| cloud.handle == part.entity) {
+                        assert!(!part.pickable && part.pick_through);
+                        return false;
+                    }
+                    true
+                });
                 assert_eq!(w.visuals.sprites.instances.len() + 3, saved.len());
                 let diff = w.render_scene();
                 w.visuals.sprites.instances = saved;
@@ -324,10 +308,10 @@ fn retail_skirmish_hit_infantry_clip() {
             )
             .unwrap();
         let count = w
-            .visuals
-            .effects
+            .frame
+            .entities
             .iter()
-            .filter(|e| matches!(&e.shape,Shape::Particle{motion:Some(m),..} if m.key.0==victim))
+            .filter(|e| clouds.contains(&e.template_id))
             .count();
         assert!(count <= active);
         if count != active {

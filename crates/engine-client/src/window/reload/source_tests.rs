@@ -2,15 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    tests::{rule, sandbox},
+    tests::{rule, scenario},
     *,
 };
+use crate::app::retail::fixtures::{TempDir, mix};
 use engine_assets::{AssetError, SharedBytes};
-use std::{
-    collections::BTreeMap,
-    fs,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::{collections::BTreeMap, fs};
 
 struct MemorySource(BTreeMap<String, Vec<u8>>);
 
@@ -25,7 +22,7 @@ impl ArchiveSource for MemorySource {
 
 fn candidate(visuals: &str) -> ConfigFiles {
     ConfigFiles {
-        rules: rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n"),
+        rules: rule(super::tests::BASE),
         visuals: Some(IniFile {
             name: "visuals.ini".into(),
             text: visuals.into(),
@@ -36,13 +33,13 @@ fn candidate(visuals: &str) -> ConfigFiles {
 
 #[test]
 fn reload_preserves_world_on_missing_or_invalid_art() {
-    let (reload, active) = sandbox();
+    let (reload, active) = scenario();
     let host = &active.host;
     let frame = host.snapshot();
 
     let visuals = SceneVisuals::new(host.map().bounds());
     let empty = BTreeSet::new();
-    let current = || CurrentSandbox {
+    let current = || CurrentScenario {
         terrain: None,
         host,
         frame: &frame,
@@ -91,25 +88,6 @@ fn reload_preserves_world_on_missing_or_invalid_art() {
     );
 }
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-struct TempDir(PathBuf);
-impl TempDir {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "vera-grid-assets-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
 fn csf(value: &str) -> Vec<u8> {
     let mut out = Vec::new();
     for v in [0x4353_4620_u32, 3, 1, 1, 0, 0, 0x4c42_4c20, 1, 6] {
@@ -120,24 +98,6 @@ fn csf(value: &str) -> Vec<u8> {
     out.extend((value.encode_utf16().count() as u32).to_le_bytes());
     for c in value.encode_utf16() {
         out.extend((!c).to_le_bytes());
-    }
-    out
-}
-
-fn mix(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend(0_u32.to_le_bytes());
-    out.extend((entries.len() as u16).to_le_bytes());
-    out.extend((entries.iter().map(|(_, data)| data.len()).sum::<usize>() as u32).to_le_bytes());
-    let mut offset = 0_u32;
-    for (name, data) in entries {
-        out.extend(engine_assets::mix_hash::mix_hash(name).to_le_bytes());
-        out.extend(offset.to_le_bytes());
-        out.extend((data.len() as u32).to_le_bytes());
-        offset += data.len() as u32;
-    }
-    for (_, data) in entries {
-        out.extend_from_slice(data);
     }
     out
 }
@@ -163,7 +123,7 @@ fn opened_mix_is_reused_by_real_reload_preparation() {
     fs::write(&path, mix(&[("dot.shp", &shp), ("dot.pal", &pal)])).unwrap();
     let assets = retail_sources(&dir.0);
     fs::remove_file(path).unwrap();
-    let (reload, active) = sandbox();
+    let (reload, active) = scenario();
     let host = &active.host;
     let frame = host.snapshot();
 
@@ -172,7 +132,7 @@ fn opened_mix_is_reused_by_real_reload_preparation() {
     let next = reload
         .prepare(
             candidate("[Visual:Scout]\nKind=SHP\nImage=dot.shp\nPalette=dot.pal\n"),
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &frame,
@@ -258,7 +218,7 @@ fn reload_reads_runtime_and_preset_packages_as_snapshots() {
     let runtime = dir.0.join("rules.vrules");
     fs::write(&ini, "[Entity:Before]\n@PublicBinding=yes\n").unwrap();
     let layer = RuleLayerFile::read(&ini).unwrap();
-    let first = compile_demo_rules(Some(&layer)).unwrap();
+    let first = compile_scenario_rules(Some(&layer)).unwrap();
     fs::write(
         &runtime,
         export_runtime_rules(&first, StripMode::Bindings).unwrap(),
@@ -271,7 +231,7 @@ fn reload_reads_runtime_and_preset_packages_as_snapshots() {
     let accepted = paths.read().unwrap();
     fs::write(&ini, "[Entity:After]\n@PublicBinding=yes\n").unwrap();
     let layer = RuleLayerFile::read(&ini).unwrap();
-    let second = compile_demo_rules(Some(&layer)).unwrap();
+    let second = compile_scenario_rules(Some(&layer)).unwrap();
     fs::write(
         &runtime,
         export_runtime_rules(&second, StripMode::Bindings).unwrap(),
@@ -279,7 +239,7 @@ fn reload_reads_runtime_and_preset_packages_as_snapshots() {
     .unwrap();
     assert!(paths.read().unwrap().rules != accepted.rules);
     assert!(
-        compile_demo_rules(accepted.rules.as_ref())
+        compile_scenario_rules(accepted.rules.as_ref())
             .unwrap()
             .symbols
             .template("Before")
@@ -288,7 +248,7 @@ fn reload_reads_runtime_and_preset_packages_as_snapshots() {
     fs::write(&runtime, b"broken").unwrap();
     assert!(paths.read().is_err());
     assert!(
-        compile_demo_rules(accepted.rules.as_ref())
+        compile_scenario_rules(accepted.rules.as_ref())
             .unwrap()
             .symbols
             .template("Before")
@@ -315,5 +275,5 @@ fn reload_reads_runtime_and_preset_packages_as_snapshots() {
     let accepted = paths.read().unwrap();
     fs::write(&preset, b"broken").unwrap();
     assert!(paths.read().is_err());
-    assert!(compile_demo_rules(accepted.rules.as_ref()).is_ok());
+    assert!(compile_scenario_rules(accepted.rules.as_ref()).is_ok());
 }

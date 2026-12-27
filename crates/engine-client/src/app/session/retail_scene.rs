@@ -457,7 +457,7 @@ impl ScenarioSession {
         scene: &crate::app::scenario::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
         let plan = Arc::new(RetailPlan::new(&imported, scene)?);
-        let compiled = compile_demo_rules(layer)?;
+        let compiled = compile_scenario_rules(layer)?;
         Self::from_retail_plan(Arc::new(imported.map), plan, compiled, scene)
     }
     pub(crate) fn from_retail_plan(

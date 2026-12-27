@@ -80,6 +80,9 @@ impl Sim {
             return false;
         };
         let queue = order.queue(&self.operation_store);
+        if cancel_session && let Some(watches) = &mut self.watches {
+            watches.receipts.cancelled(order);
+        }
         if queue.casting() && cancel_session {
             self.cancel_queued_cast(order);
         }
@@ -215,6 +218,9 @@ impl Sim {
                 }
             });
             for &order in &removed {
+                if let Some(watches) = &mut self.watches {
+                    watches.receipts.cancelled(order);
+                }
                 if order.queue(&self.operation_store).casting() {
                     self.cancel_queued_cast(order);
                 }

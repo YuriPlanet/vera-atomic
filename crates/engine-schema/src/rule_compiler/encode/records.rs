@@ -65,11 +65,9 @@ impl Encode for EntityDef {
         self.ui_bindings.encode(out);
         self.armor.encode(out);
         self.statuses.encode(out);
-        let muzzle_present = self.muzzle_flh.is_some() || !self.alternate_flh.is_empty();
-        let capacity_record = self.container_capacity.is_some()
-            || self.sling.is_some()
-            || self.muzzle_flh.is_some()
-            || !self.alternate_flh.is_empty();
+        let muzzle_present = self.muzzle != MuzzleOffset::Center || !self.alternate_flh.is_empty();
+        let capacity_record =
+            self.container_capacity.is_some() || self.sling.is_some() || muzzle_present;
         capacity_record
             .then(|| {
                 self.container_capacity.unwrap_or(0)
@@ -127,6 +125,7 @@ impl Encode for EntityDef {
             limit.encode(out);
         }
         if let Some(axis) = self.aim {
+            axis.initial_facing.encode(out);
             axis.turn_rate.encode(out);
             axis.tolerance.encode(out);
             axis.hold_frames.encode(out);
@@ -135,10 +134,33 @@ impl Encode for EntityDef {
         if let Some(assist) = self.assistance {
             assist.encode(out);
         }
-        self.placement.is_some().encode(out);
-        if let Some((tag, range)) = self.placement {
-            tag.encode(out);
+        let foundation = u8::from(self.placement.is_some())
+            | (u8::from(!self.footprint_passable.is_empty()) << 1)
+            | (u8::from(self.surface_service.is_some()) << 2)
+            | (u8::from(self.pursue_contact) << 3)
+            | (u8::from(!self.track_body.is_empty()) << 4)
+            | match self.acquire {
+                Acquisition::Always => 0,
+                Acquisition::Stationary => 32,
+                Acquisition::CombatOrder => 64,
+            };
+        foundation.encode(out);
+        if let Some((filter, range)) = self.placement {
+            filter.encode(out);
             range.encode(out);
+        }
+        if !self.footprint_passable.is_empty() {
+            self.footprint_passable.encode(out);
+        }
+        if let Some(service) = &self.surface_service {
+            service.slots.encode(out);
+            service.start_delay.encode(out);
+            service.period.encode(out);
+            service.pulse.encode(out);
+            service.complete.encode(out);
+        }
+        if !self.track_body.is_empty() {
+            self.track_body.encode(out);
         }
         self.visibility_hidden_tag.encode(out);
         self.visibility_detector_tag.encode(out);
@@ -150,8 +172,22 @@ impl Encode for EntityDef {
         };
         (self.collision_height | flags).encode(out);
         self.sub_cell_slots.encode(out);
-        self.vision_radius.encode(out);
-        self.vision_sensors.encode(out);
+        (self.vision_radius | (u16::from(self.public_sight) << 15)).encode(out);
+        let identity = self.identity;
+        if identity == IdentityDef::default() {
+            self.vision_sensors.encode(out);
+        } else {
+            (self.vision_sensors | IdentityDef::PRESENT).encode(out);
+            identity.detector_tag.encode(out);
+            identity.exposed_tag.encode(out);
+            identity.blink_tag.encode(out);
+            identity.stationary_only.encode(out);
+            identity.manual_attack.encode(out);
+            identity.radius.encode(out);
+            identity.intent_radius.encode(out);
+            identity.intent.encode(out);
+            identity.active_condition.encode(out);
+        }
         if let Some(sling) = &self.sling {
             sling.capacity.encode(out);
             sling.size_limit.encode(out);
@@ -161,80 +197,46 @@ impl Encode for EntityDef {
             sling.offset.1.encode(out);
             sling.offset.2.encode(out);
         }
-        if self.muzzle_flh.is_some() || !self.alternate_flh.is_empty() {
-            self.muzzle_flh.encode(out);
+        if muzzle_present {
+            self.muzzle.encode(out);
             (self.alternate_flh.len() as u8).encode(out);
-            for &(x, y, z) in &self.alternate_flh {
-                x.encode(out);
-                y.encode(out);
-                z.encode(out);
+            for port in &self.alternate_flh {
+                port.encode(out);
             }
         }
     }
 }
-impl Encode for DepotSelector {
-    fn encode(&self, out: &mut Vec<u8>) {
-        match (self.link, self.sortie_radius) {
-            (None, _) => 1u8,
-            (Some(_), None) => 2,
-            (Some(_), Some(_)) => 3,
-        }
-        .encode(out);
-        self.filter.encode(out);
-        if let Some(link) = self.link {
-            link.encode(out);
-            if let Some(radius) = self.sortie_radius {
-                radius.encode(out);
-                self.recall_tag.encode(out);
-            }
-        }
-    }
-}
-impl Decode for DepotSelector {
-    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        let kind = u8::decode(r)?;
-        if !matches!(kind, 1..=3) {
-            return Err("invalid depot selector");
-        }
-        Ok(Self {
-            filter: Decode::decode(r)?,
-            link: (kind >= 2).then(|| DataLinkId::decode(r)).transpose()?,
-            sortie_radius: (kind == 3).then(|| u16::decode(r)).transpose()?,
-            recall_tag: if kind == 3 { Decode::decode(r)? } else { None },
-        })
-    }
-}
-record!(DockDef { offset, reverse });
-record!(RouteCycleDef {
-    source,
-    counters,
-    depot,
-    signal,
-    period,
-    auto_start,
-    dock,
-    load_ticks,
-    unload_ticks,
-    continue_radius,
-    shared_capacity,
-    mix_resources,
-    return_motion,
-    transfer_range
-});
+mod muzzle;
+mod route;
+
 impl Encode for StatusPolicy {
     fn encode(&self, out: &mut Vec<u8>) {
-        (u8::from(self.cancel_on_move) | (u8::from(self.acquire_allies) << 1)).encode(out);
+        (u8::from(self.cancel_on_move)
+            | match self.auto_targets {
+                None => 0,
+                Some(AutoTargets::Any) => 2,
+                Some(AutoTargets::Ally) => 16,
+            }
+            | (u8::from(self.follow_transform) << 2)
+            | (u8::from(self.block_orders) << 3))
+            .encode(out);
     }
 }
 impl Decode for StatusPolicy {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let bits = u8::decode(r)?;
-        if bits & !3 != 0 {
+        if bits & !31 != 0 || bits & 18 == 18 {
             return Err("unknown status policy");
         }
         Ok(Self {
             cancel_on_move: bits & 1 != 0,
-            acquire_allies: bits & 2 != 0,
+            auto_targets: match bits & 18 {
+                2 => Some(AutoTargets::Any),
+                16 => Some(AutoTargets::Ally),
+                _ => None,
+            },
+            follow_transform: bits & 4 != 0,
+            block_orders: bits & 8 != 0,
         })
     }
 }
@@ -287,7 +289,9 @@ impl Decode for Cooldown {
         }
     }
 }
-// Bit zero introduces trigger flags, bit one selects the house as subject.
+record!(SustainDef { area, key, period });
+
+// Bits 0..2 are trigger, subject, grant. Bits 3..4 are dispatch, bit 5 a channel, bit 6 a public cue.
 impl Encode for Activation {
     fn encode(&self, out: &mut Vec<u8>) {
         let scope = match self.subject {
@@ -301,10 +305,15 @@ impl Encode for Activation {
             Some(Dispatch::LeastBusy) => 3,
         };
         (scope
+            | (u8::from(self.public_activation) << 6)
             | (dispatch << 3)
+            | (u8::from(self.sustain.is_some()) << 5)
             | u8::from(self.triggers.is_some())
             | (u8::from(self.grant_tag.is_some()) << 2))
             .encode(out);
+        if let Some(channel) = self.sustain {
+            channel.encode(out);
+        }
         if let Some(tag) = self.grant_tag {
             tag.encode(out);
         }
@@ -316,11 +325,17 @@ impl Encode for Activation {
 impl Decode for Activation {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let flags = u8::decode(r)?;
-        if flags & !31 != 0 || flags & 6 == 4 || flags & 2 != 0 && flags & 24 != 0 {
+        if flags & !127 != 0 || flags & 6 == 4 || flags & 2 != 0 && flags & 24 != 0 {
             return Err("invalid ability activation");
         }
         Ok(Self {
-            dispatch: match flags >> 3 {
+            public_activation: flags & 64 != 0,
+            sustain: if flags & 32 != 0 {
+                Some(SustainDef::decode(r)?)
+            } else {
+                None
+            },
+            dispatch: match (flags >> 3) & 3 {
                 0 => None,
                 1 => Some(Dispatch::All),
                 2 => Some(Dispatch::Nearest),
@@ -441,45 +456,8 @@ impl Decode for CapturePlan {
         }
     }
 }
-impl Encode for StepAdmission {
-    fn encode(&self, out: &mut Vec<u8>) {
-        match self {
-            Self::Direct => 0u8.encode(out),
-            Self::ApproachAdjacent => 1u8.encode(out),
-            Self::KnownTerrain(mask, radius) => {
-                2u8.encode(out);
-                mask.encode(out);
-                radius.encode(out);
-            }
-        }
-    }
-}
-impl Decode for StepAdmission {
-    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        match u8::decode(r)? {
-            0 => Ok(Self::Direct),
-            1 => Ok(Self::ApproachAdjacent),
-            2 => {
-                let mask = LandTypeMask::decode(r)?;
-                let radius = u8::decode(r)?;
-                if radius > 16 || mask.0 == 0 || mask.0 & !LandTypeMask::ALL.0 != 0 {
-                    return Err("invalid terrain search");
-                }
-                Ok(Self::KnownTerrain(mask, radius))
-            }
-            _ => Err("invalid step admission"),
-        }
-    }
-}
-record!(CastStepDef {
-    admission,
-    input,
-    capture,
-    auto_search_area,
-    auto_search_origin,
-    target_filter,
-    effects
-});
+mod cast_step;
+
 // One discriminant for the two disjoint link attachment policies.
 impl Encode for DataLinkDef {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -593,17 +571,40 @@ impl Decode for Tracking {
         }
     }
 }
+impl Encode for Descent {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Dive(ratio) => {
+                0u8.encode(out);
+                ratio.encode(out);
+            }
+            Self::Blend => 1u8.encode(out),
+        }
+    }
+}
+impl Decode for Descent {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Dive(Decode::decode(r)?)),
+            1 => Ok(Self::Blend),
+            _ => Err("invalid ascent descent policy"),
+        }
+    }
+}
 record!(Ascent {
     height,
     rest,
     pitch,
     wait,
     descent,
+    probe,
     raise_rate
 });
 impl Encode for LaunchPolicy {
     fn encode(&self, out: &mut Vec<u8>) {
-        ((u8::from(self.ascent.is_some()) << 2)
+        ((u8::from(self.velocity_spread.is_some()) << 4)
+            | (u8::from(!self.followup_offsets.is_empty()) << 3)
+            | (u8::from(self.ascent.is_some()) << 2)
             | u8::from(self.mirror)
             | (u8::from(self.hold.is_some()) << 1))
             .encode(out);
@@ -614,12 +615,18 @@ impl Encode for LaunchPolicy {
         if let Some(ascent) = self.ascent {
             ascent.encode(out);
         }
+        if !self.followup_offsets.is_empty() {
+            self.followup_offsets.encode(out);
+        }
+        if let Some(axes) = self.velocity_spread {
+            axes.encode(out);
+        }
     }
 }
 impl Decode for LaunchPolicy {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let flags = u8::decode(r)?;
-        if flags > 7 {
+        if flags > 31 {
             return Err("invalid launch policy");
         }
         Ok(Self {
@@ -630,6 +637,20 @@ impl Decode for LaunchPolicy {
                 None
             },
             ascent: if flags & 4 != 0 {
+                Some(Decode::decode(r)?)
+            } else {
+                None
+            },
+            followup_offsets: if flags & 8 != 0 {
+                let entries = Vec::decode(r)?;
+                if !(1..=255).contains(&entries.len()) {
+                    return Err("invalid follow-up muzzle count");
+                }
+                entries
+            } else {
+                Vec::new()
+            },
+            velocity_spread: if flags & 16 != 0 {
                 Some(Decode::decode(r)?)
             } else {
                 None
@@ -756,3 +777,20 @@ record!(ElevationModelDef {
     damage_by_delta,
     range_by_delta
 });
+
+impl Encode for AppearanceSource {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Clear => 0u8.encode(out),
+            Self::Copy(actor) => {
+                1u8.encode(out);
+                actor.encode(out);
+            }
+            Self::Template(template, owner) => {
+                2u8.encode(out);
+                template.encode(out);
+                owner.encode(out);
+            }
+        }
+    }
+}

@@ -7,15 +7,6 @@ use super::*;
 use crate::weapons::ForceTarget;
 use engine_schema::QueueManagerId;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
-pub(crate) enum ServicePhase {
-    Parked,
-    Departing,
-    Active,
-    Returning,
-    Landing,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ServiceTask {
     Parked,
@@ -25,60 +16,9 @@ pub(crate) enum ServiceTask {
     Landing { pad: SpatialPose, facing: u16 },
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ServiceLease {
-    pub host: SlotHandle,
-    pub queue: QueueManagerId,
-    pub index: u16,
-    pub phase: ServicePhase,
-    pub due: u64,
-}
-impl crate::storage::EntityStore {
-    fn unlink_service(&mut self, entity: SlotHandle, host: SlotHandle) {
-        if let Some(clients) = self.service_clients.get_mut(host.slot) {
-            clients.retain(|&client| client != entity);
-            if clients.is_empty() {
-                self.service_clients.remove(host.slot);
-            }
-        }
-    }
-
-    pub(crate) fn retire_vector_body(&mut self, entity: SlotHandle) {
-        if let Some(lease) = self
-            .vector_bodies
-            .remove(entity.slot)
-            .and_then(|b| b.service)
-        {
-            self.unlink_service(entity, lease.host);
-            self.service_releases.push((lease.host, lease.index));
-        }
-    }
-
-    pub(crate) fn bind_service(&mut self, entity: SlotHandle, lease: ServiceLease) {
-        let previous = self
-            .vector_bodies
-            .get_mut(entity.slot)
-            .expect("validated service client")
-            .service
-            .replace(lease);
-        if let Some(old) = previous {
-            if old.host == lease.host {
-                return;
-            }
-            self.unlink_service(entity, old.host);
-            self.service_releases.push((old.host, old.index));
-        }
-        if let Some(clients) = self.service_clients.get_mut(lease.host.slot) {
-            clients.push(entity);
-        } else {
-            self.service_clients.insert(lease.host.slot, vec![entity]);
-        }
-    }
-}
-
 impl Sim {
     pub(crate) fn service_facing(&self, lease: ServiceLease) -> u16 {
-        self.rules.queue_managers[lease.queue.0 as usize]
+        self.rules.queue_managers[lease.assignment.0 as usize]
             .service
             .and_then(|rule| rule.facing)
             .or_else(|| self.facing_slot(lease.host))
@@ -86,7 +26,7 @@ impl Sim {
     }
 
     pub(crate) fn service_pose(&self, lease: ServiceLease) -> Option<SpatialPose> {
-        let queue = self.rules.queue_managers.get(lease.queue.0 as usize)?;
+        let queue = self.rules.queue_managers.get(lease.assignment.0 as usize)?;
         let &(dx, dy) = queue.exit_offsets.get(usize::from(lease.index))?;
         let host = self.spatial_pose_slot(lease.host)?;
         // Preserve the host's sub-cell displacement at the same snapshot
@@ -132,8 +72,8 @@ impl Sim {
             .entities
             .vector_bodies
             .get(entity.slot)
-            .and_then(|body| body.service)
-            .and_then(|lease| self.rules.queue_managers.get(lease.queue.0 as usize))
+            .and_then(|body| body.service_lease())
+            .and_then(|lease| self.rules.queue_managers.get(lease.assignment.0 as usize))
             .and_then(|queue| queue.service)
             .is_some_and(|service| service.off_map);
         if !off_map {
@@ -151,25 +91,7 @@ impl Sim {
         queue: QueueManagerId,
     ) -> impl Iterator<Item = (ServiceLease, SpatialPose)> + '_ {
         let manager = &self.rules.queue_managers[queue.0 as usize];
-        let mut taken = [false; 256];
-        for &client in self
-            .entities
-            .service_clients
-            .get(host.slot)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(s) = self
-                .entities
-                .vector_bodies
-                .get(client.slot)
-                .and_then(|b| b.service)
-                && s.host == host
-                && s.queue == queue
-            {
-                taken[s.index as usize] = true;
-            }
-        }
+        let taken = self.entities.occupied_slots(host, Some(queue));
         let allowed = self.exit_surface_filter(host);
         (0..manager.exit_offsets.len()).filter_map(move |i| {
             if taken[i] || self.topology_blueprint_pending(host) {
@@ -177,7 +99,7 @@ impl Sim {
             }
             let lease = ServiceLease {
                 host,
-                queue,
+                assignment: queue,
                 index: i as u16,
                 phase: ServicePhase::Parked,
                 due: 0,
@@ -188,64 +110,6 @@ impl Sim {
         })
     }
 
-    pub(super) fn alternative_service(
-        &self,
-        entity: SlotHandle,
-        old: ServiceLease,
-    ) -> Option<ServiceLease> {
-        let house = self.owner_slot(entity)?;
-        let origin = self.position_slot(entity)?.cell_floor();
-        // Within this search nothing can acquire a lease. A house queue has
-        // one capacity per ability across all its sites. Drop these answers
-        // before the next client competes for the remaining places.
-        let shared =
-            self.rules.queue_managers[old.queue.0 as usize].scope == engine_schema::Scope::House;
-        if self.rules.queue_managers[old.queue.0 as usize]
-            .service?
-            .vacancy_delay
-            .is_some()
-        {
-            // A reserved exit may only accept the request bound to its own vacancy.
-            return None;
-        }
-        let mut room_by_ability = Vec::new();
-        self.service_hosts()
-            .filter(|&host| self.owner_slot(host) == Some(house))
-            .filter_map(|host| {
-                if host == old.host || self.topology_blueprint_pending(host) {
-                    return None;
-                }
-                let def = &self.rules.templates()[self.template_slot(host)?.0 as usize];
-                let ability = def.abilities.iter().copied().find(|id| {
-                    self.rules.abilities[id.0 as usize].queue_manager == Some(old.queue)
-                })?;
-                let (mut lease, pose) = self.service_vacancies(host, old.queue).next()?;
-                let room = || {
-                    self.production_slots(host, ability)
-                        .is_some_and(|(_, orders, capacity)| orders < capacity)
-                };
-                let eligible = if shared {
-                    let index = ability.0 as usize;
-                    if room_by_ability.len() <= index {
-                        room_by_ability.resize(index + 1, None);
-                    }
-                    *room_by_ability[index].get_or_insert_with(room)
-                } else {
-                    room()
-                };
-                if !eligible {
-                    return None;
-                }
-                lease.phase = ServicePhase::Returning;
-                let dest = pose.position.cell_floor();
-                let d = u64::from(origin.x.abs_diff(dest.x))
-                    .pow(2)
-                    .saturating_add(u64::from(origin.y.abs_diff(dest.y)).pow(2));
-                Some((d, host.slot, lease))
-            })
-            .min_by_key(|&(d, slot, _)| (d, slot))
-            .map(|(_, _, lease)| lease)
-    }
     /// Reads the ordered destination only after its authorization check. Budget
     /// exhaustion defers the query rather than turning it into a cancellation.
     pub(super) fn service_order(
@@ -279,7 +143,7 @@ impl Sim {
         let Some(target) = self.service_order(entity, budget).ok().flatten() else {
             return false;
         };
-        if lease.phase != ServicePhase::Active {
+        if matches!(lease, ServiceBinding::Leased(l) if l.phase != ServicePhase::Active) {
             return false;
         }
         let profile = &self.rules.locomotors[body.profile.0 as usize];
@@ -309,6 +173,7 @@ impl Sim {
         self.settle_service_releases();
         // One membership bit per slot, already in stable arbitration order.
         let hosts: Vec<_> = self.service_hosts().collect();
+        self.retry_services(hosts.len());
         for host in hosts {
             if self.is_alive_slot(host) {
                 self.process_service_host(host);
@@ -328,10 +193,14 @@ impl Sim {
             if !self.is_alive_slot(entity) {
                 continue;
             }
+            if let Some(&visit) = self.entities.surface_visits.get(entity.slot) {
+                self.advance_surface_visit::<TRACE>(entity, visit, derived, fused);
+                continue;
+            }
             let Some(body) = self.entities.vector_bodies.get(entity.slot) else {
                 continue;
             };
-            let Some(mut lease) = body.service else {
+            let Some(mut lease) = body.service_lease() else {
                 continue;
             };
             let policy = self.rules.locomotors[body.profile.0 as usize]
@@ -354,27 +223,20 @@ impl Sim {
                         .abilities
                         .iter()
                         .any(|a| {
-                            self.rules.abilities[a.0 as usize].queue_manager == Some(lease.queue)
+                            self.rules.abilities[a.0 as usize].queue_manager
+                                == Some(lease.assignment)
                         })
                 })
             {
-                let replacement = (lease.phase != ServicePhase::Parked)
-                    .then(|| self.alternative_service(entity, lease))
-                    .flatten();
-                let Some(next) = replacement else {
-                    self.destroy_entity_with_refund::<TRACE>(entity, false);
-                    continue;
-                };
-                lease = next;
-                self.clear_force_attack(entity);
-                self.cancel_weapon_operations(entity);
+                self.lose_service::<TRACE>(entity, lease);
+                continue;
             }
             let Some(pad) = self.service_pose(lease) else {
                 continue;
             };
             let current = self.stored_spatial_pose(entity.slot as usize);
             let old_phase = lease.phase;
-            let rule = self.rules.queue_managers[lease.queue.0 as usize]
+            let rule = self.rules.queue_managers[lease.assignment.0 as usize]
                 .service
                 .unwrap();
             let resource = &self.rules.counters()[rule.resource.0 as usize];
@@ -464,8 +326,7 @@ impl Sim {
             if matches!(lease.phase, ServicePhase::Returning | ServicePhase::Landing)
                 && let Some(w) = body.waypoints_mut()
             {
-                w.len = 0;
-                w.head = 0;
+                w.clear_orders();
             }
             self.entities.bind_service(entity, lease);
             self.sync_service_presence(entity, old_phase, lease.phase);
@@ -491,7 +352,10 @@ impl Sim {
         let Some(body) = self.entities.vector_bodies.get(entity.slot) else {
             return;
         };
-        let Some(mut lease) = body.service.filter(|l| l.phase == ServicePhase::Landing) else {
+        let Some(mut lease) = body
+            .service_lease()
+            .filter(|l| l.phase == ServicePhase::Landing)
+        else {
             return;
         };
         if self.owner_slot(lease.host) != self.owner_slot(entity)
@@ -500,7 +364,7 @@ impl Sim {
         {
             return;
         }
-        let rule = self.rules.queue_managers[lease.queue.0 as usize]
+        let rule = self.rules.queue_managers[lease.assignment.0 as usize]
             .service
             .unwrap();
         lease.phase = ServicePhase::Parked;
@@ -517,9 +381,14 @@ impl Sim {
     pub(super) fn service_task(
         &self,
         entity: SlotHandle,
-        lease: ServiceLease,
+        binding: ServiceBinding,
         budget: &mut usize,
     ) -> Result<Option<ServiceTask>, ()> {
+        let ServiceBinding::Leased(lease) = binding else {
+            return Ok(Some(ServiceTask::Active {
+                aim: self.service_order(entity, budget)?,
+            }));
+        };
         Ok(match lease.phase {
             ServicePhase::Parked => Some(ServiceTask::Parked),
             ServicePhase::Departing | ServicePhase::Active => {

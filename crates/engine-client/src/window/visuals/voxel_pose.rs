@@ -106,14 +106,14 @@ impl VoxelTracker {
             let owners: HashMap<_, _> = frame
                 .entities
                 .iter()
-                .map(|entity| {
-                    (
+                .filter_map(|entity| {
+                    Some((
                         entity.handle,
                         Firer {
                             template: entity.template_id,
-                            house: entity.house,
+                            house: entity.identity.known_house()?,
                         },
-                    )
+                    ))
                 })
                 .collect();
             for cue in cues {
@@ -146,7 +146,7 @@ impl VoxelTracker {
             };
             if let Some(old) = self.entries.get_mut(&entity.handle)
                 && old.frame == frame.frame
-                && old.entity.template_id == entity.template_id
+                && old.entity.observed_key() == entity.observed_key()
                 && old.entity.teleport_seq == entity.teleport_seq
             {
                 if let Some((template, firer)) = launches.get(&entity.handle)
@@ -157,7 +157,7 @@ impl VoxelTracker {
                 continue;
             }
             let identity = self.entries.get(&entity.handle).copied().filter(|old| {
-                old.entity.template_id == entity.template_id
+                old.entity.observed_key() == entity.observed_key()
                     && old.frame.checked_add(1) == Some(frame.frame)
             });
             let old = identity.filter(|old| can_interpolate(&old.entity, entity));
@@ -188,12 +188,13 @@ impl VoxelTracker {
             let current = if let Some(tilt) = settings.flight_tilt {
                 Some(flight_pose(entity, old.map(|o| o.entity), tilt))
             } else if settings.velocity {
-                sim.and_then(|sim| {
-                    sim.held_direction(engine_sim::EntityId::from_wire(entity.handle.0)?)
-                })
-                .and_then(|d| velocity_orientation([0; 3], d))
-                .or_else(motion)
-                .or_else(|| old.and_then(|old| old.current))
+                sim.filter(|_| entity.identity.identified())
+                    .and_then(|sim| {
+                        sim.held_direction(engine_sim::EntityId::from_wire(entity.handle.0)?)
+                    })
+                    .and_then(|d| velocity_orientation([0; 3], d))
+                    .or_else(motion)
+                    .or_else(|| old.and_then(|old| old.current))
             } else {
                 None
             };
@@ -258,12 +259,10 @@ impl VoxelTracker {
         };
         VoxelOverrides {
             orientation,
-            ground_gradient: None,
-            body_rock: None,
-            scale_percent: None,
             firer: self
                 .firer(entity.handle)
                 .map(|value| (value.template, value.house)),
+            ..Default::default()
         }
     }
 }

@@ -14,6 +14,19 @@ pub(super) fn problem(
 ) -> Option<RuntimeUnsupportedReason> {
     use RuntimeUnsupportedReason::{Ability, Field};
 
+    if let Some(service) = &entity.surface_service {
+        if !has_map {
+            return Some(Field("surface Service requires a map"));
+        }
+        let condition = Condition::Ref(service.complete);
+        if !primitives::condition_supported(rules, condition, false)
+            || primitives::snapshot_condition(rules, condition)
+        {
+            return Some(Field(
+                "Service.CompleteCondition requires a visiting entity context",
+            ));
+        }
+    }
     if !has_map {
         let automatic_queue = entity.abilities.iter().copied().find(|id| {
             rules.abilities.get(id.0 as usize).is_some_and(|def| {
@@ -54,6 +67,12 @@ pub(super) fn problem(
     }
     if let Some(reason) = locomotor.and_then(|l| entity.controller_error(l)) {
         return Some(Field(reason));
+    }
+    if entity
+        .placement
+        .is_some_and(|(filter, _)| !crate::target_filter::supported(rules, filter))
+    {
+        return Some(Field("Placement.ProviderFilter"));
     }
     if let Some(field) = topology::template_unsupported_field(entity, has_map, ballistic) {
         return Some(Field(field));

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::app::session::{RuleLayerFile, compile_demo_rules};
+use crate::app::session::{RuleLayerFile, compile_scenario_rules};
 use engine_schema::{RuleSources, vrules};
 use std::{error::Error, ffi::OsString, io, path::PathBuf};
 
@@ -83,7 +83,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
     }
     let path = rules.ok_or("--rules is required")?;
     let layer = RuleLayerFile::read_with_presets(&path, &presets)?;
-    let compiled = compile_demo_rules(Some(&layer))?;
+    let compiled = compile_scenario_rules(Some(&layer))?;
     let mode = if strip {
         vrules::StripMode::All
     } else {

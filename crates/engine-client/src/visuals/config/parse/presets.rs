@@ -47,6 +47,7 @@ pub(super) fn expand(source: &str, entries: Vec<Section>) -> Result<Vec<Section>
                     | "Animation"
                     | "AnimationBinding"
                     | "VisualEffects"
+                    | "Illumination"
             )
             || entry.fields.is_empty()
             || entry.fields.keys().any(|k| k.starts_with('@'))
@@ -120,7 +121,7 @@ fn expand_hosts(
         if !hosts.contains(',')
             || !matches!(
                 kind,
-                "Visual" | "Layer" | "LayerSet" | "Emitter" | "VisualEffects"
+                "Visual" | "Layer" | "LayerSet" | "Emitter" | "VisualEffects" | "Illumination"
             )
         {
             expanded.push(entry);

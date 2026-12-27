@@ -31,7 +31,7 @@ pub(super) fn actor(handle: u64, template: u32, x: i64, y: i64, z: i64, house: u
         layer: Layer::Air,
         surface_id: 0,
         facing: 0,
-        house,
+        identity: engine_render_proto::Identity::trusted(house),
         template_id: template,
         blueprint_pending: false,
         health: None,
@@ -223,10 +223,7 @@ fn steady_turret_offset_tracks_interpolated_chassis_heading() {
             None,
             VoxelOverrides {
                 orientation: Some((8192, 0, 0)),
-                ground_gradient: None,
-                body_rock: None,
-                firer: None,
-                scale_percent: None,
+                ..Default::default()
             },
         )
         .unwrap();

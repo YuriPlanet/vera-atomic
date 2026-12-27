@@ -246,6 +246,14 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
         cast: m.sims[0].cast_sessions(engineer)[0].id,
         target: AbilityTarget::Entity(oil),
     }]);
+    assert!(m.sims[0].is_alive(engineer));
+    for _ in 0..64 {
+        if !m.sims[0].is_alive(engineer) {
+            break;
+        }
+        m.step(&[]);
+    }
+    assert!(!m.sims[0].is_alive(engineer));
     assert_eq!(m.sims[0].owner(oil), Some(a));
     let money = balance(&m, a, "Money");
     m.step(&[cast(a, find(&m, "GAPOWR", a), "SellBuilding")]);

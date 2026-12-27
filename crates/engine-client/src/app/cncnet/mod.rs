@@ -3,19 +3,6 @@
 //! Launch boundary for the CnCNet local client. No transport is admitted here.
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-const ROOM_SWITCHES: &[&str] = &[
-    "shortgame",
-    "bases",
-    "bridgedestroy",
-    "superweapons",
-    "buildoffally",
-    "crates",
-    "mcvredeploy",
-    "fogofwar",
-    "multiengineer",
-    "harvestertruce",
-    "alliesallowed",
-];
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -30,15 +17,18 @@ pub struct Player {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchConfig {
+    pub mode: MatchMode,
     pub scenario: PathBuf,
     pub players: Vec<Player>,
     pub seed: u32,
-    pub credits: u32,
+    pub credits: Option<u32>,
     pub speed: u8,
-    pub unit_count: u32,
+    pub unit_count: Option<u32>,
     pub tech_level: Option<u8>,
     pub video: [u32; 2],
     pub audio: [f32; 3],
+    pub selection: crate::sidebar::SelectionPreferences,
+    pub readouts: crate::ui_canvas::ReadoutPreferences,
     pub switches: Vec<(String, bool)>,
     pub unconsumed: Vec<String>,
 }
@@ -104,7 +94,10 @@ fn number(
     Ok(n)
 }
 fn flag(s: &Sections, section: &str, key: &str, default: bool) -> io::Result<bool> {
-    match get(s, section, key).map(str::to_ascii_lowercase).as_deref() {
+    optional_flag(get(s, section, key), section, key, default)
+}
+fn optional_flag(raw: Option<&str>, section: &str, key: &str, default: bool) -> io::Result<bool> {
+    match raw.map(str::to_ascii_lowercase).as_deref() {
         None => Ok(default),
         Some("yes" | "true" | "1") => Ok(true),
         Some("no" | "false" | "0") => Ok(false),
@@ -361,21 +354,38 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             return Err(error(format!("[Settings] {key} is not supported")));
         }
     }
+    let mode = MatchMode::parse(&s)?;
+    mode.validate(&players)?;
     let seed = number(&s, "settings", "seed", 0, i32::MIN as i64, u32::MAX as i64)? as u32;
-    let credits = number(&s, "settings", "credits", 10000, 0, i32::MAX as i64)? as u32;
-    let unit_count = number(&s, "settings", "unitcount", 0, 0, 20000)? as u32;
+    let credits = get(&s, "settings", "credits")
+        .map(|_| number(&s, "settings", "credits", 0, 0, i32::MAX as i64).map(|n| n as u32))
+        .transpose()?;
+    let unit_count = get(&s, "settings", "unitcount")
+        .map(|_| {
+            number(
+                &s,
+                "settings",
+                "unitcount",
+                0,
+                0,
+                engine_sim::MAX_ENTITIES as i64,
+            )
+            .map(|n| n as u32)
+        })
+        .transpose()?;
     let speed = number(&s, "settings", "gamespeed", 0, 0, 6)? as u8;
     let tech_level = get(&s, "settings", "techlevel")
         .map(|_| number(&s, "settings", "techlevel", 10, 1, 10).map(|n| n as u8))
         .transpose()?;
     let mut switches = Vec::new();
     for &key in ROOM_SWITCHES {
-        if get(&s, "settings", key).is_some() {
+        if key != "alliesallowed" && get(&s, "settings", key).is_some() {
             switches.push((key.to_owned(), flag(&s, "settings", key, false)?));
         }
     }
     let consumed = [
         "scenario",
+        "gamemode",
         "playercount",
         "aiplayers",
         "side",
@@ -448,6 +458,17 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
     for (section, rows) in &prefs {
         for key in rows.keys() {
             if !(section == "video" && ["screenwidth", "screenheight"].contains(&key.as_str())
+                || section == "phobos"
+                    && [
+                        "showharvestercounter",
+                        "showpowerdelta",
+                        "showplacementpreview",
+                        "priorityselectionfiltering",
+                        "typeselectuseifvmode",
+                        "showflashonselecting",
+                        "digitaldisplay.enable",
+                    ]
+                    .contains(&key.as_str())
                 || section == "audio"
                     && ["soundvolume", "voicevolume", "scorevolume"].contains(&key.as_str()))
             {
@@ -473,6 +494,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         }
     }
     Ok(MatchConfig {
+        mode,
         scenario,
         players,
         seed,
@@ -482,6 +504,17 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         tech_level,
         video: [width, height],
         audio,
+        selection: crate::sidebar::SelectionPreferences {
+            ignore_box_priority: !flag(&prefs, "phobos", "priorityselectionfiltering", true)?,
+            ignore_modes: !flag(&prefs, "phobos", "typeselectuseifvmode", true)?,
+            show_flash: flag(&prefs, "phobos", "showflashonselecting", false)?,
+            health_numbers: flag(&prefs, "phobos", "digitaldisplay.enable", false)?,
+        },
+        readouts: crate::ui_canvas::ReadoutPreferences {
+            hide_routes: !flag(&prefs, "phobos", "showharvestercounter", true)?,
+            hide_power_balance: !flag(&prefs, "phobos", "showpowerdelta", true)?,
+            hide_placement_preview: !flag(&prefs, "phobos", "showplacementpreview", true)?,
+        },
         switches,
         unconsumed,
     })
@@ -553,7 +586,7 @@ pub fn load_session_with_art_from_inputs(
     ),
     Box<dyn std::error::Error>,
 > {
-    let (config, session, art) = assemble_captured(
+    let (config, session, mut art) = assemble_captured(
         directory,
         std::env::var_os("VERA_ASSET_ROOT"),
         config,
@@ -561,6 +594,9 @@ pub fn load_session_with_art_from_inputs(
         pack,
         super::retail::attach_converted,
     )?;
+    if let Some(dir) = pack {
+        art.mount_pack(dir)?;
+    }
     Ok((config, session, art))
 }
 
@@ -578,7 +614,7 @@ fn assemble_captured<T>(
     let root = asset_root(directory, configured)?;
     let mut sources = super::retail::open_visual_sources(&root)?;
     if let Some(dir) = pack {
-        sources.mount_pack(dir)?;
+        sources.mount_map_assets(dir)?;
     }
     let (scene, pending) = super::map_package::cache::prepare(&root, pack, bytes, &sources)?;
     let super::map_package::Scene {
@@ -591,6 +627,15 @@ fn assemble_captured<T>(
     let session = if let Some(dir) = pack {
         let pack = pack::Pack::read(dir, &parts.typed_layer, config.players.len() as u32)?;
         pack.assign_sides(&mut config);
+        // Custom packs can consume launcher extensions through RoomSwitches.
+        // Report unsupported fields rather than suggesting they took effect.
+        for (key, _) in &config.switches {
+            if !matches!(key.as_str(), "bases" | "bridgedestroy" | "crates")
+                && !pack.room_counters.contains_key(key)
+            {
+                config.unconsumed.push(format!("[Settings] {key}"));
+            }
+        }
         super::session::ScenarioSession::from_spawn_pack(imported, &config, &parts, pack)?
     } else {
         super::session::ScenarioSession::from_match_parts(imported.map, &config, &parts)?
@@ -622,7 +667,8 @@ pub fn report(config: &MatchConfig, session: &crate::app::session::ScenarioSessi
         config.players.len()
     );
     println!(
-        "spawn check: credits={} unit_count={} speed={} seed={} mode_switches={}",
+        "spawn check: mode={:?} credits={:?} unit_count={:?} speed={} seed={} mode_switches={}",
+        config.mode,
         config.credits,
         config.unit_count,
         config.speed,
@@ -640,6 +686,9 @@ pub fn report(config: &MatchConfig, session: &crate::app::session::ScenarioSessi
 #[cfg(test)]
 mod tests;
 
+mod room;
+pub use room::MatchMode;
+use room::ROOM_SWITCHES;
 pub mod map;
 pub(crate) mod pack;
 pub use pack::discover_pack;
@@ -647,11 +696,5 @@ pub use pack::discover_pack;
 /// Read a standalone Atomic pack without map-specific overrides.
 pub fn read_pack_rules(directory: &std::path::Path) -> std::io::Result<engine_schema::Compilation> {
     let pack = pack::Pack::read(directory, "", 0)?;
-    pack.money_counter()?;
-    for side in pack.sides.values() {
-        for name in side.base.iter().chain(&side.units) {
-            pack.starting_template(name)?;
-        }
-    }
     Ok(pack.compiled)
 }

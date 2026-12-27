@@ -122,6 +122,7 @@ fn observed_and_unobserved_worlds_match_with_launch_and_arrival() {
         plain.step(&[]).unwrap();
         assert_eq!(observed.state_hash(), plain.state_hash());
         if let Some(PresentationEvent::ProjectileArrived {
+            contact_land,
             projectile: id,
             template,
             pose,
@@ -135,6 +136,7 @@ fn observed_and_unobserved_worlds_match_with_launch_and_arrival() {
                 (*id, *template, pose.position, *bound),
                 (projectile, shot, position(2), Some(target))
             );
+            assert_eq!(*contact_land, Some(0));
             arrived_at = Some(observed.frame());
         }
     }

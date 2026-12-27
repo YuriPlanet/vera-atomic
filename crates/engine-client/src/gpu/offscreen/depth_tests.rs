@@ -38,6 +38,7 @@ fn gpu_mobile_parts_and_static_occluder_match_gpu_picking() {
         pick_through: false,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
     };
     let mut scene = SpriteScene {

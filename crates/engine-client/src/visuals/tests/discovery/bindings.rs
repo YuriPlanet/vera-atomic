@@ -11,6 +11,7 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
     for part in config.animations.fragments.choices.iter().flatten() {
         if let FragmentImage::Voxel {
             voxel: voxel @ FragmentVoxel::Asset(id),
+            spin_scale,
             ..
         } = part.image
         {
@@ -28,21 +29,29 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
                 "{theater} invisible fragment"
             );
             match config.resource_art[id].image.as_str() {
-                "tire.vxl" => tires += 1,
-                image => hulls.push(image),
+                "tire.vxl" => {
+                    assert_eq!(spin_scale, 1.0);
+                    tires += 1;
+                }
+                image => {
+                    assert_eq!(spin_scale, if image == "spyp.vxl" { 0.3 } else { 0.2 });
+                    hulls.push(image);
+                }
             }
         }
     }
     hulls.sort_unstable();
     assert_eq!(hulls, ["pdplane.vxl", "spyp.vxl"]);
     assert_eq!(
-        tires, 4,
+        tires, 6,
         "{theater} must load each independent wheel binding"
     );
 }
 
 #[test]
 fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
+    use crate::visuals::config::beam::Binding;
+
     let c = skirmish_pack();
     let text = VisualConfig::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -59,14 +68,31 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     .unwrap();
     let id = |name: &str| c.symbols.template(name).unwrap().0;
     for i in 0..c.rules.entities.len() as u32 {
+        assert_ne!(
+            cfg.definition(i).is_some(),
+            cfg.hidden_body[i as usize],
+            "template {i}"
+        );
         assert_eq!(
             cfg.definition(i).is_some(),
             ![
                 "SupplySeed",
+                "SporeSeed",
+                "ASWBombLoss",
+                "HornetBombLoss",
+                "MaverickLoss",
+                "Maverick2Loss",
+                "ParaDropLoss",
+                "AirshipLoss",
+                "PlaneLoss",
+                "RotorLoss",
+                "DiscLoss",
                 "NeutralMarker",
                 "SectionAnchor",
                 "StormOrigin",
                 "NukeBurst",
+                "NuclearFlash",
+                "SurveySnapshot",
                 "NukeTargetSiren"
             ]
             .map(id)
@@ -74,6 +100,26 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
             "template {i}"
         );
     }
+    // A team link is live across ranks. Its ability selects the muzzle,
+    // not a rank predicate. Two bindings would draw both rays every frame.
+    let source = id("BORIS");
+    let primary = c.symbols.ability("BORISPrimary").unwrap().0;
+    let elite = c.symbols.ability("BORISPrimaryElite").unwrap().0;
+    let mounts = &cfg.definition(source).unwrap().fire_flh;
+    assert_eq!(mounts[&primary], mounts[&elite]);
+    let team = c
+        .symbols
+        .iter()
+        .find(|s| s.kind == engine_schema::RuleKind::DataLink && s.name == "FlightGroupLink")
+        .unwrap();
+    let mut links = cfg.beam_bindings[source as usize]
+        .keys()
+        .filter_map(|(ability, trigger)| {
+            matches!(trigger, Binding::Linked(link, _) if link.0 == team.id).then_some(*ability)
+        });
+    assert_eq!(links.next(), Some(primary));
+    assert_eq!(links.next(), None, "duplicate designation for one team");
+
     for name in ["ATESLA", "TESLA", "MapGAWALL", "MapNAWALL"] {
         assert!(
             cfg.tactical.as_ref().unwrap().names.contains_key(&id(name)),
@@ -108,7 +154,20 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
                 "{name}"
             );
         }
-        for name in ["MaverickRound", "Maverick2Round", "MigRound"] {
+        for name in [
+            "MaverickRound",
+            "Maverick2Round",
+            "MigRound",
+            "ASWBombLoss",
+            "HornetBombLoss",
+            "MaverickLoss",
+            "Maverick2Loss",
+            "ParaDropLoss",
+            "AirshipLoss",
+            "PlaneLoss",
+            "RotorLoss",
+            "DiscLoss",
+        ] {
             let key = (Trigger::ProjectileArrived, id(name));
             assert_eq!(cfg.animations.by_key[&key].len(), 1);
         }

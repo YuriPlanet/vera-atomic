@@ -264,17 +264,7 @@ impl Sim {
         if cost == 0 || *work < cost {
             return Err(());
         }
-        let event = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(worker),
-            source: Some(worker),
-            caster_house: self.owner_slot(worker),
-            target: Some(depot),
-            target_cell: None,
-            target_surface: None,
-            depth: 0,
-            sequence_parent: None,
-        };
+        let event = Event::pair(worker, self.owner_slot(worker), depot);
         self.target_filter(
             filter.and_then(|id| self.rules.filters.get(id.0 as usize)),
             event,

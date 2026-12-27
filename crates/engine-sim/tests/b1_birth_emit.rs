@@ -5,7 +5,7 @@
 //! 「效果发射（Eff_SpawnEntity -> Write::Launch）」时的同桶预检、队列容量、
 //! 火力/来源归因、拒绝洁净性，以及地面出生的生产通知与 OnSpawn 各一次。
 //!
-//! 验收来源：docs/milestones/m10-ability-plan.md 第 101-105 行 B1 段。
+//! 验收来源：docs/milestones/m10-ability-design.md#b1。
 //! 全部用例只使用公开 API 与纯 INI，不依赖内部模块。
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Observer-local presentation edges derived from authored logical tags.
+//! Observer-local presentation edges derived from authored tags and visible carriers.
 use super::audio::{AudioConfig, AudioEvent};
 use engine_render_proto::{
     Handle, RenderFramePacket,
@@ -18,11 +18,41 @@ pub struct TagEdge {
     pub position: Point,
 }
 
+/// A newly revealed template or a reused handle is not a capture. Both
+/// callers only supply a prior observation of this exact generation.
+pub(crate) fn gained(
+    observer: u32,
+    current: &engine_render_proto::Entity,
+    previous: Option<(u32, u32)>,
+) -> bool {
+    !current.blueprint_pending
+        && current.identity.controlled_by(observer)
+        && previous
+            .is_some_and(|(template, owner)| template == current.template_id && owner != observer)
+}
+
+/// Compare at most 64 checked tag bindings. Additional observers each own their
+/// sampling history, so muted audio and rendering visibility remain independent.
+pub(crate) fn sample_tags(
+    tags: &[u32],
+    previous: Option<u64>,
+    mut test: impl FnMut(u32) -> bool,
+) -> (u64, u64) {
+    let mut current = 0;
+    for (i, &t) in tags.iter().enumerate() {
+        if test(t) {
+            current |= 1u64 << i;
+        }
+    }
+    (current, current & !previous.unwrap_or(current))
+}
+
 #[derive(Default, Clone, Copy)]
 struct Observed {
     template: u32,
     owner: u32,
     owner_tags: u64,
+    passengers: Option<usize>,
     phases: u8,
     detected: bool,
 }
@@ -45,15 +75,22 @@ impl TagEdges {
         config: &AudioConfig,
         mut detected: impl FnMut(&engine_render_proto::Entity) -> bool,
         mut has_tag: impl FnMut(Handle, u32) -> bool,
+        mut passengers: impl FnMut(Handle) -> Option<usize>,
     ) -> Vec<TagEdge> {
         let muted = frame.observer.is_some_and(|id| id != observer)
             || frame.fog.as_ref().is_some_and(|f| f.observer != observer);
-        let detect = config
-            .events
-            .range((AudioEvent::Detected, None)..=(AudioEvent::Detected, Some(u32::MAX)))
-            .next()
-            .is_some();
-        if muted || (!detect && !config.has_tag_edges() && config.watched_tags.is_empty()) {
+        let detect = config.has_audio_event(AudioEvent::Detected);
+        let carriers = config.has_audio_event(AudioEvent::PassengerEntered)
+            || config.has_audio_event(AudioEvent::PassengerExited);
+        let changes =
+            frame.observer == Some(observer) && config.has_audio_event(AudioEvent::OwnershipGained);
+        if muted
+            || (!detect
+                && !carriers
+                && !changes
+                && !config.has_tag_edges()
+                && config.watched_tags.is_empty())
+        {
             self.previous.clear();
             self.last_frame = None;
             return Vec::new();
@@ -71,10 +108,14 @@ impl TagEdges {
         // Walk the authorized packet in producer order. Hash maps only provide
         // lookups and recycle their allocations across successive frames.
         for e in frame.entities.iter().filter(|e| !e.blueprint_pending) {
-            let was = self
+            let Some(owner) = e.identity.known_house() else {
+                continue;
+            };
+            let known = self
                 .previous
                 .get(&e.handle)
-                .filter(|p| p.template == e.template_id && p.owner == e.house);
+                .filter(|p| p.template == e.template_id);
+            let was = known.filter(|p| p.owner == owner);
             let mut emit = |event| {
                 edges.push(TagEdge {
                     entity: e.handle,
@@ -89,18 +130,48 @@ impl TagEdges {
             };
             let mut state = Observed {
                 template: e.template_id,
-                owner: e.house,
+                owner,
                 ..Default::default()
             };
-            let mut watch = false;
-            if e.house == observer && !config.watched_tags.is_empty() {
+            let mut watch = changes
+                && config
+                    .events
+                    .contains_key(&(AudioEvent::OwnershipGained, Some(e.template_id)));
+            if watch
+                && gained(
+                    observer,
+                    e,
+                    known.map(|before| (before.template, before.owner)),
+                )
+            {
+                emit(AudioEvent::OwnershipGained);
+            }
+            if e.identity.controlled_by(observer) && !config.watched_tags.is_empty() {
                 watch = true;
-                for (n, &tag) in config.watched_tags.iter().enumerate() {
-                    if has_tag(e.handle, tag) {
-                        let bit = 1u64 << n;
-                        state.owner_tags |= bit;
-                        if was.is_some_and(|p| p.owner_tags & bit == 0) {
-                            emit(AudioEvent::TagEntered(tag))
+                let (tags, mut entered) =
+                    sample_tags(&config.watched_tags, was.map(|p| p.owner_tags), |tag| {
+                        has_tag(e.handle, tag)
+                    });
+                state.owner_tags = tags;
+                while entered != 0 {
+                    emit(AudioEvent::TagEntered(
+                        config.watched_tags[entered.trailing_zeros() as usize],
+                    ));
+                    entered &= entered - 1;
+                }
+            }
+            if carriers && e.identity.controlled_by(observer) {
+                let bound = |event| config.events.contains_key(&(event, Some(e.template_id)));
+                if bound(AudioEvent::PassengerEntered) || bound(AudioEvent::PassengerExited) {
+                    watch = true;
+                    state.passengers = passengers(e.handle);
+                    if let Some((before, after)) =
+                        was.and_then(|p| p.passengers).zip(state.passengers)
+                    {
+                        if after > before && bound(AudioEvent::PassengerEntered) {
+                            emit(AudioEvent::PassengerEntered);
+                        } else if after < before && bound(AudioEvent::PassengerExited) {
+                            emit(AudioEvent::PassengerExited);
                         }
                     }
                 }
@@ -118,7 +189,7 @@ impl TagEdges {
                 }
             }
             // A detection is itself a new observation, unlike a tag change.
-            if detect && e.house != observer && frame.radar_enabled && detected(e) {
+            if detect && owner != observer && frame.radar_enabled && detected(e) {
                 state.detected = true;
                 watch = true;
                 if !baseline && was.is_none_or(|p| !p.detected) {

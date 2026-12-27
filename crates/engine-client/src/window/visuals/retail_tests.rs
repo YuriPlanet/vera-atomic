@@ -477,25 +477,25 @@ fn retail_units_render_in_anytown() {
 
 #[test]
 #[ignore = "requires existing retail YR assets and a GPU adapter"]
-fn retail_sandbox_map_gpu_depth_agrees_with_sprite_picking() {
+fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
     use crate::app::{
         scenario::{SceneFile, load_scenario_map_with_art},
         session::{RuleLayerFile, ScenarioSession},
     };
 
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let scene = SceneFile::read(&dir.join("scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&dir.join("rules.ini")).unwrap();
     let (loaded, art) =
-        load_scenario_map_with_art(&dir.join("yrsandbox.map"), &root, &scene).unwrap();
+        load_scenario_map_with_art(&dir.join("scenario.map"), &root, &scene).unwrap();
     let mut session =
         ScenarioSession::from_map_with_scene(loaded.map, Some(&rules), &scene).unwrap();
     let host = &session.host;
     let frame = host.snapshot();
     let config = VisualConfig::compile(
         "visuals.ini",
-        &std::fs::read_to_string(dir.join("visuals.ini")).unwrap(),
+        &VisualConfig::read(dir.join("visuals.ini")).unwrap(),
         host.rules(),
         host.symbols(),
     )
@@ -583,73 +583,72 @@ fn retail_sandbox_map_gpu_depth_agrees_with_sprite_picking() {
             picked_and_drawn += 1;
         }
     }
-    println!("sandbox depth: visible={pickable} matching={picked_and_drawn}");
+    println!("skirmish depth: visible={pickable} matching={picked_and_drawn}");
     assert!(
         pickable >= 50,
         "not enough opaque pickable tank pixels: {pickable}"
     );
     assert!(
         picked_and_drawn * 10 >= pickable * 9,
-        "GPU/CPU disagreement on sandbox terrain: {picked_and_drawn}/{pickable}"
+        "GPU/CPU disagreement on skirmish terrain: {picked_and_drawn}/{pickable}"
     );
 
-    // Exercise the authored building indicator through the same sandbox commands.
+    // A power marker must be a visible, non-pickable layer, even when the
+    // building already has independent activity, shadow and damage sheets.
+    use crate::app::skirmish::pack::{entity, place_at, request};
     let host = &mut session.host;
-    let find = |host: &SessionHost, name: &str| {
-        let template = host.symbols().template(name).unwrap();
-        host.sim()
-            .entities()
-            .find(|&id| host.sim().template(id) == Some(template))
-            .unwrap()
-    };
-    let amcv = find(host, "AMCV");
-    let deploy = host.symbols().ability("RetailDeploy").unwrap();
-    host.step(&[Command::RequestAbility {
-        house: HouseId(0),
-        caster: amcv.into(),
-        ability: deploy,
-    }])
-    .unwrap();
-    for _ in 0..3 {
+    host.step(&[request(host, entity(host, "AMCV"), "Deploy")])
+        .unwrap();
+    place_at(host, "GAPOWR", 8, 1);
+    let radar = place_at(host, "AMRADR", 11, 1);
+    for _ in 0..60 {
         host.step(&[]).unwrap();
     }
-    let yard = find(host, "GACNST");
-    let yard_handle = engine_render_proto::Handle(yard.to_wire());
-    let before = host.snapshot();
-    visuals
-        .update_with_terrain(&before, &[], &Vec::<Option<i64>>::new(), None, Some(host))
-        .unwrap();
-    assert_eq!(
+    let observe = |host: &SessionHost, visuals: &mut SceneVisuals| {
+        let frame = host.snapshot_for(HouseId(0), None);
         visuals
+            .update_with_terrain(&frame, &[], &[], Some(&index), Some(host))
+            .unwrap();
+        let found = frame
+            .entities
+            .iter()
+            .find(|e| e.handle.0 == radar.to_wire())
+            .unwrap();
+        let (cfg, assets) = visuals.assets.as_mut().unwrap();
+        let layer = cfg
+            .layers(found.template_id)
+            .iter()
+            .position(|l| l.name == "PowerIcon")
+            .unwrap();
+        let frames: Vec<_> = (0..7)
+            .map(|index| {
+                assets
+                    .resolve_layer(
+                        cfg,
+                        found,
+                        layer,
+                        crate::visuals::VisualPose::Frame { index },
+                    )
+                    .unwrap()
+                    .frame
+            })
+            .collect();
+        let marker = visuals
             .sprites
             .instances
             .iter()
-            .filter(|item| item.entity == yard_handle && !item.primary)
-            .count(),
-        0
-    );
-    let console = find(host, "SandboxConsole");
-    let toggle = host.symbols().ability("ConsolePower").unwrap();
-    host.step(&[Command::RequestAbility {
-        house: HouseId(0),
-        caster: console.into(),
-        ability: toggle,
-    }])
-    .unwrap();
-    for _ in 0..3 {
-        host.step(&[]).unwrap();
-    }
-    let after = host.snapshot();
-    visuals
-        .update_with_terrain(&after, &[], &Vec::<Option<i64>>::new(), None, Some(host))
-        .unwrap();
-    let marker = visuals
-        .sprites
-        .instances
-        .iter()
-        .find(|item| item.entity == yard_handle && !item.primary)
-        .expect("low-power indicator")
-        .clone();
+            .find(|item| {
+                item.entity == found.handle && frames.iter().any(|f| f.rgba() == item.frame.rgba())
+            })
+            .cloned();
+        (frame, marker)
+    };
+    assert!(observe(host, &mut visuals).1.is_none());
+    let toggle = request(host, radar, "TogglePower");
+    host.step(std::slice::from_ref(&toggle)).unwrap();
+    host.step(&[]).unwrap();
+    let (after, marker) = observe(host, &mut visuals);
+    let marker = marker.expect("disabled radar must show its power indicator");
     assert!(!marker.pickable);
     let indicator = sprite::SpriteScene {
         instances: vec![marker.clone()],
@@ -683,31 +682,7 @@ fn retail_sandbox_map_gpu_depth_agrees_with_sprite_picking() {
         visible != empty,
         "indicator must produce visible GPU pixels"
     );
-    host.step(&[Command::RequestAbility {
-        house: HouseId(0),
-        caster: console.into(),
-        ability: toggle,
-    }])
-    .unwrap();
-    for _ in 0..3 {
-        host.step(&[]).unwrap();
-    }
-    visuals
-        .update_with_terrain(
-            &host.snapshot(),
-            &[],
-            &Vec::<Option<i64>>::new(),
-            None,
-            Some(host),
-        )
-        .unwrap();
-    assert_eq!(
-        visuals
-            .sprites
-            .instances
-            .iter()
-            .filter(|item| item.entity == yard_handle && !item.primary)
-            .count(),
-        0
-    );
+    host.step(&[toggle]).unwrap();
+    host.step(&[]).unwrap();
+    assert!(observe(host, &mut visuals).1.is_none());
 }

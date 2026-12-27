@@ -12,7 +12,12 @@ pub(crate) mod power_meter;
 mod strings;
 mod tool;
 
-pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalTab};
+#[cfg(feature = "window")]
+pub(crate) use config::MAX_SELECTORS;
+pub use config::{
+    PanelContext, SelectionPredicate, SelectionPreferences, SelectionRules, SidebarConfig,
+    SidebarError, TacticalTab,
+};
 pub use layout::{
     GridView, GridVisual, PresentedGridHits, SidebarAction, SidebarDraw, SidebarHit, SidebarLayout,
 };
@@ -43,6 +48,7 @@ pub struct Sidebar {
     focus: Option<Handle>,
     scroll_rows: usize,
     observer: Option<u32>,
+    order_side: Option<u32>,
     revision: u64,
     top_inset: f32,
     ready: Vec<(AbilityId, Handle, Option<AbilityId>)>,
@@ -57,11 +63,73 @@ impl Sidebar {
             focus: None,
             scroll_rows: 0,
             observer: None,
+            order_side: None,
             revision: 0,
             top_inset: 0.0,
             ready: Vec::new(),
             cameos: BTreeMap::new(),
         }
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn refresh_quotes(
+        &mut self,
+        host: &crate::session::SessionHost,
+        packet: &engine_render_proto::ui::UiBindingPacket,
+        budget: &mut usize,
+    ) -> Result<(), engine_sim::UiObservationError> {
+        use engine_render_proto::ui::ButtonValue;
+        use engine_sim::UiObservationError;
+        let observer = HouseId(packet.observer);
+        self.order_side = Some(
+            host.houses()
+                .get(packet.observer as usize)
+                .ok_or(UiObservationError::InvalidHouse)?
+                .side,
+        );
+        if self.config.variable_prices.is_empty() {
+            return Ok(());
+        }
+        for observed in &packet.buttons {
+            if !matches!(observed.value, ButtonValue::Known { visible: true, .. }) {
+                continue;
+            }
+            let Some(item) = self
+                .config
+                .variable_prices
+                .get_mut(&UiButtonId(observed.id))
+            else {
+                continue;
+            };
+            let stamp = Some((packet.frame, packet.observer));
+            if item.quoted_for == stamp {
+                continue;
+            }
+            let costs = &mut self.config.buttons[item.index].costs;
+            let quote = host
+                .sim()
+                .observe_ability_costs(observer, item.ability, budget)?;
+            item.quoted_for = stamp;
+            for ((counter, _, amount), line) in costs.iter_mut().zip(quote) {
+                debug_assert_eq!(*counter, line.counter);
+                *amount = line.amount;
+            }
+        }
+        Ok(())
+    }
+
+    fn button_cameo(&self, name: &str) -> Option<&Arc<Cameo>> {
+        self.cameos.get(name).or_else(|| {
+            self.config
+                .cameos
+                .missing
+                .as_ref()
+                .and_then(|key| self.cameos.get(key))
+        })
+    }
+
+    pub fn selection_rules(&self) -> &SelectionRules {
+        &self.config.selection
     }
 
     pub fn set_top_inset(&mut self, inset: f32) {
@@ -135,6 +203,7 @@ impl Sidebar {
             focus: self.focus,
             scroll_rows: active.map_or(0, |_| self.scroll_rows),
             observer: self.observer,
+            order_side: self.order_side,
             revision: self.revision,
             top_inset: self.top_inset,
             ready: Vec::new(),
@@ -168,12 +237,18 @@ impl Sidebar {
             .flatten()
             .and_then(|bytes| Palette::from_bytes(&bytes).ok());
         let mut pixels_left = 1024 * 1024usize;
-        for name in self.config.buttons.iter().flat_map(|button| {
-            button
-                .cameo
-                .iter()
-                .chain(button.alt_cameo.iter().map(|(f, _)| f))
-        }) {
+        for name in self
+            .config
+            .buttons
+            .iter()
+            .flat_map(|button| {
+                button
+                    .cameo
+                    .iter()
+                    .chain(button.alt_cameo.iter().map(|(f, _)| f))
+            })
+            .chain(self.config.cameos.missing.iter())
+        {
             if self.cameos.contains_key(name) {
                 continue;
             }

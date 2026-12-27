@@ -23,6 +23,7 @@ pub use cursor::{CursorState, OverlayArt};
 pub use rally::RallyStyle;
 #[cfg(feature = "window")]
 pub(crate) use tactical::TacticalStyle;
+pub(crate) mod alpha;
 pub(crate) mod discovery;
 mod display;
 mod effects;
@@ -340,17 +341,21 @@ pub struct VisualDef {
     pub no_shadow: bool,
     /// VXL section used by the independent ground shadow.
     pub shadow_index: u32,
+    pub(crate) shadow_scale: Option<super::voxel::HeightScale>,
     /// Authored screen-pixel displacement of a projected VXL shadow.
     pub shadow_offset: [i32; 2],
     /// Independent airborne SHP mask, alongside the paired ground mask.
     pub shadow_image: Option<String>,
     pub shadow_frame: u32,
     pub idle: FrameLayout,
+    pub(crate) idle_ticks_max: Option<u32>,
     pub infantry: Option<std::sync::Arc<InfantrySequence>>,
     pub(crate) prone_tag: Option<engine_schema::TagId>,
     pub(crate) action_tags: Vec<(u8, engine_schema::TagId)>,
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
+    pub(crate) turret_spin_per_tick: i16,
+    pub(crate) charge_arcs: Vec<beam::ChargeArc>,
     pub(crate) vehicle_motion: Option<VehicleMotionConfig>,
     pub impact: Option<ImpactStyle>,
     pub cloak_fade: Option<CloakFade>,
@@ -360,6 +365,8 @@ pub struct VisualDef {
     pub trail: Option<TrailStyle>,
     pub debris: Option<DebrisStyle>,
     pub(crate) moving: Option<FrameLayout>,
+    /// Use the same motion frames throughout flight, even when hovering.
+    pub(crate) airborne_motion: bool,
     pub fire: Option<FrameLayout>,
     pub(crate) inf_death: Option<FrameLayout>,
     pub(crate) inf_death_warheads: BTreeMap<u32, FrameLayout>,
@@ -368,6 +375,7 @@ pub struct VisualDef {
     pub(crate) fallback_flash: bool,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
     pub fire_pivot: i32,
+    pub(crate) link_ports: Box<[[i32; 3]]>,
     pub(crate) seat: Option<VisibleSeat>,
     pub(crate) fire_ports: Vec<[i32; 2]>,
     pub(crate) fire_flh: BTreeMap<u32, beam::FireMount>,
@@ -449,13 +457,16 @@ pub struct VisualConfig {
     pub(crate) rally: Option<RallyStyle>,
     pub(crate) fields: Vec<Option<FieldStyle>>,
     pub(crate) static_beams: Vec<Option<beam::StaticBeam>>,
+    pub(crate) target_tints: Vec<state_tint::TargetTint>,
     pub(crate) beam_styles: BTreeMap<String, beam::BeamStyle>,
     pub(crate) beam_bindings: Vec<BTreeMap<(u32, beam::Binding), String>>,
     pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) environment: environment::Styles,
     pub(crate) fog_visual: FogVisual,
     pub(crate) damage_flash: bool,
-    pub(crate) alpha_images: BTreeMap<u32, fog::AlphaImage>,
+    pub(crate) alpha_images: BTreeMap<u32, alpha::AlphaImage>,
+    pub(crate) light_detail: alpha::LightDetail,
+    pulse_sizes: BTreeMap<(u32, u32), [u8; 16]>,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
     pub(crate) animations: animations::Animations,
     pub(crate) emitters: Vec<Vec<EmitterStyle>>,
@@ -482,7 +493,7 @@ pub struct VisualConfig {
     pub(crate) smudge_art: Vec<VisualDef>,
     pub(crate) smudge_catalog: BTreeMap<String, std::ops::Range<usize>>,
     pub(crate) smudge_bindings: Vec<Option<String>>,
-    pub(crate) map_only: Vec<bool>,
+    pub(crate) hidden_body: Vec<bool>,
     pub(crate) cast_shadows: [u8; 2],
     pub(crate) map_overlays: BTreeMap<String, VisualDef>,
     pub(crate) meter_colors: Vec<Option<[f32; 3]>>,
@@ -493,7 +504,16 @@ impl VisualConfig {
     pub(crate) fn overlay_frames(&self) -> Vec<(&OverlayArt, u16)> {
         let mut frames = self.insignia.frames();
         if let Some(art) = self.tactical.as_ref().and_then(|s| s.placement.as_ref()) {
-            frames.extend([(art, 0), (art, 2)])
+            for image in art.iter().filter(|a| a.opacity != 0) {
+                frames.extend([(image, 0), (image, 2)])
+            }
+        }
+        if let Some(warning) = self
+            .tactical
+            .as_ref()
+            .and_then(|s| s.impact_warning.as_ref())
+        {
+            frames.extend((0..warning.frames).map(|i| (&warning.art, warning.start + i)));
         }
         for clip in self.cursors.clips.values() {
             frames.extend((0..clip.frames).map(|i| (&clip.art, clip.start + i)));
@@ -617,7 +637,7 @@ impl VisualConfig {
                 .flatten()
                 .any(|effect| effect.tint.is_some())
     }
-    #[cfg(feature = "window")]
+    #[cfg(any(feature = "window", test))]
     pub(crate) fn state_styles(&self, template: u32) -> &[state_tint::StateStyle] {
         self.state_styles
             .get(template as usize)
@@ -639,7 +659,8 @@ impl VisualConfig {
             .flatten()
             .and_then(|effect| effect.light)
             .or_else(|| self.definition(template).and_then(|def| def.light))
-            .filter(|style| style.matches(cue))
+            .filter(|style| style.matches(cue) && self.light_detail.allows(style.shape))
+            .map(|style| self.size_for_shot(cue, style))
     }
 
     #[cfg(feature = "window")]

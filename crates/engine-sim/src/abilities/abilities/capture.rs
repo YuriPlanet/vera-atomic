@@ -82,6 +82,32 @@ impl Sim {
                 budget,
             )
         } else {
+            // A hidden subject's uniform may satisfy a static filter, but its
+            // counters, tags and contents must not be probed via SelectCondition.
+            if !ability.select_conditions.is_empty()
+                && let Some(target) = event.target
+                && self.entities.appearances.get(target.slot).is_some()
+            {
+                let Some(owner) = caster.owner(self) else {
+                    return Ok(false);
+                };
+                let access = self.access_for_slot(owner, target, budget)?;
+                if !access.visible {
+                    return Ok(false);
+                }
+                if !access.identified {
+                    match conditions::visit_bounded(
+                        &self.rules,
+                        &ability.select_conditions,
+                        budget,
+                        |op| validation::admission_condition_available(&self.rules, op),
+                    ) {
+                        Ok(()) => {}
+                        Err(true) => return Err(()),
+                        Err(false) => return Ok(false),
+                    }
+                }
+            }
             for &condition in &ability.select_conditions {
                 if !self.target_condition(event, condition, budget)? {
                     return Ok(false);
@@ -126,6 +152,31 @@ impl Sim {
         filters: [Option<engine_schema::FilterId>; 2],
         work: &mut usize,
     ) -> Result<bool, ()> {
+        if self.entities.appearances.get(entity.slot).is_some() {
+            let Some(observer) = caster.owner(self) else {
+                return Ok(false);
+            };
+            let access = self.access_for_slot(observer, entity, work)?;
+            if !access.visible {
+                return Ok(false);
+            }
+            if !access.identified {
+                let Some(face) = access.appearance else {
+                    return Ok(false);
+                };
+                for id in filters.into_iter().flatten() {
+                    if !self.apparent_filter_matches(
+                        observer,
+                        face,
+                        &self.rules.filters[id.0 as usize],
+                        work,
+                    )? {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
+        }
         for filter in filters.into_iter().flatten() {
             if !self.target_filter(
                 self.rules.filters.get(filter.0 as usize),

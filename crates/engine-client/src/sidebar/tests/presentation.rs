@@ -84,6 +84,29 @@ fn cameo_uses_read_only_shp_palette_and_missing_art_falls_back() {
     );
     sidebar.load_cameos(&Assets(false));
     assert!(sidebar.cameos.is_empty());
+    let ui = ui
+        .replace("Cameo=test.shp", "Cameo=missing.shp")
+        .replace("[Sidebar]", "[Sidebar]\nMissingCameo=test.shp");
+    let config = SidebarConfig::compile("ui", &ui, &c.rules, &c.symbols).unwrap();
+    let mut sidebar = Sidebar::new(config);
+    sidebar.load_cameos(&Assets(true));
+    assert!(Arc::ptr_eq(
+        sidebar.button_cameo("missing.shp").unwrap(),
+        &sidebar.cameos["test.shp"]
+    ));
+    assert_eq!(
+        sidebar.missing_cameos().collect::<Vec<_>>(),
+        ["missing.shp"]
+    );
+    sidebar.load_cameos(&Assets(false));
+    assert!(sidebar.button_cameo("missing.shp").is_none());
+    for file in ["../bad.shp", "a/:b", "", "no-extension", "not-sprite.ini"] {
+        assert!(
+            SidebarConfig::compile("ui", &ui.replace("test.shp", file), &c.rules, &c.symbols)
+                .is_err(),
+            "{file}"
+        );
+    }
 }
 
 #[test]

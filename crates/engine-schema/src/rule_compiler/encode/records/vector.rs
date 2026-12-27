@@ -11,7 +11,15 @@ macro_rules! motion_fields {
             fn encode(&self, out: &mut Vec<u8>) {
                 self.circling_radius.encode(out);
                 self.blocked_by_tags.encode(out);
-                (u8::from(self.blocked_by_terrain) | (self.bounce_count << 1)).encode(out);
+                (u8::from(self.blocked_by_terrain) | (self.bounce_count << 1)
+                    | (u8::from(self.lifetime_max.is_some())<<6)
+                    | (u8::from(self.drift.is_some())<<7)).encode(out);
+                if let Some(upper) = self.lifetime_max { upper.encode(out); }
+                if let Some(drift) = self.drift {
+                    drift.interval.encode(out);
+                    drift.step.encode(out);
+                    drift.chance.encode(out);
+                }
                 if self.bounce_count > 0 {
                     self.bounce_restitution.encode(out);
                     self.bounce_loss.encode(out);
@@ -25,7 +33,15 @@ macro_rules! motion_fields {
                 let circling_radius = Decode::decode(r)?;
                 let blocked_by_tags = Decode::decode(r)?;
                 let flags = u8::decode(r)?;
-                let bounce_count = flags >> 1;
+                let lifetime_max = (flags & 64 != 0).then(|| u16::decode(r)).transpose()?;
+                let drift = if flags & 128 != 0 {
+                    Some(Drift {
+                        interval: Decode::decode(r)?,
+                        step: Decode::decode(r)?,
+                        chance: Decode::decode(r)?,
+                    })
+                } else { None };
+                let bounce_count = (flags >> 1) & 31;
                 if bounce_count > 16 { return Err("invalid bounce count"); }
                 let (bounce_restitution,bounce_loss,bounce_min_speed) = if bounce_count == 0 {
                     (1_i64 << 32, 0, 0)
@@ -33,7 +49,7 @@ macro_rules! motion_fields {
                     (Decode::decode(r)?, Decode::decode(r)?, Decode::decode(r)?)
                 };
                 Ok(Self {
-                    circling_radius, blocked_by_tags, blocked_by_terrain: flags & 1 != 0,
+                    lifetime_max, drift, circling_radius, blocked_by_tags, blocked_by_terrain: flags & 1 != 0,
                     bounce_count, bounce_restitution, bounce_loss, bounce_min_speed,
                     $($field: Decode::decode(r)?,)*
                 })

@@ -23,17 +23,17 @@ use std::path::PathBuf;
 fn retail_slope_voxels_keep_every_opaque_body_pixel() {
     let gpu = TestRenderer::new();
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let scene = SceneFile::read(&dir.join("scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&dir.join("rules.ini")).unwrap();
     let (loaded, art) =
-        load_scenario_map_with_art(&dir.join("yrsandbox.map"), &root, &scene).unwrap();
+        load_scenario_map_with_art(&dir.join("scenario.map"), &root, &scene).unwrap();
     let session = ScenarioSession::from_map_with_scene(loaded.map, Some(&rules), &scene).unwrap();
     let host = &session.host;
-    let sandbox_index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
+    let skirmish_index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
     let config = VisualConfig::compile(
         "visuals.ini",
-        &std::fs::read_to_string(dir.join("visuals.ini")).unwrap(),
+        &VisualConfig::read(dir.join("visuals.ini")).unwrap(),
         host.rules(),
         host.symbols(),
     )
@@ -41,10 +41,10 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
     let frame = host.snapshot();
     visuals
-        .update_with_terrain(&frame, &[], &[], Some(&sandbox_index), Some(host))
+        .update_with_terrain(&frame, &[], &[], Some(&skirmish_index), Some(host))
         .unwrap();
 
-    // The small sandbox is flat, so obtain slopes from the retail Anytown map.
+    // The small skirmish is flat, so obtain slopes from the retail Anytown map.
     let source = crate::app::retail::open_visual_sources(&root).unwrap();
     let mix = source
         .read("multimd.mix", 1024 * 1024 * 1024)

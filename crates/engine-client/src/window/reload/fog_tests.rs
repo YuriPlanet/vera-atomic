@@ -23,7 +23,7 @@ impl ArchiveSource for Source {
 
 #[test]
 fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
-    let (mut reload, active) = super::tests::sandbox();
+    let (mut reload, active) = super::tests::scenario();
     let host = &active.host;
     let file = |text: &str| {
         Some(IniFile {
@@ -42,11 +42,11 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
     let selected = BTreeSet::new();
     let candidate = reload.prepare(
         ConfigFiles {
-            rules: super::tests::rule("[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n"),
+            rules: super::tests::rule(super::tests::BASE),
             visuals: file("[FogOfWar]\nShroudImage=missing.shp\n"),
             ..Default::default()
         },
-        CurrentSandbox {
+        CurrentScenario {
             terrain: None,
             host,
             frame: &frame,
@@ -73,13 +73,11 @@ fn missing_fog_mask_rejects_reload_and_preserves_current_assets() {
     let no_change = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
-                ),
+                rules: super::tests::rule(super::tests::BASE),
                 visuals: file("; source location changed\n[FogOfWar]\nShroudImage=good.shp\n"),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: None,
                 host,
                 frame: &frame,

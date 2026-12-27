@@ -12,6 +12,13 @@ use timers::{TimerKind, TimerTarget};
 
 mod observation;
 
+/// Temporary commit data. The two existing timer indexes remain authoritative.
+pub(crate) struct CarriedStatus {
+    id: StatusId,
+    expires: Option<u64>,
+    next_pulse: Option<u64>,
+}
+
 #[derive(Clone, Copy)]
 struct Entry {
     id: StatusId,
@@ -164,6 +171,21 @@ impl Statuses {
 
     pub(crate) fn count(&self, entity: SlotHandle) -> usize {
         self.entries.get(entity.slot).map_or(0, Vec::len)
+    }
+
+    pub(crate) fn for_transform(&self, rules: &Rules, entity: SlotHandle) -> Vec<CarriedStatus> {
+        let target = TimerTarget::Entity(entity);
+        self.ids(entity)
+            .filter(|id| rules.statuses[id.0 as usize].policy.follow_transform)
+            .map(|id| {
+                let kind = TimerKind::Signal(EventId(id.0));
+                CarriedStatus {
+                    id,
+                    expires: self.expirations.due(target, kind),
+                    next_pulse: self.timers.due(target, kind),
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn active(&self, entity: SlotHandle) -> impl Iterator<Item = StatusId> + '_ {
@@ -480,6 +502,11 @@ impl Sim {
     pub(crate) fn mount_template_statuses(&mut self, entity: SlotHandle, template: TemplateId) {
         let mut changed = false;
         for &id in &self.rules.templates()[template.0 as usize].statuses {
+            if self.rules.statuses[id.0 as usize].policy.follow_transform
+                && self.entities.statuses.contains(entity, id)
+            {
+                continue;
+            }
             changed |= self
                 .entities
                 .statuses
@@ -487,6 +514,25 @@ impl Sim {
         }
         if changed {
             self.invalidate_effective_modifiers(entity);
+        }
+    }
+
+    pub(crate) fn restore_transformed_statuses(
+        &mut self,
+        entity: SlotHandle,
+        carried: Vec<CarriedStatus>,
+    ) {
+        let target = TimerTarget::Entity(entity);
+        for status in carried {
+            // Re-evaluate validators against the new template, even for an existing mount.
+            self.set_status_presence(entity, status.id, true);
+            let kind = TimerKind::Signal(EventId(status.id.0));
+            if let Some(due) = status.expires {
+                self.entities.statuses.expirations.set(target, kind, due);
+            }
+            if let Some(due) = status.next_pulse {
+                self.entities.statuses.timers.set(target, kind, due);
+            }
         }
     }
 

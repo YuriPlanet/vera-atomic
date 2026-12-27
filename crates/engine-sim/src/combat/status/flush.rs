@@ -179,11 +179,13 @@ impl Sim {
                 self.entities.statuses.timers.cancel(target, kind);
             } else if !was_active
                 && let Some(period) = def.period
+                && (!def.policy.follow_transform
+                    || self.entities.statuses.timers.due(target, kind).is_none())
                 && let Some(due) = self.frame.checked_add(period)
             {
                 self.entities.statuses.timers.set(target, kind, due);
             }
-            if active && !was_active && def.policy.acquire_allies {
+            if active && !was_active && def.policy.auto_targets.is_some() {
                 self.clear_force_attack(entity);
             }
             if active != was_active {

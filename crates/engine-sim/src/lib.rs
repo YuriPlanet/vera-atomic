@@ -311,8 +311,11 @@ pub enum DiagnosticKind {
     ConflictingLocomotorOverrides,
     InvalidImpulse,
     ConflictingHouseOutcomeWrites,
+    ConflictingAppearanceWrites,
     InvalidDamageRewrite,
     FogWorkLimit,
+    WatchWorkLimit,
+    WatchCapacity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,10 +326,12 @@ pub struct Diagnostic {
 }
 
 mod core;
+mod watch;
 pub(crate) use core::{
     frame_observer, hash, identity, operations, runtime_support, scene, scopes, slot_deadline,
     sparse_cell, storage, trace, values, work_clock,
 };
+pub use watch::WatchStats;
 mod rules_eval;
 pub(crate) use rules_eval::{
     conditions, effective_modifiers, effects, modifiers, target_filter, timers,
@@ -352,19 +357,19 @@ pub use abilities::{
     AbilityCaster, AbilityDiagnostic, AbilityDiagnosticKind, AbilityTarget, AbilityWork, CastId,
     CastPhase, CastSnapshot, DispatchSummary, MAX_ABILITY_ATTEMPTS_PER_FRAME,
 };
-pub use core::frame::AbilityReceipts;
+pub use core::receipts::{AbilityReceipts, CommandRejection};
 pub use entity_view::{RenderAimTarget, RenderEntityView};
 use events::{Bucket, Event};
 pub use frame_observer::{FogOperation, FrameObserver, FramePhase, FrameStats};
 pub use house_outcome::HouseOutcome;
 pub use identity::EntityId;
 pub use movement::{
-    DebugArc, DebugLease, DebugMovement, DebugPathStep, MovementDiagnostic, MovementDiagnosticKind,
-    MovementStatus, MovementWork, PATHS_PER_FRAME,
+    DebugArc, DebugLease, DebugMovement, DebugPathStep, GroundReservation, MovementDiagnostic,
+    MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 pub use presentation::{
     ChargePhase, CounterReceipt, MAX_PRESENTATION_EVENTS_PER_FRAME, OperationFeedback,
-    OperationPhase, PresentationEvent,
+    OperationPhase, PresentationEvent, SiteAnnouncement,
 };
 pub use production::{
     MAX_PRODUCTION_ATTEMPTS_PER_FRAME, ProductionDiagnostic, ProductionDiagnosticKind,
@@ -380,6 +385,7 @@ pub use tile_effects::{
 };
 pub use tile_resources::{MAX_ACTIVE_TILE_RESOURCES, TileResourceDiagnostic, TileResourceView};
 pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};
+pub use topology::{template_clearance_allows_cell, template_terrain_allows_cell};
 pub use trace::{
     CastTraceOutcome, MAX_RULE_TRACE_PER_FRAME, RuleTraceContext, RuleTraceEvent, RuleTraceRecord,
     TraceBudget, TraceRuleOutcome, TraceStatusChange, TraceWeaponOutcome,
@@ -390,7 +396,7 @@ pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 pub use world::fog::FogCell;
 pub(crate) use world::fog::{FogOp, PreparedFog};
 pub use world::owner::OwnerBinding;
-pub use world::visibility::VisibilityAccess;
+pub use world::visibility::{ObservedIdentity, ObservedIntent, VisibilityAccess};
 pub(crate) use world::{
     data_link, entity_view, gather, house_outcome, house_tags, presentation, spatial, tile_effects,
     tile_resources, topology, ui_view, visibility,
@@ -429,6 +435,7 @@ pub struct Sim {
     chain: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
     event_rules: events::EventRules,
+    watches: Option<Box<watch::WatchState>>,
     event_writes: events::BucketWrites,
     sequences: events::Sequences,
     timers: timers::Timers,
@@ -451,7 +458,7 @@ pub struct Sim {
     spatial: spatial::SpatialIndex,
     fog: Option<world::fog::FogState>,
     // Derived from immutable detector areas; excluded from simulation state.
-    visibility_detector_radius: Option<i64>,
+    detection_bounds: visibility::DetectionBounds,
     production: production::Production,
     // Derived from immutable rules; admission cache is not simulation state.
     queue_automatic_inputs: Vec<bool>,

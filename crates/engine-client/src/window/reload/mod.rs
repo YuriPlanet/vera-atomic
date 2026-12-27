@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Stage every changed configuration before replacing a running sandbox.
+//! Stage every changed configuration before replacing a running scenario.
 mod tools;
 mod visual_bindings;
 use super::*;
@@ -23,7 +23,7 @@ use std::{
 };
 use support::{
     scenario::SceneFile,
-    session::{RetailPlan, RuleLayerFile, compile_demo_rules},
+    session::{RetailPlan, RuleLayerFile, compile_scenario_rules},
 };
 
 #[derive(Default)]
@@ -248,28 +248,7 @@ impl ConfigFiles {
     ) -> Result<Option<AudioConfig>, ini::IniError> {
         self.audio
             .as_ref()
-            .map(|file| {
-                let config = AudioConfig::compile(&file.name, &file.text, symbols)?;
-                for (field, counter) in [
-                    ("PowerCounter", config.power_counter()),
-                    ("PowerDemandCounter", config.power_demand_counter()),
-                ] {
-                    if counter.is_some_and(|id| {
-                        rules.counters()[id as usize].scope != engine_schema::Scope::House
-                    }) {
-                        let line = ini::lines(&file.text)
-                            .find(|line| line.pair().is_some_and(|(key, _)| key.trim() == field))
-                            .map_or(0, |line| line.number);
-                        return Err(ini::diagnostic(
-                            &file.name,
-                            "Audio",
-                            line,
-                            format!("{field} requires a House counter"),
-                        ));
-                    }
-                }
-                Ok(config)
-            })
+            .map(|file| AudioConfig::compile_bound(&file.name, &file.text, symbols, rules))
             .transpose()
     }
 
@@ -281,7 +260,7 @@ impl ConfigFiles {
     }
 }
 
-pub(super) struct SandboxReload {
+pub(super) struct ScenarioReload {
     pub theater: Option<String>,
     pub paths: ConfigPaths,
     pub accepted: ConfigFiles,
@@ -297,7 +276,7 @@ pub(super) struct ReloadNotice {
     pub expires: Option<Instant>,
 }
 
-struct CurrentSandbox<'a> {
+struct CurrentScenario<'a> {
     host: &'a SessionHost,
     terrain: Option<&'a crate::terrain::TerrainIndex>,
     frame: &'a RenderFramePacket,
@@ -309,14 +288,14 @@ struct CurrentSandbox<'a> {
     recording: bool,
 }
 
-struct RestartedSandbox {
+struct RestartedScenario {
     session: ScenarioSession,
     frame: RenderFramePacket,
 }
 
 struct PreparedReload {
     files: ConfigFiles,
-    world: Option<RestartedSandbox>,
+    world: Option<RestartedScenario>,
     symbols: Option<Symbols>,
     sidebar: Option<WindowSidebar>,
     visuals: Option<SceneVisuals>,
@@ -325,23 +304,11 @@ struct PreparedReload {
     message: &'static str,
 }
 
-struct BoxSource(Box<dyn ArchiveSource>);
-
-impl ArchiveSource for BoxSource {
-    fn read(
-        &self,
-        name: &str,
-        max: usize,
-    ) -> Result<Option<engine_assets::SharedBytes>, engine_assets::AssetError> {
-        self.0.read(name, max)
-    }
-}
-
-impl SandboxReload {
+impl ScenarioReload {
     fn prepare<S: ArchiveSource, C: ArchiveSource>(
         &self,
         files: ConfigFiles,
-        current: CurrentSandbox<'_>,
+        current: CurrentScenario<'_>,
         load_assets: impl Fn() -> Result<S, Box<dyn Error>>,
         load_cameos: impl Fn() -> Result<C, Box<dyn Error>>,
     ) -> Result<PreparedReload, Box<dyn Error>> {
@@ -349,7 +316,7 @@ impl SandboxReload {
         let mut symbols = None;
         let ai_changed = files.ai != self.accepted.ai;
         if files.rules != self.accepted.rules || ai_changed {
-            let compiled = compile_demo_rules(files.rules.as_ref())?;
+            let compiled = compile_scenario_rules(files.rules.as_ref())?;
             if compiled.rules.pathfinding.outside_playable_tag.is_some()
                 && !current.host.shared_map().retains_outside_playable()
             {
@@ -413,19 +380,24 @@ impl SandboxReload {
                     }
                 }
                 session.host.enable_presentation();
-                world = Some(RestartedSandbox {
+                world = Some(RestartedScenario {
                     frame: session.host.snapshot_for(LOCAL_HOUSE, None),
                     session,
                 });
             }
         }
         let reset = world.is_some();
+        let reload_media = reset
+            || self
+                .sources
+                .as_ref()
+                .is_some_and(support::retail::RetailSources::has_overrides);
         let host = world
             .as_ref()
             .map_or(current.host, |next| &next.session.host);
         let names = symbols.as_ref().unwrap_or_else(|| host.symbols());
         let frame = world.as_ref().map_or(current.frame, |next| &next.frame);
-        let mut sidebar = if reset
+        let mut sidebar = if reload_media
             || files.sidebar != self.accepted.sidebar
             || files.strings != self.accepted.strings
             || files.csf != self.accepted.csf
@@ -452,7 +424,7 @@ impl SandboxReload {
                 viewport,
             )?;
         }
-        let visuals = if reset
+        let visuals = if reload_media
             || files.visuals != self.accepted.visuals
             || files.sidebar != self.accepted.sidebar
             || files.strings != self.accepted.strings
@@ -467,7 +439,7 @@ impl SandboxReload {
             if let (Some(config), Some(plan)) = (&config, &self.retail_plan) {
                 config.validate_damage_stages(&plan.damage_stages(names)?)?;
             }
-            if reset || config.as_ref() != current.visuals.config() {
+            if reload_media || config.as_ref() != current.visuals.config() {
                 let bounds = host.map().playable_bounds();
                 let mut next = match config {
                     Some(config) => {
@@ -501,19 +473,19 @@ impl SandboxReload {
         let hotkeys = (files.hotkeys != self.accepted.hotkeys)
             .then(|| files.hotkeys())
             .transpose()?;
-        let audio = if reset || files.audio != self.accepted.audio {
+        let audio = if reload_media || files.audio != self.accepted.audio {
             files
                 .audio(host.rules(), names)?
-                .filter(|config| reset || current.audio != Some(config))
+                .filter(|config| reload_media || current.audio != Some(config))
                 .map(AudioScheduler::new)
         } else {
             None
         };
         let message = if reset && current.recording {
-            "Sandbox restarted from the initial scene. Recording starts fresh."
+            "Scenario restarted from the initial scene. Recording starts fresh."
         } else if reset {
-            "Sandbox restarted from the initial scene."
-        } else if files == self.accepted {
+            "Scenario restarted from the initial scene."
+        } else if !reload_media && files == self.accepted {
             "No configuration changes."
         } else {
             "Configuration reloaded at the current frame."
@@ -543,14 +515,14 @@ fn stage_terrain_shadows(
 }
 
 impl App {
-    pub(super) fn reload_sandbox(&mut self) {
+    pub(super) fn reload_scenario(&mut self) {
         let result = self.try_reload();
         let (text, failed) = match result {
             Ok(message) => (message.to_owned(), false),
             Err(error) => (error.to_string(), true),
         };
         if failed {
-            eprintln!("sandbox reload: {text}");
+            eprintln!("scenario reload: {text}");
             self.shown_title = None;
             if let Some(gpu) = &self.gpu
                 && let Some(first_line) = text.lines().next()
@@ -567,11 +539,13 @@ impl App {
     }
 
     fn try_reload(&mut self) -> Result<&'static str, Box<dyn Error>> {
-        let reload = self.reload.as_ref().ok_or("no sandbox configuration")?;
-        let source = reload
+        let reload = self.reload.as_ref().ok_or("no scenario configuration")?;
+        let staged = reload
             .sources
             .as_ref()
-            .ok_or("sandbox assets unavailable")?;
+            .ok_or("scenario assets unavailable")?
+            .refreshed()?;
+        let source = &staged;
         let mut files = reload.paths.read()?;
         if reload.paths.csf.is_none() {
             reload
@@ -580,7 +554,7 @@ impl App {
         }
         let next = reload.prepare(
             files,
-            CurrentSandbox {
+            CurrentScenario {
                 host: &self.session.host,
                 terrain: Some(&self.terrain_index),
                 frame: &self.frame,
@@ -594,10 +568,8 @@ impl App {
                     .map(|camera| camera.size.map(|value| value as u32)),
                 recording: true,
             },
-            || -> Result<BoxSource, Box<dyn Error>> { Ok(BoxSource(Box::new(source.clone()))) },
-            || -> Result<BoxSource, Box<dyn Error>> {
-                Ok(BoxSource(Box::new(source.cameo_source()?)))
-            },
+            || Ok(source.clone()),
+            || Ok(source.cameo_source()?),
         )?;
         let next_host = next
             .world
@@ -618,8 +590,7 @@ impl App {
                 .then_some(self.sidebar.as_ref())
                 .flatten()
         });
-        let panel_ids = candidate_sidebar.map(|sidebar| sidebar.panel_info());
-        canvas_config.validate_context(next_host.rules(), panel_ids.as_deref())?;
+        canvas_config.validate_sidebar(next_host.rules(), candidate_sidebar.map(|s| s.model()))?;
         next.files.validate_tools(
             next.hotkeys.as_ref().unwrap_or(&self.hotkeys),
             &canvas_config,
@@ -639,7 +610,7 @@ impl App {
         let viewport = self.camera.as_ref().map_or(self.window_size, |camera| {
             camera.size.map(|value| value.max(1.0) as u32)
         });
-        let canvas = hud::CanvasState::prepared(
+        let mut canvas = hud::CanvasState::prepared(
             canvas_config,
             canvas_assets,
             next_host,
@@ -657,10 +628,12 @@ impl App {
         if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {
             gpu.replace_sprite_materials(&visuals.sprites)?;
         }
+        crate::sidebar::bitmap::install_font(Some(source));
         self.clear_pointer_capture();
         if let Some(sidebar) = &mut self.sidebar {
             sidebar.reset_canvas_configuration();
         }
+        canvas.set_readouts(self.canvas.readouts());
         self.canvas = canvas;
         let reset = next.world.is_some();
         let relight = reset || next.visuals.is_some();
@@ -759,6 +732,7 @@ impl App {
             minimap.set_house_colors(self.visuals.config());
         }
         if let Some(reload) = &mut self.reload {
+            reload.sources = Some(staged);
             reload.accepted = next.files;
         }
         Ok(next.message)

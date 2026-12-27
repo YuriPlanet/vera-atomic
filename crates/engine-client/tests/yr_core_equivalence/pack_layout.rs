@@ -95,11 +95,11 @@ fn roster_matches_compiled_producers_and_sidebar_actions() {
             _ => {}
         }
     }
-    let roster = include_str!("../../../../docs/reference/m8-roster.csv");
-    let access = include_str!("../../../../docs/reference/m8-access.csv");
+    let roster = include_str!("../../../../docs/reference/unit-registry.csv");
+    let access = include_str!("../../../../docs/reference/production-access.csv");
     // Check each entry. The aggregate can still be correct when a playable
     // product is left under the locked heading.
-    let guide = include_str!("../../../../docs/reference/skirmish-pack-roster.md");
+    let guide = include_str!("../../../../docs/reference/skirmish-roster.md");
     let (_, guide_rows) = guide.split_once(r#"id="playable-roster""#).unwrap();
     let (playable, rest) = guide_rows.split_once(r#"id="locked-roster""#).unwrap();
     let (locked_rows, _) = rest.split_once(r#"id="neutral-and-forms""#).unwrap();

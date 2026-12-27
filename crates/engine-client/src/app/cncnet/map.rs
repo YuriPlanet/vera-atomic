@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Extract the typed rule layer and playable starting cells from captured map bytes.
 use engine_map::CellCoord;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 /// In maps without a declared capacity, use the traditional eight start indices.
@@ -13,6 +13,97 @@ pub struct MapParts {
     pub typed_layer: String,
     pub starts: BTreeMap<usize, CellCoord>,
     pub player_limit: usize,
+    /// Map filter metadata only. Never interpret mode-specific legacy rules.
+    pub supports_standard: bool,
+}
+
+impl MapParts {
+    pub(crate) fn validate_room(&self, config: &super::MatchConfig) -> io::Result<()> {
+        if !self.supports_standard {
+            return Err(io::Error::other(
+                "map does not allow the standard map category",
+            ));
+        }
+        if config.players.len() > self.player_limit {
+            return Err(io::Error::other(format!(
+                "map allows {} players, launch has {}",
+                self.player_limit,
+                config.players.len()
+            )));
+        }
+        config.mode.validate(&config.players)
+    }
+
+    /// Reserve all explicitly occupied waypoints before choosing automatic
+    /// starts. The first automatic choice is seeded unless a point is fixed.
+    /// Later choices maximize the sum of integral distances to occupied cells.
+    pub(crate) fn starting_cells(
+        &self,
+        config: &super::MatchConfig,
+        eligible: impl Fn(CellCoord) -> bool,
+    ) -> io::Result<Vec<CellCoord>> {
+        let mut used = BTreeSet::new();
+        for start in config.players.iter().filter_map(|p| p.start) {
+            if start >= self.player_limit {
+                return Err(io::Error::other(format!(
+                    "starting waypoint {start} exceeds map player range 0..{}",
+                    self.player_limit
+                )));
+            }
+            let cell = *self
+                .starts
+                .get(&start)
+                .ok_or_else(|| io::Error::other(format!("missing starting waypoint {start}")))?;
+            if !eligible(cell) || !used.insert(cell) {
+                return Err(io::Error::other(format!(
+                    "starting waypoint {start} is blocked, outside the map, or duplicated"
+                )));
+            }
+        }
+        let mut available = Vec::with_capacity(self.starts.len());
+        for (&index, &cell) in &self.starts {
+            if index < self.player_limit
+                && !used.contains(&cell)
+                && !available.contains(&cell)
+                && eligible(cell)
+            {
+                available.push(cell);
+            }
+        }
+        let mut starts = Vec::with_capacity(config.players.len());
+        for player in &config.players {
+            if let Some(start) = player.start {
+                starts.push(self.starts[&start]);
+                continue;
+            }
+            if available.is_empty() {
+                return Err(io::Error::other("not enough playable starting waypoints"));
+            }
+            let index = if used.is_empty() {
+                (engine_math::mix_u64(u64::from(config.seed)) % available.len() as u64) as usize
+            } else {
+                let distance = |a: CellCoord, b: CellCoord| {
+                    let dx = u64::from(a.x.abs_diff(b.x));
+                    let dy = u64::from(a.y.abs_diff(b.y));
+                    (dx * dx + dy * dy).isqrt()
+                };
+                // Both actual map axes are at most 512 cells. In ties, the
+                // earliest remaining waypoint wins, regardless of player id.
+                (0..available.len())
+                    .rev()
+                    .max_by_key(|&index| {
+                        used.iter()
+                            .map(|&other| distance(available[index], other))
+                            .sum::<u64>()
+                    })
+                    .expect("nonempty candidate list")
+            };
+            let cell = available.remove(index);
+            used.insert(cell);
+            starts.push(cell);
+        }
+        Ok(starts)
+    }
 }
 
 pub fn extract(bytes: &[u8]) -> io::Result<MapParts> {
@@ -20,6 +111,7 @@ pub fn extract(bytes: &[u8]) -> io::Result<MapParts> {
     let mut layer = String::new();
     let mut waypoint_rows = Vec::new();
     let mut capacity = None;
+    let mut standard = None;
     let mut singular_seen = false;
     let mut plural_seen = false;
     let mut typed = false;
@@ -47,6 +139,17 @@ pub fn extract(bytes: &[u8]) -> io::Result<MapParts> {
             && let Some((key, value)) = entry.pair()
         {
             let key = key.trim();
+            if key.eq_ignore_ascii_case("GameMode") {
+                if standard.is_some() {
+                    return Err(io::Error::other("spawn map [Basic] duplicate GameMode"));
+                }
+                standard = Some(
+                    value.trim().is_empty()
+                        || value
+                            .split(',')
+                            .any(|mode| mode.trim().eq_ignore_ascii_case("standard")),
+                );
+            }
             let seen = if key.eq_ignore_ascii_case("MaxPlayer") {
                 Some(&mut singular_seen)
             } else if key.eq_ignore_ascii_case("MaxPlayers") {
@@ -116,6 +219,7 @@ pub fn extract(bytes: &[u8]) -> io::Result<MapParts> {
         typed_layer: layer,
         starts,
         player_limit,
+        supports_standard: standard.unwrap_or(true),
     })
 }
 

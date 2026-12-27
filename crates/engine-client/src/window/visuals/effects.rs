@@ -237,6 +237,7 @@ impl Smudges {
                     pick_through: true,
                     band: Default::default(),
                     depth_offset: 0.0,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 });
             }
@@ -270,8 +271,8 @@ pub fn append_effects_interpolated(
     } else {
         1.0
     };
-    for &([from, to], style, seed) in &visuals.static_beams {
-        super::beam::draw_in_view(geometry, camera, (from, to), style, seed, frame, 1.);
+    for &(ray, style, seed) in &visuals.frame_beams {
+        super::beam::draw_in_view(geometry, camera, ray, style, seed, frame, 1.);
     }
     for (&cell, smudge) in &visuals.smudges.cells {
         if smudge.image.is_none() {
@@ -502,7 +503,8 @@ mod light_tests {
             sequence: 1,
             kind: CueKind::DamageApplied {
                 hit: engine_render_proto::fx::Hit {
-                    environmental: false,
+                    alerts_owner: true,
+                    alerts_ally: false,
                     warhead: None,
                     previous: 10,
                     current: 9,

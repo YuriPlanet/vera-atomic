@@ -10,7 +10,13 @@ use crate::ui_canvas::{CanvasConfig, layout::CanvasLayout};
 use engine_schema::{RuleKind, RuleSources};
 use engine_sim::ScopeTarget;
 
-fn spawn_new(host: &mut SessionHost, template: &str, house: u32, x: i32, y: i32) -> EntityId {
+pub(super) fn spawn_new(
+    host: &mut SessionHost,
+    template: &str,
+    house: u32,
+    x: i32,
+    y: i32,
+) -> EntityId {
     let before: BTreeSet<EntityId> = host.sim().entities().collect();
     host.step(&[Command::Spawn {
         template: host.symbols().template(template).unwrap(),

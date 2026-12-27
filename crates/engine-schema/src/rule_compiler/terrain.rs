@@ -64,10 +64,16 @@ impl Default for LandTypeMask {
     }
 }
 impl Parse for LandTypeMask {
-    fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        s.parse()
+    }
+}
+impl std::str::FromStr for LandTypeMask {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
         let mut bits = 0;
         for item in list(s)? {
-            let bit = 1 << (LandType::parse(item, i)? as u8);
+            let bit = 1 << (item.parse::<LandType>()? as u8);
             if bits & bit != 0 {
                 return Err(format!("duplicate LandType {item}"));
             }

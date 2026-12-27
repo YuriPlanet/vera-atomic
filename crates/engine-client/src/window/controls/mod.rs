@@ -12,6 +12,7 @@ use engine_render_proto::Handle;
 use engine_sim::{AbilityTarget, Command, EntityId, HouseId};
 use std::collections::BTreeSet;
 
+pub(super) mod comms;
 mod feedback;
 mod groups;
 mod hotkeys;
@@ -21,25 +22,26 @@ mod navigation;
 mod overlay;
 mod radar;
 mod rally;
-mod selection;
+pub(super) mod selection;
 mod surface_pick;
 pub(super) mod tactical;
+pub(super) use feedback::EventHistory;
 pub use feedback::{ControlFeedback, CursorKind};
 pub use groups::ControlGroups;
 #[cfg(test)]
 use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
-pub(super) use hotkeys::{Action, WindowKey};
+pub(super) use hotkeys::{Action, WindowKey, shortcut};
 pub(super) use hotkeys::{action_named, command_named};
 pub(crate) use overlay::append_order_flash;
 pub use overlay::{append_formation_preview, append_shortcuts};
 pub use rally::append_rally_points;
 pub(super) use selection::clipped_drag;
 pub(crate) use selection::is_drag;
-use selection::select_drag;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetMode {
+    Beacon,
     AttackMove,
     Guard,
     ForceAttack,
@@ -84,6 +86,7 @@ impl TargetMode {
             Self::Guard => " | Select guard area",
             Self::ForceAttack => " | Select force-attack target",
             Self::Rally => " | Select rally point",
+            Self::Beacon => " | Place local beacon",
         }
     }
     pub fn command(
@@ -122,6 +125,7 @@ impl TargetMode {
                     None => AbilityTarget::Cell(cell?),
                 },
             },
+            Self::Beacon => return None,
             Self::Rally => Command::SetRallyPoint {
                 house,
                 factories: entities,
@@ -365,7 +369,7 @@ impl super::App {
         match self.context_cursor(camera, picked) {
             CursorKind::Skill => {
                 if let Some(target) = picked
-                    && let Some((caster, ability)) = self.approach_input(target)
+                    && let Some((caster, ability)) = self.context_ability(target)
                     && self.queue_interactive_command(Command::RequestAbility {
                         house: LOCAL_HOUSE,
                         caster: caster.into(),
@@ -381,8 +385,7 @@ impl super::App {
                 let Some(entity) = picked else {
                     return false;
                 };
-                let entities =
-                    self.selected_capability(crate::session::input::InputCapability::Armed);
+                let entities = self.selected_attackers(entity);
                 if let Some(command) = attack_order(entities, entity) {
                     self.orders.push_back(PendingInput::Ability(command));
                     self.controls
@@ -443,7 +446,10 @@ impl super::App {
         match right_action(dragged, self.tool_armed(), self.right_click_orders) {
             RightAction::Pan => (),
             RightAction::CancelTool => self.key(WindowKey::Escape),
-            RightAction::Deselect => self.selected.clear(),
+            RightAction::Deselect => {
+                self.controls.tactical.examined = None;
+                self.selected.clear();
+            }
             RightAction::Order => self.issue_context_click(camera, true),
         }
     }
@@ -497,6 +503,19 @@ impl super::App {
             .is_some_and(|sidebar| sidebar.preview.is_some());
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
+                if !preview
+                    && target.is_none()
+                    && self.tactical_mode.is_none()
+                    && self.target_mode.is_none()
+                    && !self.control
+                    && !self.alt
+                    && !self.shift
+                    && self.comms_allowed()
+                    && self.controls.comms.select(camera.world(self.cursor))
+                {
+                    self.world_pressed = None;
+                    return;
+                }
                 self.world_pressed = target
                     .map(WorldPress::Target)
                     .or_else(|| {
@@ -541,12 +560,17 @@ impl super::App {
                                 Chord::ForceMove => WorldPress::ForceMove(self.cursor),
                             })
                     })
-                    .or_else(|| (!preview).then_some(WorldPress::Select(self.cursor)));
+                    .or_else(|| {
+                        (!preview).then(|| {
+                            WorldPress::Select(self.cursor, self.controls.type_key.begin_pick())
+                        })
+                    });
             }
             (MouseButton::Left, ElementState::Released) => {
                 let Some(pressed) = self.world_pressed.take() else {
                     return;
                 };
+                let by_type = matches!(&pressed, WorldPress::Select(_, true));
                 let start = match pressed {
                     WorldPress::Formation { mut path, .. } => {
                         path.push(camera.world(self.cursor));
@@ -596,93 +620,10 @@ impl super::App {
                         }
                         start
                     }
-                    WorldPress::Select(start) if target.is_none() && !preview => start,
+                    WorldPress::Select(start, _) if target.is_none() && !preview => start,
                     _ => return,
                 };
-                let click = (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0;
-                if click {
-                    let picked = self.pick_entity(&camera);
-                    if self.right_click_orders
-                        && !self.shift
-                        && !self.control
-                        && !self.alt
-                        && self.patrol.is_none()
-                        && let Some(entity) = picked
-                            .filter(|&id| self.session.host.sim().owner(id) == Some(LOCAL_HOUSE))
-                    {
-                        let handle = Handle(entity.to_wire());
-                        if self
-                            .controls
-                            .double_click(handle, std::time::Instant::now())
-                        {
-                            self.controls.navigation = Default::default();
-                            self.controls.last_type = None;
-                            self.select_same_type(&camera, handle, false);
-                            return;
-                        }
-                    } else {
-                        self.controls.last_click = None;
-                    }
-                    let route = ordinary_click(
-                        self.right_click_orders,
-                        false,
-                        self.shift,
-                        picked.is_some(),
-                        self.patrol.is_some(),
-                    );
-                    if self.apply_ordinary_order(&camera, route, picked) {
-                        return;
-                    }
-                }
-                let found = if click {
-                    select_visible_excluding(
-                        &camera,
-                        &self.terrain_index,
-                        &self.display_frame.entities,
-                        &self.display_sprites,
-                        self.visuals.hidden_entities(),
-                        start,
-                        self.cursor,
-                    )
-                } else if let Some(layout) = self.hud_layout() {
-                    select_drag(
-                        &camera,
-                        &self.display_frame.entities,
-                        &self.display_sprites,
-                        self.visuals.hidden_entities(),
-                        layout.tactical,
-                        start,
-                        self.cursor,
-                    )
-                } else {
-                    BTreeSet::new()
-                };
-                let previous_selection = self.selected.clone();
-                self.controls.navigation = Default::default();
-                self.controls.last_type = None;
-                if !self.shift {
-                    self.selected.clear();
-                }
-                let local: BTreeSet<_> = self
-                    .frame
-                    .entities
-                    .iter()
-                    .filter(|entity| entity.house == LOCAL_HOUSE.0)
-                    .map(|entity| entity.handle)
-                    .collect();
-                for handle in found.into_iter().filter(|handle| local.contains(handle)) {
-                    if self.shift && click && self.selected.remove(&handle) {
-                        continue;
-                    }
-                    self.selected.insert(handle);
-                }
-                if !self.selected.is_empty() {
-                    if self.selected != previous_selection {
-                        self.queue_selection_voice();
-                    } else {
-                        self.controls.tactical.confirm(self.frame.frame);
-                    }
-                }
+                self.finish_pick(camera, start, by_type);
             }
             (MouseButton::Right, ElementState::Pressed) => {
                 self.right_pressed = Some(self.cursor);
@@ -729,30 +670,51 @@ impl super::App {
             .unwrap_or_default()
     }
 
+    fn selected_attackers(&self, target: EntityId) -> Vec<EntityId> {
+        self.session
+            .host
+            .input_frame(&self.frame, LOCAL_HOUSE)
+            .map(|input| input.attackers(&self.selected, target))
+            .unwrap_or_default()
+    }
+
     pub(super) fn issue_target(&mut self, camera: &Camera, mode: TargetMode, append: bool) -> bool {
-        let entities = match mode {
-            TargetMode::Guard | TargetMode::AttackMove => self.ground_movable_selected(),
-            TargetMode::Rally => self.owned_selected(true),
-            TargetMode::ForceAttack => {
-                self.selected_capability(crate::session::input::InputCapability::Armed)
-            }
-        };
+        if mode == TargetMode::Beacon {
+            return self.place_beacon(camera);
+        }
         let command = if mode == TargetMode::ForceAttack {
-            let target = (mode == TargetMode::ForceAttack)
-                .then(|| self.pick_force_attack_target(camera))
-                .flatten();
-            let Some(target) = target else {
+            let Some(target) = self.pick_force_attack_target(camera) else {
                 self.order_rejected = true;
                 return false;
             };
+            let entities = match target {
+                AbilityTarget::Entity(id) => self.selected_attackers(id),
+                _ => self.selected_capability(crate::session::input::InputCapability::Armed),
+            };
             mode.force_attack_command(LOCAL_HOUSE, entities, target)
+        } else if mode == TargetMode::AttackMove {
+            let input = self.session.host.input_frame(&self.frame, LOCAL_HOUSE);
+            input.and_then(|input| {
+                let summary = input.selection_summary(&self.selected, None);
+                let ((x, y), capability) = self.pick_flat_movement_target(camera, summary)?;
+                mode.command(
+                    LOCAL_HOUSE,
+                    input.selected(&self.selected, capability),
+                    Some(CellCoord { x, y }),
+                    None,
+                    append,
+                )
+            })
         } else {
+            let entities = if mode == TargetMode::Rally {
+                self.owned_selected(true)
+            } else {
+                self.ground_movable_selected()
+            };
             let cell = match mode {
-                TargetMode::Guard | TargetMode::AttackMove => {
-                    self.terrain_index.pick_walkable(camera, self.cursor)
-                }
+                TargetMode::Guard => self.terrain_index.pick_walkable(camera, self.cursor),
                 TargetMode::Rally => self.terrain_index.pick_cell(camera, self.cursor),
-                TargetMode::ForceAttack => None,
+                TargetMode::ForceAttack | TargetMode::AttackMove | TargetMode::Beacon => None,
             }
             .map(|(x, y)| CellCoord { x, y });
             mode.command(LOCAL_HOUSE, entities, cell, None, append)
@@ -766,6 +728,7 @@ impl super::App {
             TargetMode::Guard => CursorKind::Guard,
             TargetMode::AttackMove => CursorKind::AttackMove,
             TargetMode::Rally => CursorKind::Rally,
+            TargetMode::Beacon => return false,
             TargetMode::ForceAttack => CursorKind::ForceAttack,
         };
         self.controls.flash(camera.world(self.cursor), kind);

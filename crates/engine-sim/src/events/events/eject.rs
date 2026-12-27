@@ -117,7 +117,7 @@ fn ordinary(effect: Effect) -> Effect {
         Effect::ExitContainer(a, stay) => Effect::ExitContainer(actor(a), stay),
         Effect::AttachEntity(a, b) => Effect::AttachEntity(actor(a), actor(b)),
         Effect::LinkEntities(a, b, link) => Effect::LinkEntities(actor(a), actor(b), link),
-        Effect::DetachEntity(a) => Effect::DetachEntity(actor(a)),
+        Effect::DetachEntity(a, stay) => Effect::DetachEntity(actor(a), stay),
         Effect::PlaceBlueprint(a) => Effect::PlaceBlueprint(actor(a)),
         Effect::TransformEntity(a, id, inherit, offset) => {
             Effect::TransformEntity(actor(a), id, inherit, offset)

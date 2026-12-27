@@ -47,7 +47,7 @@ impl ScenarioSession {
                 layer,
                 replay.map_fingerprint(),
             )?;
-            let rules = compile_demo_rules(layer)?.rules;
+            let rules = compile_scenario_rules(layer)?.rules;
             (rules, Arc::new(imported.map))
         } else {
             let imported = crate::app::scenario::map::load_retail_map_for_replay(
@@ -58,7 +58,7 @@ impl ScenarioSession {
                 layer,
                 replay.map_fingerprint(),
             )?;
-            (compile_demo_rules(layer)?.rules, Arc::new(imported.map))
+            (compile_scenario_rules(layer)?.rules, Arc::new(imported.map))
         };
         replay
             .verify_on_map(rules, map)

@@ -27,7 +27,10 @@ pub enum LightShape {
         color: [u8; 3],
         intensity: u16,
     },
-    Mask([u8; 16]),
+    Mask {
+        curve: [u8; 16],
+        color: [u8; 3],
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,6 +53,81 @@ impl LightStyle {
         effects::cue_owner(cue).0 == self.trigger
     }
 }
+impl super::VisualConfig {
+    /// Keep the contact clock and shape common to the host. Only authored
+    /// exceptions need a sparse entry, with their curves scaled once at load.
+    pub(super) fn bind_pulse_sizes(
+        &mut self,
+        source: &str,
+        entry: &mut crate::ini::Section,
+        rules: &engine_schema::Rules,
+        symbols: &Symbols,
+    ) -> Result<(), IniError> {
+        let section = entry.name.as_str();
+        let Some(name) = section
+            .strip_prefix("VisualEffects:")
+            .or_else(|| section.strip_prefix("Visual:"))
+            .or_else(|| section.strip_prefix("OptionalVisual:"))
+        else {
+            return Ok(());
+        };
+        let fields = &mut entry.fields;
+        const PREFIX: &str = "Light.Size.";
+        let keys: Vec<_> = fields
+            .keys()
+            .filter(|k| k.starts_with(PREFIX))
+            .cloned()
+            .collect();
+        for key in keys {
+            let (at, value) = fields.remove(&key).expect("collected key");
+            let fail = |msg: &str| diagnostic(source, section, at, format!("{key}: {msg}"));
+            let subject = symbols
+                .template(name)
+                .ok_or_else(|| fail("unknown host"))?
+                .0;
+            let ability = symbols
+                .ability(&key[PREFIX.len()..])
+                .filter(|ability| {
+                    rules.templates()[subject as usize]
+                        .abilities
+                        .contains(ability)
+                })
+                .ok_or_else(|| fail("expected a mounted ability"))?;
+            if fields
+                .get("Light.Trigger")
+                .is_none_or(|(_, v)| v != "WeaponFired")
+                || !fields.contains_key("Light.Size")
+            {
+                return Err(fail("requires a WeaponFired contact mask"));
+            }
+            let base = fields
+                .get("Light.Curve")
+                .ok_or_else(|| fail("missing Light.Curve"))?;
+            let mut variant = Fields::from([
+                ("Light.Size".into(), (at, value)),
+                ("Light.Curve".into(), base.clone()),
+            ]);
+            let (curve, _) = mask_curve(&mut variant, source, section, at)?.expect("mask fields");
+            self.pulse_sizes.insert((subject, ability.0), curve);
+        }
+        Ok(())
+    }
+
+    pub(super) fn size_for_shot(&self, cue: &CueKind, mut light: LightStyle) -> LightStyle {
+        if let CueKind::WeaponFired {
+            source_template,
+            ability,
+            ..
+        } = cue
+            && let LightShape::Mask { curve, .. } = &mut light.shape
+            && let Some(size) = self.pulse_sizes.get(&(*source_template, *ability))
+        {
+            *curve = *size;
+        }
+        light
+    }
+}
+
 impl DebrisStyle {
     pub fn matches(self, cue: &CueKind) -> bool {
         effects::cue_owner(cue).0 == self.trigger
@@ -79,7 +157,16 @@ pub(super) fn light(
         }
     };
     let (shape, ticks) = if let Some((mask, ticks)) = mask_curve(fields, source, section, line)? {
-        (LightShape::Mask(mask), ticks)
+        let color = effects::color(fields, source, section, "Light.Color", [255; 3])?;
+        if color == [0; 3] {
+            return Err(diagnostic(
+                source,
+                section,
+                line,
+                "a contact Light.Color must enable at least one channel",
+            ));
+        }
+        (LightShape::Mask { curve: mask, color }, ticks)
     } else {
         (
             LightShape::Grid {

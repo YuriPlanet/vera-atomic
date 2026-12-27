@@ -261,6 +261,7 @@ pub(super) fn step(
                 .display_layer
                 .unwrap_or(crate::sprite::DisplayBand::Air),
             depth_offset: 0.,
+            color_mask: [0; 3],
             ignore_fog: false,
         })
     }

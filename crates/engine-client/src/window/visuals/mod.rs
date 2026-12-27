@@ -40,6 +40,7 @@ mod effects;
 mod emitters;
 mod environment;
 mod extended;
+mod flash;
 mod fog_memory;
 mod gauges;
 mod ground_pose;
@@ -52,6 +53,7 @@ mod markers;
 #[cfg(test)]
 mod mixed_tests;
 mod observe;
+pub(in crate::window) use observe::center_delta;
 #[cfg(test)]
 mod parity_tests;
 mod particles;
@@ -67,13 +69,13 @@ mod runtime_selection_tests;
 #[cfg(test)]
 pub(crate) mod runtime_tests;
 #[cfg(test)]
-mod sandbox_capture;
-#[cfg(test)]
 mod scale_capture;
 mod scene_update;
 mod shade;
 mod shadow;
 mod sinking;
+#[cfg(test)]
+mod skirmish_capture;
 #[cfg(test)]
 mod skirmish_tests;
 mod smudge_art;
@@ -113,6 +115,7 @@ pub struct SceneVisuals {
     pub sprites: SpriteScene,
     pub hidden_entities: BTreeSet<Handle>,
     pub authored_sprites: usize,
+    flashes: flash::Flashes,
     animation: animation::Animation,
     voxel_tracker: voxel_pose::VoxelTracker,
     ground_poses: ground_pose::GroundPoses,
@@ -121,6 +124,7 @@ pub struct SceneVisuals {
     building: building::Slots,
     cloak: cloak::CloakFades,
     state_tints: state_tints::StateTints,
+    target_marks: state_tints::TargetMarks,
     fog_memory: fog_memory::Memory,
     environment: environment::Environment,
     debris: extended::Debris,
@@ -132,7 +136,7 @@ pub struct SceneVisuals {
     last_effect_observation: Option<(Option<u32>, u64)>,
     impact: impact::Impacts,
     emitters: emitters::Emitters,
-    static_beams: Vec<([[f32; 3]; 2], crate::visuals::BeamStyle, u64)>,
+    frame_beams: Vec<(beam::Segment, crate::visuals::BeamStyle, u64)>,
     smudges: Smudges,
     sinking: sinking::Sinking,
     wake: wake::Wakes,
@@ -155,7 +159,7 @@ fn transfer_phase(from: [i64; 3], to: [i64; 3], start: u16, end: u16, phase: f32
     ((phase * 2. - 0.5).clamp(0., 1.), yaw)
 }
 
-fn world(point: Point) -> [f32; 3] {
+pub(in crate::window) fn world(point: Point) -> [f32; 3] {
     [point.x, point.y, point.z].map(|part| (part as f64 / Q32) as f32)
 }
 
@@ -400,6 +404,9 @@ impl SceneVisuals {
     pub fn apply_cloak(&self, sprites: &mut SpriteScene, frame: u64, alpha: f32) {
         self.cloak.apply(sprites, frame, alpha);
         self.state_tints.apply(sprites);
+        if let Some(config) = self.config() {
+            self.target_marks.apply(config, sprites, frame);
+        }
         self.fog_memory.apply_tints(sprites);
     }
 

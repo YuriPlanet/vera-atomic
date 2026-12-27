@@ -89,6 +89,7 @@ pub(super) fn build(
             pickable: false,
             band: Default::default(),
             depth_offset: 0.0,
+            color_mask: [0; 3],
             ignore_fog: false,
         };
         let shadow = visual.shadow.map(|frame| SpriteInstance {

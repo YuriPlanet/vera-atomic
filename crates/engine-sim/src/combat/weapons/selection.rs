@@ -4,6 +4,25 @@
 use super::*;
 
 impl Sim {
+    /// Guard and attack-move own their target search. A passenger
+    /// in a firing port has no independent travel order while embarked.
+    fn can_acquire(
+        &self,
+        shooter: SlotHandle,
+        combat_move: bool,
+        policy: engine_schema::Acquisition,
+    ) -> bool {
+        use engine_schema::Acquisition;
+        combat_move
+            || match policy {
+                Acquisition::Always => true,
+                Acquisition::Stationary => {
+                    !self.is_spatial(shooter) || self.navigation_idle(shooter)
+                }
+                Acquisition::CombatOrder => false,
+            }
+    }
+
     pub(super) fn select_weapon<const TRACE: bool, const OBSERVE: bool>(
         &self,
         shooter: SlotHandle,
@@ -14,7 +33,10 @@ impl Sim {
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
         let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
         let combat_move = self.combat_move_enabled(shooter);
-        if self.recovering(shooter) || rate == 0 && !combat_move {
+        if self.recovering(shooter)
+            || rate == 0 && !combat_move
+            || !self.can_acquire(shooter, combat_move, entity.acquire)
+        {
             spend(budget)?;
             if TRACE {
                 self.trace_weapon(
@@ -204,7 +226,7 @@ impl Sim {
                     stats.weapon_candidates += 1;
                 }
                 let target = candidate.entity;
-                if !self.visible_to_slot(owner, target, budget)? {
+                if !self.identity_permits_attack(owner, shooter, target, false, budget)? {
                     return Ok(());
                 }
                 let mut target_area = exact_area;
@@ -287,7 +309,10 @@ impl Sim {
         let entity = &self.rules.templates()[template.0 as usize];
         let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
         let combat_move = self.combat_move_enabled(shooter);
-        if self.recovering(shooter) || rate == 0 && !combat_move {
+        if self.recovering(shooter)
+            || rate == 0 && !combat_move
+            || !self.can_acquire(shooter, combat_move, entity.acquire)
+        {
             return Ok(false);
         }
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;

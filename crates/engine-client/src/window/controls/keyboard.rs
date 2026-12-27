@@ -10,27 +10,6 @@ fn valid_group_member(sim: &engine_sim::Sim, handle: Handle) -> bool {
         .is_some_and(|id| sim.owner(id) == Some(LOCAL_HOUSE) && sim.position(id).is_some())
 }
 
-fn same_type_in_entities(
-    entities: &[engine_render_proto::Entity],
-    hidden: &BTreeSet<Handle>,
-    template: u32,
-    whole_map: bool,
-    sim: &engine_sim::Sim,
-    on_screen: impl Fn(&engine_render_proto::Entity) -> bool,
-) -> BTreeSet<Handle> {
-    entities
-        .iter()
-        .filter(|e| {
-            !hidden.contains(&e.handle)
-                && EntityId::from_wire(e.handle.0)
-                    .is_some_and(|id| sim.owner(id) == Some(LOCAL_HOUSE))
-                && e.template_id == template
-                && (whole_map || on_screen(e))
-        })
-        .map(|e| e.handle)
-        .collect()
-}
-
 fn home_focus_point(
     entities: &[engine_render_proto::Entity],
     hidden: &BTreeSet<Handle>,
@@ -39,7 +18,11 @@ fn home_focus_point(
 ) -> Option<[f32; 2]> {
     entities
         .iter()
-        .filter(|e| e.house == LOCAL_HOUSE.0 && !e.blueprint_pending && !hidden.contains(&e.handle))
+        .filter(|e| {
+            e.identity.controlled_by(LOCAL_HOUSE.0)
+                && !e.blueprint_pending
+                && !hidden.contains(&e.handle)
+        })
         .filter(|e| {
             EntityId::from_wire(e.handle.0)
                 .and_then(|id| sim.template(id))
@@ -55,34 +38,6 @@ impl super::super::App {
         let p = camera.screen(crate::project_entity(entity));
         self.hud_layout()
             .is_some_and(|layout| crate::ui_canvas::layout::contains(layout.tactical, p))
-    }
-
-    pub(super) fn select_same_type(&mut self, camera: &Camera, reference: Handle, whole_map: bool) {
-        let Some(template) = self
-            .frame
-            .entities
-            .iter()
-            .find(|e| {
-                e.handle == reference
-                    && e.house == LOCAL_HOUSE.0
-                    && !self.visuals.hidden_entities().contains(&e.handle)
-            })
-            .map(|e| e.template_id)
-        else {
-            return;
-        };
-        let previous_selection = self.selected.clone();
-        self.selected = same_type_in_entities(
-            &self.display_frame.entities,
-            self.visuals.hidden_entities(),
-            template,
-            whole_map,
-            self.session.host.sim(),
-            |e| self.on_tactical_screen(camera, e),
-        );
-        if self.selected != previous_selection && !self.selected.is_empty() {
-            self.queue_selection_voice();
-        }
     }
 
     pub(crate) fn center_tactical(&mut self, point: [f32; 2]) {
@@ -102,7 +57,7 @@ impl super::super::App {
             .entities
             .iter()
             .filter(|e| {
-                e.house == LOCAL_HOUSE.0
+                e.identity.controlled_by(LOCAL_HOUSE.0)
                     && !e.blueprint_pending
                     && e.health.is_some()
                     && !self.visuals.hidden_entities().contains(&e.handle)
@@ -149,12 +104,14 @@ impl super::super::App {
                             let badges = &cfg?.insignia.badges;
                             badges
                                 .iter()
-                                .rev()
-                                .position(|badge| {
+                                .filter_map(|b| {
+                                    let rank = b.rank?;
                                     host.sim()
-                                        .has_tag(engine_sim::ScopeTarget::Entity(id), badge.tag)
+                                        .has_tag(engine_sim::ScopeTarget::Entity(id), b.tag)
+                                        .then_some(usize::from(rank))
                                 })
-                                .unwrap_or(badges.len())
+                                .max()
+                                .unwrap_or(0)
                         }
                         _ => return None,
                     };
@@ -201,7 +158,10 @@ impl super::super::App {
     }
 
     fn tactical_selected(&mut self, role: crate::sidebar::TacticalAbility) {
-        let entities = self.owned_selected(false);
+        let mut entities = self.owned_selected(false);
+        if role == crate::sidebar::TacticalAbility::Deploy {
+            self.selection_view().filter_deploy(&mut entities);
+        }
         for entity in entities {
             let command = self
                 .sidebar
@@ -214,7 +174,6 @@ impl super::super::App {
     }
 
     fn apply_group_action(&mut self, group: usize, action: GroupAction, button: bool) {
-        self.controls.last_type = None;
         let previous_selection = self.selected.clone();
         let sim = self.session.host.sim();
         let rules = self.session.host.rules();
@@ -288,7 +247,6 @@ impl super::super::App {
             self.controls.navigation = Default::default();
         }
         if let WindowKey::Group(group) = code {
-            self.controls.last_type = None;
             let sim = self.session.host.sim();
             let now = Instant::now();
             let same_selection =
@@ -338,6 +296,17 @@ impl super::super::App {
                 | Action::Health
                 | Action::Combat),
             ) => self.navigate_units(action),
+            WindowKey::Action(Action::Select(name)) => self.select_in_view(name),
+            WindowKey::Action(Action::Rail(index)) => self.canvas_rail_key(index),
+            WindowKey::Action(Action::Beacon) => {
+                if self.can_place_beacon() && !self.canvas_cast.active() {
+                    self.patrol = None;
+                    self.world_pressed = None;
+                    self.tactical_mode = None;
+                    self.target_mode = (self.target_mode != Some(TargetMode::Beacon))
+                        .then_some(TargetMode::Beacon);
+                }
+            }
             WindowKey::Action(Action::Follow) => {
                 self.controls.follow = if self.controls.follow.is_some() {
                     None
@@ -350,34 +319,7 @@ impl super::super::App {
                 self.target_mode = Some(TargetMode::AttackMove)
             }
             WindowKey::Action(Action::FormationLock) => self.toggle_formation_lock(),
-            WindowKey::Action(Action::SelectType) => {
-                if let (Some(camera), Some(reference)) =
-                    (self.display_camera, self.selected.first().copied())
-                {
-                    let Some(template) = self
-                        .frame
-                        .entities
-                        .iter()
-                        .find(|e| e.handle == reference)
-                        .map(|e| e.template_id)
-                    else {
-                        return;
-                    };
-                    let screen = same_type_in_entities(
-                        &self.display_frame.entities,
-                        self.visuals.hidden_entities(),
-                        template,
-                        false,
-                        self.session.host.sim(),
-                        |e| self.on_tactical_screen(&camera, e),
-                    );
-                    let whole_map = self.controls.last_type == Some(template)
-                        && !screen.is_empty()
-                        && screen.is_subset(&self.selected);
-                    self.select_same_type(&camera, reference, whole_map);
-                    self.controls.last_type = Some(template);
-                }
-            }
+            WindowKey::Action(Action::SelectType) => self.key_select_type(),
             WindowKey::Action(Action::Home) => {
                 if let Some(base) = home_focus_point(
                     &self.frame.entities,
@@ -473,6 +415,7 @@ impl super::super::App {
                 }
             }
             WindowKey::Escape => {
+                self.controls.tactical.examined = None;
                 self.canvas_cast.cancel(&mut self.orders);
                 self.patrol = None;
                 self.target_mode = None;
@@ -579,12 +522,16 @@ mod tests {
             }
         }
         let hidden = BTreeSet::from([pending_handle]);
-        let selected = same_type_in_entities(
+        let selected = super::super::selection::groups::Selection {
+            sim: host.sim(),
+            rules: None,
+            prefs: Default::default(),
+        }
+        .expand(
             &frame.entities,
             &hidden,
-            template.0,
+            &BTreeSet::from([placed_handle]),
             true,
-            host.sim(),
             |_| true,
         );
         assert_eq!(selected, BTreeSet::from([placed_handle]));

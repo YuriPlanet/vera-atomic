@@ -118,7 +118,8 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     for step in &t.cast_steps {
         if matches!(step.admission, StepAdmission::KnownTerrain(..))
             && (step.input != Some(CastInput::Cell) || step.auto_search_area.is_some())
-            || (step.approach_adjacent()
+            || (step.context && step.auto_search_area.is_some())
+            || ((step.admission.requires_approach() || step.context)
                 && (step.input != Some(CastInput::Entity) || step.target_filter.is_none()))
             || ((step.auto_search_area.is_some() || step.capture.area().is_some())
                 && step.input.is_none())
@@ -132,7 +133,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if !(0..=(64_i64 << 32)).contains(&area.radius) || !(1..=256).contains(&area.max_targets) {
             return Err("invalid search area bounds");
         }
-        if area.surface_source == AreaSurfaceSource::Contact
+        if area.surface_source != AreaSurfaceSource::Fixed
             && (area.surface_id.is_some()
                 || matches!(area.layer, Some(AreaLayer::Air | AreaLayer::Subterranean)))
         {
@@ -144,7 +145,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             {
                 return Err("invalid cone");
             }
-            AreaShape::Line { half_width } if !(0..=(64_i64 << 32)).contains(&half_width) => {
+            AreaShape::Line { half_width, .. } if !(0..=(64_i64 << 32)).contains(&half_width) => {
                 return Err("invalid line");
             }
             _ => {}
@@ -179,6 +180,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for status in &t.statuses {
+        if status.policy.follow_transform && status.override_locomotor.is_some() {
+            return Err("status cannot carry a locomotor override across replacement");
+        }
         if status.period.is_some() != status.pulse.is_some()
             || status.period == Some(0)
             || status.duration == Some(0)
@@ -195,6 +199,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
     }
     for entity in &t.entities {
         if entity.vision_radius > 64
+            || (entity.public_sight && entity.vision_radius == 0)
             || entity.vision_sensors > 64
             || !(0..=(1024_i64 << 32)).contains(&entity.collision_height)
             || entity
@@ -264,8 +269,10 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         {
             return Err("invalid entity properties");
         }
+        entity.validate_passages(t)?;
         if let Some(cycle) = &entity.route_cycle {
-            if !cycle.valid_service() || cycle.period == 0 {
+            cycle.validate_service()?;
+            if cycle.period == 0 {
                 return Err("invalid route cycle");
             }
             match &cycle.source {
@@ -303,6 +310,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for event in &t.events {
+        event.validate_watch(t)?;
         if event.order.is_some()
             && !matches!(
                 event.event,
@@ -312,6 +320,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             return Err("invalid event order");
         }
     }
+    t.validate_sustains().map_err(|(_, _, msg)| msg)?;
     let mut mounted = vec![Vec::new(); t.events.len()];
     for (id, entity) in t.entities.iter().enumerate() {
         for event in &entity.events {
@@ -344,6 +353,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         {
             return Err("invalid effect composition");
         }
+    }
+    if let Some((_, msg)) = t.invalid_no_cell_signal() {
+        return Err(msg);
     }
     for p in &t.cell_placements {
         if p.span.is_some_and(|_| {
@@ -441,7 +453,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for choice in &t.weighted_choices {
-        if choice.choices.is_empty() || choice.choices.len() > 256 {
+        if !choice.valid_draws() || choice.choices.is_empty() || choice.choices.len() > 256 {
             return Err("invalid weighted choice count");
         }
         let mut total = 0_u64;

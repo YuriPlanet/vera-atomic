@@ -46,11 +46,15 @@ impl Sim {
                         Ownership::Permanent => h.u8(3),
                     }
                 }
-                if let Some(owner) = self.entities.recorded_owner.get(i as u32) {
-                    h.u8(1);
+                let recorded = self.entities.recorded_owner.get(i as u32);
+                let appearance = self.entities.appearances.get(i as u32);
+                h.u8(u8::from(recorded.is_some()) | (u8::from(appearance.is_some()) << 1));
+                if let Some(owner) = recorded {
                     h.u32(owner.0);
-                } else {
-                    h.u8(0);
+                }
+                if let Some(face) = appearance {
+                    h.u32(face.template.0);
+                    h.u32(face.owner.map_or(u32::MAX, |owner| owner.0));
                 }
                 h.u32(self.entities.templates[i].0);
                 if let Some(&hp) = self.entities.health.get(i as u32) {
@@ -68,8 +72,10 @@ impl Sim {
                 } else {
                     h.u8(0);
                 }
-                if let Some(host) = self.entities.service_hosts.get(i as u32) {
-                    h.u8(1);
+                let host = self.entities.service_hosts.get(i as u32);
+                let visit = self.entities.surface_visits.get(i as u32);
+                h.u8(u8::from(host.is_some()) | (u8::from(visit.is_some()) << 1));
+                if let Some(host) = host {
                     h.u32(host.queue);
                     h.u64(host.dispatch_due);
                     h.u64(host.release_due);
@@ -83,8 +89,9 @@ impl Sim {
                             None => h.u8(0),
                         }
                     }
-                } else {
-                    h.u8(0);
+                }
+                if let Some(visit) = visit {
+                    visit.hash(&mut h);
                 }
                 h.i64(self.entities.positions[i].x.to_bits());
                 h.i64(self.entities.positions[i].y.to_bits());
@@ -175,10 +182,13 @@ impl Sim {
         self.movement.hash(&mut h, self.threat_sources_fingerprint);
         self.registry.hash(&mut h);
         self.timers.hash(&mut h);
+        if let Some(watches) = &self.watches {
+            watches.hash(&mut h);
+        }
         self.cooldowns.hash(&mut h);
         self.entities.statuses.hash(&mut h);
         self.damage.hash(&mut h);
-        self.weapons.hash(&mut h);
+        self.weapons.hash(&mut h, &self.entities.generations);
         self.entities.network.hash(&mut h);
         self.hash_force_attacks(&mut h);
         self.fields.hash(&mut h);

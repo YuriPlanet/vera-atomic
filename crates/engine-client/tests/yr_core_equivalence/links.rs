@@ -158,3 +158,161 @@ fn contested_power_links_never_double_count_sources_and_reassign_on_loss() {
     assert!(sim.weapon_diagnostics().is_empty());
     assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
 }
+
+#[test]
+fn field_crew_redeployment_keeps_one_veterancy_history() {
+    let (mut sim, s) = economy(9, 0, &[(13, 11, "OreField")]);
+    sim.step(&[spawn(&s, PLAYER, "SMIN", 10, 10)]).unwrap();
+    let xp = s.counter("CombatXP").unwrap();
+    let veteran = s.tag("Veteran").unwrap();
+    let elite = s.tag("Elite").unwrap();
+    for (form, ability, change, expected) in [
+        ("SMIN", "UnpackHub", 5251, 5251),
+        ("YAREFN", "PackHub", 5250, 10501),
+        ("SMIN", "UnpackHub", 0, 10501),
+    ] {
+        let caster = unit(&sim, &s, form);
+        if change != 0 {
+            sim.step(&[Command::AddCounter {
+                target: ScopeTarget::Entity(caster),
+                counter: xp,
+                delta: change,
+            }])
+            .unwrap();
+        }
+        request(&mut sim, &s, caster, ability);
+        let next = if form == "SMIN" { "YAREFN" } else { "SMIN" };
+        let target = ScopeTarget::Entity(unit(&sim, &s, next));
+        assert_eq!(sim.counter(target, xp), Some(expected));
+        assert_eq!(sim.has_tag(target, veteran), expected < 10500, "{form}");
+        assert_eq!(sim.has_tag(target, elite), expected >= 10500, "{form}");
+        if next == "SMIN" {
+            // Allow the original five members to vacate the 2x2 footprint.
+            tick(&mut sim, 200);
+            assert_eq!(sim.container_templates(unit(&sim, &s, next)).count(), 5);
+        } else {
+            tick(&mut sim, 30);
+            assert_eq!(find(&sim, &s, "SLAV").len(), 5);
+        }
+    }
+    tick(&mut sim, 30);
+    assert_eq!(find(&sim, &s, "SLAV").len(), 5);
+}
+
+#[test]
+fn guards_reopen_work_only_on_a_confirmed_empty_post_and_stop_stays_stopped() {
+    let paths = inputs();
+    let symbols = paths[0].symbols.clone();
+    for input in paths {
+        for (miner, cargo) in [("HARV", "WarOre"), ("CMIN", "ChronoOre")] {
+            let (mut sim, s) = match_with(input.clone(), 5, 0, &[(10, 10, "OreField")]);
+            sim.step(&[spawn(&s, PLAYER, miner, 10, 10)]).unwrap();
+            let truck = unit(&sim, &s, miner);
+            let stop = Command::Stop {
+                house: PLAYER,
+                entities: vec![truck],
+            };
+            sim.step(&[stop.clone(), spawn(&s, HouseId(1), "AMCV", 13, 10)])
+                .unwrap();
+            let foe = sim
+                .entities()
+                .find(|&e| sim.owner(e) == Some(HouseId(1)))
+                .unwrap();
+            assert_eq!(sim.route_activity(truck), None);
+            sim.step(&[Command::Guard {
+                house: PLAYER,
+                entities: vec![truck],
+                target: None,
+            }])
+            .unwrap();
+            tick(&mut sim, 30);
+            assert_eq!(
+                sim.route_activity(truck).is_none(),
+                miner == "HARV",
+                "{miner}: {:?}",
+                sim.movement_status(truck)
+            );
+            if miner == "HARV" {
+                let (now, max) = sim.health(foe).unwrap();
+                assert!(now < max, "armed guard must shoot a valid hostile");
+            }
+            sim.step(&[Command::Despawn { entity: foe }]).unwrap();
+            tick(&mut sim, 100);
+            let stock = symbols.counter(cargo).unwrap();
+            let amount = sim.counter(ScopeTarget::Entity(truck), stock).unwrap();
+            assert!(
+                amount > 0,
+                "{miner} {:?} {:?}",
+                sim.route_activity(truck),
+                sim.movement_status(truck)
+            );
+            sim.step(&[stop]).unwrap();
+            tick(&mut sim, 80);
+            assert!(sim.route_activity(truck).is_none());
+            assert_eq!(sim.counter(ScopeTarget::Entity(truck), stock), Some(amount));
+        }
+    }
+}
+
+#[test]
+fn mobile_grid_changes_follow_counts_not_spawn_or_death_assumptions() {
+    let paths = overlays::compile_scenario(IniLayer {
+        name: "testing/mobile-power.ini",
+        text: include_str!("../../scenarios/skirmish-pack/testing/mobile-power.ini"),
+    });
+    let s = paths[0].symbols.clone();
+    let mut m = Match {
+        sims: paths.map(new_match),
+        frame: 0,
+    };
+    let rival = HouseId(1);
+    let check = |m: &Match, ours: i64, theirs: i64, supply: i64| {
+        let read = |h, name: &str| {
+            m.sims[0]
+                .counter(ScopeTarget::House(h), s.counter(name).unwrap())
+                .unwrap()
+        };
+        assert_eq!(
+            (
+                read(PLAYER, "PowerDemand"),
+                read(rival, "PowerDemand"),
+                read(PLAYER, "PowerSupply")
+            ),
+            (ours, theirs, supply),
+            "frame {}",
+            m.frame
+        );
+    };
+    m.step(&[
+        spawn(&s, PLAYER, "PCV", 4, 4),
+        spawn(&s, PLAYER, "AMCV", 6, 8),
+        spawn(&s, rival, "AMCV", 20, 16),
+        spawn(&s, rival, "AMCV", 28, 27),
+    ]);
+    check(&m, 12, 24, 50);
+    m.step(&[spawn(&s, PLAYER, "YURI", 18, 16)]);
+    let controller = unit(&m.sims[0], &s, "YURI");
+    m.until(14);
+    check(&m, 24, 12, 50);
+    let chassis = m.sims[0]
+        .entities()
+        .find(|&u| m.sims[0].owner_bound(u))
+        .unwrap();
+    m.step(&[Command::RequestAbility {
+        caster: chassis.into(),
+        house: PLAYER,
+        ability: s.ability("Deploy").unwrap(),
+    }]);
+    let yard = unit(&m.sims[0], &s, "GACNST");
+    assert!(m.sims[0].owner_bound(yard));
+    check(&m, 24, 12, 50);
+    let supply = unit(&m.sims[0], &s, "PCV");
+    m.step(&[
+        Command::Despawn { entity: controller },
+        Command::Despawn { entity: supply },
+    ]);
+    assert_eq!(m.sims[0].owner(yard), Some(rival));
+    check(&m, 12, 24, 0);
+    m.step(&[Command::Despawn { entity: yard }]);
+    check(&m, 12, 12, 0);
+}

@@ -19,8 +19,8 @@ mod reserve;
 pub use reserve::*;
 mod policy;
 pub use policy::{
-    Ascent, DEFAULT_BRAKE_FLOOR, FlightGuidance, FlightPolicy, LaunchPolicy, ProductPlacement,
-    Tracking,
+    Ascent, DEFAULT_BRAKE_FLOOR, Descent, Drift, FlightGuidance, FlightPolicy, LaunchPolicy,
+    ProductPlacement, Tracking,
 };
 mod invariants;
 pub use entity::*;
@@ -56,7 +56,7 @@ ids!(
     SurfaceSpanId
 );
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ActorSelector {
     Self_,
     Target,
@@ -109,6 +109,9 @@ pub enum AbilitySubject {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Activation {
+    /// Release only the ability ID on first committed effect of a player request.
+    pub public_activation: bool,
+    pub sustain: Option<SustainDef>,
     pub dispatch: Option<Dispatch>,
     pub subject: AbilitySubject,
     pub grant_tag: Option<TagId>,
@@ -242,6 +245,8 @@ pub struct VectorMotionDef {
     pub homing_altitude: i64,
     pub scatter: i64,
     pub lifetime: Option<u32>,
+    pub lifetime_max: Option<u16>,
+    pub drift: Option<Drift>,
     pub bounce_count: u8,
     pub bounce_restitution: i64,
     pub bounce_loss: i64,
@@ -251,17 +256,6 @@ pub struct VectorMotionDef {
     pub flight: FlightPolicy,
 }
 impl VectorMotionDef {
-    pub fn valid_launch_offset(&self, mode: Option<LocomotorMode>) -> bool {
-        const LIMIT: i64 = 64_i64 << 32;
-        let (forward, left, up) = self.launch_offset;
-        (self.launch_offset == (0, 0, 0) && self.launch_pivot == 0 && !self.launch.mirror)
-            || (mode == Some(LocomotorMode::Ballistic)
-                && (-(128_i64 << 32)..=(128_i64 << 32)).contains(&up)
-                && [forward, left, self.launch_pivot]
-                    .into_iter()
-                    .all(|v| (-LIMIT..=LIMIT).contains(&v)))
-    }
-
     pub fn valid_ballistic_aim(&self, mode: Option<LocomotorMode>) -> bool {
         let one = 1_i64 << 32;
         if self.terrain_step > 0
@@ -307,6 +301,9 @@ impl VectorMotionDef {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EventOp {
+    Watch(super::WatchDef),
+    Receipt(EventId, super::ReceiptStage),
+    Sustain(AbilityId),
     Spawn,
     ProducedFromFactory,
     ReachTarget,
@@ -333,7 +330,7 @@ pub enum EventOp {
     CustomSignal(EventId),
     CounterChanged(CounterId),
     HouseDefeated,
-    HouseTagLost(TagId),
+    HouseTagChanged(TagId, super::HouseTagEdge),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CounterComparison {
@@ -521,8 +518,9 @@ pub enum EffectOp {
     /// Actor and whether a blocked destination leaves this actor inside.
     ExitContainer(ActorSelector, bool),
     AttachEntity(ActorSelector, ActorSelector),
+    SetAppearance(ActorSelector, AppearanceSource),
     LinkEntities(ActorSelector, ActorSelector, DataLinkId),
-    DetachEntity(ActorSelector),
+    DetachEntity(ActorSelector, bool),
     PlaceBlueprint(ActorSelector),
     PlaceBlueprintAt(ActorSelector, DestinationSelector),
     DefeatHouse(ActorSelector),
@@ -558,6 +556,8 @@ pub enum ValueInput {
 pub enum ValueOp {
     Draw(u32, u64),
     OwnedCount(TagId),
+    AllianceCount(TagId),
+    ActiveCount(HouseGroup),
     Constant(i64),
     Contributors(ActorSelector),
     ContentsCount(ActorSelector),
@@ -569,6 +569,7 @@ pub enum ValueOp {
     Counter(ActorSelector, CounterId),
     Distance(ActorSelector, ActorSelector),
     HealAmount,
+    TagDelta,
     Side(ActorSelector),
     /// Distance from the current area search origin to its selected target.
     AreaDistance,
@@ -596,7 +597,7 @@ pub struct ValueExprDef {
 mod source;
 pub use source::{SourceOp, UiBindingDef};
 mod status;
-pub use status::{StatusDef, StatusPolicy};
+pub use status::{AutoTargets, StatusDef, StatusPolicy};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventDef {
     pub event: EventOp,
@@ -681,6 +682,8 @@ pub struct FilterDef {
     pub forbid_tags: Vec<TagId>,
     pub conditions: Vec<ConditionOp>,
 }
+mod sustain;
+pub use sustain::SustainDef;
 mod area;
 pub use area::{
     AreaLayer, AreaPriorityDef, AreaSample, AreaShape, AreaSort, AreaSurfaceSource, SearchAreaDef,
@@ -745,10 +748,13 @@ pub struct TileResourceDef {
     pub cells: Vec<(i32, i32, i64)>,
     pub land_types: LandTypeMask,
 }
+pub use super::diplomacy::{DiplomacyDef, HouseGroup};
+
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
     pub fog_of_war: super::fog::FogOfWarDef,
+    pub diplomacy: Option<DiplomacyDef>,
     pub cell_queries: Vec<CellQueryDef>,
     pub cell_placements: Vec<CellPlacementDef>,
     pub weighted_choices: Vec<WeightedChoiceDef>,

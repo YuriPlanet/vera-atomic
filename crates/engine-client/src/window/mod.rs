@@ -38,10 +38,10 @@ use controls::{ControlFeedback, ControlGroups, Hotkeys, TargetMode};
 use engine_map::CellCoord;
 use engine_render_proto::{Handle, RenderFramePacket};
 use engine_schema::CastInput;
-use engine_sim::{AbilityTarget, EntityId};
+use engine_sim::AbilityTarget;
 use input::PendingInput;
 use inspector::Inspector;
-use reload::{ReloadNotice, SandboxReload};
+use reload::{ReloadNotice, ScenarioReload};
 use sidebar::{LOCAL_HOUSE, WindowSidebar};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -51,7 +51,7 @@ use std::{
 };
 use support::scenario::SceneFile;
 use support::session::ScenarioSession;
-use visuals::{SceneVisuals, meter_colors, select_visible_excluding};
+use visuals::{SceneVisuals, meter_colors};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 
 const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
@@ -73,7 +73,7 @@ struct TitleState {
 }
 
 enum WorldPress {
-    Select([f32; 2]),
+    Select([f32; 2], bool),
     Formation {
         start: [f32; 2],
         path: formation_line::FormationPath,
@@ -93,7 +93,7 @@ enum WorldPress {
 impl WorldPress {
     fn selection_origin(&self) -> Option<[f32; 2]> {
         match self {
-            Self::Select(start)
+            Self::Select(start, _)
             | Self::Chord(_, start)
             | Self::ForceMove(start)
             | Self::Formation { start, .. } => Some(*start),
@@ -145,6 +145,7 @@ struct App {
     right_click_orders: bool,
     subframe_interpolation: bool,
     hotkeys: Hotkeys,
+    selection_preferences: crate::sidebar::SelectionPreferences,
     formation_key: Option<winit::keyboard::KeyCode>,
     formation_locks: formation_lock::FormationLocks,
     controls: ControlFeedback,
@@ -170,7 +171,7 @@ struct App {
     spawn_inputs: Option<(Vec<u8>, Vec<u8>)>,
     ticks: u64,
     error: Option<String>,
-    reload: Option<SandboxReload>,
+    reload: Option<ScenarioReload>,
     reload_notice: Option<ReloadNotice>,
     inspector: Option<Inspector>,
     order_rejected: bool,
@@ -179,7 +180,10 @@ struct App {
 
 impl App {
     fn input_dialog(&self) -> bool {
-        self.controls.confirm_exit || self.controls.diplomacy || self.hotkeys.editing()
+        self.controls.confirm_exit
+            || self.controls.diplomacy
+            || self.hotkeys.editing()
+            || self.controls.comms.editing()
     }
     fn edge_scroll_direction(&self) -> [f32; 2] {
         if self.canvas.modal()
@@ -250,9 +254,6 @@ impl App {
         )?;
         let events = self.tactical_events(&batch.cues);
         let style = self.visuals.config().and_then(|c| c.tactical.as_ref());
-        if let Some(map) = &mut self.minimap {
-            map.observe_events(self.frame.frame, &events, &self.frame, style);
-        }
         if let Some(style) = style {
             self.controls.tactical.receipts(
                 style,
@@ -279,7 +280,7 @@ impl App {
                 &self.previous_frame,
                 &self.frame,
                 &events,
-                Instant::now(),
+                self.visuals.config().and_then(|c| c.tactical.as_ref()),
             );
             extra.append(&mut animation_audio);
             self.play_audio(&batch.cues, &extra);
@@ -299,18 +300,7 @@ impl App {
     fn pick_active_target(&mut self, camera: &Camera, target: TargetPrompt) {
         let picked = match target.input {
             CastInput::Cell => self.pick_surface(camera).map(AbilityTarget::Surface),
-            CastInput::Entity => select_visible_excluding(
-                camera,
-                &self.terrain_index,
-                &self.display_frame.entities,
-                &self.display_sprites,
-                self.visuals.hidden_entities(),
-                self.cursor,
-                self.cursor,
-            )
-            .first()
-            .and_then(|id| EntityId::from_wire(id.0))
-            .map(AbilityTarget::Entity),
+            CastInput::Entity => self.pick_entity(camera).map(AbilityTarget::Entity),
         };
         if let Some(AbilityTarget::Surface(at)) = picked
             && !self.session.host.sim().known_target_possible(

@@ -250,20 +250,17 @@ impl Sim {
             return Err(StepError::InvalidProjectileSource);
         }
         let scatter = profile.scatter;
-        let launch = profile.launch_velocity;
+        let mut launch = profile.launch_velocity;
+        let spread = profile.launch.velocity_spread;
         let homing = profile.tracking.enabled();
         let profile_id = def.locomotor.expect("validated ballistic locomotor");
         let time_scale = profile.arc_time_scale;
-        let mut offset = profile.launch_offset;
-        let mirrored = profile.launch.mirror && burst_index % 2 == 1;
-        if mirrored {
-            offset.1 = -offset.1;
-        }
+        let offset = profile.muzzle_offset(burst_index);
         let facing = mount.and_then(|id| self.weapon_facing(id)).unwrap_or(0);
         // Attached launch offsets rotate with the mount, even with an off-axis target.
         let axis = mount
             .and_then(|id| self.entities.aim_axes.get(id.slot))
-            .map(|a| a.facing)
+            .and_then(|a| a.facing)
             .or_else(|| hold.map(|_| facing));
         let muzzle = |point| {
             projectile_origin(
@@ -321,6 +318,13 @@ impl Sim {
                         (u64::from(id.slot) << 32) ^ u64::from(id.generation)
                     }),
             ) ^ engine_math::mix_u64((u64::from(entity.slot) << 32) ^ u64::from(entity.generation));
+        if let Some((x, y, z)) = spread {
+            let mut impulse = engine_math::mix_u64(!seed);
+            for (axis, radius) in [(&mut launch.0, x), (&mut launch.1, y), (&mut launch.2, z)] {
+                impulse = engine_math::mix_u64(impulse);
+                *axis = axis.saturating_add(math::scatter(impulse, radius));
+            }
+        }
         let scatter_x = math::scatter(seed, scatter);
         let scatter_y = math::scatter(seed ^ 0xd1b54a32d192ed03, scatter);
         let aim = Position {
@@ -335,6 +339,7 @@ impl Sim {
             aim_surface,
             scatter_x,
             scatter_y,
+            blend_span: 0,
         };
         let guidance = if homing {
             VectorGuidance::TrackEntity(guidance)
@@ -390,7 +395,7 @@ impl Sim {
             source,
             caster_house: owner,
             origin_z: source_pose.z,
-            mirrored: mirrored && hold.is_some(),
+            burst_index: if hold.is_some() { burst_index } else { 0 },
             firepower,
         });
         self.entities.vector_bodies.insert(entity.slot, body);
@@ -431,6 +436,19 @@ impl Sim {
             aim: point.aim,
             aim_z: point.aim_z,
         });
+    }
+
+    /// Current logical age and release deadline of a live staged projectile.
+    /// A deferred vector update must not advance either presentation clock.
+    pub fn staged_launch_clock(&self, id: EntityId) -> Option<(u32, u16)> {
+        let entity = self.registry.get(id)?;
+        let body = self.entities.vector_bodies.get(entity.slot)?;
+        body.launcher?;
+        let profile = self.rules.locomotors[body.profile.0 as usize]
+            .vector_motion
+            .as_ref()?;
+        let (_, release) = profile.launch.hold?;
+        (!body.terminal && !body.timed_out).then_some((body.age, release))
     }
 
     /// Orientation of a stationary, attached projectile. Free flight uses displacement.

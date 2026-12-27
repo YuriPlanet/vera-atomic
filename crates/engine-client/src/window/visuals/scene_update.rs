@@ -77,7 +77,7 @@ impl SceneVisuals {
 
         self.sprites.instances.clear();
         self.hidden_entities.clear();
-        self.static_beams.clear();
+        self.frame_beams.clear();
         if self.map_overlay_cache.is_none()
             && let Some(terrain) = terrain
         {
@@ -152,6 +152,7 @@ impl SceneVisuals {
                     pick_through: true,
                     band: Default::default(),
                     depth_offset: 0.0,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 });
             }
@@ -170,6 +171,7 @@ impl SceneVisuals {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             };
             if let Some(index) = terrain {
@@ -196,11 +198,14 @@ impl SceneVisuals {
                     pick_through: true,
                     band: Default::default(),
                     depth_offset: 0.,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 });
             }
         }
-        self.animation.index_targets(frame);
+        dropped +=
+            self.animation
+                .index_targets(frame, host, self.assets.as_ref().map(|(cfg, _)| cfg));
         if let Some((config, _)) = &self.assets
             && config.has_connectivity()
         {
@@ -214,7 +219,7 @@ impl SceneVisuals {
         self.emitters.begin_observation();
         for (entity_index, entity) in frame.entities.iter().enumerate() {
             if self.assets.as_ref().is_some_and(|(cfg, _)| {
-                cfg.map_only.get(entity.template_id as usize) == Some(&true)
+                cfg.hidden_body.get(entity.template_id as usize) == Some(&true)
             }) || entity.blueprint_pending
                 && self
                     .assets
@@ -237,11 +242,12 @@ impl SceneVisuals {
                     .copied()
                     .flatten()
             }) {
-                if self.static_beams.len() < MAX_ACTIVE_EFFECTS && !entity.blueprint_pending {
+                if self.frame_beams.len() < MAX_ACTIVE_EFFECTS && !entity.blueprint_pending {
                     let ends = beam.ends.map(|offset| {
                         std::array::from_fn(|i| position[i] + f32::from(offset[i]) / 256.)
                     });
-                    self.static_beams.push((ends, beam.style, entity.handle.0));
+                    self.frame_beams
+                        .push(((ends[0], ends[1]).into(), beam.style, entity.handle.0));
                 }
                 self.hidden_entities.insert(entity.handle);
                 continue;
@@ -250,7 +256,7 @@ impl SceneVisuals {
             let y = entity.y.div_euclid(1_i64 << 32) as i32;
             // An owned unit may be observed even if it grants no sight.
             let ignore_fog = frame.fog.as_ref().is_some_and(|f| {
-                f.observer == entity.house
+                entity.identity.controlled_by(f.observer)
                     && f.get(x, y) == engine_render_proto::fog::FogCell::Unexplored
             });
             let ramp = if entity.layer == engine_render_proto::Layer::Ground {
@@ -273,6 +279,8 @@ impl SceneVisuals {
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
             {
+                // Visual template substitution does not authorize queries into the original actor.
+                let host = host.filter(|_| entity.identity.identified());
                 let band = depth_bias::band(entity, Some(def), terrain);
                 if let Some(style) = def.wake
                     && let Some((clip, origin)) =
@@ -284,6 +292,24 @@ impl SceneVisuals {
                 }
                 let sprite = self.animation.sample(config, *entity, now, host);
                 let entity = &sprite.entity;
+                if sprite.entered_tags != 0 {
+                    let (lost, flash) = self.animation_pool.enter_tags(
+                        config,
+                        sprite.entered_tags,
+                        now,
+                        entity,
+                        position,
+                    );
+                    dropped += lost;
+                    self.flashes.start(entity, now, flash);
+                }
+                if !def.charge_arcs.is_empty()
+                    && !entity.blueprint_pending
+                    && let Some(sim) = host.map(|h| h.sim()).filter(|s| s.frame() == now)
+                {
+                    dropped +=
+                        cue_effects::arcs::sample(&mut self.frame_beams, config, def, entity, sim);
+                }
                 let depth_offset = depth_bias::for_entity(entity, def, host, terrain)
                     + self.building.exit_depth(entity.handle, now);
                 let ground_pose = matches!(def.kind, crate::visuals::VisualKind::Vxl { .. })
@@ -298,6 +324,13 @@ impl SceneVisuals {
                     })
                     .flatten();
                 let ground_slope = ground_pose.map(|(_, current)| current);
+                let height_above_ground = if entity.layer == engine_render_proto::Layer::Air {
+                    terrain
+                        .and_then(|t| t.ground_height([position[0], position[1]]))
+                        .map(|z| ((position[2] - z) * 256.).round() as u32)
+                } else {
+                    None
+                };
                 let body_rock = sprite.rock.map(|(_, current)| current);
                 if !config.periodic_emitters(entity.template_id).is_empty() {
                     self.emitters.record_pose(entity);
@@ -321,7 +354,13 @@ impl SceneVisuals {
                             entity,
                             now,
                             started,
-                            moving,
+                            if def.airborne_motion && height_above_ground.is_some_and(|h| h > 0) {
+                                // One phase for climb, forward flight and hover. Movement
+                                // changes must not restart the rotor or move its shadow.
+                                Some(0)
+                            } else {
+                                moving
+                            },
                         )
                     });
                 let alternate = def
@@ -340,7 +379,12 @@ impl SceneVisuals {
                             index,
                             pose,
                             ramp,
-                            ground_pose::with_ground(Default::default(), ground_slope, body_rock),
+                            ground_pose::with_ground(
+                                Default::default(),
+                                ground_slope,
+                                body_rock,
+                                height_above_ground,
+                            ),
                         )?,
                         pose,
                         Some(index),
@@ -358,6 +402,7 @@ impl SceneVisuals {
                                     .overrides(def, entity, entity.facing, None, 1.0),
                                 ground_slope,
                                 body_rock,
+                                height_above_ground,
                             ),
                         )?,
                         pose,
@@ -402,7 +447,12 @@ impl SceneVisuals {
                         index,
                         layer_pose,
                         ramp,
-                        ground_pose::with_ground(Default::default(), ground_slope, body_rock),
+                        ground_pose::with_ground(
+                            Default::default(),
+                            ground_slope,
+                            body_rock,
+                            height_above_ground,
+                        ),
                     )?;
                     let position = selection
                         .as_ref()
@@ -458,22 +508,6 @@ impl SceneVisuals {
                                 }
                             })
                     }) {
-                        if let Some(shadow_index) = shadow_index {
-                            self.body_samples.push(subframe::Sample {
-                                index: shadow_index,
-                                entity: *entity,
-                                previous,
-                                previous_body: sprite.previous_body_facing,
-                                ground_pose,
-                                rock: sprite.rock,
-                                pose: layer_pose,
-                                layer: Some(index),
-                                turret: layer.turret_facing,
-                                shadow: true,
-                                ramp,
-                                alternate: false,
-                            });
-                        }
                         self.body_samples.push(subframe::Sample {
                             index: self.sprites.instances.len(),
                             entity: *entity,
@@ -484,7 +518,8 @@ impl SceneVisuals {
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
-                            shadow: false,
+                            shadow_index,
+                            height_above_ground,
                             ramp,
                             alternate: false,
                         });
@@ -501,6 +536,7 @@ impl SceneVisuals {
                         pick_through: def.pick_through,
                         band,
                         depth_offset,
+                        color_mask: [0; 3],
                         ignore_fog,
                     });
                 }
@@ -540,22 +576,6 @@ impl SceneVisuals {
                             .map(|_| entity.facing)
                     })
                 {
-                    if let Some(index) = shadow_index {
-                        self.body_samples.push(subframe::Sample {
-                            index,
-                            entity: *entity,
-                            previous,
-                            previous_body: sprite.previous_body_facing,
-                            ground_pose,
-                            rock: sprite.rock,
-                            pose,
-                            layer: body_layer,
-                            turret: false,
-                            shadow: true,
-                            ramp,
-                            alternate,
-                        });
-                    }
                     self.body_samples.push(subframe::Sample {
                         index: self.sprites.instances.len(),
                         entity: *entity,
@@ -566,7 +586,8 @@ impl SceneVisuals {
                         pose,
                         layer: body_layer,
                         turret: false,
-                        shadow: false,
+                        shadow_index,
+                        height_above_ground,
                         ramp,
                         alternate,
                     });
@@ -579,10 +600,11 @@ impl SceneVisuals {
                     tint: [1.0; 3],
                     lighting: [1.0; 4],
                     primary: true,
-                    pickable: def.pickable,
+                    pickable: def.pickable || !entity.identity.identified(),
                     pick_through: def.pick_through,
                     band,
                     depth_offset,
+                    color_mask: [0; 3],
                     ignore_fog,
                 });
                 if let (Some(seat), Some(host)) = (def.seat, host) {
@@ -631,7 +653,12 @@ impl SceneVisuals {
                         index,
                         layer_pose,
                         ramp,
-                        ground_pose::with_ground(Default::default(), ground_slope, body_rock),
+                        ground_pose::with_ground(
+                            Default::default(),
+                            ground_slope,
+                            body_rock,
+                            height_above_ground,
+                        ),
                     )?;
                     let position = selection
                         .as_ref()
@@ -687,22 +714,6 @@ impl SceneVisuals {
                                 }
                             })
                     }) {
-                        if let Some(shadow_index) = shadow_index {
-                            self.body_samples.push(subframe::Sample {
-                                index: shadow_index,
-                                entity: *entity,
-                                previous,
-                                previous_body: sprite.previous_body_facing,
-                                ground_pose,
-                                rock: sprite.rock,
-                                pose: layer_pose,
-                                layer: Some(index),
-                                turret: layer.turret_facing,
-                                shadow: true,
-                                ramp,
-                                alternate: false,
-                            });
-                        }
                         self.body_samples.push(subframe::Sample {
                             index: self.sprites.instances.len(),
                             entity: *entity,
@@ -713,7 +724,8 @@ impl SceneVisuals {
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
-                            shadow: false,
+                            shadow_index,
+                            height_above_ground,
                             ramp,
                             alternate: false,
                         });
@@ -730,6 +742,7 @@ impl SceneVisuals {
                         pick_through: def.pick_through,
                         band,
                         depth_offset,
+                        color_mask: [0; 3],
                         ignore_fog,
                     });
                 }
@@ -740,33 +753,14 @@ impl SceneVisuals {
                 self.authored_sprites += 1;
                 continue;
             } else {
-                if !entity.blueprint_pending {
-                    self.marker_samples
-                        .push((self.sprites.instances.len(), entity_index));
-                }
-                let frame = if entity.blueprint_pending {
-                    self.markers.blueprint()
-                } else {
-                    self.markers.frame(entity.facing, entity.house)
-                };
-                let policy = self
-                    .assets
-                    .as_ref()
-                    .and_then(|(config, _)| config.definition(entity.template_id));
-                self.sprites.instances.push(SpriteInstance {
-                    entity: entity.handle,
-                    frame,
+                self.fallback_marker(
+                    entity,
+                    entity_index,
                     position,
-                    opacity: marker_opacity(entity, visual_alpha),
-                    tint: [1.0; 3],
-                    lighting: [1.0; 4],
-                    primary: true,
-                    pickable: policy.is_none_or(|def| def.pickable),
-                    pick_through: policy.is_some_and(|def| def.pick_through),
-                    band: depth_bias::band(entity, policy, terrain),
-                    depth_offset: 0.0,
+                    visual_alpha,
+                    terrain,
                     ignore_fog,
-                });
+                );
             }
         }
         self.building.finish();
@@ -780,6 +774,7 @@ impl SceneVisuals {
         dropped += self.environment.dropped;
         self.ground_poses.retain_frame(now);
         self.animation.finish(now);
+        dropped += self.append_channels(frame);
         dropped += self.update_transient(frame, cues, visual_alpha, terrain, host)?;
         if let (Some((config, _)), Some(terrain)) = (&self.assets, terrain) {
             shade::apply(&mut self.sprites, frame, config, host.map(|h| h.map()));

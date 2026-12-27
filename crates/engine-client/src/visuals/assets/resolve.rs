@@ -24,7 +24,7 @@ pub(super) struct Projection {
 
 struct ShadowProjection {
     frame: u32,
-    airborne: bool,
+    shadow_scale: u16,
     ramp: Option<u8>,
     ground_gradient: Option<[i16; 2]>,
     voxel_pose: Option<voxel::pose::VoxelPose>,
@@ -235,7 +235,12 @@ impl VisualAssets {
             _ => false,
         };
         if !material.matches_shape(def)
-            || !def.palette.eq_ignore_ascii_case(&material.palette)
+            || !def.palette.eq_ignore_ascii_case(
+                material
+                    .primary_palette
+                    .as_deref()
+                    .unwrap_or(&material.palette),
+            )
             || def.palette_style != material.palette_style
             || !hva_matches
             || !vpl_matches
@@ -387,11 +392,12 @@ impl VisualAssets {
                 Remap::None => None,
                 Remap::Viewer => self.observer.and_then(|house| config.house_colors(house)),
                 Remap::House => entity
-                    .map(|e| {
-                        config.house_colors(e.house).ok_or_else(|| {
+                    .and_then(|e| e.identity.display_house())
+                    .map(|house| {
+                        config.house_colors(house).ok_or_else(|| {
                             error(
                                 &def.image,
-                                format!("missing remap colors for House {}", e.house),
+                                format!("missing remap colors for House {house}"),
                             )
                         })
                     })
@@ -503,7 +509,15 @@ impl VisualAssets {
                     key.heading,
                     ShadowProjection {
                         frame,
-                        airborne,
+                        shadow_scale: match (entity, def.shadow_scale) {
+                            (Some(e), Some(scale)) if airborne => {
+                                let height = overrides.height_above_ground.unwrap_or_else(|| {
+                                    (e.z.max(0) >> 24).min(i64::from(u32::MAX)) as u32
+                                });
+                                scale.permille(height)
+                            }
+                            _ => 1000,
+                        },
                         ramp,
                         ground_gradient,
                         voxel_pose: key.voxel_pose,
@@ -587,7 +601,7 @@ impl VisualAssets {
     ) -> Result<Arc<SpriteFrame>, VisualError> {
         let ShadowProjection {
             frame,
-            airborne,
+            shadow_scale,
             ramp,
             ground_gradient,
             voxel_pose,
@@ -605,7 +619,7 @@ impl VisualAssets {
             shape: material.shape_id,
             heading: if voxel_pose.is_some() { 0 } else { heading },
             section: def.shadow_index,
-            airborne,
+            shadow_scale,
             gradient,
             voxel_pose,
             offset,
@@ -623,7 +637,7 @@ impl VisualAssets {
             .ok_or_else(|| error(&def.image, "HVA was not loaded"))?;
         let receiver = voxel::Receiver {
             index: def.shadow_index as usize,
-            airborne,
+            scale: f32::from(shadow_scale) / 1000.,
             slope: voxel::ShadowSlope {
                 x: f32::from(gradient[0]) / 8192.,
                 y: f32::from(gradient[1]) / 8192.,

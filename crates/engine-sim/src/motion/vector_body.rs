@@ -38,6 +38,8 @@ pub(crate) struct PointGuidance {
     pub aim_surface: Option<u16>,
     pub scatter_x: i64,
     pub scatter_y: i64,
+    /// Horizontal range sampled once at the start of distance-blended descent.
+    pub blend_span: i64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,10 +51,27 @@ pub(crate) struct PassRoute {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Leg {
+    Move,
+    Patrol(u8),
+    Engage,
+}
+
+impl Leg {
+    pub(crate) fn shifted(self, amount: u8) -> Self {
+        match self {
+            Self::Patrol(first) => Self::Patrol(first - amount),
+            _ => self,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct WaypointGuidance {
     pub pass: Option<PassRoute>,
     pub points: [CellCoord; MAX_WAYPOINTS],
-    pub patrol: [u8; MAX_WAYPOINTS],
+    pub legs: [Leg; MAX_WAYPOINTS],
+    pub contact: Option<SlotHandle>,
     pub head: u8,
     pub len: u8,
     pub arrivals: u64,
@@ -67,7 +86,8 @@ impl WaypointGuidance {
         Self {
             pass: None,
             points: [CellCoord { x: 0, y: 0 }; MAX_WAYPOINTS],
-            patrol: [u8::MAX; MAX_WAYPOINTS],
+            legs: [Leg::Move; MAX_WAYPOINTS],
+            contact: None,
             head: 0,
             len: 0,
             arrivals: 0,
@@ -103,7 +123,8 @@ pub(crate) struct LauncherContext {
     pub source: Option<SlotHandle>,
     pub caster_house: HouseId,
     pub origin_z: SimFixed,
-    pub mirrored: bool,
+    /// Shot ordinal within the held burst. No second copy of the mount pose.
+    pub burst_index: u16,
     pub firepower: i64,
 }
 
@@ -122,13 +143,15 @@ pub(crate) struct VectorBody {
     pub blocked: bool,
     pub halted: bool,
     pub timed_out: bool,
+    /// Last external author of the current airborne order, retained through descent.
+    pub order_source: Option<SlotHandle>,
     pub landing_cell: Option<CellCoord>,
     pub impact_target: Option<SlotHandle>,
     pub impact_cell: Option<CellCoord>,
     pub terminal: bool,
     pub spawned: bool,
     pub launcher: Option<LauncherContext>,
-    pub service: Option<crate::air_flight::ServiceLease>,
+    pub service: Option<crate::air_flight::ServiceBinding>,
     pub bounces_left: u8,
 }
 
@@ -193,6 +216,7 @@ impl VectorBody {
             blocked: false,
             halted: false,
             timed_out: false,
+            order_source: None,
             landing_cell: None,
             impact_target: None,
             impact_cell: None,
@@ -274,10 +298,24 @@ impl Body {
         budget: &mut usize,
         exhausted: &mut bool,
     ) -> SweepResult {
+        // A descent probe extends the existing swept segment, not the
+        // integrated pose. The nearest obstruction still wins on all layers.
+        let mut end = proposed;
+        if let Some(reach) = self.state.descent_probe(profile.launch.ascent)
+            && !self.reached
+        {
+            let tip = self
+                .state
+                .position
+                .saturating_add(vector_motion::scale(self.state.facing, reach));
+            end.position.x = SimFixed::from_bits(tip.x);
+            end.position.y = SimFixed::from_bits(tip.y);
+            end.z = SimFixed::from_bits(tip.z);
+        }
         let result = vector_collision::sweep_with_support(
             sim,
             self.origin,
-            proposed,
+            end,
             &profile.blocked_by_tags,
             profile
                 .blocked_by_terrain

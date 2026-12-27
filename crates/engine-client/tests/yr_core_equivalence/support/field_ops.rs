@@ -118,6 +118,23 @@ fn designated_aircraft_ingress_attack_and_leave() {
     }
 }
 
+fn visit(sim: &mut Sim, s: &Symbols, guest: EntityId, port: EntityId) {
+    assert_eq!(
+        sim.context_cast(PLAYER, guest, port),
+        s.ability("SeekService")
+    );
+    request(sim, s, guest, "SeekService");
+    sim.step(&[Command::SelectAbilityTarget {
+        stage: 0,
+        attempt: 0,
+        house: PLAYER,
+        caster: guest.into(),
+        cast: sim.cast_sessions(guest)[0].id,
+        target: AbilityTarget::Entity(port),
+    }])
+    .unwrap();
+}
+
 #[test]
 fn captured_outpost_repairs_one_affordable_vehicle_per_pulse() {
     for input in inputs() {
@@ -152,7 +169,28 @@ fn captured_outpost_repairs_one_affordable_vehicle_per_pulse() {
         let hp = sim.health(tank).unwrap().0;
         assert!(hp <= 384, "hp={hp}");
         let before = funds(&sim, &s);
-        tick(&mut sim, 14);
+        // Merely standing next to a captured repair site must not spend money.
+        tick(&mut sim, 30);
+        assert_eq!(sim.health(tank).unwrap().0, hp);
+        assert_eq!(funds(&sim, &s), before);
+        visit(&mut sim, &s, tank, post);
+        for _ in 0..330 {
+            if sim.cast_sessions(tank).is_empty() {
+                break;
+            }
+            assert_eq!(funds(&sim, &s), before);
+            tick(&mut sim, 1);
+        }
+        assert_eq!(
+            sim.position(tank).unwrap().cell_floor(),
+            CellCoord { x: 13, y: 11 },
+            "{:?} {:?}",
+            sim.cast_sessions(tank),
+            sim.ability_diagnostics()
+        );
+        tick(&mut sim, 3);
+        assert_eq!(sim.health(tank).unwrap().0, hp);
+        tick(&mut sim, 1);
         assert_eq!(
             sim.health(tank).unwrap().0,
             hp + 8,
@@ -170,6 +208,14 @@ fn captured_outpost_repairs_one_affordable_vehicle_per_pulse() {
         tick(&mut sim, 28);
         assert_eq!(sim.health(tank).unwrap().0, hp + 8);
         assert_eq!(funds(&sim, &s), 1);
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("Money").unwrap(),
+            delta: 1,
+        }])
+        .unwrap();
+        assert_eq!(sim.health(tank).unwrap().0, (hp + 16).min(400));
+        assert_eq!(funds(&sim, &s), 0);
     }
 }
 

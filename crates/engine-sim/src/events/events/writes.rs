@@ -60,6 +60,7 @@ enum Field {
     TileAdd(TileResourceId, CellCoord),
     TileSet(TileResourceId, CellCoord),
     Topology(u8, Option<SlotHandle>),
+    Appearance,
     LinkEntities,
     Owner(u8, Option<HouseId>),
     Transform(TemplateId, engine_schema::TransformInherit, (i32, i32)),
@@ -68,6 +69,7 @@ enum Field {
     HouseOutcome,
     SurfaceSpan(engine_schema::SurfaceSpanId),
     PlaceEntity(Option<CellCoord>),
+    PlacementSignal(engine_schema::CellPlacementId),
     Emit(TemplateId, CellCoord, u16),
     Flight(TemplateId, Option<TemplateId>, u16, CellCoord),
 }
@@ -98,6 +100,7 @@ enum Write {
     TileAdd(TileResourceId, CellCoord, i128),
     TileSet(TileResourceId, CellCoord, i64),
     Topology(crate::topology::TopologyOp),
+    Appearance(Option<crate::ObservedIdentity>),
     LinkEntities(SlotHandle, SlotHandle, engine_schema::DataLinkId),
     RecordOwner,
     BindOwner(SlotHandle, u16, bool),
@@ -121,6 +124,7 @@ enum Write {
         Option<crate::projectile::EmissionOrigin>,
     ),
     Flight(sortie::Flight),
+    PlacementSignal(engine_schema::CellPlacementId, EventId),
     PlaceEntity(
         engine_schema::CellPlacementId,
         Option<(CellCoord, engine_schema::TemplateId)>,
@@ -195,6 +199,7 @@ impl Write {
             Self::AddField(id, cell, ..) => Field::Deposit(id, cell),
             Self::TileAdd(id, cell, _) => Field::TileAdd(id, cell),
             Self::TileSet(id, cell, _) => Field::TileSet(id, cell),
+            Self::Appearance(_) => Field::Appearance,
             Self::LinkEntities(..) => Field::LinkEntities,
             Self::Topology(op) => match op {
                 crate::topology::TopologyOp::Enter { host, .. } => Field::Topology(0, Some(host)),
@@ -221,6 +226,7 @@ impl Write {
             Self::Emit(t, c, h, _) => Field::Emit(t, c, h),
             Self::Flight(f) => Field::Flight(f.host, f.member, f.count, f.target),
             Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell.map(|(pos, _)| pos)),
+            Self::PlacementSignal(placement, _) => Field::PlacementSignal(placement),
         }
     }
 
@@ -276,6 +282,7 @@ impl Write {
                 | Self::Destroy,
                 _,
             ) => {}
+            (Self::Appearance(a), Self::Appearance(b)) => debug_assert_eq!(*a, b),
             (Self::HouseOutcome(a), Self::HouseOutcome(b)) => debug_assert_eq!(*a, b),
             (Self::SurfaceSpan(_, a, policy), Self::SurfaceSpan(_, b, other)) => {
                 *a &= b;
@@ -414,7 +421,9 @@ impl PendingWrite {
     pub(super) fn payment_writes(self, sim: &Sim) -> impl Iterator<Item = Self> + '_ {
         let ability = match self.rule {
             EffectOrigin::Ability(id, _) | EffectOrigin::Cast(_, _, id) => id,
-            EffectOrigin::Event(_) => unreachable!("operation fee requires an ability"),
+            EffectOrigin::Event(_) | EffectOrigin::Retirement => {
+                unreachable!("operation fee requires an ability")
+            }
         };
         let other = sim.rules.abilities[ability.0 as usize]
             .costs()

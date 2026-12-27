@@ -6,6 +6,7 @@ mod test_support;
 
 #[path = "combat"]
 mod suite {
+    mod area_impact;
     mod area_weapons;
     mod auto_splash;
     mod automatic_diagnostics;

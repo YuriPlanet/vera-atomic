@@ -52,6 +52,7 @@ enum ShapeName {
     Cylinder,
     Sphere,
     Square,
+    GridSquare,
     Cone,
     Line,
 }
@@ -61,6 +62,7 @@ impl Parse for ShapeName {
             "Cylinder" => Ok(Self::Cylinder),
             "Sphere" => Ok(Self::Sphere),
             "Square" => Ok(Self::Square),
+            "GridSquare" => Ok(Self::GridSquare),
             "Cone" => Ok(Self::Cone),
             "Line" => Ok(Self::Line),
             _ => Err(format!("invalid area shape {s}")),
@@ -107,11 +109,13 @@ pub(super) fn shape(reader: &mut Reader<'_>) -> AreaShape {
         ShapeName::Cylinder => AreaShape::Cylinder,
         ShapeName::Sphere => AreaShape::Sphere,
         ShapeName::Square => AreaShape::Square,
+        ShapeName::GridSquare => AreaShape::GridSquare,
         ShapeName::Cone => AreaShape::Cone {
             cos_half_angle: cosine.unwrap_or(0),
         },
         ShapeName::Line => AreaShape::Line {
             half_width: width.unwrap_or(0),
+            stop_at_target: reader.optional("StopAtTarget").unwrap_or(false),
         },
     }
 }

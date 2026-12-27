@@ -229,9 +229,149 @@ fn visual_mount_uses_committed_bearing_then_resumes_the_visible_order() {
             frame.entities[0].handle = Handle(target.handle.0 + (1 << 32));
         }
         animation.begin(tick, Some(&config));
-        animation.index_targets(&frame);
+        animation.index_targets(&frame, None, None);
         let observed = animation.sample(&config, tank, tick, None);
         assert_eq!(observed.entity.turret_facing, Some(expected), "tick {tick}");
         animation.finish(tick);
     }
+}
+
+#[test]
+fn held_beam_has_one_live_link_no_repeated_shot_and_no_hidden_tail() {
+    use crate::session::SessionHost;
+    use engine_math::SimFixed;
+    use engine_schema::{RuleSources, compile_layers};
+    use engine_sim::{Command, HouseId, HouseSetup, Position};
+    use std::path::Path;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let input = RuleSources::read(&dir.join("rules.ini")).unwrap();
+    let rules = compile_layers(&input.layers().collect::<Vec<_>>()).unwrap();
+    let text = "[Visual:CLEG]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFireFLH.NeutronRifle=64,0,128\nFireEffect.NeutronRifle=Held\n[BeamVisual:Held]\nKind=Radiation\nColor=80C8FF\nCoreColor=FFFFFF\nTicks=8\nAmplitude=10\nSegments=24\n";
+    let config = VisualConfig::compile("visuals.ini", text, &rules.rules, &rules.symbols).unwrap();
+    let ground = TerrainCell {
+        ramp: 0,
+        height: 0,
+        blocked: false,
+        edges: 15,
+        land_type: 0,
+    };
+    let map = StaticMap::from_cells(
+        (0..14)
+            .flat_map(|x| (0..14).map(move |y| (CellCoord { x, y }, ground)))
+            .collect(),
+    )
+    .unwrap();
+    let mut visuals = SceneVisuals::load(config, &Practice, map.bounds()).unwrap();
+    let spawn = |name: &str, x: i64, house| Command::Spawn {
+        house: HouseId(house),
+        template: rules.symbols.template(name).unwrap(),
+        position: Position {
+            x: SimFixed::from_bits(CELL * x + CELL / 2),
+            y: SimFixed::from_bits(CELL * 5 + CELL / 2),
+        },
+    };
+    let setup = [spawn("CLEG", 4, 0), spawn("ENGINEER", 7, 1)];
+    let mut session = SessionHost::new(
+        map,
+        rules,
+        (0..3)
+            .map(|side| HouseSetup {
+                side,
+                alliance: side,
+            })
+            .collect(),
+        Vec::new(),
+    )
+    .unwrap();
+    session.enable_presentation();
+    session.step(&setup[..1]).unwrap();
+    let step = |scene: &mut SceneVisuals, host: &SessionHost, frame: &RenderFramePacket| {
+        assert_eq!(
+            scene
+                .update_with_terrain(frame, &frame.transient_fx.cues, &[], None, Some(host))
+                .unwrap(),
+            0
+        );
+        assert!(
+            !scene
+                .effects()
+                .iter()
+                .any(|e| matches!(e.shape, Shape::StyledBeam { .. }))
+        );
+        scene.frame_beams.len()
+    };
+    let mut shots = 0;
+    let mut frames = 0;
+    let mut previous = session.snapshot_for(HouseId(0), None);
+    for tick in 0..30 {
+        session
+            .step(if tick == 0 { &setup[1..] } else { &[] })
+            .unwrap();
+        let frame = session.snapshot_for(HouseId(0), Some(&previous));
+        shots += frame
+            .transient_fx
+            .cues
+            .iter()
+            .filter(|cue| matches!(cue.kind, CueKind::WeaponFired { .. }))
+            .count();
+        let expected = usize::from(session.sim().has_sustained());
+        assert_eq!(expected, shots, "tick {tick}");
+        assert_eq!(step(&mut visuals, &session, &frame), expected);
+        assert_eq!(step(&mut visuals, &session, &frame), expected);
+        frames += expected;
+        previous = frame;
+    }
+    assert_eq!(shots, 1);
+    assert!(frames >= 10);
+    let visible = session.snapshot_for(HouseId(0), None);
+    let template = session.symbols().template("ENGINEER").unwrap().0;
+    let target = visible
+        .entities
+        .iter()
+        .find(|e| e.template_id == template)
+        .unwrap();
+    let ray = visuals.frame_beams[0].0;
+    assert_eq!(
+        ray.to,
+        world(Point {
+            x: target.x,
+            y: target.y,
+            z: target.z
+        })
+    );
+    assert_eq!(ray.from[2], 0.5);
+    let mut masked = visible.clone();
+    masked
+        .entities
+        .iter_mut()
+        .find(|e| e.template_id == template)
+        .unwrap()
+        .identity = engine_render_proto::Identity::Appearance {
+        house: None,
+        manual_attack: false,
+    };
+    assert_eq!(step(&mut visuals, &session, &masked), 0);
+    assert_eq!(
+        step(
+            &mut visuals,
+            &session,
+            &session.snapshot_for(HouseId(2), None)
+        ),
+        0
+    );
+    assert_eq!(step(&mut visuals, &session, &visible), 1);
+    session
+        .step(&[Command::Despawn {
+            entity: engine_sim::EntityId::from_wire(target.handle.0).unwrap(),
+        }])
+        .unwrap();
+    assert_eq!(
+        step(
+            &mut visuals,
+            &session,
+            &session.snapshot_for(HouseId(0), None)
+        ),
+        0
+    );
 }

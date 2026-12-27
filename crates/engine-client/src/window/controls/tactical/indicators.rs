@@ -33,7 +33,7 @@ impl Feedback {
             .entities
             .iter()
             .filter(|e| {
-                e.house == LOCAL_HOUSE.0
+                e.identity.controlled_by(LOCAL_HOUSE.0)
                     && style.receipts.contains_key(&e.template_id)
                     && disclosed(frame, e)
             })
@@ -133,6 +133,22 @@ impl Feedback {
         }
     }
 }
+pub(in crate::window) struct RangeContext<'a> {
+    pub config: &'a crate::visuals::VisualConfig,
+    pub sim: &'a engine_sim::Sim,
+    pub examined: Option<engine_render_proto::ObservedKey>,
+}
+
+impl RangeContext<'_> {
+    fn centered(&self, e: &Entity, [x, y]: [f32; 2]) -> [f32; 2] {
+        let Some(id) = engine_sim::EntityId::from_wire(e.handle.0) else {
+            return [x, y];
+        };
+        let [dx, dy] = crate::window::visuals::center_delta(self.sim, id);
+        [x + dx, y + dy]
+    }
+}
+
 impl Hud<'_> {
     pub(in crate::window) fn append_ranges(
         &self,
@@ -141,34 +157,87 @@ impl Hud<'_> {
         selected: &BTreeSet<Handle>,
         aiming: bool,
         preview: Option<(Handle, [f32; 2])>,
-        rgb: [u8; 3],
+        ctx: RangeContext<'_>,
     ) {
         let (camera, terrain) = view;
-        if self.style.rings.is_empty() || (selected.is_empty() && preview.is_none()) {
+        let examined = ctx
+            .examined
+            .filter(|_| self.style.inspect_ranges && selected.is_empty() && preview.is_none());
+        if self.style.rings.is_empty()
+            || (selected.is_empty() && preview.is_none() && examined.is_none())
+            || self.frame.observer.is_some_and(|h| h != LOCAL_HOUSE.0)
+        {
             return;
         }
+        let visible = |e: &Entity| {
+            e.identity.identified()
+                && disclosed(self.frame, e)
+                && !self.hidden.contains(&e.handle)
+                && !self.style.range_disabled.is_some_and(|tag| {
+                    engine_sim::EntityId::from_wire(e.handle.0)
+                        .is_some_and(|id| ctx.sim.has_tag(engine_sim::ScopeTarget::Entity(id), tag))
+                })
+        };
+        // Only the observed, controlled plan and same-template neighbours participate.
+        let plan = preview.and_then(|(id, p)| {
+            let e = self.frame.entities.iter().find(|e| {
+                e.handle == id && e.blueprint_pending && e.identity.controlled_by(LOCAL_HOUSE.0)
+            })?;
+            let rule = self
+                .style
+                .rings
+                .get(&e.template_id)
+                .filter(|r| r.trigger & 2 != 0)?;
+            let center = ctx.centered(e, p);
+            Some((e, center, rule.radius * 2.))
+        });
+        let distance = |e: &Entity| {
+            let (owner, center, diameter) = plan?;
+            if owner.template_id != e.template_id
+                || !e.identity.controlled_by(LOCAL_HOUSE.0)
+                || !visible(e)
+            {
+                return None;
+            }
+            let [x, y] = ctx.centered(e, crate::entity_xy(e));
+            // The preview compares whole cell distances, including all ties in the nearest band.
+            let dx = x.floor() - center[0].floor();
+            let dy = y.floor() - center[1].floor();
+            let cells = (dx * dx + dy * dy).sqrt().floor();
+            (cells <= diameter).then_some(cells)
+        };
+        let nearest = plan.and_then(|_| {
+            self.frame
+                .entities
+                .iter()
+                .filter_map(distance)
+                .reduce(f32::min)
+        });
         let mut vertices = Vec::new();
         let phase = (self.frame.frame % 120) as f32 / 120.;
         for e in &self.frame.entities {
             let Some(rule) = self.style.rings.get(&e.template_id) else {
                 continue;
             };
-            if e.house != LOCAL_HOUSE.0 || self.frame.observer.is_some_and(|h| h != LOCAL_HOUSE.0) {
-                continue;
-            }
-            let [x, y] = if let Some((_, point)) = preview
-                .filter(|(id, _)| *id == e.handle && e.blueprint_pending && rule.trigger & 2 != 0)
-            {
-                point
-            } else if selected.contains(&e.handle)
-                && disclosed(self.frame, e)
-                && !self.hidden.contains(&e.handle)
-                && (rule.trigger & 1 != 0 || aiming && rule.trigger & 4 != 0)
-            {
-                crate::entity_xy(e)
+            let owned = e.identity.controlled_by(LOCAL_HOUSE.0);
+            let requested = if owned {
+                selected.contains(&e.handle)
+                    && (rule.trigger & 1 != 0 || aiming && rule.trigger & 4 != 0)
+            } else {
+                examined == Some(e.observed_key()) && rule.trigger & 1 != 0
+            };
+            let [x, y] = if let Some((_, p, _)) = plan.filter(|(b, _, _)| e.handle == b.handle) {
+                p
+            } else if (requested && visible(e)) || (nearest.is_some() && distance(e) == nearest) {
+                ctx.centered(e, crate::entity_xy(e))
             } else {
                 continue;
             };
+            let rgb = e
+                .identity
+                .known_house()
+                .and_then(|owner| ctx.config.representative_color(owner))
+                .unwrap_or(self.style.moves);
             let ground = |[u, v]: [f32; 2]| {
                 terrain
                     .ground_height([u, v])

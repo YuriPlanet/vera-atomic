@@ -125,13 +125,13 @@ fn observer_snapshot_filters_unseen_actors_resources_and_dynamic_alliances() {
         observed
             .entities
             .iter()
-            .any(|e| e.house == 1 && e.x >> 32 == 2)
+            .any(|e| e.identity.known_house() == Some(1) && e.x >> 32 == 2)
     );
     assert!(
         !observed
             .entities
             .iter()
-            .any(|e| e.house == 1 && e.x >> 32 == 7)
+            .any(|e| e.identity.known_house() == Some(1) && e.x >> 32 == 7)
     );
     assert_eq!(observed.meters.len(), 1);
     assert!(
@@ -144,7 +144,7 @@ fn observer_snapshot_filters_unseen_actors_resources_and_dynamic_alliances() {
         observed
             .entities
             .iter()
-            .any(|e| e.house == 2 && e.x >> 32 == 8)
+            .any(|e| e.identity.known_house() == Some(2) && e.x >> 32 == 8)
     );
     assert_eq!(
         observed
@@ -171,7 +171,12 @@ fn observer_snapshot_filters_unseen_actors_resources_and_dynamic_alliances() {
     let separated = host.snapshot_for(HouseId(0), Some(&observed));
     assert!(separated.radar_enabled);
     assert_eq!(separated.fog.as_ref().unwrap().allied_houses, 1);
-    assert!(!separated.entities.iter().any(|e| e.house == 2));
+    assert!(
+        !separated
+            .entities
+            .iter()
+            .any(|e| e.identity.known_house() == Some(2))
+    );
     let scout_template = host.symbols().template("Scout").unwrap();
     let scout = host
         .sim()
@@ -181,7 +186,12 @@ fn observer_snapshot_filters_unseen_actors_resources_and_dynamic_alliances() {
     host.step(&[Command::Despawn { entity: scout }]).unwrap();
     let lost = host.snapshot_for(HouseId(0), Some(&separated));
     assert_eq!(lost.fog.as_ref().unwrap().get(2, 1), FogCell::Fog);
-    assert!(!lost.entities.iter().any(|e| e.house == 1));
+    assert!(
+        !lost
+            .entities
+            .iter()
+            .any(|e| e.identity.known_house() == Some(1))
+    );
     assert!(lost.meters.is_empty());
     assert!(lost.resources.is_empty());
     let invalid = host.snapshot_for(HouseId(31), Some(&lost));

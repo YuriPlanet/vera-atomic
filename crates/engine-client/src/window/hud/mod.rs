@@ -11,6 +11,7 @@ mod frame;
 mod input;
 mod motion;
 mod power_bar;
+mod rail;
 mod state;
 use draw::{DrawContext, canvas_draws};
 pub(crate) use frame::{FrameContext, draw_for_frame};

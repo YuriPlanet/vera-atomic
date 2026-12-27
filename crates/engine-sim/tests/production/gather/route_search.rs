@@ -4,6 +4,86 @@
 use super::*;
 
 #[test]
+fn bounded_empty_search_waits_without_signalling_and_keeps_explicit_orders() {
+    for radius in [2, 3] {
+        let rules = RULES.replace(
+            "RouteCycle.Period=1",
+            &format!(
+                "RouteCycle.Period=1\nRouteCycle.SearchRadius={radius}\nRouteCycle.LoadTicks=1"
+            ),
+        );
+        let (mut sim, s) = setup(&rules);
+        let worker = sim.entities().next().unwrap();
+        let source = sim.gather_resource(worker).unwrap();
+        let cell = CellCoord { x: 4, y: 2 };
+        if radius == 2 {
+            for _ in 0..80 {
+                sim.step(&[]).unwrap();
+                assert!(sim.route_delivery(worker).is_none());
+            }
+            assert_eq!(sim.tile_resource(cell, source), Some(40));
+            assert_eq!(sim.position(worker), Some(pos(1, 2)));
+            sim.step(&[Command::Gather {
+                house: HouseId(0),
+                entities: vec![worker],
+                resource: source,
+                target: Some(cell),
+            }])
+            .unwrap();
+        }
+        for _ in 0..80 {
+            sim.step(&[]).unwrap();
+            if sim.route_delivery(worker).is_some() {
+                break;
+            }
+        }
+        let stock = s.counter("OreCargo").unwrap();
+        assert_eq!(sim.counter(ScopeTarget::Entity(worker), stock), Some(4));
+        assert_eq!(sim.tile_resource(cell, source), Some(36));
+    }
+}
+
+#[test]
+fn departure_policy_changes_only_the_next_outbound_search_after_settlement() {
+    for (policy, next) in [
+        ("", 4),
+        ("RouteCycle.RescanAfterUnload=no", 4),
+        ("RouteCycle.RescanAfterUnload=yes", 7),
+    ] {
+        let rules = RULES
+            .replace("Cells=Cell(4,2,40)", "Cells=Cell(4,2,40),Cell(7,2,40)")
+            .replace(
+                "RouteCycle.Period=1",
+                &format!("RouteCycle.Period=1\nRouteCycle.DockOffset=Offset(-1,0)\nRouteCycle.LoadTicks=1\nRouteCycle.UnloadTicks=2\n{policy}"),
+            );
+        let (mut sim, s) = setup(&rules);
+        let worker = sim.entities().next().unwrap();
+        let ore = sim.gather_resource(worker).unwrap();
+        let money = s.counter("Money").unwrap();
+        let balance = |sim: &Sim| sim.counter(ScopeTarget::House(HouseId(0)), money).unwrap();
+        for _ in 0..120 {
+            sim.step(&[]).unwrap();
+            if balance(&sim) > 0 && sim.route_activity(worker).is_some_and(|(_, loaded)| loaded) {
+                break;
+            }
+        }
+        assert_eq!(balance(&sim), 40, "{policy}");
+        assert_eq!(
+            sim.position(worker).unwrap().cell_floor(),
+            CellCoord { x: next, y: 2 }
+        );
+        assert_eq!(
+            sim.tile_resource(CellCoord { x: 4, y: 2 }, ore),
+            Some(if next == 4 { 35 } else { 36 })
+        );
+        assert_eq!(
+            sim.tile_resource(CellCoord { x: 7, y: 2 }, ore),
+            Some(if next == 7 { 39 } else { 40 })
+        );
+    }
+}
+
+#[test]
 fn unreachable_mine_is_retried_and_alternate_is_reached() {
     let input = RULES.replace("Cells=Cell(4,2,40)", "Cells=Cell(4,2,40),Cell(2,5,40)");
     let compiled = compile_ini("unreachable.ini", &input).unwrap();

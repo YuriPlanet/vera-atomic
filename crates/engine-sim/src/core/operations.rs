@@ -196,6 +196,13 @@ impl Sim {
     pub(crate) fn release_operation(&mut self, operation: OperationHandle) {
         // A cast and its lane may release the same operation in either order.
         if let Some(record) = self.operation_store.release(operation) {
+            if matches!(
+                record.trigger,
+                crate::operation_store::TriggerContext::Enqueue
+            ) && let Some(watches) = &mut self.watches
+            {
+                watches.receipts.retired(operation);
+            }
             // Successful casts have already closed their watch. Any other
             // disappearance (including owner loss) is a cancellation.
             if let Some(observations) = &mut self.presentation {

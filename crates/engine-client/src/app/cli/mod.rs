@@ -157,7 +157,7 @@ fn bench(mut args: std::vec::IntoIter<OsString>) -> Result<(), Box<dyn Error>> {
                 return Err("benchmark --rules requires RuntimeRules .vrules".into());
             }
             let layer = crate::app::session::RuleLayerFile::read(&path)?;
-            Some(crate::app::session::compile_demo_rules(Some(&layer))?)
+            Some(crate::app::session::compile_scenario_rules(Some(&layer))?)
         }
         Some(_) => return Err(io::Error::other("expected --rules or end of arguments").into()),
     };

@@ -62,6 +62,7 @@ impl Exits {
         }
         for entity in &frame.entities {
             if !entity.blueprint_pending
+                && entity.identity.identified()
                 && let Some(slot) = visible.get_mut(&entity.handle)
             {
                 *slot = Some(entity);
@@ -72,7 +73,7 @@ impl Exits {
         for (unit, mut exit) in std::mem::take(&mut self.seated) {
             if frame.frame == exit.start.saturating_add(1)
                 && let (Some(host), Some(guest)) = (visible[&exit.factory], visible[&unit])
-                && host.house == guest.house
+                && host.identity.known_house() == guest.identity.known_house()
                 && guest.template_id == exit.product
             {
                 exit.start = frame.frame;
@@ -200,7 +201,9 @@ impl Exits {
         };
         for factory in &frame.entities {
             if factory.blueprint_pending
-                || frame.observer.is_some_and(|owner| owner != factory.house)
+                || frame
+                    .observer
+                    .is_some_and(|owner| !factory.identity.controlled_by(owner))
             {
                 continue;
             }
