@@ -6,6 +6,8 @@ use super::*;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CastStepDef {
     pub admission: StepAdmission,
+    /// Permit the first entity input to be selected by a world click.
+    pub context: bool,
     pub input: Option<CastInput>,
     pub capture: CapturePlan,
     /// Automatic selection area; independent of the area captured afterwards.
@@ -36,15 +38,19 @@ impl CapturePlan {
 pub enum StepAdmission {
     #[default]
     Direct,
-    ApproachAdjacent,
+    Adjacent,
+    Enter,
+    Service,
     KnownTerrain(LandTypeMask, u8),
 }
 
-impl CastStepDef {
-    pub fn approach_adjacent(&self) -> bool {
-        self.admission == StepAdmission::ApproachAdjacent
+impl StepAdmission {
+    pub fn requires_approach(self) -> bool {
+        matches!(self, Self::Adjacent | Self::Enter | Self::Service)
     }
+}
 
+impl CastStepDef {
     pub(crate) fn valid_point_binding(&self, previous: Option<CastInput>) -> bool {
         self.effects.iter().all(|op| match op {
             EffectOp::SearchArea(ActorSelector::PreviousCell, ..) => {

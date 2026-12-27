@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{LocomotorId, ModifierKind, Suspension};
+use engine_schema::{Clearance, ClearanceSource, LocomotorId, ModifierKind, Suspension};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RideState {
@@ -180,7 +180,7 @@ impl Sim {
         entity: SlotHandle,
         pose: SpatialPose,
         aim: Option<super::vector_motion::Vector3>,
-        steps: u8,
+        probe: Clearance,
         work: &mut usize,
     ) -> Result<i64, ()> {
         if self.map.is_none() {
@@ -194,7 +194,7 @@ impl Sim {
         let stride = dx.abs_diff(0).max(dy.abs_diff(0));
         let mut ceiling = i64::MIN;
         let mut last = None;
-        for n in 0..=steps {
+        for n in 0..=probe.steps {
             let travel = (u64::from(n) << 32).min(stride);
             let sample = |value: i64, delta: i64| {
                 let offset = i128::from(delta) * i128::from(travel) / i128::from(stride.max(1));
@@ -218,14 +218,15 @@ impl Sim {
                 };
                 if let Some((node, z)) = self.support_below(at, work)? {
                     ceiling = ceiling.max(z.to_bits());
-                    for other in self
-                        .movement
-                        .occupancy
-                        .occupants_node(node)
-                        .into_iter()
-                        .flatten()
-                    {
-                        if other != entity {
+                    if probe.source == ClearanceSource::Occupied {
+                        for other in self
+                            .actual_ground_occupants_node(node)
+                            .into_iter()
+                            .flatten()
+                        {
+                            if other == entity {
+                                continue;
+                            }
                             *work = work.checked_sub(1).ok_or(())?;
                             let template = self.entities.templates[other.slot as usize];
                             let height =

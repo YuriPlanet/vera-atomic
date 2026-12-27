@@ -593,6 +593,7 @@ pub(super) fn event_text(sim: &Sim, names: &Names, event: &PresentationEvent) ->
             template,
             pose,
             target,
+            ..
         } => format!(
             "seq=ev f={frame} ev=ProjectileArrived proj={} tpl={} target={} cell={} z={}",
             id_text(sim, *projectile),

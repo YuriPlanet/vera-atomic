@@ -34,9 +34,10 @@ impl CursorKind {
 
 #[derive(Default)]
 pub struct ControlFeedback {
+    pub(in crate::window) comms: super::comms::Feedback,
     pub(super) last_click: Option<(Handle, Instant)>,
     pub(super) navigation: super::navigation::Navigation,
-    pub(super) last_type: Option<u32>,
+    pub(in crate::window) type_key: super::selection::groups::TypeKey,
     pub flash: Option<([f32; 2], CursorKind, Instant)>,
     pub(in crate::window) tactical: super::tactical::Feedback,
     pub events: EventHistory,
@@ -96,7 +97,7 @@ pub(super) fn placement_valid(target_valid: bool, footprint_valid: bool) -> bool
 }
 
 impl super::super::App {
-    pub(crate) fn approach_input(
+    pub(crate) fn context_ability(
         &self,
         target: EntityId,
     ) -> Option<(EntityId, engine_schema::AbilityId)> {
@@ -113,6 +114,14 @@ impl super::super::App {
         Some((caster, ability))
     }
     pub(crate) fn context_cursor(&self, camera: &Camera, picked: Option<EntityId>) -> CursorKind {
+        if self.controls.type_key.active()
+            && self.target_mode.is_none()
+            && self.tactical_mode.is_none()
+            && self.canvas_cast.prompt(&self.session.host).is_none()
+            && self.sidebar.as_ref().is_none_or(|s| s.preview.is_none())
+        {
+            return CursorKind::Select;
+        }
         use crate::sidebar::TacticalAbility;
         // World and radar callers have already admitted the pointer through their viewport.
         let target = self.canvas_cast.prompt(&self.session.host);
@@ -162,7 +171,7 @@ impl super::super::App {
                     Some(Chord::Order(mode)) => Some(mode),
                     _ => None,
                 });
-        if self.selected.is_empty() {
+        if self.selected.is_empty() && mode != Some(TargetMode::Beacon) {
             return if mode.is_some()
                 || matches!(
                     click_chord(self.control, self.shift, self.alt),
@@ -182,11 +191,15 @@ impl super::super::App {
         let summary = input.selection_summary(&self.selected, picked);
         if let Some(mode) = mode {
             let capable = match mode {
-                TargetMode::Guard | TargetMode::AttackMove => summary.ground_movable,
+                TargetMode::Beacon => self.can_place_beacon(),
+                TargetMode::Guard => summary.ground_movable,
+                TargetMode::AttackMove => summary.movable,
                 TargetMode::Rally => summary.factory,
                 TargetMode::ForceAttack => summary.force_fire,
             };
             let valid_target = match mode {
+                TargetMode::Beacon => self.terrain_index.pick_cell(camera, self.cursor).is_some(),
+                TargetMode::AttackMove => self.pick_flat_movement_target(camera, summary).is_some(),
                 TargetMode::ForceAttack => {
                     picked.is_some() || self.pick_force_attack_target(camera).is_some()
                 }
@@ -203,6 +216,7 @@ impl super::super::App {
                 TargetMode::Guard => CursorKind::Guard,
                 TargetMode::ForceAttack => CursorKind::ForceAttack,
                 TargetMode::Rally => CursorKind::Rally,
+                TargetMode::Beacon => CursorKind::Skill,
             };
         }
         if matches!(
@@ -241,7 +255,7 @@ impl super::super::App {
         }
         if picked
             .and_then(|id| EntityId::from_wire(id.0))
-            .and_then(|id| self.approach_input(id))
+            .and_then(|id| self.context_ability(id))
             .is_some()
         {
             return CursorKind::Skill;
@@ -298,12 +312,37 @@ impl super::super::App {
 
 #[derive(Default)]
 pub struct EventHistory {
+    last_offscreen_hit: Option<u64>,
+    // Suppression can outlive the visible pulse; categories have different lifetimes.
     recent: std::collections::VecDeque<(u64, super::super::display::Alert, [i32; 2])>,
     points: std::collections::VecDeque<[f32; 2]>,
     last: Option<Instant>,
     index: usize,
 }
 impl EventHistory {
+    /// One clock for the viewport-independent radio message and its radar ping.
+    pub(in crate::window) fn accept_offscreen_hit(
+        &mut self,
+        tick: u64,
+        interval: u64,
+        screen: [f32; 2],
+        rect: [f32; 4],
+    ) -> bool {
+        let [x, y] = screen;
+        let [left, top, right, bottom] = rect;
+        if interval == 0
+            || (left <= x && x < right && top <= y && y < bottom)
+            || self
+                .last_offscreen_hit
+                .and_then(|last| tick.checked_sub(last))
+                .is_some_and(|age| age < interval)
+        {
+            return false;
+        }
+        self.last_offscreen_hit = Some(tick);
+        true
+    }
+
     pub(in crate::window) fn accept(
         &mut self,
         tick: u64,
@@ -315,13 +354,8 @@ impl EventHistory {
         if ttl == 0 || radius == 0 {
             return true;
         }
-        while self
-            .recent
-            .front()
-            .is_some_and(|&(at, _, _)| tick.checked_sub(at).is_none_or(|age| age >= ttl))
-        {
-            self.recent.pop_front();
-        }
+        // Expiry order differs from insertion order when alerts have different TTLs.
+        self.recent.retain(|&(until, _, _)| until > tick);
         if self.recent.iter().any(|&(_, other, [x, y])| {
             other == class
                 && (i128::from(x) - i128::from(cell[0])).pow(2)
@@ -333,7 +367,8 @@ impl EventHistory {
         if self.recent.len() == 128 {
             self.recent.pop_front();
         }
-        self.recent.push_back((tick, class, cell));
+        self.recent
+            .push_back((tick.saturating_add(ttl), class, cell));
         true
     }
     pub fn push(&mut self, p: [f32; 2]) {
@@ -368,6 +403,13 @@ fn events_only_suppress_nearby_matching_classes_during_the_window() {
     assert!(!h.accept(400, Alert::Base, [7, 0], 400, 8));
     assert!(h.accept(400, Alert::Base, [8, 0], 400, 8));
     assert!(h.accept(401, Alert::Base, [0, 0], 400, 8));
+    // A shorter-lived event cannot expire an older long-lived one.
+    let mut h = EventHistory::default();
+    assert!(h.accept(1, Alert::Base, [0, 0], 600, 8));
+    assert!(h.accept(2, Alert::Detected, [0, 0], 400, 6));
+    assert!(h.accept(402, Alert::Detected, [0, 0], 400, 6));
+    assert!(!h.accept(600, Alert::Base, [0, 0], 600, 8));
+    assert!(h.accept(601, Alert::Base, [0, 0], 600, 8));
 }
 #[test]
 fn event_history_wrap_and_timeout() {
@@ -381,4 +423,24 @@ fn event_history_wrap_and_timeout() {
     }
     assert_eq!(h.cycle(t + Duration::from_millis(1599)).unwrap()[0], 8.);
     assert_eq!(h.cycle(t + Duration::from_millis(3199)).unwrap()[0], 8.);
+}
+
+#[test]
+fn offscreen_hit_uses_the_tactical_viewport_and_one_independent_timer() {
+    let mut history = EventHistory::default();
+    let rect = [0., 10., 320., 240.];
+    for (at, interval, position, accepted) in [
+        (0, 150, [0., 10.], false),
+        (1, 150, [319., 239.], false),
+        (2, 0, [320., 240.], false),
+        (3, 150, [320., 239.], true),
+        (3, 150, [40., 0.], false),
+        (152, 150, [160., 241.], false),
+        (153, 150, [-1., 80.], true),
+    ] {
+        assert_eq!(
+            history.accept_offscreen_hit(at, interval, position, rect),
+            accepted
+        );
+    }
 }

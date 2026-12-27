@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Optional same-frame retail canvas evidence using the window's actual draw path.
+use super::alamo::Alamo;
 use super::*;
 use crate::ui_canvas::CanvasConfig;
 use crate::window::hud::{CanvasState, FrameContext, draw_for_frame};
 use crate::window::minimap::Minimap;
-use engine_assets::ArchiveSource;
 
 #[path = "hud_cycle.rs"]
 mod hud_cycle;
@@ -16,98 +16,25 @@ mod menu;
 #[test]
 #[ignore = "requires the local retail YR assets and an offscreen GPU adapter"]
 fn retail_skirmish_pack_canvas_countries() {
-    use crate::app::cncnet;
-
-    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT"));
-    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
-    let source = retail::open_visual_sources(&root).unwrap();
-    let mix = source
-        .read("multimd.mix", 1024 * 1024 * 1024)
-        .unwrap()
-        .unwrap();
-    let map = engine_assets::mix_archive::MixArchive::from_shared(mix)
-        .unwrap()
-        .read("xmp29u2.map", 16 * 1024 * 1024)
-        .unwrap()
-        .expect("The Alamo map in multimd.mix");
-    let layout_path = pack.join("ui-layout.ini");
-    let input = crate::ini::read_bundle(&layout_path, 1024 * 1024).unwrap();
     for (side, name) in [(0, "Allied"), (8, "Soviet"), (9, "Yuri")] {
-        let config = cncnet::parse(
-            &format!("[Settings]\nSide={side}\nBases=Yes\nUnitCount=0\n"),
-            "",
-        )
-        .unwrap();
-        let (_, mut session, art) =
-            cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
-        let host = &mut session.host;
-        let actual_side = host.houses()[PLAYER.0 as usize].side;
-        assert_eq!(actual_side, side);
         let prefix = if side == 0 { "" } else { name };
-        let (mcv_name, ability_name, yard_name) = match side {
-            9 => ("PCV", "DeployYard", "YACNST"),
-            8 => ("SMCV", "DeploySoviet", "NACNST"),
-            _ => ("AMCV", "Deploy", "GACNST"),
-        };
-        let mcv = one(host, PLAYER, mcv_name);
-        let mcv_start = host.sim().position(mcv).unwrap().cell_floor();
-        host.step(&[Command::RequestAbility {
-            house: PLAYER,
-            caster: mcv.into(),
-            ability: host.symbols().ability(ability_name).unwrap(),
-        }])
-        .unwrap();
-        until(host, 20, "MCV deploy", |host| {
-            !collect(host, PLAYER, yard_name).is_empty()
-        });
-        while host.sim().frame() < 90 {
-            host.step(&[]).unwrap();
-        }
-        assert_eq!(host.sim().frame(), 90);
-        let yard = one(host, PLAYER, yard_name);
-        let mut sidebar = WindowSidebar::load(&pack.join("sidebar.ini"), host).unwrap();
-        sidebar.load_cameos(&art.cameo_source().unwrap());
-        let config =
-            CanvasConfig::compile("skirmish-pack/ui-layout.ini", &input, host.symbols()).unwrap();
-        config
-            .validate_context(host.rules(), Some(&sidebar.panel_info()))
-            .unwrap();
-        let mut assets = crate::window::hud::preload(
-            &config,
-            Some(&layout_path),
-            Some(&art.cameo_source().unwrap()),
-        );
-        for node in &config.nodes {
-            if let crate::ui_canvas::Widget::SlotGrid(grid) = &node.widget {
-                let mask = grid.disabled_overlay.as_ref().unwrap();
-                let [SidebarDraw::Texture { rect, clip, .. }] =
-                    &assets.draw(mask, None, [0., 0., 60., 48.], [0., 0., 60., 48.], 1.)[..]
-                else {
-                    panic!("retail disabled mask missing")
-                };
-                assert_eq!(*clip, [0., 0., 60., 48.]);
-                assert!(rect[2] >= 60. && rect[3] >= 48.);
-            }
-        }
-        let mut state = CanvasState::new(config, assets).unwrap();
+
+        let Alamo {
+            ref mut host,
+            side: actual_side,
+            mcv_start,
+            anchor,
+            mut sidebar,
+            mut state,
+            input,
+            mut minimap,
+            camera,
+            art,
+            index,
+            visual_ini,
+        } = Alamo::start(side, |_, _| {});
         let frame = host.snapshot_for(PLAYER, None);
         let selected = BTreeSet::new();
-        let anchor = host.sim().position(yard).unwrap().cell_floor();
-        assert_eq!((anchor.x, anchor.y), (mcv_start.x - 1, mcv_start.y - 1));
-        let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
-        let camera = Camera {
-            center: project_cell(
-                mcv_start.x,
-                mcv_start.y,
-                index.height(mcv_start.x, mcv_start.y),
-            ),
-            size: SCREEN.map(|x| x as f32),
-            zoom: 1.0,
-        };
-        let mut minimap = Minimap::new(host.terrain());
-        minimap.set_rules(host.rules());
-        minimap.set_terrain_art(host.terrain(), &art.terrain, &art.radar);
-        let visual_ini = crate::visuals::VisualConfig::read(pack.join("visuals.ini")).unwrap();
         let (terrain, visuals, display_sprites) =
             super::canvas_world::prepare(host, &frame, &art, &index, &visual_ini);
         let fog_view = frame.fog.as_ref().expect("pack observer fog");
@@ -360,6 +287,10 @@ fn retail_skirmish_pack_canvas_countries() {
         for node_name in [
             "Group1",
             "Group2",
+            "Group3",
+            "AttackMove",
+            "Stop",
+            "Cheer",
             "SelectType",
             "Deploy",
             "Guard",
@@ -445,7 +376,20 @@ fn retail_skirmish_pack_canvas_countries() {
         ]
         .map(|role| format!("{name}{role}"));
         let command = [
-            "Rail", "Tiles", "CapLeft", "CapRight", "Group1", "Group2", "Select", "Deploy", "Guard",
+            "Rail",
+            "Tiles",
+            "CapLeft",
+            "CapRight",
+            "Group1",
+            "Group2",
+            "Group3",
+            "Select",
+            "Deploy",
+            "Guard",
+            "AttackMove",
+            "Stop",
+            "Planning",
+            "Cheer",
         ]
         .map(|role| format!("{prefix}Command{role}"));
         for key in themed.into_iter().chain(command) {
@@ -583,6 +527,10 @@ fn retail_skirmish_pack_canvas_countries() {
         for (node_name, image_name) in [
             ("Group1", "CommandGroup1"),
             ("Group2", "CommandGroup2"),
+            ("Group3", "CommandGroup3"),
+            ("AttackMove", "CommandAttackMove"),
+            ("Stop", "CommandStop"),
+            ("Cheer", "CommandCheer"),
             ("SelectType", "CommandSelect"),
             ("Deploy", "CommandDeploy"),
             ("Guard", "CommandGuard"),

@@ -64,8 +64,13 @@ impl crate::operation_store::CastStore {
                 h.u32(selection.cell.y as u32);
                 hash_target(h, selection.public);
             }
-            if let Some((cell, owner)) = s.approach {
-                h.u8(2);
+            if let Some(Approach {
+                goal: cell,
+                owner,
+                entering,
+            }) = s.approach
+            {
+                h.u8(if entering { 3 } else { 2 });
                 h.u32(cell.x as u32);
                 h.u32(cell.y as u32);
                 h.u32(owner.0);

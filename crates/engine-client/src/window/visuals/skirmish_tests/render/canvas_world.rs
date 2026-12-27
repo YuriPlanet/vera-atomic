@@ -13,7 +13,7 @@ use crate::{
 };
 use engine_render_proto::RenderFramePacket;
 
-pub(super) fn prepare(
+pub(super) fn scene(
     host: &SessionHost,
     frame: &RenderFramePacket,
     art: &RetailArt,
@@ -65,6 +65,17 @@ pub(super) fn prepare(
         "map lighting must reach world sprites"
     );
 
+    (terrain, visuals, sprites)
+}
+
+pub(super) fn prepare(
+    host: &SessionHost,
+    frame: &RenderFramePacket,
+    art: &RetailArt,
+    index: &TerrainIndex,
+    text: &str,
+) -> (StaticGeometry, SceneVisuals, SpriteScene) {
+    let (terrain, visuals, sprites) = scene(host, frame, art, index, text);
     if frame
         .entities
         .iter()

@@ -70,6 +70,7 @@ pub(crate) struct Capture {
 
 pub(crate) struct CanvasState {
     pub config: CanvasConfig,
+    readouts: crate::ui_canvas::ReadoutPreferences,
     pub assets: CanvasAssets,
     pub layout: Option<Arc<CanvasLayout>>,
     presented: Option<PresentedCanvas>,
@@ -151,6 +152,7 @@ impl CanvasState {
             counts: BTreeMap::new(),
             timers: BTreeMap::new(),
             motion: Default::default(),
+            readouts: Default::default(),
             visible_nodes: BTreeSet::new(),
             queries: Queries::default(),
             session: None,
@@ -225,6 +227,17 @@ impl CanvasState {
             budget_exceeded: self.budget_exceeded,
             degraded,
         });
+    }
+
+    pub fn readouts(&self) -> crate::ui_canvas::ReadoutPreferences {
+        self.readouts
+    }
+    pub fn set_readouts(&mut self, value: crate::ui_canvas::ReadoutPreferences) {
+        if self.readouts != value {
+            self.readouts = value;
+            self.key = None;
+            self.invalidate_presented();
+        }
     }
 
     pub fn invalidate_presented(&mut self) {
@@ -317,7 +330,9 @@ impl CanvasState {
             let Some(node) = self.config.node(id) else {
                 return false;
             };
-            if matches!(&node.widget, Widget::Overlay(_)) && !self.open.contains(&id) {
+            if !self.readouts.allows(&node.widget)
+                || matches!(&node.widget, Widget::Overlay(_)) && !self.open.contains(&id)
+            {
                 return false;
             }
             if node.visible_when.as_ref().is_some_and(|entry| {
@@ -379,6 +394,9 @@ impl CanvasState {
                     return false;
                 }
                 self.config.node(id).is_some_and(|node| {
+                    if matches!(&node.widget, Widget::SlotGrid(grid) if grid.rail.is_some()) {
+                        return layout.hit_slot(id, point).is_some();
+                    }
                     matches!(node.kind, NodeKind::Region(RegionRole::Generic))
                         || matches!(
                             &node.widget,
@@ -478,6 +496,7 @@ impl CanvasState {
             || self.key.is_some_and(|(_, _, who, _)| who != side)
         {
             self.session = Some(host.presentation_identity.clone());
+            self.motion = Default::default();
             self.capture = None;
             self.presented = None;
             self.key = None;
@@ -517,7 +536,7 @@ impl CanvasState {
                 };
                 let shown =
                     !matches!(&node.widget, Widget::Overlay(_)) || self.open.contains(&node.id);
-                if !shown {
+                if !shown || !self.readouts.allows(&node.widget) {
                     continue;
                 }
                 let condition = node.visible_when.as_ref().is_none_or(|entry| {

@@ -21,26 +21,29 @@ impl Sim {
         let base = self.spatial_pose_slot(pose_owner)?;
         let template = self.template_slot(origin)?;
         let def = &self.rules.templates()[template.0 as usize];
-        let flh = if port.is_some() {
-            port.and_then(|seat| {
-                let flh = &def.alternate_flh;
-                (!flh.is_empty()).then(|| flh[usize::from(seat) % flh.len()])
-            })
+        use engine_schema::MuzzleOffset;
+        let offset = if let Some(seat) = port {
+            let ports = &def.alternate_flh;
+            if ports.is_empty() {
+                return Some(base);
+            }
+            MuzzleOffset::Body(ports[usize::from(seat) % ports.len()])
         } else {
-            def.muzzle_flh
+            def.muzzle
         };
-        let Some((forward, left, height)) = flh else {
-            return Some(base);
+        let (dx, dy, height) = match offset {
+            MuzzleOffset::Center => return Some(base),
+            MuzzleOffset::World(xyz) => xyz,
+            MuzzleOffset::Body((forward, left, height)) => {
+                let dir = crate::vector_motion::facing_vector(self.weapon_facing(shooter)?);
+                let term = |distance: i64, component: i64| {
+                    i64::try_from((i128::from(distance) * i128::from(component)) >> 32).ok()
+                };
+                let dx = term(forward, dir.x)?.checked_add(term(left, dir.y)?)?;
+                let dy = term(forward, dir.y)?.checked_sub(term(left, dir.x)?)?;
+                (dx, dy, height)
+            }
         };
-        let facing = self.weapon_facing(shooter)?;
-        let dir = crate::vector_motion::facing_vector(facing);
-        let offset = |distance: i128, component: i64| -> Option<i64> {
-            i64::try_from((distance * i128::from(component)) >> 32).ok()
-        };
-        let dx = offset(i128::from(forward), dir.x)
-            .and_then(|v| v.checked_add(offset(i128::from(left), dir.y)?))?;
-        let dy = offset(i128::from(forward), dir.y)
-            .and_then(|v| v.checked_sub(offset(i128::from(left), dir.x)?))?;
         Some(SpatialPose {
             position: Position {
                 x: SimFixed::from_bits(base.position.x.to_bits().checked_add(dx)?),

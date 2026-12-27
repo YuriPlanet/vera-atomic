@@ -59,6 +59,118 @@ pub(super) fn select_drag(
         .collect()
 }
 
+pub(in crate::window) mod groups;
+
+impl crate::window::App {
+    pub(super) fn finish_pick(&mut self, camera: Camera, start: [f32; 2], by_type: bool) {
+        use super::{LOCAL_HOUSE, ordinary_click, select_visible_excluding};
+        let click = (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0;
+        let mut select_type = by_type;
+        if click && !by_type {
+            let picked = self.pick_entity(&camera);
+            if self.right_click_orders
+                && !self.shift
+                && !self.control
+                && !self.alt
+                && self.patrol.is_none()
+                && let Some(entity) =
+                    picked.filter(|&id| self.session.host.sim().owner(id) == Some(LOCAL_HOUSE))
+            {
+                let handle = Handle(entity.to_wire());
+                select_type = self
+                    .controls
+                    .double_click(handle, std::time::Instant::now());
+            } else {
+                self.controls.last_click = None;
+            }
+            let route = ordinary_click(
+                self.right_click_orders,
+                false,
+                self.shift,
+                picked.is_some(),
+                self.patrol.is_some(),
+            );
+            if !select_type && self.apply_ordinary_order(&camera, route, picked) {
+                return;
+            }
+        }
+        let mut found = if click {
+            select_visible_excluding(
+                &camera,
+                &self.terrain_index,
+                &self.display_frame.entities,
+                &self.display_sprites,
+                self.visuals.hidden_entities(),
+                start,
+                self.cursor,
+            )
+        } else if let Some(layout) = self.hud_layout() {
+            select_drag(
+                &camera,
+                &self.display_frame.entities,
+                &self.display_sprites,
+                self.visuals.hidden_entities(),
+                layout.tactical,
+                start,
+                self.cursor,
+            )
+        } else {
+            BTreeSet::new()
+        };
+        if !click {
+            self.selection_view().filter_box(&mut found);
+        }
+        if select_type {
+            found = self.expand_types(&camera, &found, false);
+            if !click {
+                self.selection_view().filter_box(&mut found);
+            }
+        }
+        // Foreign inspections are presentation-only. Never put the handle
+        // in the command selection, type expansion, groups or voice routing.
+        self.controls.tactical.examined = self
+            .visuals
+            .config()
+            .and_then(|c| c.tactical.as_ref())
+            .filter(|s| s.inspect_ranges && click && !select_type && !self.shift)
+            .and_then(|style| {
+                self.frame.entities.iter().find(|e| {
+                    found.contains(&e.handle)
+                        && !e.identity.controlled_by(LOCAL_HOUSE.0)
+                        && e.identity.identified()
+                        && super::tactical::disclosed(&self.frame, e)
+                        && style.rings.contains_key(&e.template_id)
+                })
+            })
+            .map(Entity::observed_key);
+        let previous_selection = self.selected.clone();
+        self.controls.navigation = Default::default();
+        if !self.shift {
+            self.selected.clear();
+        }
+        let local: BTreeSet<_> = self
+            .frame
+            .entities
+            .iter()
+            .filter(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
+            .map(|entity| entity.handle)
+            .collect();
+        for handle in found.into_iter().filter(|handle| local.contains(handle)) {
+            if self.shift && click && !select_type && self.selected.remove(&handle) {
+                continue;
+            }
+            self.selected.insert(handle);
+        }
+        if !self.selected.is_empty() {
+            if self.selected != previous_selection {
+                self.queue_selection_voice();
+            } else {
+                self.controls.tactical.confirm(self.frame.frame);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,7 +185,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,

@@ -50,6 +50,8 @@ struct Edge {
 
 pub(crate) struct FogState {
     bounds: CellBounds,
+    pub(crate) watch_dirty: Option<crate::storage::ScopedTags>,
+    pub(crate) watch_all: bool,
     houses: usize,
     explored: Vec<u32>,
     visible: Vec<u32>,
@@ -72,6 +74,15 @@ pub(crate) struct FogState {
 }
 
 impl FogState {
+    // Reuse the per-house coverage counters, including overlap and last-source removal.
+    fn recipients(&self, house: HouseId, public: bool) -> std::ops::Range<u32> {
+        if public {
+            0..self.houses as u32
+        } else {
+            house.0..house.0 + 1
+        }
+    }
+
     pub(crate) fn new(bounds: CellBounds, houses: usize, mode: FogMode) -> Option<Self> {
         let len = bounds.len();
         let count_len = len.checked_mul(houses)?;
@@ -100,6 +111,8 @@ impl FogState {
             houses,
             explored,
             visible,
+            watch_dirty: None,
+            watch_all: false,
             counts,
             map_sight_sources: vec![0; crate::MAX_ENTITIES],
             map_sight_counts: vec![0; houses],
@@ -118,6 +131,9 @@ impl FogState {
         })
     }
 
+    pub(crate) fn watch_changes(&mut self) {
+        self.watch_dirty = Some(crate::storage::ScopedTags::default());
+    }
     fn ensure_offsets(&mut self, radius: u16) {
         self.offsets[usize::from(radius)].get_or_insert_with(|| {
             let r = i32::from(radius);
@@ -164,6 +180,11 @@ impl FogState {
             *count = count.checked_add(1).expect("bounded sight contributions");
         } else {
             *count = count.checked_sub(1).expect("balanced sight contributions");
+        }
+        if (*count == 0 || (*count == 1 && delta > 0))
+            && let Some(dirty) = &mut self.watch_dirty
+        {
+            crate::watch::dirty_page(dirty, self.bounds, index);
         }
         if *count == 0 {
             self.visible[index] &= !bit;
@@ -240,6 +261,7 @@ impl FogState {
     }
 
     fn set_sight_bit(&mut self, house: u32, delta: i8) {
+        self.watch_all |= self.watch_dirty.is_some();
         let count = &mut self.map_sight_counts[house as usize];
         if delta > 0 {
             *count = count.checked_add(1).expect("bounded map sight sources");
@@ -266,6 +288,9 @@ impl FogState {
             let Some(index) = self.bounds.index(CellCoord { x, y }).map(|i| i.as_usize()) else {
                 continue;
             };
+            if let Some(dirty) = &mut self.watch_dirty {
+                crate::watch::dirty_page(dirty, self.bounds, index);
+            }
             for house in 0..houses as u32 {
                 let bit = 1_u32 << house;
                 if mask & bit == 0 {
@@ -408,6 +433,7 @@ impl FogState {
     }
 
     pub(crate) fn refresh_alliances(&mut self, setups: &[crate::HouseSetup]) {
+        self.watch_all |= self.watch_dirty.is_some();
         self.allied_masks = [0; 32];
         for (i, own) in setups.iter().enumerate() {
             self.allied_masks[i] = setups.iter().enumerate().fold(0, |mask, (j, other)| {
@@ -519,6 +545,9 @@ impl Sim {
         )
     }
     pub(crate) fn fog_refresh_alliances(&mut self) {
+        if let Some(w) = &mut self.watches {
+            w.recheck_sight()
+        }
         if let Some(fog) = &mut self.fog {
             fog.refresh_alliances(&self.house_setup);
         }
@@ -554,12 +583,15 @@ impl Sim {
         let Some(fog) = &mut self.fog else {
             return;
         };
-        let radius = self.rules.templates()[template.0 as usize].vision_radius;
+        let source = &self.rules.templates()[template.0 as usize];
+        let radius = source.vision_radius;
         if radius != 0 {
             if let Some(probe) = fog.probe {
                 probe(crate::FogOperation::Sight, true);
             }
-            fog.change(house.0, cell, radius, if add { 1 } else { -1 }, add);
+            for player in fog.recipients(house, source.public_sight) {
+                fog.change(player, cell, radius, if add { 1 } else { -1 }, add);
+            }
             if let Some(probe) = fog.probe {
                 probe(crate::FogOperation::Sight, false);
             }
@@ -615,12 +647,15 @@ impl Sim {
         let Some(fog) = &mut self.fog else {
             return;
         };
-        let radius = self.rules.templates()[template.0 as usize].vision_radius;
+        let source = &self.rules.templates()[template.0 as usize];
+        let radius = source.vision_radius;
         if radius != 0 {
             if let Some(probe) = fog.probe {
                 probe(crate::FogOperation::MoveSight, true);
             }
-            fog.move_sight(house.0, old, new, radius);
+            for player in fog.recipients(house, source.public_sight) {
+                fog.move_sight(player, old, new, radius);
+            }
             if let Some(probe) = fog.probe {
                 probe(crate::FogOperation::MoveSight, false);
             }

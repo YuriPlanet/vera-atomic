@@ -5,84 +5,50 @@
 use engine_assets::{ArchiveSource, DirectorySource, SharedBytes, mix_archive::MixArchive};
 use engine_map::{MapError, retail::LoadedMap};
 use engine_render_proto::terrain_art::TerrainArt;
-use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod art;
+mod catalog;
 mod config;
+#[cfg(test)]
+pub(crate) mod fixtures;
+mod manifest;
+#[cfg(test)]
+mod mount_tests;
 #[cfg(test)]
 mod overlay_tests;
 mod terrain_shadows;
+pub use catalog::ArchiveUsage;
 use config::{ART_ARCHIVES, CHILD_ARCHIVES, OUTER_ARCHIVES, PATCH_ARCHIVES};
 pub use terrain_shadows::TerrainShadows;
 
 struct Sources {
+    root: PathBuf,
     loose: DirectorySource,
     archives: Vec<MixArchive>,
     art_archives: Vec<MixArchive>,
     outer_count: usize,
 }
 
-/// A shared source stack; loose files are still read afresh on each lookup.
+/// Installed data and one immutable presentation assembly, shared by consumers.
 #[derive(Clone)]
 pub struct RetailSources {
     base: Arc<Sources>,
-    pack: Option<Arc<DirectorySource>>,
-    cameos: Arc<OnceLock<Arc<Vec<MixArchive>>>>,
+    catalog: Arc<catalog::Catalog>,
 }
 
 impl RetailSources {
     fn new(base: Sources) -> Self {
         Self {
             base: Arc::new(base),
-            pack: None,
-            cameos: Arc::new(OnceLock::new()),
+            catalog: Arc::default(),
         }
-    }
-
-    /// Loose presentation assets take precedence after the map has been imported.
-    pub fn mount_pack(&mut self, root: &Path) -> Result<(), engine_assets::AssetError> {
-        let path = root.join("assets");
-        self.pack = if path.try_exists()? {
-            Some(Arc::new(DirectorySource::open(path)?))
-        } else {
-            None
-        };
-        Ok(())
-    }
-
-    pub fn cameo_source(&self) -> Result<CameoSources, MapError> {
-        let archives = if let Some(archives) = self.cameos.get() {
-            archives.clone()
-        } else {
-            let archives = Arc::new(self.base.cameo_archives()?);
-            let _ = self.cameos.set(archives.clone());
-            self.cameos.get().cloned().unwrap_or(archives)
-        };
-        Ok(CameoSources {
-            base: self.clone(),
-            archives,
-        })
-    }
-}
-
-impl ArchiveSource for RetailSources {
-    fn read(
-        &self,
-        name: &str,
-        max: usize,
-    ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
-        if let Some(pack) = &self.pack
-            && let Some(asset) = pack.read(name, max)?
-        {
-            return Ok(Some(asset));
-        }
-        self.base.read(name, max)
     }
 }
 
 pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
-    source_stack(asset_dir)
+    source_stack(asset_dir).map(RetailSources::new)
 }
 
 pub struct RetailArt {
@@ -97,6 +63,11 @@ pub struct RetailArt {
 }
 
 impl RetailArt {
+    /// Apply presentation overrides only after map construction has finished.
+    pub fn mount_pack(&mut self, root: &Path) -> Result<(), engine_assets::AssetError> {
+        self.sources.mount_pack(root)
+    }
+
     pub fn source(&self) -> &impl ArchiveSource {
         &self.sources
     }
@@ -110,70 +81,12 @@ impl RetailArt {
         self.sources.cameo_source()
     }
 }
-impl ArchiveSource for Sources {
-    fn read(
-        &self,
-        name: &str,
-        max: usize,
-    ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
-        if let Some(v) = self.loose.read(name, max)? {
-            return Ok(Some(v));
-        }
-        for archive in self.archives.iter().chain(&self.art_archives) {
-            if let Some(v) = archive.read(name, max)? {
-                return Ok(Some(v));
-            }
-        }
-        Ok(None)
-    }
-}
-
 pub struct CameoSources {
     base: RetailSources,
-    archives: Arc<Vec<MixArchive>>,
+    archives: Arc<Vec<Arc<MixArchive>>>,
 }
-impl ArchiveSource for CameoSources {
-    fn read(
-        &self,
-        name: &str,
-        max: usize,
-    ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
-        if let Some(value) = self.base.read(name, max)? {
-            return Ok(Some(value));
-        }
-        for archive in self.archives.iter() {
-            if let Some(value) = archive.read(name, max)? {
-                return Ok(Some(value));
-            }
-        }
-        Ok(None)
-    }
-}
-impl Sources {
-    fn cameo_archives(&self) -> Result<Vec<MixArchive>, MapError> {
-        let mut result = Vec::new();
-        for (parent_name, child_name) in
-            [("langmd.mix", "cameomd.mix"), ("language.mix", "cameo.mix")]
-        {
-            let parent = self
-                .loose
-                .read(parent_name, 1024 * 1024 * 1024)
-                .map_err(|error| err(parent_name, "source", error.to_string()))?
-                .map(|bytes| {
-                    MixArchive::from_shared(bytes)
-                        .map_err(|error| err(parent_name, "MIX", error.to_string()))
-                })
-                .transpose()?;
-            if let Some(child) = child_archive(&self.loose, parent.as_slice(), child_name)? {
-                result.push(child);
-            }
-            if let Some(parent) = parent {
-                result.push(parent);
-            }
-        }
-        Ok(result)
-    }
 
+impl Sources {
     fn extend_for_art(&mut self) -> Result<(), MapError> {
         let outer = &self.archives[self.archives.len() - self.outer_count..];
         let mut extra = Vec::new();
@@ -226,8 +139,9 @@ fn child_archive(
     Ok(None)
 }
 fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
-    let loose =
-        DirectorySource::open(root).map_err(|e| err("asset directory", "source", e.to_string()))?;
+    let root = root.as_ref().to_path_buf();
+    let loose = DirectorySource::open(&root)
+        .map_err(|e| err("asset directory", "source", e.to_string()))?;
     let mut outer = Vec::new();
     for &name in OUTER_ARCHIVES {
         let bytes = need(&loose, name, 1024 * 1024 * 1024)?;
@@ -235,7 +149,7 @@ fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
     }
     let mut archives = Vec::new();
     // The shipped YR patch overrides entries from the base archives; loose
-    // files remain first. Other mod archive precedence is outside M1.
+    // files remain first. Explicit presentation layers are assembled separately.
     for &name in PATCH_ARCHIVES {
         if let Some(patch) = loose
             .read(name, 1024 * 1024 * 1024)
@@ -253,6 +167,7 @@ fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
     let outer_count = outer.len();
     archives.extend(outer);
     Ok(Sources {
+        root,
         loose,
         archives,
         art_archives: Vec::new(),

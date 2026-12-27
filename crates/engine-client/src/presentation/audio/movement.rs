@@ -16,7 +16,7 @@ const MOVE_SEQUENCE_BASE: u32 = u32::MAX / 4;
 pub(crate) struct MovementAudio {
     observer: Option<u32>,
     frame: Option<u64>,
-    moving: HashMap<Handle, (u64, bool)>,
+    moving: HashMap<Handle, (u64, Option<u64>)>,
 }
 
 #[cfg(test)]
@@ -39,7 +39,7 @@ impl MovementAudio {
         }
         for entity in &frame.entities {
             if entity.teleport_seq.is_some() && config.has_move_start_for(entity.template_id) {
-                self.moving.insert(entity.handle, (frame.frame, false));
+                self.moving.insert(entity.handle, (frame.frame, None));
             }
         }
     }
@@ -96,10 +96,12 @@ impl MovementAudio {
                 continue;
             };
             let moved = (prior.x, prior.y) != (entity.x, entity.y);
-            let was_stopped = self
+            let last = self
                 .moving
                 .get(&entity.handle)
-                .is_some_and(|&(frame, moving)| frame == previous.frame && !moving);
+                .filter(|(frame, _)| *frame == previous.frame);
+            let was_stopped =
+                last.is_some_and(|&(_, until)| until.is_none_or(|n| n < previous.frame));
             if moved && was_stopped {
                 let point = Point {
                     x: entity.x,
@@ -116,7 +118,12 @@ impl MovementAudio {
                     output.push(trigger);
                 }
             }
-            self.moving.insert(entity.handle, (current.frame, moved));
+            let until = if moved {
+                Some(config.movement_until(current.frame))
+            } else {
+                last.and_then(|&(_, until)| until)
+            };
+            self.moving.insert(entity.handle, (current.frame, until));
         }
         self.moving.retain(|_, (frame, _)| *frame == current.frame);
         output

@@ -139,9 +139,7 @@ impl Sim {
                 update.pose = update.old;
                 update.body.motion.velocity = Vector3::default();
                 update.body.halted = true;
-                waypoints.head = 0;
-                waypoints.len = 0;
-                waypoints.route = false;
+                waypoints.clear_orders();
             }
             return;
         }
@@ -216,9 +214,7 @@ impl Sim {
             update.body.motion.velocity = Vector3::default();
             update.body.halted = true;
             if let VectorGuidance::Waypoints(ref mut waypoints) = update.body.guidance {
-                waypoints.head = 0;
-                waypoints.len = 0;
-                waypoints.route = false;
+                waypoints.clear_orders();
                 update.pose = update.old;
             }
             if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
@@ -327,7 +323,7 @@ impl Sim {
                                 <= i128::from(profile.lift_rate.max(1))
                     }
                 });
-                if reached {
+                if reached && waypoints.contact.is_none() {
                     waypoints.holding = destination.expect("reached waypoint");
                     waypoints.arrived();
                     // Re-enter once per unsuccessful pass, never once per failed pulse.
@@ -417,7 +413,7 @@ impl Sim {
                 if update.body.resume_on_landing {
                     self.resume_entity_operations(entity);
                 }
-                self.queue_airborne_event(entity, 0, Some(cell));
+                self.queue_landing(entity, landing.node, update.body.order_source, true);
                 if timeout && controlled {
                     self.queue_airborne_event(entity, 2, None);
                 }
@@ -431,7 +427,11 @@ impl Sim {
             }
             update.body.motion.velocity = Vector3::default();
             if !update.body.blocked {
-                self.queue_airborne_event(entity, 1, update.body.landing_cell);
+                let node = update.support.unwrap_or(engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(0),
+                    cell: center,
+                });
+                self.queue_landing(entity, node, update.body.order_source, false);
             }
             update.body.blocked = true;
         }

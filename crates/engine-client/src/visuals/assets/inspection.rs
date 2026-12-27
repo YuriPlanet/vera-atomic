@@ -101,3 +101,83 @@ impl VisualAssets {
         }
     }
 }
+
+#[test]
+#[ignore = "requires installed skirmish assets and optional expansion palettes"]
+fn retail_extension_palette_resolves_seventeen_real_sheets_with_native_fallback() {
+    use engine_schema::{RuleSources, compile_layers};
+    use std::path::Path;
+
+    let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
+    let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
+    let mut source = crate::app::retail::open_visual_sources(Path::new(&root)).unwrap();
+    source.mount_pack(&pack).unwrap();
+    let rules = RuleSources::read(&pack.join("rules.ini")).unwrap();
+    let compiled = compile_layers(&rules.layers().collect::<Vec<_>>()).unwrap();
+    let mut text = VisualConfig::read(pack.join("visuals.ini")).unwrap();
+    text.push('\n');
+    text.push_str(
+        &VisualConfig::read(pack.join("testing/expansion-animations.visuals.ini")).unwrap(),
+    );
+    let config = VisualConfig::compile_for_theater(
+        "v",
+        &text,
+        &compiled.rules,
+        &compiled.symbols,
+        Some("TEMPERATE"),
+    )
+    .unwrap();
+    let mut assets =
+        VisualAssets::load(&config, &source, crate::visuals::AssetLimits::default()).unwrap();
+    let loaded = source.read_with_origin("animts.pal", 768).unwrap();
+    let expected = if loaded.is_some() {
+        "animts.pal"
+    } else {
+        "anim.pal"
+    };
+    let mut images = std::collections::BTreeSet::new();
+    for (i, c) in config.animations.clips.iter().enumerate() {
+        if c.visual.palette != "animts.pal" {
+            continue;
+        }
+        let material = &assets.materials[assets.bindings.material_by_animation[i]
+            .as_ref()
+            .unwrap()
+            .id as usize];
+        assert_eq!(material.palette, expected);
+        let image = material.image.clone();
+        let count = assets.shps[&image].frames.len();
+        assert_eq!(count, c.visual.idle.frames as usize, "{image}");
+        let mut live = 0;
+        for stage in 0..count {
+            let art = assets.animation_frame(&config, i, stage as u64).unwrap();
+            if art
+                .frame
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0)
+            {
+                live += 1;
+            }
+        }
+        assert!(live > 0, "{image}");
+        images.insert(image);
+    }
+    assert_eq!(images.len(), 17);
+    assert_eq!(images.iter().filter(|n| n.starts_with("sqdg_")).count(), 8);
+    for clip in ["ShellImpact", "tstimpct", "IFVImpact"] {
+        let def = config
+            .animations
+            .clips
+            .iter()
+            .find(|v| v.name == clip)
+            .unwrap();
+        assert_eq!(def.visual.depth_bias, 0);
+    }
+    println!(
+        "F16 {expected}: {} sheets, eight weapon directions and nine asset fixtures",
+        images.len()
+    );
+}

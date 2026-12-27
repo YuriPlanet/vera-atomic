@@ -3,6 +3,24 @@
 
 use super::*;
 
+#[path = "field/contact.rs"]
+mod contact;
+
+#[path = "field/fragments.rs"]
+mod fragments;
+
+#[path = "field/clouds.rs"]
+mod clouds;
+
+#[path = "field/delivery.rs"]
+mod delivery;
+
+#[path = "field/acquisition.rs"]
+mod acquisition;
+
+#[path = "field/engagement.rs"]
+mod engagement;
+
 fn test_yard(sim: &mut Sim, s: &Symbols) -> EntityId {
     sim.step(&[spawn(s, PLAYER, "AMCV", 11, 11)]).unwrap();
     let mcv = unit(sim, s, "AMCV");
@@ -171,6 +189,17 @@ fn deployed_guard_and_both_defense_lines_have_real_air_interactions() {
             sim.position(unit(&sim, &s, unit_name)),
             sim.position(victim),
         ];
+        if unit_name == "SHAD" {
+            // CanPassiveAquire=no. A live target still accepts an attack order.
+            tick(&mut sim, 18);
+            assert_eq!(sim.health(victim).unwrap().0, hp);
+            sim.step(&[Command::Attack {
+                house: PLAYER,
+                entities: vec![unit(&sim, &s, unit_name)],
+                target: victim,
+            }])
+            .unwrap();
+        }
         tick(&mut sim, 170);
         assert!(
             sim.health(victim).is_none_or(|(now, _)| now < hp),
@@ -276,7 +305,7 @@ fn one_shot_commands_are_deliberate_and_use_the_same_single_death_payload() {
 #[test]
 fn low_power_and_manual_switch_revoke_only_their_own_factor() {
     use engine_schema::ModifierKind::BuildSpeed;
-    let (mut sim, s) = economy(0, 20000, &[]);
+    let (mut sim, s) = match_with(switchable_factories(), 0, 20000, &[]);
     let yard = test_yard(&mut sim, &s);
     build(&mut sim, &s, yard, "GAPOWR", 15, 10);
     let factory = build(&mut sim, &s, yard, "GAPILE", 11, 15);
@@ -327,7 +356,11 @@ fn low_power_and_manual_switch_revoke_only_their_own_factor() {
 #[test]
 fn work_rates_count_only_installed_active_peers_of_the_same_line() {
     use engine_schema::ModifierKind::BuildSpeed;
-    for input in inputs() {
+    for (index, input) in inputs()
+        .into_iter()
+        .chain([switchable_factories()])
+        .enumerate()
+    {
         let (mut sim, s) = match_with(input, 0, 20000, &[]);
 
         let yard = test_yard(&mut sim, &s);
@@ -342,9 +375,42 @@ fn work_rates_count_only_installed_active_peers_of_the_same_line() {
             assert_eq!(sim.modifier_factor(id, BuildSpeed), Some(5 << 30));
         }
         assert_eq!(sim.modifier_factor(yard, BuildSpeed), Some(1 << 32));
+
+        // A grid deficit affects both production lines. Only the two
+        // barracks share the 1.25 multiplier, so their effective speed is 5/8.
+        let supply = sim
+            .counter(
+                ScopeTarget::House(PLAYER),
+                s.counter("PowerSupply").unwrap(),
+            )
+            .unwrap();
+        let demand = s.counter("PowerDemand").unwrap();
+        let shortfall = supply * 2 - sim.counter(ScopeTarget::House(PLAYER), demand).unwrap();
+        assert!(supply > 0 && shortfall > 0);
+        for (delta, rate) in [(shortfall, 1_i64 << 31), (-shortfall, 1_i64 << 32)] {
+            sim.step(&[Command::AddCounter {
+                target: ScopeTarget::House(PLAYER),
+                counter: demand,
+                delta,
+            }])
+            .unwrap();
+            tick(&mut sim, 16);
+            assert_eq!(sim.modifier_factor(yard, BuildSpeed), Some(rate));
+            for id in [first, second] {
+                assert_eq!(sim.modifier_factor(id, BuildSpeed), Some(rate * 5 / 4));
+            }
+        }
         request(&mut sim, &s, second, "TogglePower");
         tick(&mut sim, 16);
+        if index == 3 {
+            assert_eq!(sim.modifier_factor(second, BuildSpeed), Some(0));
+        } else {
+            // Stock factories reject manual switching. Losing one does revoke its contribution.
+            assert_eq!(sim.modifier_factor(first, BuildSpeed), Some(5 << 30));
+            assert_eq!(sim.modifier_factor(second, BuildSpeed), Some(5 << 30));
+            sim.step(&[Command::Despawn { entity: second }]).unwrap();
+            tick(&mut sim, 16);
+        }
         assert_eq!(sim.modifier_factor(first, BuildSpeed), Some(1 << 32));
-        assert_eq!(sim.modifier_factor(second, BuildSpeed), Some(0));
     }
 }

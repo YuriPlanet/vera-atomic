@@ -267,7 +267,7 @@ impl Impacts {
             let Some((style, point)) = item.light else {
                 continue;
             };
-            let crate::visuals::LightShape::Mask(curve) = style.shape else {
+            let crate::visuals::LightShape::Mask { curve, color } = style.shape else {
                 continue;
             };
             let Some(age) = frame.frame.checked_sub(item.frame) else {
@@ -283,7 +283,7 @@ impl Impacts {
             let center = project(p[0], p[1], p[2]);
             let radius = f32::from(step) * 2.;
             if (0..2).all(|i| center[i] + radius >= min[i] && center[i] - radius < max[i]) {
-                super::light_stamps::pulse(g, p, step - 1);
+                super::light_stamps::colored_pulse(g, p, step - 1, color);
             }
         }
     }

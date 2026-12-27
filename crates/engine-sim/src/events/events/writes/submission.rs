@@ -40,7 +40,7 @@ impl Sim {
                     rule,
                     kind,
                 }),
-                EffectOrigin::Ability(..) | EffectOrigin::Cast(..) => {
+                EffectOrigin::Ability(..) | EffectOrigin::Cast(..) | EffectOrigin::Retirement => {
                     self.reject_ability(AbilityDiagnosticKind::PlacementSkipped(kind));
                 }
             }
@@ -294,6 +294,9 @@ impl Sim {
                 };
                 self.commit_flight(group, house, event, queue);
             }
+            Write::PlacementSignal(_, signal) => {
+                queue.push(placement::placement_signal(write, signal))
+            }
             Write::PlaceEntity(_, cell) => {
                 if let Some((cell, template)) = cell {
                     let SlotTarget::House(house) = write.target else {
@@ -326,13 +329,7 @@ impl Sim {
                     });
                 }
             }
-            Write::Tag(tag, present) => match write.target {
-                SlotTarget::Entity(entity) => self.set_entity_tag(entity.slot, tag, present),
-                SlotTarget::House(id) => {
-                    self.houses[id.0 as usize].tags.set(tag.0 as usize, present)
-                }
-                target => self.set_group_tag(target, tag, present),
-            },
+            Write::Tag(tag, present) => self.commit_tag(write.target, tag, present),
             Write::Counter(id, counter) => {
                 if self.presentation.is_some()
                     && counter.attributable
@@ -491,20 +488,36 @@ impl Sim {
                 self.tile_resources.set_amount(cell, resource, amount, due);
             }
             Write::PreventDeath => self.damage.prevent_death = true,
+            Write::Appearance(value) => {
+                if let SlotTarget::Entity(entity) = write.target
+                    && self.is_alive_slot(entity)
+                {
+                    self.watch_identity_change(entity);
+                    match value {
+                        Some(face) => {
+                            self.entities.appearances.insert(entity.slot, face);
+                        }
+                        None => {
+                            self.entities.appearances.remove(entity.slot);
+                        }
+                    }
+                }
+            }
             Write::LinkEntities(source, child, link) => {
                 if self.is_alive_slot(source) && self.is_alive_slot(child) {
                     self.materialize_data_link(source, child, link);
                 }
             }
             Write::Enqueue(ability, request) => {
-                self.commit_request(write.target, ability, request);
+                self.commit_request(write.target, ability, request, write.event.bucket);
             }
             Write::Move(cell) => {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
                 };
                 if self.accepts_flight_order(entity) {
-                    self.commit_prepared_air_movement(entity, cell);
+                    let source = write.event.entity().filter(|&actor| actor != entity);
+                    self.commit_prepared_air_movement(entity, cell, source);
                 } else {
                     self.commit_prepared_movement(entity, cell);
                 }
@@ -658,6 +671,8 @@ impl Sim {
                         )
                     });
                     let checkpoint = self.transfer_checkpoint(entity);
+                    let carried_statuses =
+                        self.entities.statuses.for_transform(&self.rules, entity);
                     // Preflight rejects children unless Contents is explicit and they all fit.
                     let binding = self.entities.ownership.get(entity.slot).copied();
                     let linked = self.entities.dependents.remove(entity.slot);
@@ -668,6 +683,7 @@ impl Sim {
                         .expect("preflighted birth capacity");
                     self.rekey_owner_links(entity, child, binding, linked);
                     self.spawn_topology_as_with_lease(child, template, pose.position, true, lease);
+                    self.restore_transformed_statuses(child, carried_statuses);
                     if let Some(index) = passengers {
                         self.adopt_passengers(child, index);
                     }
@@ -770,7 +786,7 @@ impl Sim {
                 {
                     let ability = match write.rule {
                         EffectOrigin::Ability(id, _) | EffectOrigin::Cast(_, _, id) => Some(id),
-                        EffectOrigin::Event(_) => None,
+                        EffectOrigin::Event(_) | EffectOrigin::Retirement => None,
                     };
                     self.remove_entity::<TRACE>(entity, false, true, ability);
                 }

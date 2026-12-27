@@ -89,6 +89,82 @@ impl Sim {
         })
     }
 
+    pub const MAX_ROUTE_ACTIVITY_TAGS: usize = 16;
+
+    /// Count owned, on-map providers once across overlapping tags. Bound
+    /// workers contribute to their depot only through their configured link.
+    /// An idle search, an empty recall or a pending placement is not work.
+    pub fn observe_route_activity(
+        &self,
+        observer: HouseId,
+        tags: &[engine_schema::TagId],
+    ) -> Option<(u32, u32)> {
+        if observer.0 as usize >= self.houses.len()
+            || tags.is_empty()
+            || tags.len() > Self::MAX_ROUTE_ACTIVITY_TAGS
+            || tags.iter().any(|id| id.0 as usize >= self.rules.tag_count)
+        {
+            return None;
+        }
+        let mut total = 0;
+        let mut active = 0;
+        for (index, &tag) in tags.iter().enumerate() {
+            for actor in self.tagged_handles(tag) {
+                if self.owner_slot(actor) != Some(observer)
+                    || self.position_slot(actor).is_none()
+                    || self.topology_blueprint_pending(actor)
+                    || tags[..index]
+                        .iter()
+                        .any(|&previous| self.has_tag_slot(SlotTarget::Entity(actor), previous))
+                {
+                    continue;
+                }
+                total += 1;
+                let working = |id: SlotHandle, link: Option<engine_schema::DataLinkId>| {
+                    let Some(task) = self
+                        .gather
+                        .tasks
+                        .get(id.slot as usize)
+                        .and_then(Option::as_ref)
+                    else {
+                        return false;
+                    };
+                    if task.owner != id
+                        || task.house != observer
+                        || self.owner_slot(id) != Some(observer)
+                    {
+                        return false;
+                    }
+                    let Some(cycle) = self
+                        .template_slot(id)
+                        .and_then(|t| self.rules.templates()[t.0 as usize].route_cycle.as_ref())
+                    else {
+                        return false;
+                    };
+                    if link.is_some() && cycle.depot.link != link {
+                        return false;
+                    }
+                    if task.returning {
+                        self.route_carries_load(id, &cycle.counters)
+                    } else {
+                        match task.source {
+                            TaskSource::Resource(_) => task.mine.is_some(),
+                            TaskSource::Entity => task.destination.is_some(),
+                        }
+                    }
+                };
+                if working(actor, None)
+                    || self
+                        .spatial_links(actor)
+                        .any(|(child, link)| working(child, Some(link)))
+                {
+                    active += 1;
+                }
+            }
+        }
+        Some((active, total))
+    }
+
     /// Visible work pose without exposing the resource type, route, or payload amount.
     pub fn route_activity(&self, entity: EntityId) -> Option<(Option<u64>, bool)> {
         let actor = self.registry.get(entity)?;

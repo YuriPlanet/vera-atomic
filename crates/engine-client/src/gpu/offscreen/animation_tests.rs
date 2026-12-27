@@ -32,6 +32,7 @@ fn gpu_animation_opacity_sort_and_depth_are_independent() {
         pick_through: false,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
         frame: Arc::new(
             SpriteFrame::new(

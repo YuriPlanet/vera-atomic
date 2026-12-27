@@ -85,7 +85,7 @@ impl Sample {
             let receiver = Receiver {
                 index: n as usize % self.model.file().limbs.len(),
                 slope: ShadowSlope::from_ramp(Some((n % 17) as u8)),
-                airborne: n % 2 != 0,
+                scale: if n % 2 != 0 { 0.7 } else { 1. },
             };
             for mask in [None, Some(receiver)] {
                 frames.push(self.frame(n, (n != 0).then_some(p), mask));
@@ -199,7 +199,7 @@ pub(crate) fn retail(mut check: impl FnMut(Vec<Arc<SpriteFrame>>)) {
         let receiver = Receiver {
             index: n as usize % model.model.file().limbs.len(),
             slope: ShadowSlope::from_ramp(Some((n % 19) as u8)),
-            airborne: pose.roll != 0,
+            scale: if pose.roll != 0 { 0.7 } else { 1. },
         };
         check(
             [None, Some(receiver)]

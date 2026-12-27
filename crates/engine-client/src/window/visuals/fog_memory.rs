@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Observer-owned frozen building and resource observations.
+use super::state_tints::ObservedTint;
 use crate::sprite::{SpriteInstance, SpriteScene};
 use engine_render_proto::{
     Entity, Handle, RenderFramePacket, ResourceCell,
@@ -32,8 +33,7 @@ struct Building {
     parts: Box<[SpriteInstance]>,
     bytes: usize,
     observed: u64,
-    tint: [f32; 3],
-    brightness: f32,
+    tint: ObservedTint,
 }
 
 #[derive(Default)]
@@ -44,7 +44,7 @@ pub(super) struct Memory {
     buildings: BTreeMap<Handle, Building>,
     resources: BTreeMap<(i32, i32, u32), ResourceCell>,
     bytes: usize,
-    styles: Vec<(usize, [f32; 3], f32)>,
+    styles: Vec<(usize, ObservedTint)>,
 }
 
 impl Memory {
@@ -112,10 +112,13 @@ impl Memory {
             return;
         };
         let cell = [(entity.x >> 32) as i32, (entity.y >> 32) as i32];
+        let Some(house) = entity.identity.known_house() else {
+            return;
+        };
         if entity.blueprint_pending
             || view.get(cell[0], cell[1]) != FogCell::Visible
             || 1_u32
-                .checked_shl(entity.house)
+                .checked_shl(house)
                 .is_none_or(|bit| view.allied_houses & bit != 0)
         {
             return;
@@ -153,14 +156,13 @@ impl Memory {
             Building {
                 info: RememberedBuilding {
                     cell,
-                    house: entity.house,
+                    house,
                     position: body.position,
                 },
                 parts: parts.iter().map(clone_part).collect(),
                 bytes,
                 observed: frame.frame,
-                tint: [1.0; 3],
-                brightness: 1.0,
+                tint: ObservedTint::default(),
             },
         );
         self.bytes += bytes;
@@ -177,7 +179,7 @@ impl Memory {
                     view.get(item.info.cell[0], item.info.cell[1]) == FogCell::Visible
                 })
             {
-                (item.tint, item.brightness) = styles.snapshot(*handle);
+                item.tint = styles.snapshot(*handle);
             }
         }
     }
@@ -193,8 +195,7 @@ impl Memory {
         {
             for part in &item.parts {
                 if !part.frame.darken() {
-                    self.styles
-                        .push((sprites.instances.len(), item.tint, item.brightness));
+                    self.styles.push((sprites.instances.len(), item.tint));
                 }
                 sprites.instances.push(part.clone());
             }
@@ -202,12 +203,9 @@ impl Memory {
     }
 
     pub(super) fn apply_tints(&self, sprites: &mut SpriteScene) {
-        for &(index, tint, brightness) in &self.styles {
+        for &(index, tint) in &self.styles {
             if let Some(sprite) = sprites.instances.get_mut(index) {
-                for (channel, factor) in sprite.tint.iter_mut().zip(tint) {
-                    *channel *= factor;
-                }
-                sprite.lighting[3] = (sprite.lighting[3] * brightness).clamp(0.0, 2.0);
+                tint.apply(sprite);
             }
         }
     }

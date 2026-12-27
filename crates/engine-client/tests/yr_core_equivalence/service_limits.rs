@@ -78,3 +78,100 @@ fn flak_track_loads_five_rejects_the_sixth_and_releases_occupants() {
         assert!(passengers.iter().all(|&id| sim.position(id).is_some()));
     }
 }
+
+#[test]
+fn independent_sortie_waits_for_a_new_owned_airfield_then_rearms_on_all_paths() {
+    for (side, airfield, model) in [(0, "AMRADR", "ORCA"), (1, "GAAIRC", "BEAG")] {
+        let paths = inputs();
+        let s = paths[0].symbols.clone();
+        let mut m = Match {
+            sims: paths.map(|c| match_with(c, side, 10000, &[]).0),
+            frame: 1,
+        };
+        m.sims[0].set_presentation_enabled(true);
+        let command = |id: EntityId, name: &str| Command::RequestAbility {
+            house: PLAYER,
+            caster: id.into(),
+            ability: s.ability(name).unwrap(),
+        };
+        let build = |m: &mut Match, name: &str, x, y| {
+            m.step(&[spawn(&s, PLAYER, name, x, y)]);
+            let id = unit(&m.sims[0], &s, name);
+            m.step(&[command(id, "PlaceBuilding")]);
+            m.place(id);
+            assert_eq!(
+                m.sims[0].is_blueprint_pending(id),
+                Some(false),
+                "{name} {x},{y}: {:?}",
+                m.sims[0].diagnostics()
+            );
+            id
+        };
+        m.step(&[spawn(&s, PLAYER, "GACNST", 10, 10)]);
+        build(&mut m, "GAPOWR", 10, 15);
+        let host = build(&mut m, airfield, 15, 10);
+        let train = format!("Train{model}");
+        m.step(&[command(host, &train)]);
+        m.until(m.frame + 770);
+        let id = unit(&m.sims[0], &s, model);
+        let charge =
+            |m: &Match| m.sims[0].counter(ScopeTarget::Entity(id), s.counter("Payload").unwrap());
+        let hp = m.sims[0].health(id);
+        m.step(&[Command::ForceAttack {
+            house: PLAYER,
+            entities: vec![id],
+            target: AbilityTarget::Cell(CellCoord { x: 19, y: 7 }),
+        }]);
+        for _ in 0..240 {
+            if charge(&m) == Some(0) {
+                break;
+            }
+            m.step(&[]);
+        }
+        assert_eq!(charge(&m), Some(0));
+        m.step(&[Command::Despawn { entity: host }]);
+        let start = m.frame;
+        m.until(start + 300);
+        assert_eq!(m.sims[0].health(id), hp);
+        assert_eq!(charge(&m), Some(0));
+        assert!(m.sims[0].spatial_pose(id).unwrap().z.to_bits() > 0);
+        let replacement = build(&mut m, airfield, 10, 7);
+        assert_ne!(host, replacement);
+        let free = |m: &Match| {
+            m.sims[0]
+                .observe_production_batch_capacity(PLAYER, replacement, s.ability(&train).unwrap())
+                .unwrap()
+        };
+        assert_eq!(m.frame - start, 303);
+        assert_eq!(free(&m), 4);
+        m.step(&[]);
+        assert_eq!(free(&m), 3);
+        for _ in 0..880 {
+            if charge(&m) == Some(1) {
+                break;
+            }
+            m.step(&[]);
+        }
+        let pose = m.sims[0].spatial_pose(id).unwrap();
+        assert_eq!(
+            pose.position.cell_floor(),
+            CellCoord { x: 11, y: 7 },
+            "{model} at {}",
+            m.frame
+        );
+        assert_eq!(pose.z.to_bits(), 0);
+        assert_eq!(charge(&m), Some(1));
+        m.until(m.frame + 30);
+        assert_eq!(
+            m.sims[0].spatial_pose(id),
+            Some(pose),
+            "old attack retriggered"
+        );
+        assert_eq!(charge(&m), Some(1));
+        assert_eq!(free(&m), 3);
+        m.step(&[Command::Despawn {
+            entity: replacement,
+        }]);
+        assert!(!m.sims[0].is_alive(id), "parked {model} lost with site");
+    }
+}

@@ -134,16 +134,16 @@ impl Lighting {
         }
     }
 
-    /// Object-only ExtraLight uses thousandths; aircraft height is above ground
-    /// in cell units and changes by one Level for every two elevation steps.
+    /// ExtraLight uses thousandths. Only the light added for each pair of
+    /// elevation steps above the cell is multiplied by the airborne scale.
     pub fn object_sample(
         self,
         mut sample: LightSample,
         extra: i32,
-        aircraft_height: Option<f32>,
+        airborne: Option<(f32, f32)>,
     ) -> LightSample {
-        let steps = aircraft_height.map_or(0.0, |height| {
-            (height.max(0.0) / (2.0 * 13.0 / 32.0)).floor()
+        let steps = airborne.map_or(0.0, |(height, scale)| {
+            (height.max(0.0) / (2.0 * 13.0 / 32.0)).floor() * scale
         });
         sample.intensity =
             (sample.intensity + extra as f32 / 1000.0 + steps * self.level).clamp(0.0, 2.0);
@@ -171,9 +171,20 @@ mod tests {
         let sample = map.sample([1.0, 0.0], 0, &[lamp]);
         assert!((sample.intensity - 0.7).abs() < 0.00001);
         assert!((sample.tint[0] - 1.1).abs() < 0.00001);
-        let air = map.object_sample(sample, 100, Some(26.0 / 32.0));
+        let air = map.object_sample(sample, 100, Some((26.0 / 32.0, 1.0)));
         assert!((air.intensity - 0.9).abs() < 0.00001);
         assert_eq!(air.tint, sample.tint);
+        for (height, scale, expected) in [
+            (-1., 0.8, 0.8),
+            (25. / 32., 0.8, 0.8),
+            (26. / 32., 0.8, 0.88),
+            (52. / 32., 0.6, 0.92),
+            (100., 2., 2.),
+        ] {
+            let light = map.object_sample(sample, 100, Some((height, scale)));
+            assert!((light.intensity - expected).abs() < 0.00001);
+            assert_eq!(light.tint, sample.tint);
+        }
         assert_eq!(map.sample([2.0, 0.0], 0, &[lamp]).intensity, 0.5);
     }
 

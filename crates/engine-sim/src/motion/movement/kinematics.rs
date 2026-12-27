@@ -257,13 +257,17 @@ impl super::Sim {
         entity: super::SlotHandle,
         (x, y): (i32, i32),
     ) -> bool {
+        let desired = super::straight::facing_components(-i128::from(x), -i128::from(y));
+        self.turn_stationary(entity, desired)
+    }
+
+    pub(crate) fn turn_stationary(&mut self, entity: super::SlotHandle, desired: u16) -> bool {
         if self.movement.active.contains(entity.slot as usize) {
             return false;
         }
         let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
             return false;
         };
-        let desired = super::straight::facing_components(-i128::from(x), -i128::from(y));
         let Some(current) = self.facing_slot(entity) else {
             return false;
         };
@@ -286,6 +290,41 @@ impl super::Sim {
         }
         self.movement.set_facing(entity, next);
         next == desired
+    }
+}
+
+/// The entity can travel to a point and return without transferring a lease.
+/// Reuse normal ground steering and the shared-cell diagonal portal.
+pub(super) fn anchored_step(
+    loco: &engine_schema::LocomotorDef,
+    facing: u16,
+    current: Position,
+    target: Position,
+    speed: i64,
+) -> MotionAction {
+    let from = current.cell_floor();
+    let to = target.cell_floor();
+    let (facing, speed) = if from == to {
+        (facing, speed)
+    } else {
+        let (heading, moving, _) = turn_and_speed(
+            facing,
+            straight::facing(current, target),
+            loco.turn_step(),
+            loco.move_while_turning_angle,
+            speed,
+            loco.corner_speed_factor,
+        );
+        let Some(moving) = moving.filter(|&s| s > 0) else {
+            return MotionAction::Turn(heading);
+        };
+        (heading, moving)
+    };
+    let (position, arrived, _) = subcell_motion::step(current, from, to, target, speed);
+    MotionAction::AnchoredTravel {
+        facing,
+        position,
+        arrived,
     }
 }
 

@@ -522,6 +522,7 @@ async fn render_profile(
     let mut draw_calls = OffscreenDrawCalls {
         opaque_sprites,
         transparent_sprites,
+        dynamic: usize::from(draw::backdrop(geometry).is_some()),
         effects: usize::from(
             !geometry.waves.is_empty()
                 && geometry
@@ -538,6 +539,7 @@ async fn render_profile(
             | Draw::WorldEffect(_)
             | Draw::WorldSurfaceEffect(_) => draw_calls.effects += 1,
             Draw::Dynamic(_) => draw_calls.dynamic += 1,
+            Draw::Backdrop { .. } => {}
             Draw::Texture(_) => draw_calls.textures += 1,
         }
     }

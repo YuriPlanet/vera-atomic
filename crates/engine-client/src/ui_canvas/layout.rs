@@ -67,6 +67,22 @@ impl CanvasLayout {
         side: u32,
         visible: impl Fn(NodeId) -> bool,
     ) -> Option<Self> {
+        Self::resolve_session(config, viewport, side, false, visible)
+    }
+
+    /// A local match never implicitly becomes multiplayer when it gains more houses.
+    pub fn resolve_session(
+        config: &CanvasConfig,
+        viewport: [u32; 2],
+        side: u32,
+        multiplayer: bool,
+        visible: impl Fn(NodeId) -> bool,
+    ) -> Option<Self> {
+        let visible = |id| {
+            visible(id)
+                && (multiplayer
+                    || !matches!(config.node(id).map(|n|&n.widget),Some(Widget::Button(b)) if b.multiplayer_only))
+        };
         let layout = config.layout_for_side(side)?;
         if viewport.contains(&0) || layout.base_size.contains(&0) {
             return None;
@@ -574,7 +590,12 @@ fn slots(
         full_rows: 0,
         last_row_bottom: rect[1] * scale,
     };
-    if grid.columns == 0 || grid.pitch.contains(&0) || grid.cell_size.contains(&0) {
+    // The observer-authorized subset determines a rail's footprint at draw time.
+    if grid.rail.is_some()
+        || grid.columns == 0
+        || grid.pitch.contains(&0)
+        || grid.cell_size.contains(&0)
+    {
         return (Vec::new(), empty);
     }
     let clip = intersect(clip, rect);

@@ -1,12 +1,13 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! J37 real-entry production checks for GASPYSAT, GAOREP, NAINDP and SPY:
-//! denied with zero payment before prerequisites, then produced through real
-//! queues, charged exact prices, and (for satellite) placed and activated.
+//! Live production, shared yard capacity, refunds, and placement on all three inputs.
 
 use super::*;
 use std::collections::BTreeSet;
+
+#[path = "econ_entry/landmarks.rs"]
+mod landmarks;
 
 const PLAYER: HouseId = HouseId(0);
 
@@ -165,6 +166,75 @@ fn place_blueprint_probe(
     }
     m.step(&[Command::Despawn { entity: id }]);
     None
+}
+
+#[test]
+fn two_yards_share_building_capacity_and_return_the_single_active_bill_once() {
+    use engine_sim::{OperationId, ProductionDiagnosticKind};
+
+    let paths = inputs();
+    let s = paths[0].symbols.clone();
+    let ability = s.ability("BuildGAPOWR").unwrap();
+    let manager = paths[0].rules.abilities[ability.0 as usize]
+        .queue_manager
+        .unwrap();
+    let mut m = Match {
+        sims: paths.map(wide_match),
+        frame: 0,
+    };
+    m.step(&[
+        spawn(&s, PLAYER, "GACNST", 8, 8),
+        spawn(&s, PLAYER, "GACNST", 24, 8),
+        Command::AddCounter {
+            target: ScopeTarget::House(PLAYER),
+            counter: s.counter("Money").unwrap(),
+            delta: 10_000,
+        },
+    ]);
+    let yards: Vec<_> = m.sims[0]
+        .entities()
+        .filter(|&id| m.sims[0].template(id) == s.template("GACNST"))
+        .collect();
+    assert_eq!(yards.len(), 2);
+    let order = |n: usize| Command::RequestAbility {
+        house: PLAYER,
+        caster: yards[n % 2].into(),
+        ability,
+    };
+    let opening = cash(&m.sims[0], &s);
+    m.step(&[order(0), order(1), order(2), order(3), order(4)]);
+    m.until(32);
+    let full = m.sims[0].house_production_queue(PLAYER, manager);
+    assert_eq!(full.len(), 4);
+    assert!(full.iter().all(|o| o.ability == ability));
+    assert!(full[0].due_frame.is_some());
+    assert!(full[1..].iter().all(|o| o.due_frame.is_none()));
+    for sim in &m.sims {
+        for &yard in &yards {
+            assert_eq!(
+                sim.observe_production_denial(PLAYER, yard, ability, &mut 16_384),
+                Ok(Some(ProductionDiagnosticKind::QueueFull))
+            );
+        }
+        assert!((1..800).contains(&(opening - cash(sim, &s))));
+    }
+    let cancel = |n: usize| Command::CancelOperation {
+        house: PLAYER,
+        operation: OperationId::HouseProduction {
+            manager,
+            order: full[n].id,
+        },
+    };
+    m.step(&[cancel(3), cancel(2), cancel(1), cancel(0)]);
+    m.step(&[cancel(0)]);
+    for sim in &m.sims {
+        assert!(sim.house_production_queue(PLAYER, manager).is_empty());
+        assert_eq!(cash(sim, &s), opening);
+        assert_eq!(
+            sim.observe_production_batch_capacity(PLAYER, yards[1], ability),
+            Ok(4)
+        );
+    }
 }
 
 #[test]

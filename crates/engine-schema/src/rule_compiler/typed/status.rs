@@ -3,10 +3,21 @@
 
 use super::*;
 
+/// Override an automatic weapon's implicit relation, never an explicit filter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum AutoTargets {
+    Any,
+    Ally,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusPolicy {
     pub cancel_on_move: bool,
-    pub acquire_allies: bool,
+    pub auto_targets: Option<AutoTargets>,
+    /// Refuse new player orders without disabling effect-driven control.
+    pub block_orders: bool,
+    /// Keep the existing expiry and pulse deadlines across entity replacement.
+    pub follow_transform: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

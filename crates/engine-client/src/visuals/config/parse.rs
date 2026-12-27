@@ -129,11 +129,19 @@ impl VisualConfig {
                 }
             }
         }
+        let light_detail = super::alpha::quality(source, &mut sections)?;
         let deaths = super::animations::death_clips(source, &mut sections)?;
         let (beam_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("BeamVisual:"));
-        let beam_styles = super::beam::compile(source, beam_sections, symbols)?;
+        let mut target_tints = Vec::new();
+        let mut beam_styles =
+            super::beam::compile(source, beam_sections, symbols, &mut target_tints)?;
+        if !light_detail.combat {
+            for beam in beam_styles.values_mut() {
+                beam.contact.fill(0);
+            }
+        }
         let (animation_sections, sections): (Vec<_>, Vec<_>) =
             sections.into_iter().partition(|entry| {
                 entry.name.starts_with("Animation:") || entry.name.starts_with("AnimationBinding:")
@@ -155,8 +163,14 @@ impl VisualConfig {
         let (emitter_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("Emitter:"));
-        let emitters =
-            super::emitter::compile(source, emitter_sections, rules, symbols, &animations.clips)?;
+        let emitters = super::emitter::compile(
+            source,
+            emitter_sections,
+            rules,
+            symbols,
+            &animations.clips,
+            light_detail,
+        )?;
         let (mut state_sections, sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|entry| entry.name.starts_with("StateTint:"));
@@ -186,11 +200,14 @@ impl VisualConfig {
             fields: vec![None; rules.cell_fields.len()],
             static_beams: vec![None; rules.templates().len()],
             beam_styles,
+            target_tints,
             beam_bindings: vec![BTreeMap::new(); rules.templates().len()],
             terrain_animation: None,
             environment: Default::default(),
             fog_visual: super::fog::FogVisual::default(),
             damage_flash: true,
+            light_detail,
+            pulse_sizes: BTreeMap::new(),
             alpha_images: BTreeMap::new(),
             state_styles,
             animations,
@@ -213,17 +230,19 @@ impl VisualConfig {
             smudge_art: Vec::new(),
             smudge_catalog: BTreeMap::new(),
             smudge_bindings: vec![None; rules.templates().len()],
-            map_only: vec![false; rules.templates().len()],
+            hidden_body: vec![false; rules.templates().len()],
             cast_shadows: [0, 0],
             map_overlays: BTreeMap::new(),
             meter_colors: vec![None; rules.ui_slots.len()],
             houses: [None; 32],
         };
         for mut entry in sections {
+            result.bind_pulse_sizes(source, &mut entry, rules, symbols)?;
             let section = entry.name.as_str();
             let line = entry.line;
             let fields = &mut entry.fields;
-            if section.starts_with("HealthBar:")
+            if section == "HealthDigits"
+                || section.starts_with("HealthBar:")
                 || section.starts_with("Badge:")
                 || section.starts_with("Pips:")
             {
@@ -253,11 +272,11 @@ impl VisualConfig {
                     .environment
                     .parse(source, entry, symbols, &result.animations.clips)?;
                 continue;
-            } else if let Some(name) = section.strip_prefix("MapOnly:") {
+            } else if let Some(name) = section.strip_prefix("HiddenBody:") {
                 let id = symbols
                     .template(name)
-                    .ok_or_else(|| error(source, section, line, "unknown map template"))?;
-                result.map_only[id.0 as usize] = true;
+                    .ok_or_else(|| error(source, section, line, "unknown hidden template"))?;
+                result.hidden_body[id.0 as usize] = true;
             } else if section == "CastShadows" {
                 for (key, dst) in ["UnitDarkening", "EntranceDarkening"]
                     .into_iter()
@@ -417,7 +436,8 @@ impl VisualConfig {
                 let id = symbols
                     .template(name)
                     .ok_or_else(|| error(source, section, line, "unknown AlphaImage template"))?;
-                let image = super::fog::alpha_image(fields, source, section, line, rules, symbols)?;
+                let image =
+                    super::alpha::alpha_image(fields, source, section, line, rules, symbols)?;
                 result.alpha_images.insert(id.0, image);
             } else if let Some(name) = section.strip_prefix("Illumination:") {
                 let template = symbols
@@ -438,7 +458,11 @@ impl VisualConfig {
                     super::emitter::vector(fields, source, section, "From", [0; 3])?,
                     super::emitter::vector(fields, source, section, "To", [0; 3])?,
                 ];
-                if ends[0] == ends[1] || style.house_color || style.follow {
+                if ends[0] == ends[1]
+                    || style.house_color
+                    || style.follow
+                    || style.target_tint.is_some()
+                {
                     return Err(error(
                         source,
                         section,
@@ -544,7 +568,20 @@ impl VisualConfig {
             }
         }
         for (id, bindings) in result.beam_bindings.iter().enumerate() {
-            for name in bindings.values() {
+            for ((_, binding), name) in bindings {
+                if result
+                    .beam_styles
+                    .get(name)
+                    .is_some_and(|s| s.target_tint.is_some())
+                    && !matches!(binding, super::beam::Binding::Linked(..))
+                {
+                    return Err(error(
+                        source,
+                        "BeamVisual",
+                        0,
+                        format!("target tint on {name} requires LinkedEffect"),
+                    ));
+                }
                 if !result.beam_styles.contains_key(name) {
                     return Err(error(
                         source,
@@ -565,6 +602,16 @@ impl VisualConfig {
                         format!("OnBeam {key} needs a matching beam on its host"),
                     ));
                 }
+            }
+        }
+        for (i, &hidden) in result.hidden_body.iter().enumerate() {
+            if hidden && (result.defs[i].is_some() || result.static_beams[i].is_some()) {
+                return Err(error(
+                    source,
+                    "HiddenBody",
+                    0,
+                    format!("template {i} also declares a visible body"),
+                ));
             }
         }
         let mut groups = BTreeMap::<String, u32>::new();
@@ -648,6 +695,17 @@ impl VisualConfig {
                 }
             }
             if let Some(def) = result.defs[index].as_ref() {
+                if def.turret_spin_per_tick != 0
+                    && (rules.templates()[index].aim.is_some()
+                        || !layers.iter().any(|l| l.turret_facing))
+                {
+                    return Err(error(
+                        source,
+                        &def.template_name,
+                        0,
+                        "TurretSpinPerTick requires turret layers and no gameplay Aim axis",
+                    ));
+                }
                 super::building::check_limit(
                     source,
                     &format!("Visual:{}", def.template_name),

@@ -65,6 +65,7 @@ fn gpu_terrain_and_sprite_apply_independent_intensity_and_tint() {
         pick_through: false,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
     };
     let mut scene = SpriteScene {

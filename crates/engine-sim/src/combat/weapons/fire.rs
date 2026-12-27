@@ -12,6 +12,7 @@ impl Sim {
         stats: &mut crate::FrameStats,
         observer: &mut dyn crate::FrameObserver,
     ) {
+        while self.weapons.first_scan.pop_due(self.frame).is_some() {}
         self.weapons.clear_engaged();
         if self.weapons.active_count == 0 {
             crate::frame_observer::detail::<OBSERVE>(
@@ -44,7 +45,7 @@ impl Sim {
                     self.combat_move_observe(shooter, target)
                 }
                 WeaponObservation::Track(trigger) => {
-                    self.follow_aim(trigger);
+                    self.track_during_reload(trigger);
                 }
                 WeaponObservation::Release(shooter) => self.release_aim(shooter),
             }
@@ -170,6 +171,7 @@ impl Sim {
                         trigger,
                         shot.ability,
                         shot.source_owner,
+                        None,
                         &mut work,
                     )?
                 {
@@ -232,7 +234,7 @@ impl Sim {
             }
             if !immediate {
                 let def = &self.rules.abilities[shot.ability.0 as usize];
-                let ready_now = def.instant_burst();
+                let ready_now = def.instant_operation();
                 if let Some(operation) = self.start_weapon_operation(shot.ability, trigger) {
                     let mut committed = false;
                     if ready_now {

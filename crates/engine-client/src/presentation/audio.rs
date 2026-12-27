@@ -103,18 +103,43 @@ pub enum AudioEvent {
     Select,
     Move,
     MoveStart,
+    /// Changes in actual passenger count on a continuously observed local carrier.
+    PassengerEntered,
+    PassengerExited,
+    /// An actual airborne release with both endpoints publicly identified.
+    PassengerReleased,
+    /// A continuously identified object changed to local ownership.
+    OwnershipGained,
+    /// A local house counter moved from exactly zero to a positive value.
+    CounterPositive(u32),
     MoveLoop,
     Ambient,
     Attack,
+    /// Local voice for an accepted skill or the weapon selected by the order.
+    Order(u32),
+    /// Local announcement on the first effective commit of a player request.
+    Activated(u32),
+    /// Effective commit deliberately declared public by the ability.
+    Broadcast(u32),
+    /// Hostile public site's placement, without revealing a caster or order.
+    Discovered,
+    /// Transitions of a public condition evaluated for the local observer only.
+    ConditionEntered(u32),
+    ConditionExited(u32),
+    Gather,
+    Deliver,
     Building,
     Ready,
     Funds,
     LowPower,
     BaseUnderAttack,
+    AlliedBaseUnderAttack,
+    BaseAlarm,
     Cheer,
     CreditUp,
     CreditDown,
     HarvesterUnderAttack,
+    CombatAlert,
     UnitLost,
     Cloak,
     Decloak,
@@ -133,12 +158,16 @@ pub struct AudioConfig {
     pub(crate) removals: super::RemovalFilter,
     pub(crate) effect_limit: u16,
     pub(crate) sample_cache_mib: u16,
+    pub(crate) move_hold_frames: u16,
+    pub(crate) alert_use_attack: bool,
     pub(crate) eva_queue: u16,
     pub(crate) sounds: Vec<AudioSound>,
     pub(crate) rules: BTreeMap<AudioKey, u32>,
     pub(crate) events: BTreeMap<(AudioEvent, Option<u32>), u32>,
     pub(crate) tag_edges: BTreeMap<(u32, AudioEvent), u32>,
     pub(crate) watched_tags: Vec<u32>,
+    /// Condition ID to repeat interval for the active edge. Zero is edge-only.
+    pub(crate) watches: BTreeMap<u32, u16>,
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
     pub(crate) animation_sounds: BTreeMap<String, (Option<u32>, Option<u32>)>,
@@ -154,12 +183,15 @@ impl Default for AudioConfig {
             removals: Default::default(),
             effect_limit: 32,
             sample_cache_mib: 32,
+            move_hold_frames: 0,
+            alert_use_attack: false,
             eva_queue: 16,
             sounds: Vec::new(),
             rules: BTreeMap::new(),
             events: BTreeMap::new(),
             tag_edges: BTreeMap::new(),
             watched_tags: Vec::new(),
+            watches: BTreeMap::new(),
             power_counter: None,
             power_demand_counter: None,
             animation_sounds: BTreeMap::new(),
@@ -206,12 +238,23 @@ impl AudioConfig {
         !self.tag_edges.is_empty()
     }
 
-    #[cfg(all(feature = "app", any(feature = "window", test)))]
-    pub(crate) fn has_move_start(&self) -> bool {
+    pub(crate) fn has_audio_event(&self, event: AudioEvent) -> bool {
         self.events
-            .range((AudioEvent::MoveStart, None)..=(AudioEvent::MoveStart, Some(u32::MAX)))
+            .range((event, None)..=(event, Some(u32::MAX)))
             .next()
             .is_some()
+    }
+
+    #[cfg(all(feature = "app", any(feature = "window", test)))]
+    /// The last tick still in the same motion episode, even if the unit
+    /// came to a short stop. Losing observer authority always ends it earlier.
+    pub(crate) fn movement_until(&self, frame: u64) -> u64 {
+        frame.saturating_add(u64::from(self.move_hold_frames))
+    }
+
+    #[cfg(all(feature = "app", any(feature = "window", test)))]
+    pub(crate) fn has_move_start(&self) -> bool {
+        self.has_audio_event(AudioEvent::MoveStart)
     }
 
     #[cfg(all(feature = "app", any(feature = "window", test)))]
@@ -229,6 +272,16 @@ impl AudioConfig {
     }
 
     /// Prefer a template-specific binding, then the generic event binding.
+    pub(crate) fn event_binding(
+        &self,
+        event: AudioEvent,
+        template: Option<u32>,
+    ) -> Option<(AudioEvent, Option<u32>)> {
+        [(event, template), (event, None)]
+            .into_iter()
+            .find(|key| self.events.contains_key(key))
+    }
+
     pub fn trigger_ui(
         &self,
         event: AudioEvent,
@@ -249,11 +302,7 @@ impl AudioConfig {
         sequence: u32,
         position: Point,
     ) -> Option<AudioTrigger> {
-        let key = if self.events.contains_key(&(event, template)) {
-            (event, template)
-        } else {
-            (event, None)
-        };
+        let key = self.event_binding(event, template)?;
         let sound = side
             .and_then(|side| {
                 let voices = self.side_voices.get(&key)?;

@@ -11,6 +11,13 @@ type Graph = BTreeMap<Node, Vec<Node>>;
 
 fn graph(t: &TypedTables) -> Graph {
     let mut edges = Graph::new();
+    for (id, event) in t.events.iter().enumerate() {
+        if let super::EventOp::Receipt(origin, _) = event.event {
+            let origin = (Kind::Event, origin.0);
+            edges.entry(origin).or_default();
+            edges.insert((Kind::Event, id as u32), vec![origin]);
+        }
+    }
     for (id, armor) in t.armors.iter().enumerate() {
         edges.insert(
             (Kind::Armor, id as u32),

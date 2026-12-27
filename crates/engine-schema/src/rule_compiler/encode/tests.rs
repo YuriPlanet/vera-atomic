@@ -23,15 +23,19 @@ fn held_ascent_raise_rate_has_explicit_little_endian_layout() {
         rest: 1_i64 << 32,
         pitch: 1_i64 << 32,
         wait: 20,
-        descent: 1_i64 << 32,
+        descent: Descent::Dive(1_i64 << 32),
+        probe: 1_i64 << 31,
         raise_rate: 1_i64 << 24,
     };
     let mut bytes = Vec::new();
     ascent.encode(&mut bytes);
-    assert_eq!(bytes.len(), 42);
+    assert_eq!(bytes.len(), 51);
     assert_eq!(&bytes[..8], &(3_i64 << 32).to_le_bytes());
     assert_eq!(&bytes[24..26], &20_u16.to_le_bytes());
-    assert_eq!(&bytes[34..], &(1_i64 << 24).to_le_bytes());
+    assert_eq!(bytes[26], 0);
+    assert_eq!(&bytes[27..35], &(1_i64 << 32).to_le_bytes());
+    assert_eq!(&bytes[35..43], &(1_i64 << 31).to_le_bytes());
+    assert_eq!(&bytes[43..], &(1_i64 << 24).to_le_bytes());
 }
 
 #[test]
@@ -244,6 +248,8 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
     bytes.clear();
     AbilityDef {
         activation: Activation {
+            public_activation: false,
+            sustain: None,
             subject: AbilitySubject::Entity,
             grant_tag: None,
             dispatch: None,
@@ -346,7 +352,7 @@ fn topology_operations_have_explicit_encodings() {
     EffectOp::EnterContainer(ActorSelector::Self_, ActorSelector::Target).encode(&mut bytes);
     EffectOp::ExitContainer(ActorSelector::Self_, false).encode(&mut bytes);
     EffectOp::AttachEntity(ActorSelector::Child, ActorSelector::Source).encode(&mut bytes);
-    EffectOp::DetachEntity(ActorSelector::Child).encode(&mut bytes);
+    EffectOp::DetachEntity(ActorSelector::Child, false).encode(&mut bytes);
     EffectOp::PlaceBlueprint(ActorSelector::Self_).encode(&mut bytes);
     EffectOp::TransformEntity(
         ActorSelector::Self_,
@@ -546,5 +552,103 @@ fn match_phase_checks_source_and_binary_bounds() {
         let mut bad = bytes.clone();
         bad[pos + index] = value;
         assert!(decode(&bad).is_err());
+    }
+}
+
+#[test]
+fn diplomacy_bounds_and_group_selectors_are_checked_before_play() {
+    let compile = |scope: &str, gate: &str, limit: u32| {
+        crate::compile_ini(
+            "room.ini",
+            &format!(
+                "[Condition:Gate]\nOp=Cond_ValueGT(ActiveCount({scope}),0)\n[Diplomacy]\nChangeCondition={gate}\nMinimumAlliances={limit}\nAutoTargetExemptTag=Known\nAutoTargetLeaseDelay=15\n[Tag:Known]\n"
+            ),
+        )
+    };
+    for (scope, limit) in [("House", 1), ("Side", 32), ("Alliance", 2)] {
+        let c = compile(scope, "Gate", limit).unwrap();
+        let bytes = c.rules.to_bytes();
+        let decode = super::super::decode::decode_tables;
+        let got = decode(&bytes).unwrap();
+        assert_eq!(got.diplomacy, c.rules.diplomacy);
+        let end = bytes.len();
+        for (index, byte) in [
+            (end - 1, 255),
+            (end - 5, 2),
+            (end - 6, 0),
+            (end - 6, 33),
+            (end - 7, 255),
+            (end - 11, 2),
+        ] {
+            let mut bad = bytes.clone();
+            bad[index] = byte;
+            assert!(decode(&bad).is_err(), "{index}");
+        }
+        assert!(decode(&bytes[..end - 1]).is_err());
+    }
+    for (scope, gate, limit) in [
+        ("Global", "Gate", 1),
+        ("House", "Other", 1),
+        ("Side", "Gate", 0),
+        ("Alliance", "Gate", 33),
+    ] {
+        assert!(compile(scope, gate, limit).is_err());
+    }
+    for bad in [
+        "[Diplomacy]\nAutoTargetExemptTag=Unknown\n",
+        "[Diplomacy]\nAutoTargetLeaseDelay=-1\n",
+        "[Diplomacy:A]\nMinimumAlliances=2\n",
+        "[Tag:Old]\n[Entity:X]\nBlueprint=yes\nPlacement.Range=2\nPlacement.ProviderTag=Old\n",
+        "[Tag:Old]\n[Entity:X]\nBlueprint=yes\nPlacement.Range=2\nPlacement.ProviderFilter=Old\n",
+    ] {
+        assert!(crate::compile_ini("bad.ini", bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn public_timer_checks_index_actor_charge_and_provider_in_text_and_bytes() {
+    let text = "[Counter:Stock]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
+        [Entity:Relay]\nCounters=Stock\nAbilities=Launch\nEvents=Charged\n\
+        [Ability:Launch]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Stock(1)\n\
+        Effects=Eff_ResetTimer(Self,Charged,120)\n\
+        [Event:Charged]\nEvent=OnCustomSignal(Charged)\nEffect=Eff_SetCounter(Self,Stock,2)\n\
+        [UiBinding:Display]\nSource=PublicTimer(Launch,1,Stock,Relay)\n";
+    let compile = |ini: &str| crate::compile_ini("clock.ini", ini);
+    let rules = compile(text).unwrap().rules;
+    let house = text
+        .replace("Scope=Entity", "Scope=House")
+        .replace("Counters=Stock\nAbilities=Launch\nEvents=Charged\n", "")
+        .replace("(Self,", "(OwnerHouse,")
+        .replace("Event=OnCustomSignal", "Global=yes\nEvent=OnCustomSignal")
+        .replace(",Stock,Relay)", ",Stock)");
+    let decode = super::super::decode::decode_tables;
+    assert!(decode(&compile(&house).unwrap().rules.to_bytes()).is_ok());
+    for bad in [
+        text.replace(",1,Stock", ",0,Stock"),
+        text.replace(",1,Stock", ",2,Stock"),
+        text.replace(",1,Stock", ",256,Stock"),
+        text.replace("Stock,Relay)", "Stock)"),
+        text.replace("Launch,1,Stock,Relay", "Charged,Stock"),
+        text.replace("Stock,Relay)", "Stock,X)"),
+        text.replace("Events=Charged", ""),
+        text.replace("CostMode=PayOnCast\nCost=Stock(1)\n", ""),
+        format!("{text}VisualSlot=Slot\n[UiSlot:Slot]\n"),
+        house.replace(",Stock)", ",Stock,Relay)"),
+    ] {
+        assert!(compile(&bad).is_err(), "{bad}");
+    }
+    let bytes = rules.to_bytes();
+    assert_eq!(decode(&bytes).unwrap().ui_bindings, rules.ui_bindings);
+    let source = rules.ui_bindings[0].source.unwrap();
+    let mut marker = Vec::new();
+    source.encode(&mut marker);
+    let at = bytes
+        .windows(marker.len())
+        .rposition(|b| b == marker)
+        .unwrap();
+    for (offset, value) in [(1, 255), (5, 0), (5, 2), (6, 255), (10, 2), (11, 255)] {
+        let mut bad = bytes.clone();
+        bad[at + offset] = value;
+        assert!(decode(&bad).is_err(), "{offset}={value}");
     }
 }

@@ -9,14 +9,11 @@ pub(crate) struct ProductionAdmission {
 }
 
 impl Sim {
+    fn lane_by_key(&self, key: QueueKey) -> Option<&Lane> {
+        self.lane(self.production.registry.lookup(key)?)
+    }
     fn lane_length(&self, key: QueueKey) -> usize {
-        self.production
-            .registry
-            .lookup(key)
-            .and_then(|handle| self.production.lanes.get(handle.slot as usize))
-            .and_then(Option::as_ref)
-            .filter(|lane| lane.key == key)
-            .map_or(0, |lane| lane.orders.len())
+        self.lane_by_key(key).map_or(0, |lane| lane.orders.len())
     }
     pub(crate) fn local_queue_free(
         &self,
@@ -27,6 +24,54 @@ impl Sim {
             self.lane_length(QueueKey::Entity(source, id)) + self.retained_places(source, id);
         usize::from(self.rules.queue_managers[id.0 as usize].capacity).saturating_sub(used)
     }
+    fn factory_lane_key(&self, factory: SlotHandle, id: QueueManagerId) -> Option<QueueKey> {
+        match self.rules.queue_managers.get(id.0 as usize)?.scope {
+            Scope::Entity => Some(QueueKey::Entity(factory, id)),
+            Scope::House => Some(QueueKey::House(self.owner_slot(factory)?, id)),
+            _ => None,
+        }
+    }
+
+    /// Production orders require a lane position AND, when using a service pad,
+    /// an unreserved exit. An existing airborne client only needs the latter.
+    /// Exclude a departing site while it is still indexed during teardown.
+    pub(crate) fn unreserved_service_exits(
+        &self,
+        factory: SlotHandle,
+        ability: AbilityId,
+        excluded: Option<SlotHandle>,
+        limit: usize,
+    ) -> usize {
+        let Some(id) = self.rules.abilities[ability.0 as usize].queue_manager else {
+            return 0;
+        };
+        let Some(key) = self.factory_lane_key(factory, id) else {
+            return 0;
+        };
+        let claims = self
+            .lane_by_key(key)
+            .into_iter()
+            .flat_map(|lane| &lane.orders)
+            .filter(|&&handle| {
+                let order = self.operation_store.record(handle);
+                self.rules.abilities[order.ability.0 as usize].uses_exits()
+            })
+            .count();
+        let take = claims + limit;
+        let free = match key {
+            QueueKey::Entity(_, _) => self.service_vacancies(factory, id).take(take).count(),
+            QueueKey::House(house, _) => self
+                .production
+                .house_factories
+                .candidates(house, ability)
+                .filter(|&host| Some(host) != excluded)
+                .flat_map(|host| self.service_vacancies(host, id))
+                .take(take)
+                .count(),
+        };
+        free.saturating_sub(claims)
+    }
+
     pub(crate) fn production_slots(
         &self,
         factory: SlotHandle,
@@ -35,30 +80,20 @@ impl Sim {
         let def = self.rules.abilities.get(ability.0 as usize)?;
         let manager_id = def.queue_manager?;
         let manager = self.rules.queue_managers.get(manager_id.0 as usize)?;
-        let key = match manager.scope {
-            Scope::Entity => QueueKey::Entity(factory, manager_id),
-            Scope::House => QueueKey::House(self.owner_slot(factory)?, manager_id),
-            _ => return None,
-        };
+        let key = self.factory_lane_key(factory, manager_id)?;
         let used = self.lane_length(key);
         let mut capacity = usize::from(manager.capacity);
         if manager.scope == Scope::Entity {
             capacity = capacity.saturating_sub(self.retained_places(factory, manager_id));
         }
-        // Reserved exits have a unique trigger per vacancy. Count only actual
-        // workstations here. A research order can share the lane without a pad.
         if def.uses_exits() && manager.service.is_some_and(|s| s.vacancy_delay.is_none()) {
-            let free = match key {
-                QueueKey::Entity(_, _) => self.service_vacancies(factory, manager_id).count(),
-                QueueKey::House(house, _) => self
-                    .production
-                    .house_factories
-                    .candidates(house, ability)
-                    .flat_map(|host| self.service_vacancies(host, manager_id))
-                    .take(capacity)
-                    .count(),
-            };
-            capacity = capacity.min(free);
+            let free = self.unreserved_service_exits(
+                factory,
+                ability,
+                None,
+                capacity.saturating_sub(used),
+            );
+            capacity = capacity.min(used + free);
         }
         Some((key, used, capacity))
     }

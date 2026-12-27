@@ -1,25 +1,25 @@
-# M10 三大支柱与战略技能分批核验
+# M10 · 三大支柱、空援与战略技能验收
 
-[实施顺序](m10-ability-plan.md) · [原生字段](m10-native-fields.md) · [技能与经济](../manual/05-abilities-and-econ.md) · [路线图](../roadmap.md)
+[里程碑目录](../README.md#里程碑与验收) · [设计与判据](m10-ability-plan.md) · [原生字段](m10-native-fields.md) · [技能与经济](../manual/05-abilities-and-econ.md) · [后续战斗、生产与科技](m10-foundations-plan.md#closeout)
 
 ## 范围
 
-比较基线为 `f5c61ab3`。这里只登记已有实现和定向证据。完整验收仍需逐项对照实施顺序，未列出的专题均未签收。命令从仓库根目录执行，`tests/` 行号以用例名定位。
+这份记录从调查基线 `f5c61ab3` 开始，追踪对象交接、技能调度与战略设施。查单个对象先看[三种空援、六座战略设施和四种普通心控](#strategic-cases)，查边界看[过载、接管与连续帧](#gh-boundaries)。生产入口以[实战名录](../reference/skirmish-pack-roster.md)为准。
+
+各轮测试按当时的规则和输入记录。早期构建的哈希只供追溯，合入 #134 时的回放基准见 [J38](m10-foundations-plan.md#verification)。核弹的落地、核闪和蘑菇云另列[工作区调整](#nuke-timing)，不能用旧图或旧统计证明调整后的画面通过。
 
 ## 按批次看进度
 
-32 步中，A1 至 D4 均有实现或测试，仍有联合场景待验。E 批三项空援已有局部自动化证据，F 批已接入房间开关和铁幕基础功能，E 至 H 尚未整批签收。目标为三项空援、六项战略技能、四类普通心控，当前没有一项具备完整的正常科技取得、成功、失败、再次使用与表现验收记录。本段是早期验收记录。后续生产准入见[实战名录](../reference/skirmish-pack-roster.md)。旧场景验证不能代替这些记录。
-
-| 批次 | 已有证据 | 未验范围 |
+| 批次 | 有独立记录的结果 | 证据边界 |
 | --- | --- | --- |
-| A1–A4 对象与字段 | [三份原生字段表](m10-native-fields.md)、同句柄偏移变形、限额、双矿场与 20,000 槽临时存储复用 | 外吊蓄能、受阻与宿主换代已有专项用例。多人长期负载未测 |
-| B1–B4 结算 | 产物和发射位仲裁、首效锁费、复合费用、储能、短间隔及受阻重试 | 用真实空援实测整队名额与落点争用，归 E2 |
-| C1–C4 玩家与补机 | 玩家直接施法、事件发起、独立计时和撤权、收费与排队补机 | 真实设施、执行来源和库存的端到端交接，补机压力读数 |
-| D1–D4 命令与界面 | 表面、前一步取样、单跳派发、多选回执、两类角标与玩家条件复用 | 多选大规模成本、完整战略按钮、可见拒绝原因和真人反馈 |
-| E1–E4 空援 | 三种授权、整队入场、侦察、投放及退出 | 击落前后已验，撞水、撞桥、末帧竞争与实机表现待验 |
-| F1–F4 战略设施 | 房间开关、供电计时与铁幕三路验证 | 另五设施、公开计时、心控交互、超时空传送、基因突变 |
-| G1–G4 心控 | 现有所有权、关系和技能准入可复用 | 四种普通心控对象、过载、建筑交接、心灵控制器 |
-| H1–H4 综合交付 | 已有通用回归入口 | 核弹、闪电风暴、跨玩家并发、实战整合、性能和全批验收 |
+| [A 对象与字段](#对象层反例) | 同句柄跨格换形、限额、双矿场、外吊蓄能、换代与 20,000 槽临时存储复用 | 预算读数不代表整场耗时 |
+| [B 结算](#费用冷却和重试) | 产物与发射位仲裁、首效锁费、复合费用、储能、短间隔和受阻重试 | 矿场部署与搜矿周期分开验证 |
+| [C 玩家主体](#原生入口与玩家主体)与[按槽补充](#机位补充与空位仲裁) | 无建筑施法、独立计时、撤权、收费与排队补机 | 只对已列授权和补充场景作结论 |
+| [D 命令与界面](#command-tests) | 分层选点、前一步取样、单跳派发、多选回执、两类角标和换局清理 | 未测大规模全选收益 |
+| [E 空援](#air-support) | 三项授权、整队入场、侦察、伞降及击落前后的乘员处理 | 水面、桥面、末帧争用与实机表现待联验 |
+| [F 战略设施](#strategic-cases) | 供电与计时、铁幕、超时空传送、基因突变 | 逐项区分常规科技生产与定向布场 |
+| [G 心控](#gh-boundaries) | 四种普通控制、过载、重复接管、心灵控制器的永久接收 | 已测 50/51 目标与四方争厂，未外推到满负载 |
+| [H 联验](#gh-boundaries) | 核弹与风暴分阶段结算、控制环、闪电与光照切换 | 仍缺全部 13 项从正常科技起步到多轮使用的联合对照、真人与远端规模验收 |
 
 ### 对象层反例
 
@@ -63,7 +63,7 @@
 
 同文件的原传送夹具另复现过同一步骤内的旧命令重放。首次选定 (9,9) 被挡，移走障碍后重放同一份输入，修正前单位从 (4,4) 自动传至 (9,9)。现在只有使用新代次的选择才会生效。每步代次从 0 开始，已消费的手动选择失败时递增，溢出拒绝并结束操作，禁止回绕。纯延期不重开选择。阶段和代次合入同一 32 位哈希字段。跨授权重建与读档仍需和玩家授权生命周期一起验证。回放命令布局已经改变，使用当前构建录制复验，同一命令的逻辑结果不依赖客户端缓存。
 
-## 本轮自审
+## A、B 批五维自审
 
 | 维度 | 已处理的风险与保留的验证边界 |
 | --- | --- |
@@ -93,7 +93,7 @@
 
 ### 验收边界
 
-跨载位交接的后续证据见对象层反例。玩家技能的完整客户端交互和战略实战仍需独立证据。规模流、远端双平台与真人手测尚未执行。
+跨载位交接见[对象层反例](#对象层反例)，玩家技能界面见 [D 批](#command-tests)，设施与实战对象见[分项证据](#strategic-cases)。本批未作远端规模或真人手测结论。
 
 ## 机位补充与空位仲裁
 
@@ -115,7 +115,9 @@
 
 ## C 批串行复验
 
-本机 `test.ps1 -Tier ci` 通过，工作区合计 3,234 项通过。沙盒 10 帧、移动和战斗各 500 帧复验，末帧分别为 `c4f27defa6b6242c`、`c35e51bd4d204445` 和 `2f2c11dfa89c164b`。同一工作区串行构建 Release 窗口客户端、无头程序成功。此处统计截止到 C4。较早的 GPU、零售、字体结果未覆盖全部后续变更。
+本机 `test.ps1 -Tier ci` 通过，工作区合计 3,234 项通过。移动和战斗各 500 帧复验，末帧分别为 `c35e51bd4d204445` 和 `2f2c11dfa89c164b`。同一工作区串行构建 Release 窗口客户端、无头程序成功。此处统计截止到 C4。较早的 GPU、零售、字体结果未覆盖全部后续变更。
+
+<a id="command-tests"></a>
 
 ## D1　明确选点、取样与落点
 
@@ -147,12 +149,6 @@
 
 `D4-reload2` 窗口 HUD 19 项通过。可完整跟踪的玩家条件和玩家技能对照余额、标签及设施是否存在。连续四个空帧和两种分辨率只各求值一次。开关资格、支付、三帧冷却、花完余额和补款均对照新画布，状态哈希不因读取改变。最后一座设施丢失后按钮和资格同时更新。随机条件连续五帧求值五次。缓存命中仍按完整求值的工作量预留预算，分析用尽或条件含未知依赖时重新求值。实体选区在每个逻辑帧重算，尚未证明全选收益。
 
-## E1　空援依据与授权
-
-原版 `rulesmd.ini:241–251,12362,12630,13904–13927,30952–30980,30999–31013` 和词典的 `IsPowered`、`RechargeTime` 条目给出三项独立授权。美国机场 AMRADR 对应 8 名 E1，苏军雷达 NARADR 对应 SPYP。科技机场 CAAIRP 按拥有方使用 6 名 E1、9 名 E2 或 6 名 INIT。`artmd.ini:3464–3517` 定义科技机场为 3×3，活动层与旗帜分别声明。当前实战包的雷达类设施按 `Placed` 变化激活，不能在待放蓝图出生时授予。科技机场需要按地图建筑落位与占领核验。
-
-`ra2-decomp` 的 `src/house.cpp:7395–7525` 依据在场来源更新授权，首次授予会向 `Grant` 传入当前电力不足状态。`src/super.cpp:170–217` 的挂起与首次授予路径不同于后续电力更新。`src/super.cpp:777–875` 按授权类型选择飞机和投放清单。按本项目行为约定，三项均以四分钟即 3,600 帧计时，获得时与途中均不因低电暂停。对应授权和出动验证见下文。
-
 ## D 批五维自审
 
 | 维度 | 核对结果与限制 |
@@ -165,11 +161,19 @@
 
 ## D 批本地门禁
 
-`D4-final` 执行 `test.ps1 -Tier ci` 通过，普通测试合计 3,264 项。包含严格 Clippy、格式、文档链接、依赖与许可、无头隔离和三路规则包逐帧对照 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`。回放按原场景录制复验，`yr-sandbox` 10 帧 `c4f27defa6b6242c`、`movement-lifecycle` 500 帧 `c35e51bd4d204445`、`combat` 500 帧 `2f2c11dfa89c164b`。客户端和仅 `app` 的无头程序 Release 构建均通过。
+`D4-final` 执行 `test.ps1 -Tier ci` 通过，普通测试合计 3,264 项。包含严格 Clippy、格式、文档链接、依赖与许可、无头隔离和三路规则包逐帧对照 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`。回放按原场景录制复验，`movement-lifecycle` 500 帧 `c35e51bd4d204445`、`combat` 500 帧 `2f2c11dfa89c164b`。客户端和仅 `app` 的无头程序 Release 构建均通过。
 
 本次另外单跑 `retail_observer_strip_fixture_is_display_only` 通过。前面批次的 GPU 与零售实测只代表当时的实现。本次没有重跑全套 GPU、零售档、远端规模回放和真人手测。
 
 `D4-inputs-ci` 包含跨帧与换局回归，普通测试 3,268 项通过。`A4-D4-gate` 增加外吊组合对照后重跑 `test.ps1 -Tier ci`，3,269 项通过，三路对照和上述三条回放的末帧保持一致。最后增加的宿主换代用例单独跑完 `m10_3_c2_topology` 与工作区严格 Clippy，没有把它计入 3,269。两份 Release 和零售观察席结果来自较早的 `D4-final`。
+
+<a id="air-support"></a>
+
+## E1　空援依据与授权
+
+原版 `rulesmd.ini:241–251,12362,12630,13904–13927,30952–30980,30999–31013` 和词典的 `IsPowered`、`RechargeTime` 条目给出三项独立授权。美国机场 AMRADR 对应 8 名 E1，苏军雷达 NARADR 对应 SPYP。科技机场 CAAIRP 按拥有方使用 6 名 E1、9 名 E2 或 6 名 INIT。`artmd.ini:3464–3517` 定义科技机场为 3×3，活动层与旗帜分别声明。当前实战包的雷达类设施按 `Placed` 变化激活，不能在待放蓝图出生时授予。科技机场按地图建筑落位。占领、换主和撤权见[实战用例](../../crates/engine-client/tests/yr_core_equivalence/support.rs)。
+
+`ra2-decomp` 的 `src/house.cpp:7395–7525` 依据在场来源更新授权，首次授予会向 `Grant` 传入当前电力不足状态。`src/super.cpp:170–217` 的挂起与首次授予路径不同于后续电力更新。`src/super.cpp:777–875` 按授权类型选择飞机和投放清单。按本项目行为约定，三项均以四分钟即 3,600 帧计时，获得时与途中均不因低电暂停。对应授权和出动验证见下文。
 
 ### E2–E4　整队入场、侦察和投放
 
@@ -177,7 +181,7 @@
 - [独立 INI 回归](../../crates/engine-sim/tests/e2_sortie.rs)覆盖一机八人余 8 位拒绝、余 9 位同帧竞争、已知深水与未知地形、非法编组、飞机移动揭雾、正常离场、连续三趟受阻第四趟成功和五趟受阻离场。核对 `ra2-decomp` 的 `src/aircraft.cpp:647–741,787–825`，`rulesmd.ini` 的 SPYP 与 PDPLANE，`artmd.ini` 的 PARACH。仅已离舱的乘员进入下降阶段。
 - 表现核对 `vera-mod-base` 的 `src/app/input/commands.rs`、`src/app/presentation/sidebar_build.rs` 及 `src/app/presentation/instances/shp.rs`、`overlays.rs`。零售视觉加载通过，SPYP 的 HVA 为 2 帧 4 部件，PDPLANE 为 1 帧 1 部件。已修正侦察机动画帧和影子部件。实际画面、选点交互和击落表现仍待核验。
 
-### F1　房间开关
+## F1　房间开关
 
 `ra2-decomp` 的 `src/rules.cpp:698,1947` 和 `src/init.cpp:551` 用于核对战略武器缺省开启。`[RoomSwitches]` 把 `Bases` 与 `SuperWeapons` 投影为开局全局计数器。`room_switches_apply_without_requiring_crates` 覆盖省略、开启和关闭。三项空援独立于战略开关。仅验证开关不等于已开放战略设施。
 
@@ -186,7 +190,7 @@
 - [整队与投放](../../crates/engine-sim/tests/e2_sortie.rs)分别击落满载与已释放一人的运输机。前者清空机内成员，后者保留伞降者的代际句柄并实际落地。对照 `src/foot.cpp:3883–3919`、`NoParachuteMaxFallRate` 及表现参考 `src/app/presentation/instances/units.rs`。残骸使用独立视觉碎片，落水、桥面与击杀归属联合场景仍待验。
 - 计时器四问。事件可以捕捉停电，预设能组合授权和满充，但无法精确保留任意在途计时器的余量。该能力适用于供电充能、科研和状态提醒。只给已有计时器增加暂停语义，沿用同一到期索引和哈希，没有第二份倒计时。暂停中的重复暂停、恢复和重置见[计时器回归](../../crates/engine-sim/tests/status_and_events/events.rs)。
 - 依据 `rulesmd.ini:13011–13045`、`artmd.ini:2278–2400` 及 `src/super.cpp:249–298,711–743`。待命段使用 `NAIRON_F` 后半段。表现参考 `src/app/presentation/lighting.rs:396–411` 和 `src/sim/superweapon/invulnerability.rs:176–192`。亮度曲线采用规则时钟，省略随机闪烁。
-- [实战回归](../../crates/engine-client/tests/yr_core_equivalence/support.rs)覆盖真实生产、限额、全科技关房、未落位、停电、满充保留、复电、空地再次计时、九格边界和 750 帧到期。明文、挂载预设与剥离运行包分别验证。`src/techno.cpp:9064–9073`、`src/infantry.cpp:3748–3752`、`src/foot.cpp:3867–3878`、`src/building.cpp:8813–8821` 用于核对对象资格。现有生物分支直接移除，尚未等价验证 C4 致死事件、固定状态、附着炸弹和心控。公开计时、释放演出及真人复测仍待完成。
+- [实战回归](../../crates/engine-client/tests/yr_core_equivalence/support.rs)覆盖真实生产、限额、全科技关房、未落位、停电、满充保留、复电、空地再次计时、九格边界和 750 帧到期。明文、挂载预设与剥离运行包分别验证。`src/techno.cpp:9064–9073`、`src/infantry.cpp:3748–3752`、`src/foot.cpp:3867–3878`、`src/building.cpp:8813–8821` 用于核对对象资格。现有生物分支直接移除，尚未等价验证 C4 致死事件、固定状态、附着炸弹和心控。本轮不覆盖公开计时和释放演出的全部场景。后续表现证据见 [G/H 收尾专项](#gh-boundaries)。
 
 ## F3 至 H　遭遇战与可复核边界
 
@@ -198,9 +202,13 @@
 - 预告、区域筛选、打击、延迟和收尾均可由事件组合。已有发射要求实体原点，不能表达玩家在选定表面上空独立投射。`Eff_EmitAt` 只补分层位置、候选及派生预算，适用定点信号、散布场源与独立投射。弹体复用既有向量积分、到达与移除，禁止借此生产受限单位。见[无源投射与同帧争用](../../crates/engine-sim/tests/c1_subject/emission.rs)。
 - 临时控制的热路径只访问相关句柄，分档检查沿用到期计时。过载以来源自伤结算。一次性永久交接即便不改变所属值也清理旧来源，代际复用不得继承关系。规则不识别单位注册名。`YRLease` 封装半径筛选、间隔及替换或容量策略。
 
+<a id="strategic-cases"></a>
+
 ### 分项证据
 
-[空援与六设施用例](../../crates/engine-client/tests/yr_core_equivalence/support.rs)和[控制用例](../../crates/engine-client/tests/yr_core_equivalence/control.rs)按测试名定位。`inputs()` 表示从同一原稿独立生成明文、挂载预设包及剥离运行包。逐项运行相同断言与整场逐帧哈希比较分开统计。`strategic_site` 使用真实建造与付费，实验室和供电用场景夹具建立。控制战斗夹具直接生成战斗双方。另以 `control_roster_requires_real_tech_and_one_prime_per_house` 从 PCV 开局，三路建造电厂、矿场、兵营、重工、雷达与实验室，核对四项科技拒绝、实际生产扣费与尤里 X 限额。
+[空援、铁幕、传送与突变](../../crates/engine-client/tests/yr_core_equivalence/support.rs) · [控制器、风暴与核弹](../../crates/engine-client/tests/yr_core_equivalence/support/strategic.rs) · [普通心控](../../crates/engine-client/tests/yr_core_equivalence/control.rs)
+
+`inputs()` 表示从同一原稿独立生成明文、挂载预设包及剥离运行包。逐项运行相同断言与整场逐帧哈希比较分开统计。`strategic_site` 使用真实建造与付费，实验室和供电用场景夹具建立。控制战斗夹具直接生成战斗双方。另以 `control_roster_requires_real_tech_and_one_prime_per_house` 从 PCV 开局，三路建造电厂、矿场、兵营、重工、雷达与实验室，核对四项科技拒绝、实际生产扣费与尤里 X 限额。
 
 | 对象 | 准入、提交、结算与限制 | 测试定位或待验 |
 | --- | --- | --- |
@@ -210,7 +218,7 @@
 | NAIRON | 关房与限额拒绝，实放后该建筑自身充能 4500，断电/低电/关闭战略暂停并从余量恢复，九格效果 750 | `grid_follows_factory_prerequisites_room_switch_and_one_order_limit`、`installed_source_keeps_its_own_grid_charge_and_pauses_while_offline` |
 | GACSPH | 逐建筑充能 6300，关闭供电时拒绝新施法，二次确认保留相对偏移，受阻者留在原处 | `chrono_preserves_offsets_and_only_moves_available_members_at_confirmation`，`super.cpp:572–679` |
 | YAGNTC | 逐建筑充能 4500，按实际致死弹头转换，原格等待 60 帧 | `mutation_is_tied_to_a_lethal_hit_then_delayed_at_the_original_cell`，`super.cpp:890–923`、`infantry.cpp:389–413`、`anim.cpp:875–907`，GENDEATH 共 60 帧 |
-| YURI | 兵营与探测器，单一来源，归还和免疫，受控基地车不得部署 | `single_controller_returns_a_live_vehicle_and_rejects_immune_units` |
+| YURI | 兵营与探测器，单一来源，归还和免疫，三阵营基地车受控展开后仍占一个控制名额，解除后归还方可收车 | `single_controller_returns_a_live_vehicle_and_rejects_immune_units`、`all_yards_keep_the_lease_on_deploy_and_require_release_before_repack` |
 | YURIPR | 兵营与实验室，限额一，可接管明确许可建筑。接管已结清车厂后旧主支付 700，放行一辆，归还工厂保留已放行产物归属 | `prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone` |
 | YAPSYT | 建造厂与探测器，三目标上限，断电释放，复电重获 | `tower_caps_at_three_and_power_loss_releases_all` |
 | MIND | 重工与实验室，四个目标时实测生命 500→450→400，相邻损伤相隔 60 帧，致死释放 | `overload_follows_actual_links_instead_of_weapon_damage` |
@@ -230,9 +238,28 @@
 ### 联合回归中的修正
 
 - `skirmish::control::both_pulses_exclude_friendlies_and_only_the_strong_one_damages_armor` 首次复现普通震波在载具上造成 250 伤害。缺省倍率会继承，现按 `PsiPulse` 和 `SuperPsiPulse` 明列全部护甲，实际子格距离参与衰减。相同输入下普通为 0，强化为 116，再次立即调用无额外损失。`overload_samples_live_links_at_the_due_frame` 在第 119 帧确认有效关系数，第 120 帧检查 3、6、7、10、11 个目标的存活及释放。另有四目标持续过载直至损失的回归。
+
+<a id="nuke-timing"></a>
+
+#### 核弹时序与工作区调整
+
+区分两份输入。帧号从离开发射井开始计，具体采样以[战略投射断言](../../crates/engine-client/tests/yr_core_equivalence/support/strategic.rs)和[离屏采样用例](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/strategic.rs)为准。
+
+| 对照 | 下落限速（leptons/帧） | 命中 | 核闪开始 | 伤害与辐射 |
+| --- | ---: | ---: | ---: | ---: |
+| #134 合入点 `f767a678` | 10 | +2194 | +2214 | +2214 |
+| [调整后的规则](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)与配套断言 | 25 | +1002 | +1002 | +1022 |
+
+**本次文档复核**。工作区的 `retail_strategic_lighting` 零售离屏用例 1/1 通过，未设置截图导出。另跑[三路输入](../../crates/engine-client/tests/yr_core_equivalence.rs)的 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame`，1,522 帧逐帧一致，末帧 `50d2069922bb513c`。三路证明该命令流的等价性，核弹实际时序看上表对应的专项断言。没有据此更新远端或真人状态。
+
+以下三条记录调整后的设计、原版依据与断言。连帧记录中 `retail_strategic_lighting` 的采样区间对应调整后的时序。历史 `GH-*` 统计对应当时构建。
+
 - 初版投射按连续弧线实现。复核 `bullet.cpp:475–500,1345–1363`、`building.cpp:5120–5163`、`weapon.cpp:176` 与 `artmd.ini:14813–14818,16174–16177` 后，改用两个垂直向量阶段。由初速 10 和每帧加速 1 计算，189 帧累计 19845 leptons，第 190 帧越过 20000。上升到期保留选定表面，向目标格上空 78.125 格投出下落段；下落初速 1 leptons/tick、每帧加 1，上限 25 leptons/tick（对应 NukePayload 的 `Speed=10` 经 `Get_MPHType`/`_Scale_To_256` 换算），812 帧落地，`Lifetime=850` 兜底。原发射偏移高度上界 64 不足，现仅高度允许 ±128，前向、横向、转轴保持 ±64。无新积分器。出弹点按 `PrimaryFirePixelOffset=(0,44)` 的像素换算为 `(+375,+375)` leptons，由 `NAMISL` 的 `Muzzle.FireFLH=375,-375,0` 给出。零售 `NKMSLUP`、`NKMSLDN` 分别为 68×288 的 2 帧与 68×318 的 1 帧。`NUKETO` 仅用于起飞动画。独立夹具另验无建筑授权。
 - NUKE 弹头的附加字段按 `combat.cpp:189–208`、`terrain.cpp:94`、`warhead.cpp:85,172–174` 复核：只有 `WallAbsoluteDestroyer=yes` 产生可观察差距——半径 10 内墙 overlay 走 `Reduce_Wall(-1)` 无条件拆除，而原子弹墙是 300 HP / `Concrete` 实体，只吃 `Verses` 的 8%（爆心至多 48）。现由 `rules/soviet/fields.ini` 的 `YWallAllied/YWallSoviet/YWallYuri`（`GAWALL`/`NAWALL`/`GAFWLL` + `Combatant` 标签）与 `YWallBreak`（`Eff_DealDamage(Target,MaxHP(Target),Warhead=Super)`，经全局 `[Event:AbsoluteDamage]` 置满伤）挂在核弹与核电站殉爆上。`Wood=yes` 对墙被绝对破坏短路，对树由 `Verses Wood(60%)` 等价；`Tiberium=yes` 依赖的 `IsChainReaction` 默认 false 且零售矿 overlay 未开启，实际无行为；`Sparky=no` 仅影响建筑受击电火花。`ReactorBlast` 清墙见 `skirmish_pack_reactor_blast_clears_walls_in_its_blast_radius`。新增段名排在各自类别末尾，已有表项序号不变。
 - 核闪触发按 `bullet.cpp:598–614`、`ion.cpp:600`、`techno.cpp:8636–8667` 复核：原版在 `BulletClass::AI` 的爆炸分支对 `Warhead=="NUKE"` 的子弹判一次，同时做 `NukeFlash` 光照、`RADAREVENT_SUPERWEAPON_ACTIVATED` 与 `NUKEBALL`；`FireDeathWeapon` 直调 `Detonate` 所以殉爆不闪。原子弹侧保持单一 `[Entity:NukeBurst]` 结算入口：`NuclearImpact` 同帧执行 `Eff_EmitAt(Self,NukeBall),Eff_EmitAt(Self,NuclearFlash),Eff_DestroyEntity(Self)`，生成 20 帧 `NUKEBALL` 与 45 tick 核闪；`NukeBallEnd` 再 `Eff_EmitAt(Self,NukeBurst)`；`NukeBurstStart` 的 `OnSpawn` 统一执行伤害搜索、清墙、`AddField` 辐射与 `Eff_EmitAt(Self,NuclearMushroom)`（`nukeanim.shp` 39 帧×2 tick=78 tick）；`ReactorBlast` 不经过 `NukeBurst`，且由 `skirmish_pack_reactor_blast_clears_walls_in_its_blast_radius` 断言无 `NuclearFlash`/`NuclearMushroom` 且 `FlashCount==0`。核弹用例断言落地同帧出现 `NukeBall` 与 `NuclearFlash`、伤害仍延后至 `NUKEBALL` 结束，`NukeFlashPhase` 从 1 计到 45 后归零，`FlashCount` 同期归零，`NuclearMushroom` 持续 78 tick；`[Visual:NuclearMushroom]` 配 `Smudge.Trigger=Emitted`、`Smudge.Art=Crater`、`Width=2`、`Height=2`、`Ticks=0`，在爆点生成 2×2 永久大弹坑；命中同帧经 `Emitted:NukeBall` 播 `NukeIntro`（`snukintr`），爆点经 `Emitted:NuclearMushroom` 播 `NukeExplosion`（`snukexpl`）。核闪以外新增：发射时 `NukeTargetSiren` 经 `[Cue:Emitted:NukeTargetSiren]` 播 `NukeSiren`（`snuksire`，Global），命中时 `Emitted:NukeBall` 触发 `TacticalFeedback.RadarEvent` 脉冲，就绪/发射分别经 `TagEntered:NAMISLReady`/`TagEntered:NukeLaunchedNotice` 播三方 EVA 语音（`ceva/csof/cyur` 003/002）。敌方建井的 `EVA_NuclearSiloDetected`、对象调色板闪白和条件可见的 `PSIWARN` 仍未接。新增 NUKE 投送只需 `Eff_EmitAt(..., NukeBurst)` 一次；`NukeBurst` 作为实体插入按名分配的表，实体表序号随名称顺序变化。
+
+#### 风暴散布与时钟
+
 - 增加上升段模板时，旧散布算法把模板序号当作随机输入，第一个候选由 (33,25) 变为 (33,26)。改成实际格坐标、表面及事件熵后暴露了两个独立周期桶的顺序问题，第 260 帧出现两朵中心云。最终按到期事件交替调度，每次双发先写中心再散布。`weather_has_separate_warning_activity_and_cloud_drain` 比较上述六次生成，逐个五帧采样检查有效中心云数与散布间距。开局固定摘要与这些新增场景的坐标断言分别维护。
 
 ### 五维自审
@@ -256,7 +283,7 @@
 - `GH-final` 首轮零售混合地图在加载 `lobrdb26.des` 时触及累计预算。此时单一外观场景的解码上限为 160 MiB，混排为 224 MiB。该文件是累计超限的触发点，未发现它的 SHP 文件损坏。停止旧构建的剩余零售用例，用新构建重新运行全档。
 - `GH-planes2` 先在原混排上限下复现修复效果。只共享内容完全相同的不可变索引平面，帧偏移、调色板、雷达色独立，单文件解码前仍检查剩余预算。再按约定将两条入口统一为 256 MiB，`GH-256-mixed` 的整表别名、不同头同像素和 `retail_mixed_theater_geometry_and_regions` 均通过。单像素差异仍产生预算开销。该上限只覆盖 SHP 像素索引和 VPL 表字节，不代表总显存或进程峰值。
 - `GH-roster` 99 通过，1 项按默认清单忽略。`GH-residue` 实测核闪消退后爆心残留强度 500，半径 10 的外缘有衰减，第 11 格为零。后续强度降至 400，500 帧后清空。落雷的首个 `StormBolt` 只在开启采集的路径产生一次表现事件。`GH-spot` 复核零售声音和观察过滤。
-- 早期并行重建遇到 Windows 中正在使用的测试程序及 `vera-yr` 文件锁。最终 `GH-post-retail` 整档 CI 退出 0，工作区 3307 项通过。沙盒 10 帧 `c4f27defa6b6242c`，移动与生产 500 帧 `c35e51bd4d204445`，战斗 500 帧 `2f2c11dfa89c164b`，无头录制与复验一致。`GH-256-build` 客户端和无头 Release 均构建通过。日志保留在 `target/m10-abilities/` 下对应子目录。
+- 早期并行重建遇到 Windows 中正在使用的测试程序及 `vera-yr` 文件锁。最终 `GH-post-retail` 整档 CI 退出 0，工作区 3307 项通过。移动与生产 500 帧 `c35e51bd4d204445`，战斗 500 帧 `2f2c11dfa89c164b`，无头录制与复验一致。`GH-256-build` 客户端和无头 Release 均构建通过。日志保留在 `target/m10-abilities/` 下对应子目录。
 - `GH-256-gpu` 60 项 GPU 和 1 项字体通过，`GH-256-retail` 76 + 1 + 1 共 78 项零售测试通过。`retail_generated_packs_start_on_the_alamo` 仍有未绑定单位与建筑的地图导入提示，属于地图内容覆盖边界。解码回归不证明所有原版地图对象都已接入。图形与零售门禁部分并行，耗时不作同机独占性能结论。
 - 此轮未覆盖的过载、接管及画面边界见下方补验。全十三项正常科技起步至多轮施放的逐帧矩阵、远端规模对照及真人手测仍单列。
 
@@ -273,7 +300,7 @@
 
 #### 连续帧与动画调色板
 
-[离屏场景](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/strategic.rs)使用遭遇战包和零售《The Alamo》。设施及供电为受控布场，等待实际 9000 帧充能，通过请求与选点施放。观察包、地形、精灵、控制线和计量条走实际绘制接口。帧号为各自场景相对确认时刻，连续帧以 15 TPS 播放。本机保存无损帧，动图仅供查看，不用量化后的 GIF 判断颜色。
+[离屏场景](../../crates/engine-client/src/window/visuals/skirmish_tests/render/pack_world/strategic.rs)使用遭遇战包和零售《The Alamo》。设施及供电为受控布场，等待实际 9000 帧充能，通过请求与选点施放。观察包、地形、精灵、控制线和计量条走实际绘制接口。帧号为各自场景相对确认时刻，连续帧以 15 TPS 播放。本机保存无损帧，动图仅供查看，不用量化后的 GIF 判断颜色。 表中列出每个场景的取样与判据。核弹相关区间见[工作区调整](#nuke-timing)，其余专项保留各自的采样条件。
 
 | 场景 | 核对点 |
 | --- | --- |
@@ -296,7 +323,7 @@
 
 #### 收尾门禁
 
-`GH-close-ci2` 的 CI 退出 0，全仓通过 3313 项。三套无头复验末帧仍为 `c4f27defa6b6242c`、`c35e51bd4d204445`、`2f2c11dfa89c164b`。`GH-close-style` 严格 Clippy 和格式通过。`GH-review2` 四项新增零售离屏用例及原有编队、军衔、载荷回归共五项通过，保留 31、29、66、75、27 张控制连线、永久接管、过载、天色及闪电专项帧。`GH-close-light` 迷雾遮光、体素高光与瞬态光三项通过。`GH-close-release` 客户端及无头构建通过。无头构建报告仅窗口使用的方法未引用，限定窗口编译后 `GH-headless-final` 无头严格 Clippy 和 Release 复验通过。此轮使用零售与 GPU 专项，未将前次全档结果重复计入。日志和画面均保留在本机。
+以下结果早于 #134。`GH-close-ci2` 的 CI 退出 0，全仓通过 3313 项。两套 500 帧无头复验末帧仍为 `c35e51bd4d204445`、`2f2c11dfa89c164b`。`GH-close-style` 严格 Clippy 和格式通过。`GH-review2` 四项新增零售离屏用例及原有编队、军衔、载荷回归共五项通过，保留 31、29、66、75、27 张控制连线、永久接管、过载、天色及闪电专项帧。`GH-close-light` 迷雾遮光、体素高光与瞬态光三项通过。`GH-close-release` 客户端及无头构建通过。无头构建报告仅窗口使用的方法未引用，限定窗口编译后 `GH-headless-final` 无头严格 Clippy 和 Release 复验通过。此轮使用零售与 GPU 专项，未将前次全档结果重复计入。日志和画面均保留在本机。
 
 ### 世界图层与心灵控制器构图
 

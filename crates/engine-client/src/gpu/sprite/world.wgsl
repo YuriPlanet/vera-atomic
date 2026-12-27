@@ -6,7 +6,7 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var depth_picture: texture_2d<f32>;
 struct OverlayInput { @location(0) rect: vec4<f32>, @location(1) uv: vec4<f32> };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32, @location(7) @interpolate(flat) vertical: vec3<f32>, @location(8) @interpolate(flat) origin: vec3<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) mask_fog: vec4<u32>, @location(7) @interpolate(flat) vertical: vec3<f32>, @location(8) @interpolate(flat) origin: vec3<f32> };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 fn quad_corner(index: u32) -> vec2<bool> {
     let corner = array<u32, 6>(0u, 1u, 2u, 0u, 2u, 3u)[index];
@@ -25,11 +25,12 @@ fn quad_corner(index: u32) -> vec2<bool> {
 struct InstanceInput {
     @location(0) rect: vec4<f32>,
     @location(1) anchor: vec2<f32>,
-    @location(2) fog: vec3<f32>,
+    @location(2) fog: vec2<f32>,
     @location(3) depth_opacity: vec2<f32>,
     @location(4) tint: vec3<f32>,
     @location(5) lighting: vec4<f32>,
     @location(6) vertical: vec3<f32>,
+    @location(7) mask_fog: vec4<u32>,
 };
 @vertex fn vs_instance(v: InstanceInput, @builtin(vertex_index) index: u32) -> Output {
     let corner = quad_corner(index);
@@ -40,12 +41,14 @@ struct InstanceInput {
     o.uv = select(vec2<f32>(0.0), vec2<f32>(1.0), corner);
     o.depth = v.depth_opacity.x;
     o.opacity = clamp(v.depth_opacity.y, 0.0, 1.0);
+    o.mask_fog = v.mask_fog;
     o.tint = clamp(v.tint, vec3<f32>(0.0), vec3<f32>(1.0));
     o.lighting = clamp(v.lighting, vec4<f32>(0.0), vec4<f32>(2.0));
     let dx = (position.x - v.anchor.x) / __HALF_WIDTH__;
     let dy = (position.y - v.anchor.y) / __HALF_HEIGHT__;
-    o.fog_pos = v.fog.xy + vec2<f32>(dx + dy, dy - dx) * 0.5;
-    o.fog_kind = v.fog.z; o.vertical = v.vertical; o.origin = vec3<f32>(v.rect.xy, 1.0);
+    o.fog_pos = v.fog + vec2<f32>(dx + dy, dy - dx) * 0.5;
+    o.vertical = v.vertical;
+    o.origin = vec3<f32>(v.rect.xy, 1.0);
     return o;
 }
 fn sample_sprite(v: Output) -> Fragment {
@@ -74,9 +77,14 @@ fn sample_sprite(v: Output) -> Fragment {
     }
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
-    o.color = vec4<f32>(world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint, o.color.a);
+    var lit = world_light(o.color.rgb, v.lighting.rgb * v.lighting.a) * v.tint;
+    if (any(v.mask_fog.rgb != vec3<u32>(0u))) {
+        let encoded = vec3<u32>(round(encode_rgb(lit) * 255.0));
+        lit = decode_rgb(vec3<f32>(encoded | v.mask_fog.rgb) / 255.0);
+    }
+    o.color = vec4<f32>(lit, o.color.a);
     // Visibility is explicit. An unexplored anchor cannot exempt a whole building.
-    if (v.fog_kind > 0.0) {
+    if (v.mask_fog.w != 0u) {
         o.color = fog_ground(o.color, v.fog_pos, v.position.xy);
     }
     var local = textureLoad(depth_picture, at, 0).r;
@@ -99,7 +107,7 @@ fn sample_sprite(v: Output) -> Fragment {
 @fragment fn fs_darken(v: Output) -> Fragment {
     // A shadow is an observation of its receiving cell, even when its owner
     // remains authorized in unexplored terrain. Never mark the shroud itself.
-    if (fog_uniform.options.x != 0u && v.fog_kind > 0.0 && fog_state(vec2<i32>(floor(v.fog_pos))) == 0u) { discard; }
+    if (fog_uniform.options.x != 0u && v.mask_fog.w != 0u && fog_state(vec2<i32>(floor(v.fog_pos))) == 0u) { discard; }
     var o = sample_sprite(v);
     // White on an sRGB target becomes 0.5 encoded; other values retain
     // a constant linear-light multiplier, so their encoded ratios can differ.

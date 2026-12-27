@@ -297,6 +297,83 @@ impl App {
         true
     }
 
+    pub(crate) fn canvas_rail_key(&mut self, index: Option<u8>) {
+        if self.canvas.presented_modal()
+            || self.canvas.presented_budget_exceeded()
+            || self.canvas.capture.is_some()
+        {
+            return;
+        }
+        let Some((node, slot, point)) = self.canvas.rail_position(index) else {
+            return;
+        };
+        let hit = self
+            .sidebar
+            .as_ref()
+            .and_then(|sidebar| sidebar.presented_grid_hit(node, point, false, &self.selected));
+        self.activate_grid(
+            &Capture {
+                node,
+                slot: Some(slot),
+                button: MouseButton::Left,
+                caster: None,
+                hit,
+                panel: None,
+                start: point,
+            },
+            point,
+        );
+    }
+
+    fn activate_grid(&mut self, capture: &Capture, point: [f32; 2]) {
+        let previous_preview = self.sidebar.as_ref().and_then(|sidebar| sidebar.preview);
+        let commands = if let Some(sidebar) = &mut self.sidebar {
+            let right = capture.button == MouseButton::Right;
+            let current = sidebar.presented_grid_hit(capture.node, point, right, &self.selected);
+            let slot = self
+                .canvas
+                .presented_layout()
+                .and_then(|layout| layout.hit_slot(capture.node, point));
+            if !right && slot == Some(crate::window::sidebar::rail::TOGGLE) && slot == capture.slot
+            {
+                sidebar.toggle_rail();
+                return;
+            }
+            if same_grid_press(capture, current, slot)
+                && let Some(expected) = capture.hit
+                && !conflicts_with_cast(
+                    self.canvas_cast.active(),
+                    expected,
+                    self.session.host.rules(),
+                )
+            {
+                sidebar.fresh_grid_click(
+                    capture.node,
+                    point,
+                    right,
+                    &self.session.host,
+                    &self.selected,
+                    expected,
+                    self.shift,
+                )
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        if self.sidebar.as_ref().and_then(|sidebar| sidebar.preview) != previous_preview {
+            self.target_mode = None;
+            self.tactical_mode = None;
+        }
+        for command in commands {
+            if self.queue_interactive_command(command) {
+                self.target_mode = None;
+                self.tactical_mode = None;
+            }
+        }
+    }
+
     fn canvas_activate(&mut self, capture: Capture, event_loop: &ActiveEventLoop) {
         let Some(node) = self.canvas.config.node(capture.node).cloned() else {
             return;
@@ -369,54 +446,7 @@ impl App {
                     self.group_button(group, true);
                 }
             }
-            Widget::SlotGrid(_) => {
-                let previous_preview = self.sidebar.as_ref().and_then(|sidebar| sidebar.preview);
-                let commands = if let Some(sidebar) = &mut self.sidebar {
-                    let right = capture.button == MouseButton::Right;
-                    let current = sidebar.presented_grid_hit(
-                        capture.node,
-                        self.cursor,
-                        right,
-                        &self.selected,
-                    );
-                    let slot = self
-                        .canvas
-                        .presented_layout()
-                        .and_then(|layout| layout.hit_slot(capture.node, self.cursor));
-                    if same_grid_press(&capture, current, slot)
-                        && let Some(expected) = capture.hit
-                        && !conflicts_with_cast(
-                            self.canvas_cast.active(),
-                            expected,
-                            self.session.host.rules(),
-                        )
-                    {
-                        sidebar.fresh_grid_click(
-                            capture.node,
-                            self.cursor,
-                            right,
-                            &self.session.host,
-                            &self.selected,
-                            expected,
-                            self.shift,
-                        )
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    Vec::new()
-                };
-                if self.sidebar.as_ref().and_then(|sidebar| sidebar.preview) != previous_preview {
-                    self.target_mode = None;
-                    self.tactical_mode = None;
-                }
-                for command in commands {
-                    if self.queue_interactive_command(command) {
-                        self.target_mode = None;
-                        self.tactical_mode = None;
-                    }
-                }
-            }
+            Widget::SlotGrid(_) => self.activate_grid(&capture, self.cursor),
             Widget::PanelTabs(tabs) if capture.button == MouseButton::Left => {
                 if let (Some(sidebar), Some(placed), Some(panel)) = (
                     &mut self.sidebar,

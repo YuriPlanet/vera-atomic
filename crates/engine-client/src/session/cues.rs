@@ -8,7 +8,7 @@ use engine_render_proto::Handle;
 use engine_render_proto::fx::{Cue, CueFrame, CueKind, Point, Pose};
 use engine_sim::{EntityId, Position, PresentationEvent};
 
-fn point(position: Position, z: SimFixed) -> Point {
+pub(super) fn point(position: Position, z: SimFixed) -> Point {
     Point {
         x: position.x.to_bits(),
         y: position.y.to_bits(),
@@ -28,7 +28,11 @@ fn handle(id: EntityId) -> Handle {
     Handle(id.to_wire())
 }
 
-fn cue_kind(event: PresentationEvent) -> CueKind {
+fn cue_kind(
+    event: PresentationEvent,
+    observer: Option<engine_sim::HouseId>,
+    allies: u32,
+) -> CueKind {
     use engine_render_proto::fx::ChargePhase;
     match event {
         PresentationEvent::Assisted {
@@ -122,11 +126,13 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             aim: point(aim, aim_z),
         },
         PresentationEvent::ProjectileArrived {
+            contact_land,
             projectile,
             template,
             pose: projectile_pose,
             target,
         } => CueKind::ProjectileArrived {
+            contact_land,
             projectile: handle(projectile),
             template: template.0,
             pose: pose(projectile_pose),
@@ -161,7 +167,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             new_pose: pose(new_pose),
         },
         PresentationEvent::DamageApplied {
-            environmental,
+            alert_owner,
             entity,
             template,
             pose: place,
@@ -169,12 +175,15 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             previous,
             current,
             maximum,
+            ..
         } => CueKind::DamageApplied {
             entity: handle(entity),
             template: template.0,
             pose: place.map(pose),
             hit: engine_render_proto::fx::Hit {
-                environmental,
+                alerts_owner: alert_owner.is_some() && alert_owner == observer,
+                alerts_ally: alert_owner
+                    .is_some_and(|owner| Some(owner) != observer && allies & (1 << owner.0) != 0),
                 warhead: warhead.map(|id| id.0),
                 previous,
                 current,
@@ -223,7 +232,14 @@ impl SessionHost {
 
     /// Read the most recently committed frame without consuming it.
     pub fn presentation_frame(&self) -> CueFrame {
+        self.presentation_frame_for(None)
+    }
+
+    pub(super) fn presentation_frame_for(&self, observer: Option<engine_sim::HouseId>) -> CueFrame {
         let frame = self.sim.frame();
+        let allies = observer
+            .and_then(|viewer| self.sim.allied_houses_mask(viewer))
+            .unwrap_or(0);
         let cues = self
             .sim
             .presentation_events()
@@ -233,7 +249,7 @@ impl SessionHost {
             .map(|(sequence, event)| Cue {
                 frame,
                 sequence: sequence as u32,
-                kind: cue_kind(event),
+                kind: cue_kind(event, observer, allies),
             })
             .collect();
         CueFrame {
@@ -270,6 +286,7 @@ mod tests {
             layer: engine_sim::Layer::Air,
             ..source_pose
         };
+        let cue_kind = |event| cue_kind(event, None, 0);
         let fire = cue_kind(PresentationEvent::WeaponFired {
             port: Some(3),
             source,
@@ -340,13 +357,14 @@ mod tests {
             }
         ));
         let impact = cue_kind(PresentationEvent::ProjectileArrived {
+            contact_land: Some(3),
             projectile,
             template: TemplateId(5),
             pose: air,
             target: None,
         });
         assert!(
-            matches!(impact, CueKind::ProjectileArrived { target: None, projectile: Handle(id), .. } if id == projectile.to_wire())
+            matches!(impact, CueKind::ProjectileArrived { contact_land: Some(3), target: None, projectile: Handle(id), .. } if id == projectile.to_wire())
         );
         let transformed = cue_kind(PresentationEvent::EntityTransformed {
             old_entity: source,

@@ -151,7 +151,9 @@ pub(super) fn with_ground(
     mut overrides: VoxelOverrides,
     slope: Option<[i16; 2]>,
     rock: Option<[i16; 2]>,
+    height_above_ground: Option<u32>,
 ) -> VoxelOverrides {
+    overrides.height_above_ground = height_above_ground;
     overrides.ground_gradient = slope;
     overrides.body_rock = rock;
     overrides
@@ -171,12 +173,13 @@ pub(super) fn flotation(
         return 0.;
     }
     if let Some(test) = style.condition
-        && frame.observer == Some(entity.house)
+        && let Some(observer) = frame.observer
+        && entity.identity.controlled_by(observer)
         && !host
             .zip(engine_sim::EntityId::from_wire(entity.handle.0))
             .is_some_and(|(h, id)| {
                 h.sim()
-                    .observe_entity_condition(engine_sim::HouseId(entity.house), id, test, &mut 256)
+                    .observe_entity_condition(engine_sim::HouseId(observer), id, test, &mut 256)
                     .unwrap_or(false)
             })
     {
@@ -202,7 +205,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,

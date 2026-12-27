@@ -335,6 +335,7 @@ mod tests {
                         pick_through: true,
                         band: Default::default(),
                         depth_offset: 0.0,
+                        color_mask: [0; 3],
                         ignore_fog: false,
                     }]
                 } else {
@@ -396,6 +397,7 @@ mod tests {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             };
             let mut scene = SpriteScene {

@@ -54,7 +54,9 @@ impl CanvasCast {
             && self.current(host).is_some()
         {
             self.contextual = None;
-            if host.sim().is_alive(target) {
+            // The target may leave sight between pointer-down and admission.
+            // A stale handle must not keep a covert order alive.
+            if host.sim().visible_to(LOCAL_HOUSE, target, &mut 65_536) == Ok(true) {
                 self.choose(host, AbilityTarget::Entity(target), queue);
             } else {
                 self.cancel(queue);
@@ -80,6 +82,7 @@ impl CanvasCast {
         if world_replaced {
             self.tracked = None;
             self.group = None;
+            self.contextual = None;
             self.pending_target = None;
         }
     }
@@ -285,6 +288,7 @@ impl CanvasCast {
             return false;
         };
         self.pending_target = None;
+        self.contextual = None;
         if tracked.pending {
             let request = Command::RequestAbility {
                 house: LOCAL_HOUSE,

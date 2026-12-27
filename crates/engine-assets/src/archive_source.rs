@@ -8,7 +8,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::{AssetError, SharedBytes};
+use crate::{AssetError, SharedBytes, mix_archive::MixArchive};
 
 /// A source of named assets. `None` means that the name is not indexed.
 pub trait ArchiveSource {
@@ -20,6 +20,44 @@ pub trait ArchiveSource {
     /// The byte limit is inclusive, so an empty asset succeeds at limit zero.
     /// Returned bytes own shared storage and can outlive the source.
     fn read(&self, name: &str, max_bytes: usize) -> Result<Option<SharedBytes>, AssetError>;
+
+    /// A pair is atomic at a single directory/archive boundary. Composite
+    /// sources must try each layer separately rather than merging two hits.
+    fn read_pair(
+        &self,
+        first: (&str, usize),
+        second: (&str, usize),
+    ) -> Result<Option<(SharedBytes, SharedBytes)>, AssetError> {
+        let Some(header) = self.read(first.0, first.1)? else {
+            return Ok(None);
+        };
+        Ok(self.read(second.0, second.1)?.map(|body| (header, body)))
+    }
+
+    /// Sources that own an assembly can share the parsed index between callers.
+    fn open_mix(
+        &self,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<Option<Arc<MixArchive>>, AssetError> {
+        self.read(name, max_bytes)?
+            .map(|data| MixArchive::from_shared(data).map(Arc::new))
+            .transpose()
+    }
+
+    /// Resolve an archive inside the selected parent only. Never search
+    /// unrelated sources for a missing member.
+    fn open_child_mix(
+        &self,
+        parent: &str,
+        member: &str,
+        max_bytes: usize,
+    ) -> Result<Option<Arc<MixArchive>>, AssetError> {
+        match self.open_mix(parent, max_bytes)? {
+            Some(outer) => outer.open_mix(member, max_bytes),
+            None => Ok(None),
+        }
+    }
 }
 
 /// An indexed, read-only directory with ASCII case-insensitive logical names.
@@ -32,7 +70,7 @@ pub struct DirectorySource {
     files: BTreeMap<String, PathBuf>,
 }
 
-pub(crate) fn validate_name(name: &str) -> Result<(), AssetError> {
+pub fn validate_name(name: &str) -> Result<(), AssetError> {
     // Colon is forbidden throughout, including Windows drive and stream forms.
     if name.is_empty()
         || name.contains(['\\', ':', '\0'])
@@ -65,6 +103,12 @@ pub fn is_link(metadata: &Metadata) -> bool {
 }
 
 impl DirectorySource {
+    /// Query the directory index without opening a file. Reads still validate
+    /// path components and enforce the caller's limit.
+    pub fn contains(&self, name: &str) -> bool {
+        self.files.contains_key(&name.to_ascii_lowercase())
+    }
+
     /// Index regular files under `root`; links and reparse points are skipped.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, AssetError> {
         let root = root.as_ref();

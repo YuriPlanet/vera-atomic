@@ -180,3 +180,83 @@ fn reached_waypoint_advances_when_landing_is_blocked_without_reach_event() {
     assert_eq!(resumed.arrivals, 1);
     assert_eq!(sim.counter(ScopeTarget::Entity(id), reach), Some(0));
 }
+
+#[test]
+fn clearance_sources_share_the_same_surface_and_do_not_cut_horizontal_thrust() {
+    let trace = |source: &str, roof_x, terrain_x| {
+        let ini = format!(
+            "[Locomotor:Fly]
+Mode=Flight
+SpeedPerTick=0.25
+PreferredHeight=2
+LiftRate=0.5
+GroundContact=HoverClamp
+ClearanceAhead=5
+DepartureFraction=0.5
+{source}
+[Entity:Flyer]
+Locomotor=Fly
+[Entity:Roof]
+Collider.Height=3
+"
+        );
+        let compiled = compile_ini("clearance.ini", &ini).unwrap();
+        let plane = compiled.symbols.template("Flyer").unwrap();
+        let roof = compiled.symbols.template("Roof").unwrap();
+        let map = StaticMap::from_cells(
+            (0..10)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            ramp: 0,
+                            land_type: 0,
+                            height: if x == terrain_x { 4 } else { 0 },
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let house = HouseId(0);
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::new(map),
+        )
+        .unwrap();
+        let spawn = |template, x| Command::Spawn {
+            template,
+            house,
+            position: Position::at_cell_center(CellCoord { x, y: 0 }),
+        };
+        sim.step(&[spawn(plane, 1), spawn(roof, roof_x)]).unwrap();
+        let id = sim
+            .entities()
+            .find(|&id| sim.template(id) == Some(plane))
+            .unwrap();
+        let before = sim.spatial_pose(id).unwrap();
+        sim.step(&[Command::Move {
+            house,
+            entities: vec![id],
+            target: CellCoord { x: 9, y: 0 },
+            append: false,
+        }])
+        .unwrap();
+        let after = sim.spatial_pose(id).unwrap();
+        assert!(after.position.x > before.position.x);
+        (after.position, after.z.to_bits() - before.z.to_bits())
+    };
+    let flat = trace("", 7, 0);
+    assert_eq!(flat.1, 0, "a roof six cells away is not in range yet");
+    let raised = trace("ClearanceSource=Occupied", 6, 0);
+    assert_eq!(raised, (flat.0, 1 << 31));
+    assert_eq!(trace("", 6, 0), raised);
+    assert_eq!(trace("ClearanceSource=Surface", 6, 0), flat);
+    assert_eq!(trace("ClearanceSource=Surface", 6, 6), raised);
+}

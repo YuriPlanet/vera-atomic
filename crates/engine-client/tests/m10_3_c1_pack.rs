@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_client::visuals::VisualConfig;
-use engine_schema::{RuleSources, compile_layers};
+use engine_schema::{MuzzleOffset, RuleSources, compile_layers};
 use std::path::{Path, PathBuf};
 
 const LEPTON: i64 = 1 << 24;
@@ -21,8 +21,19 @@ fn schp_pack_keeps_authored_muzzles_and_shared_identity_fields() {
     let ground = compiled.symbols.template("SCHPDEPL").unwrap();
     let air = &compiled.rules.templates()[schp.0 as usize];
     let deployed = &compiled.rules.templates()[ground.0 as usize];
-    assert_eq!(air.muzzle_flh, Some((0, 0, 50 * LEPTON)));
-    assert_eq!(deployed.muzzle_flh, Some((200 * LEPTON, 0, 250 * LEPTON)));
+    assert_eq!(air.muzzle, MuzzleOffset::Body((0, 0, 50 * LEPTON)));
+    // The deployed cannon rotates on its aim axis. Adding a hull offset here
+    // would apply the siege muzzle twice.
+    assert_eq!(deployed.muzzle, MuzzleOffset::Center);
+    for shell in ["Round160mm", "Round160mmE"] {
+        let id = compiled.symbols.template(shell).unwrap();
+        let motion = compiled.rules.templates()[id.0 as usize].locomotor.unwrap();
+        let launch = compiled.rules.locomotors[motion.0 as usize]
+            .vector_motion
+            .as_ref()
+            .unwrap();
+        assert_eq!(launch.launch_offset, (210 * LEPTON, 0, 290 * LEPTON));
+    }
     assert_eq!(air.max_hp, Some(300));
     assert_eq!(deployed.max_hp, Some(300));
     assert_eq!(air.vision_radius, 7);

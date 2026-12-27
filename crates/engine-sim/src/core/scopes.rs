@@ -36,6 +36,16 @@ impl Sim {
             _ => None,
         }
     }
+    pub(crate) fn commit_tag(&mut self, target: SlotTarget, tag: TagId, present: bool) {
+        match target {
+            SlotTarget::Entity(entity) => return self.set_entity_tag(entity.slot, tag, present),
+            SlotTarget::House(id) => self.houses[id.0 as usize].tags.set(tag.0 as usize, present),
+            target => self.set_group_tag(target, tag, present),
+        }
+        if let Some(w) = &mut self.watches {
+            w.tag(target, tag);
+        }
+    }
     pub(crate) fn set_group_tag(&mut self, target: SlotTarget, tag: TagId, present: bool) {
         if present && let SlotTarget::Ally(AllianceId(id)) = target {
             ensure_group(&mut self.alliances, id);

@@ -129,9 +129,13 @@ impl Sim {
                 {
                     return Ok(());
                 }
-                if self.fog.is_some()
-                    && !self.visible_to_slot(record.initiator_house, candidate.entity, remaining)?
-                {
+                if !self.identity_permits_attack(
+                    record.initiator_house,
+                    caster,
+                    candidate.entity,
+                    false,
+                    remaining,
+                )? {
                     return Ok(());
                 }
                 if !self.selection_matches_filters(

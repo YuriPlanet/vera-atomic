@@ -18,6 +18,13 @@ fn area_shape_defaults_to_cylinder_and_encodes_explicit_square() {
     let default = compile("[SearchArea:A]\nRadius=2\n").unwrap();
     let cylinder = compile("[SearchArea:A]\nRadius=2\nShape=Cylinder\n").unwrap();
     let square = compile("[SearchArea:A]\nRadius=2\nShape=Square\n").unwrap();
+    let grid =
+        compile("[SearchArea:A]\nRadius=0\nShape=GridSquare\nSurfaceSource=Support\n").unwrap();
+    assert_eq!(grid.rules.search_areas[0].shape, AreaShape::GridSquare);
+    assert_eq!(
+        grid.rules.search_areas[0].surface_source,
+        AreaSurfaceSource::Support
+    );
     assert_eq!(default.rules.search_areas[0].shape, AreaShape::Cylinder);
     assert_eq!(square.rules.search_areas[0].shape, AreaShape::Square);
     assert_eq!(default.rules.to_bytes(), cylinder.rules.to_bytes());
@@ -46,6 +53,8 @@ fn search_area_surface_source_selects_contact_and_excludes_fixed_surface_id() {
         "SurfaceSource=Contact\nSurfaceId=0",
         "SurfaceSource=Contact\nLayer=Air",
         "SurfaceSource=Contact\nLayer=Subterranean",
+        "SurfaceSource=Support\nSurfaceId=0",
+        "SurfaceSource=Support\nLayer=Air",
         "SurfaceSource=Missing",
     ] {
         assert!(

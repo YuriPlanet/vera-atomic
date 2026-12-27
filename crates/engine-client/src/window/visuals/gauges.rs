@@ -105,6 +105,7 @@ pub(in crate::window) fn append_meters_excluding(
             !c.insignia.health.is_empty()
                 || c.insignia.owner_marks.iter().any(Option::is_some)
                 || !c.insignia.badges.is_empty()
+                || !c.insignia.cycles.is_empty()
                 || !c.insignia.pips.is_empty()
         })
     });
@@ -197,6 +198,13 @@ pub(in crate::window) fn append_meters_excluding(
         }
         if let Some(gauge) = health {
             if let Some((scene, style)) = bar {
+                if hud.as_ref().is_some_and(|h| h.health_numbers)
+                    && entity
+                        .identity
+                        .controlled_by(crate::window::sidebar::LOCAL_HOUSE.0)
+                {
+                    badges.numbers(scene, style, [x, bar_y], (gauge.current, gauge.maximum));
+                }
                 if chosen && let Some(corners) = style.bracket {
                     let base = geometry.depth_at(position);
                     brackets::append(geometry, &mut brackets, [x, y], base, corners, style.rise);

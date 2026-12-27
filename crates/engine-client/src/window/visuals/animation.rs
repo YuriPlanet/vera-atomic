@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 
 mod deaths;
 mod gestures;
+mod links;
 
 const MAX_DEATH_CLIPS: usize = 512;
 
@@ -35,6 +36,7 @@ struct Shot {
 
 #[derive(Clone, Copy)]
 struct Observation {
+    tags: Option<u64>,
     entity: Entity,
     frame: u64,
     move_heading: Option<u16>,
@@ -60,12 +62,15 @@ pub(super) struct Animation {
     shots: BTreeMap<Handle, Shot>,
     observed: BTreeMap<Handle, Observation>,
     deaths: Vec<Death>,
-    targets: HashMap<Handle, Option<[i64; 2]>>,
+    targets: HashMap<Handle, Option<usize>>,
+    channels: Vec<links::Channel>,
+    linked_poses: BTreeMap<Handle, [Option<u8>; 2]>,
     aims: BTreeMap<Handle, [i64; 2]>,
     vehicle_motion: super::vehicle_motion::VehicleMotion,
 }
 
 pub(super) struct Animated {
+    pub entered_tags: u64,
     pub entity: Entity,
     pub previous_body_facing: Option<u16>,
     pub previous_turret_facing: Option<u16>,
@@ -324,7 +329,9 @@ impl Animation {
                 layer: pose.layer,
                 surface_id: pose.surface_id,
                 facing: previous.map_or(0, |sample| sample.entity.facing),
-                house: previous.map_or(0, |sample| sample.entity.house),
+                identity: previous.map_or(engine_render_proto::Identity::trusted(0), |sample| {
+                    sample.entity.identity
+                }),
                 template_id: template,
                 blueprint_pending: false,
                 health: None,
@@ -360,7 +367,12 @@ impl Animation {
         0
     }
 
-    pub fn index_targets(&mut self, frame: &RenderFramePacket) {
+    pub fn index_targets(
+        &mut self,
+        frame: &RenderFramePacket,
+        host: Option<&crate::session::SessionHost>,
+        config: Option<&VisualConfig>,
+    ) -> usize {
         if self.deaths.iter().any(|d| d.exit.is_some()) {
             // Bound the index by the number of active exits, not the scene size.
             let mut vacant: std::collections::BTreeSet<_> = self
@@ -379,37 +391,7 @@ impl Animation {
                 d.exit.is_none() || vacant.contains(&(d.entity.x, d.entity.y, d.entity.surface_id))
             });
         }
-        self.targets.clear();
-        self.aims.clear();
-        // Resolve only live entity orders, keyed by generation. Shots already
-        // carry a committed bearing and cell orders need no entity lookup.
-        for intent in frame.aim_intents.iter() {
-            if let engine_render_proto::AimTarget::Entity(handle) = intent.target {
-                self.targets.insert(handle, None);
-            }
-        }
-        if !self.targets.is_empty() {
-            for entity in frame.entities.iter() {
-                if let Some(point) = self.targets.get_mut(&entity.handle) {
-                    *point = Some([entity.x, entity.y]);
-                }
-            }
-        }
-        for intent in frame.aim_intents.iter() {
-            let point = match intent.target {
-                engine_render_proto::AimTarget::Entity(handle) => {
-                    self.targets.get(&handle).copied().flatten()
-                }
-                engine_render_proto::AimTarget::Cell { x, y } => Some([
-                    (i64::from(x) << 32) + (1_i64 << 31),
-                    (i64::from(y) << 32) + (1_i64 << 31),
-                ]),
-                engine_render_proto::AimTarget::Surface { x, y, .. } => Some([x, y]),
-            };
-            if let Some(point) = point {
-                self.aims.insert(intent.source, point);
-            }
-        }
+        self.index_aims(frame, host, config)
     }
 
     /// Projectile birth may be observed before WeaponFired in the same frame.
@@ -465,7 +447,13 @@ impl Animation {
                         .voxel_pose
                         .is_some_and(|settings| settings.turret_offset != [0; 3])
             });
+        let observe_tags = !config.animations.watched_tags.is_empty()
+            && !entity.blueprint_pending
+            && entity.identity.identified()
+            && host.is_some_and(|h| h.sim().frame() == now);
         let track = body_turn
+            || observe_tags
+            || def.idle_ticks_max.is_some()
             || config
                 .beam_bindings
                 .get(entity.template_id as usize)
@@ -484,7 +472,7 @@ impl Animation {
         let previous = track.then(|| self.observed.get(&handle).copied()).flatten();
         let continuous = previous.filter(|sample| {
             sample.frame <= now
-                && sample.entity.template_id == entity.template_id
+                && sample.entity.observed_key() == entity.observed_key()
                 && (can_interpolate(&sample.entity, &entity)
                     || (def.infantry.is_some()
                         && sample.entity.teleport_seq == entity.teleport_seq
@@ -536,6 +524,7 @@ impl Animation {
             .vehicle_motion
             .sample(&entity, now, def.vehicle_motion, aim, fired);
         let mut reaction = None;
+        let mut entered_tags = 0;
         if track {
             let move_heading = continuous.and_then(|old| {
                 if old.frame == now {
@@ -549,13 +538,20 @@ impl Animation {
             if def.infantry.is_some() && moving_since.is_none() {
                 // A stationary body's grid facing need not follow its attack.
                 // Keep the committed bearing through idle, never across a sight gap.
-                entity.facing = charging
-                    .and_then(|(_, dir)| dir.or(aim))
+                entity.facing = self
+                    .linked_poses
+                    .get(&handle)
+                    .and_then(|_| self.aims.get(&handle).and_then(|&pt| heading(xy, pt)))
+                    .or_else(|| charging.and_then(|(_, dir)| dir.or(aim)))
                     .or_else(|| shot.and_then(|s| heading(s.origin, s.aim)))
                     .or_else(|| continuous.map(|last| last.entity.facing))
                     .unwrap_or(logical_facing);
             }
-            if turret && entity.turret_facing.is_none() {
+            if def.turret_spin_per_tick != 0 {
+                // This is a display-only axis. Body heading and committed aim are untouched.
+                entity.turret_facing =
+                    Some((def.turret_spin_per_tick as u16).wrapping_mul(now as u16));
+            } else if turret && entity.turret_facing.is_none() {
                 // An unpowered visual attachment has no independent simulation axis.
                 entity.turret_facing = aim.or(move_heading).or(Some(logical_facing));
             }
@@ -577,6 +573,14 @@ impl Animation {
             let mut idle_since = continuous
                 .filter(|old| moving_since.is_none() && fired.is_none() && old.stance.0 == prone)
                 .map_or(now, |old| old.idle_since);
+            if let Some(max) = def.idle_ticks_max {
+                idle_since = continuous.map_or(now, |old| old.idle_since);
+                let base = u64::from(def.idle.ticks_per_frame);
+                let delay = base + engine_math::mix_u64(handle.0) % (u64::from(max) - base + 1);
+                reaction = Some(VisualPose::Idle {
+                    elapsed_frames: (now - idle_since) / delay * base,
+                });
+            }
             let mut cheering = false;
             if let Some(seq) = &def.infantry
                 && def.action_tags.is_empty()
@@ -589,6 +593,14 @@ impl Animation {
                     moving_since,
                     firing_since,
                 );
+                if moving_since.is_none()
+                    && let Some(action) = self
+                        .linked_poses
+                        .get(&handle)
+                        .and_then(|choices| choices[usize::from(prone)])
+                {
+                    reaction = seq.action_pose(usize::from(action), now.saturating_sub(idle_since));
+                }
                 if !prone
                     && moving_since.is_none()
                     && !self.aims.contains_key(&handle)
@@ -609,6 +621,21 @@ impl Animation {
             self.observed.insert(
                 handle,
                 Observation {
+                    tags: observe_tags.then(|| {
+                        let prior = previous
+                            .filter(|p| {
+                                p.frame.checked_add(1) == Some(now)
+                                    && p.entity.observed_key() == entity.observed_key()
+                            })
+                            .and_then(|p| p.tags);
+                        let (current, entered) = crate::presentation::tag_edges::sample_tags(
+                            &config.animations.watched_tags,
+                            prior,
+                            |tag| super::observe::has_tag(host, &entity, engine_schema::TagId(tag)),
+                        );
+                        entered_tags = entered;
+                        current
+                    }),
                     entity,
                     frame: now,
                     move_heading,
@@ -623,13 +650,14 @@ impl Animation {
         // interpolate only the immediately preceding observation.
         let adjacent = continuous.filter(|old| old.frame.checked_add(1) == Some(now));
         Animated {
+            entered_tags,
             reaction,
             entity,
             previous_body_facing: sample_body
                 .then(|| adjacent.map(|old| old.entity.facing))
                 .flatten(),
             previous_turret_facing: adjacent
-                .filter(|_| snapshot_axis || fire.is_none())
+                .filter(|_| snapshot_axis || def.turret_spin_per_tick != 0 || fire.is_none())
                 .and_then(|old| old.entity.turret_facing),
             firing_since,
             moving_since,

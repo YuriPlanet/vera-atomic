@@ -17,13 +17,7 @@ use std::borrow::Borrow;
 pub(crate) struct Receiver {
     pub index: usize,
     pub slope: ShadowSlope,
-    pub airborne: bool,
-}
-
-impl Receiver {
-    pub(crate) fn factor(self) -> f32 {
-        if self.airborne { 0.5 } else { 1.0 }
-    }
+    pub scale: f32,
 }
 
 pub(crate) struct Part {
@@ -99,7 +93,9 @@ impl Plan {
             if r.index >= count {
                 return Err(VoxelError::SectionMismatch);
             }
-            if ![r.slope.x, r.slope.y].iter().all(|n| n.abs() <= 1.) {
+            if !(0. < r.scale && r.scale <= 1.)
+                || ![r.slope.x, r.slope.y].iter().all(|n| n.abs() <= 1.)
+            {
                 return Err(VoxelError::InvalidGeometry);
             }
         }
@@ -118,7 +114,7 @@ impl Plan {
         };
         let mut parts = Vec::with_capacity(if receiver.is_some() { 1 } else { count });
         let expansion = receiver.map_or(1., |r| {
-            r.factor() * (1. + r.slope.x * r.slope.x + r.slope.y * r.slope.y).sqrt()
+            r.scale * (1. + r.slope.x * r.slope.x + r.slope.y * r.slope.y).sqrt()
         });
         let mut minimum = [f32::INFINITY; 2];
         let mut maximum = [f32::NEG_INFINITY; 2];
@@ -219,8 +215,8 @@ impl Plan {
             heading_point(p, matrix, self.scale, self.heading)
         };
         if let Some(r) = self.receiver {
-            x *= r.factor();
-            y *= r.factor();
+            x *= r.scale;
+            y *= r.scale;
             z = x * r.slope.x + y * r.slope.y;
         }
         camera([x, y, z])

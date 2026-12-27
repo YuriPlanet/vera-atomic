@@ -63,7 +63,7 @@ impl App {
         if let Some(id) = self.controls.follow {
             if let Some(e) = self.frame.entities.iter().find(|e| {
                 e.handle == id
-                    && e.house == LOCAL_HOUSE.0
+                    && e.identity.controlled_by(LOCAL_HOUSE.0)
                     && !self.visuals.hidden_entities().contains(&id)
             }) {
                 self.center_tactical(crate::project_entity(e));
@@ -81,6 +81,7 @@ impl App {
         self.refresh_audio_view();
         let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
         let now = Instant::now();
+        self.refresh_comms(now);
         self.shake.advance(now);
         self.visuals.advance_environment(now, self.overlay.paused);
         let world_camera = self.world_camera();
@@ -157,6 +158,12 @@ impl App {
             .apply(&self.terrain_index, &mut display_sprites);
         self.visuals
             .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
+        self.visuals.apply_flashes(
+            &display_frame,
+            &self.selected,
+            self.selection_preferences.show_flash,
+            &mut display_sprites,
+        );
 
         let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical) else {
             return;
@@ -182,13 +189,16 @@ impl App {
             })
             .map(|camera| self.pointer_state(camera, picked, over_world));
         let hovered = picked.map(|id| Handle(id.to_wire()));
-        let canvas_draws = if let Some(camera) = &self.camera {
+        let mut canvas_draws = if let Some(camera) = &self.camera {
             let side = self
                 .session
                 .host
                 .houses()
                 .get(LOCAL_HOUSE.0 as usize)
                 .map_or(0, |house| house.side);
+            if let Some(sidebar) = &mut self.sidebar {
+                sidebar.set_rail_keys(&self.hotkeys);
+            }
             match hud::draw_for_frame(
                 &mut self.canvas,
                 hud::FrameContext {
@@ -215,6 +225,9 @@ impl App {
         } else {
             Vec::new()
         };
+        if let Some(camera) = world_camera.as_ref() {
+            self.append_comms(&mut canvas_draws, camera);
+        }
         let placement_preview = self
             .sidebar
             .as_ref()
@@ -228,7 +241,10 @@ impl App {
                 let valid = !cells.is_empty() && cells.iter().all(|cell| cell.valid);
                 Some((preview, anchor, valid, cells))
             });
-        if let Some((preview, anchor, valid, _)) = &placement_preview {
+        let mut preview_visible = false;
+        if !self.canvas.readouts().hide_placement_preview
+            && let Some((preview, anchor, valid, _)) = &placement_preview
+        {
             match self.visuals.append_blueprint_preview(
                 &mut display_sprites,
                 &display_frame,
@@ -238,6 +254,7 @@ impl App {
                 *valid,
             ) {
                 Ok(true) => {
+                    preview_visible = true;
                     if let Some(sprite) = display_sprites.instances.last_mut() {
                         self.lighting.shade_sprite(&self.terrain_index, sprite);
                     }
@@ -315,6 +332,7 @@ impl App {
                 .config()
                 .and_then(|cfg| cfg.tactical.as_ref())
                 .map(|style| controls::tactical::Hud {
+                    health_numbers: self.selection_preferences.health_numbers,
                     style,
                     frame: &display_frame,
                     groups: &self.groups,
@@ -328,6 +346,7 @@ impl App {
                     camera,
                     hud,
                     controls::tactical::Orders {
+                        scene: &self.visuals,
                         sim: self.session.host.sim(),
                         terrain: &self.terrain_index,
                         selection: &self.selected,
@@ -377,7 +396,8 @@ impl App {
                     append_target_indicator(&mut draws, &display_frame, entity);
                 }
                 if let Some((_, _, _, cells)) = &placement_preview {
-                    self.visuals.placement_cells(&mut draws, cells);
+                    self.visuals
+                        .placement_cells(&mut draws, cells, preview_visible);
                 }
             }
             if let Some(hud) = &mut feedback {
@@ -394,9 +414,11 @@ impl App {
                                 [*x as f32 + 0.5, *y as f32 + 0.5],
                             )
                         }),
-                        config
-                            .representative_color(LOCAL_HOUSE.0)
-                            .unwrap_or(hud.style.moves),
+                        controls::tactical::RangeContext {
+                            config,
+                            sim: self.session.host.sim(),
+                            examined: self.controls.tactical.examined,
+                        },
                     );
                 }
                 let target = hovered.filter(|_| {

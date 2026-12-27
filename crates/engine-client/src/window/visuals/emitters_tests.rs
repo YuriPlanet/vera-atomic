@@ -25,7 +25,7 @@ fn unit(handle: u64, x: i64, hp: i64) -> Entity {
         surface_id: 0,
         facing: 0,
         turret_facing: None,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         blueprint_pending: false,
         health: Some(Gauge {
             current: hp,
@@ -383,43 +383,27 @@ fn native_emitter_config_rejects_invalid_values() {
 }
 
 #[test]
-fn sandbox_emitters_follow_real_health_and_aim_observations() {
-    use crate::app::skirmish::yr_sandbox_behavior::{entity, request, sandbox_cell, session};
+fn skirmish_emitters_follow_real_health_and_aim_observations() {
+    use crate::app::skirmish::pack::{
+        entity, feedback_session, feedback_visuals, map_cell, request, spawn_at,
+    };
     use engine_sim::{AbilityTarget, Command, HouseId};
-    let mut session = session();
+    let mut session = feedback_session();
     let host = &mut session.host;
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox/visuals.ini");
-    let config = VisualConfig::compile(
-        "visuals.ini",
-        &std::fs::read_to_string(path).unwrap(),
-        host.rules(),
-        host.symbols(),
-    )
-    .unwrap();
-    let tank_template = host.symbols().template("VisualTank").unwrap().0;
-    let beam_template = host.symbols().template("BeamStation").unwrap().0;
-    let console = entity(host, "SandboxConsole");
-    let tank = entity(host, "VisualTank");
-    let beam = entity(host, "BeamStation");
-    let target = entity(host, "TargetVehicle");
-    host.step(&[
-        request(host, console, "ConsoleYellow"),
-        Command::Move {
-            house: HouseId(0),
-            entities: vec![beam],
-            target: sandbox_cell(55, 16),
-            append: false,
-        },
-    ])
-    .unwrap();
+    let config = feedback_visuals(host);
+    let tank_template = host.symbols().template("GTNK").unwrap().0;
+    let beam_template = host.symbols().template("HTNK").unwrap().0;
+    let tank = entity(host, "GTNK");
+    let beam = entity(host, "HTNK");
+    host.step(&[request(host, tank, "TestHit")]).unwrap();
+    let target = spawn_at(host, "SMCV", HouseId(1), map_cell(11, 7));
     let mut emitters = Emitters::default();
     let mut effects = Vec::new();
     let mut saw_smoke = false;
     let mut stream_observations = 0;
     let mut observed_aims = 0;
     for tick in 0..200 {
-        if tick == 80 {
+        if tick == 0 {
             host.step(&[Command::ForceAttack {
                 house: HouseId(0),
                 entities: vec![beam],
@@ -463,12 +447,12 @@ fn sandbox_emitters_follow_real_health_and_aim_observations() {
     }
     assert!(
         host.sim().health(tank).unwrap().0 < 150,
-        "console should leave the sample below half health"
+        "the hit should leave the tank below half health"
     );
-    assert!(saw_smoke, "damaged VisualTank never emitted smoke");
+    assert!(saw_smoke, "damaged GTNK never emitted smoke");
     assert!(
         stream_observations >= 4,
-        "BeamStation did not sustain the stream (aim: {observed_aims}, stream: {stream_observations})"
+        "HTNK did not sustain the stream (aim: {observed_aims}, stream: {stream_observations})"
     );
 }
 

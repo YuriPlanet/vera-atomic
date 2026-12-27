@@ -198,7 +198,7 @@ fn canvas_grids_share_panel_observation_and_keep_independent_scroll() {
     let changed_selection = BTreeSet::from([frame
         .entities
         .iter()
-        .find(|entity| entity.house == LOCAL_HOUSE.0)
+        .find(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
         .unwrap()
         .handle]);
     sidebar
@@ -329,7 +329,7 @@ fn canvas_grids_share_panel_observation_and_keep_independent_scroll() {
     let other_selection = BTreeSet::from([frame
         .entities
         .iter()
-        .find(|entity| entity.house == LOCAL_HOUSE.0)
+        .find(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
         .unwrap()
         .handle]);
     assert!(

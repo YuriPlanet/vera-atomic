@@ -68,6 +68,22 @@ fn begin<'e>(
     })
 }
 
+pub(super) fn backdrop(geometry: &Geometry) -> Option<(usize, [u32; 4], u16)> {
+    // The HUD has one pointer. Only its topmost tooltip captures the ordered
+    // background, so neither the text nor the pointer is included in the blur.
+    let (_, start) = geometry.world_clip?;
+    geometry
+        .commands
+        .get(start..)?
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, c)| match *c {
+            Draw::Backdrop { rect, sigma } => Some((i, rect, sigma)),
+            _ => None,
+        })
+}
+
 pub(super) fn draw_geometry(
     encoder: &mut wgpu::CommandEncoder,
     mut target: wave::Target<'_>,
@@ -97,9 +113,17 @@ pub(super) fn draw_geometry(
     ));
     let (world, overlay) = geometry.commands.split_at(end.min(geometry.commands.len()));
     let rect = scissor(clip, extent);
-    let capture = target.prepare(extent, rect, &geometry.waves);
+    let blur = backdrop(geometry);
+    let capture = target.prepare(
+        extent,
+        rect,
+        &geometry.waves,
+        blur.map(|(_, rect, sigma)| (rect, sigma)),
+    );
     let wave_cache = target.cache.as_ref().filter(|_| capture);
-    let start_view = wave_cache.map_or(target.view, |c| &c.view);
+    let hud_cache = target.cache.as_ref().filter(|_| blur.is_some());
+    let hud_view = hud_cache.map_or(target.view, |c| c.hud_view());
+    let start_view = wave_cache.map_or(hud_view, |c| c.wave_view());
     let mut pass = begin(
         encoder,
         start_view,
@@ -147,7 +171,7 @@ pub(super) fn draw_geometry(
             drop(pass);
             pass = begin(
                 encoder,
-                target.view,
+                hud_view,
                 target.depth,
                 target.clear,
                 wgpu::LoadOp::Load,
@@ -187,20 +211,44 @@ pub(super) fn draw_geometry(
         );
     }
     pass.set_scissor_rect(0, 0, extent[0], extent[1]);
+    let resources = DynamicResources {
+        pipeline,
+        effect_pipeline,
+        fog_effect_pipeline,
+        camera,
+        dynamic_buffer,
+        sprites,
+        world_fog: None,
+        fog,
+    };
+    let overlay = if let (Some(cache), Some((index, ..))) = (hud_cache, blur) {
+        draw_dynamic(
+            &mut pass,
+            &geometry.textures,
+            &overlay[..index],
+            resources,
+            DynamicPass::Overlay,
+        );
+        drop(pass);
+        pass = begin(
+            encoder,
+            target.view,
+            target.depth,
+            target.clear,
+            wgpu::LoadOp::Load,
+        );
+        pass.set_bind_group(0, camera, &[]);
+        pass.set_bind_group(2, fog, &[]);
+        cache.composite(&mut pass);
+        &overlay[index + 1..]
+    } else {
+        overlay
+    };
     draw_dynamic(
         &mut pass,
         &geometry.textures,
         overlay,
-        DynamicResources {
-            pipeline,
-            effect_pipeline,
-            fog_effect_pipeline,
-            camera,
-            dynamic_buffer,
-            sprites,
-            world_fog: None,
-            fog,
-        },
+        resources,
         DynamicPass::Overlay,
     );
 }
@@ -275,6 +323,7 @@ fn draw_dynamic(
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
+            Draw::Backdrop { .. } => {}
             Draw::Texture(run) => sprites.draw_overlay(pass, camera, textures, run.clone()),
         }
     }

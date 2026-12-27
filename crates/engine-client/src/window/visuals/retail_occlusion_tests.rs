@@ -23,17 +23,17 @@ use std::{collections::HashMap, path::PathBuf};
 #[ignore = "requires installed retail assets and a GPU adapter"]
 fn retail_voxel_is_occluded_by_high_cliff_and_building() {
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let scene = SceneFile::read(&dir.join("scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&dir.join("rules.ini")).unwrap();
     let (loaded, art) =
-        load_scenario_map_with_art(&dir.join("yrsandbox.map"), &root, &scene).unwrap();
+        load_scenario_map_with_art(&dir.join("scenario.map"), &root, &scene).unwrap();
     let session = ScenarioSession::from_map_with_scene(loaded.map, Some(&rules), &scene).unwrap();
     let host = &session.host;
-    let sandbox_index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
+    let skirmish_index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
     let config = VisualConfig::compile(
         "visuals.ini",
-        &std::fs::read_to_string(dir.join("visuals.ini")).unwrap(),
+        &VisualConfig::read(dir.join("visuals.ini")).unwrap(),
         host.rules(),
         host.symbols(),
     )
@@ -41,7 +41,7 @@ fn retail_voxel_is_occluded_by_high_cliff_and_building() {
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
     let frame = host.snapshot();
     visuals
-        .update_with_terrain(&frame, &[], &[], Some(&sandbox_index), Some(host))
+        .update_with_terrain(&frame, &[], &[], Some(&skirmish_index), Some(host))
         .unwrap();
     let template = host.symbols().template("HTNK").unwrap().0;
     let original = frame

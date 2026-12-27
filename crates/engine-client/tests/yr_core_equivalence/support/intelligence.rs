@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "training.rs"]
+mod training;
+
 fn infiltrator_camp(sim: &mut Sim, s: &Symbols) -> EntityId {
     sim.step(&[
         spawn(s, AGENT, "AMCV", 38, 26),
@@ -50,7 +53,7 @@ fn issue(s: &Symbols, caster: EntityId, name: &str) -> Command {
 }
 
 #[test]
-fn infiltration_authorizes_real_barracks_orders_and_trains_only_released_products() {
+fn infiltration_authorizes_real_barracks_orders_and_respects_trainable_products() {
     let paths = inputs();
     let xp = paths[0].symbols.counter("CombatXP").unwrap();
     for input in paths {
@@ -214,6 +217,12 @@ fn each_army_trains_an_engineer_and_disarms_a_live_charge_before_detonation() {
                 .entities()
                 .find(|&id| sim.template(id) == s.template("HTNK"))
                 .unwrap();
+            sim.step(&[Command::Attack {
+                house: AGENT,
+                entities: vec![tank],
+                target,
+            }])
+            .unwrap();
             for _ in 0..120 {
                 if sim.health(target) != Some(full) {
                     break;
@@ -343,30 +352,102 @@ fn deployed_mining_facility_can_be_infiltrated_independently_of_repair_access() 
 
 #[test]
 fn commando_approaches_a_building_and_demolishes_without_a_charge() {
-    for input in inputs() {
-        let (mut sim, s) = setup(input);
-        let building = site(&mut sim, &s, "NAPOWR", 15, 10);
-        sim.step(&[spawn(&s, AGENT, "CCOMAND", 22, 10)]).unwrap();
-        let agent = sim
-            .entities()
-            .find(|&e| sim.owner(e) == Some(AGENT) && sim.template(e) == s.template("CCOMAND"))
-            .unwrap();
-        let from = sim.position(agent);
-        sim.step(&[issue(&s, agent, "DemolishSite")]).unwrap();
-        sim.step(&[Command::SelectAbilityTarget {
-            house: AGENT,
-            caster: agent.into(),
-            cast: sim.cast_sessions(agent)[0].id,
-            stage: 0,
-            attempt: 0,
-            target: AbilityTarget::Entity(building),
-        }])
-        .unwrap();
-        tick(&mut sim, 24);
-        assert_ne!(sim.position(agent), from);
-        assert!(!sim.is_alive(building), "{:?}", sim.diagnostics());
-        assert!(sim.is_alive(agent));
+    assert!(shift_to_site("CCOMAND", "DemolishSite", 22, false) > 16);
+}
+
+#[test]
+fn teleport_recovery_defers_an_ivan_charge_and_stop_cancels_both_approaches() {
+    assert_eq!(shift_to_site("CIVAN", "IVANBomber", 19, false), 16);
+    for (name, ability) in [("CCOMAND", "DemolishSite"), ("CIVAN", "IVANBomber")] {
+        shift_to_site(name, ability, 22, true);
     }
+}
+
+fn shift_to_site(name: &str, ability: &str, x: i32, cancel: bool) -> u64 {
+    let paths = inputs();
+    let s = paths[0].symbols.clone();
+    let sims = paths.map(|input| {
+        let (mut sim, s) = setup(input);
+        site(&mut sim, &s, "NAPOWR", 15, 10);
+        sim
+    });
+    let mut game = Match {
+        frame: sims[0].frame() as usize,
+        sims,
+    };
+    let building = unit(&game.sims[0], &s, "NAPOWR");
+    let full = game.sims[0].health(building);
+    game.step(&[spawn(&s, AGENT, name, x, 10)]);
+    let actor = game.sims[0]
+        .entities()
+        .find(|&e| {
+            game.sims[0].owner(e) == Some(AGENT) && game.sims[0].template(e) == s.template(name)
+        })
+        .unwrap();
+    let skill = s.ability(ability).unwrap();
+    let armed =
+        |m: &Match| m.sims[0].has_tag(ScopeTarget::Entity(building), s.tag("IvanBomb").unwrap());
+    let from = game.sims[0].position(actor).unwrap();
+    game.step(&[issue(&s, actor, ability)]);
+    game.step(&[Command::SelectAbilityTarget {
+        house: AGENT,
+        caster: actor.into(),
+        cast: game.sims[0].cast_sessions(actor)[0].id,
+        stage: 0,
+        attempt: 0,
+        target: AbilityTarget::Entity(building),
+    }]);
+    for _ in 0..16 {
+        if game.sims[0].position(actor) != Some(from) {
+            break;
+        }
+        game.step(&[]);
+    }
+    let to = game.sims[0].position(actor).unwrap();
+    assert_ne!(from, to, "{name} must actually cross the approach gap");
+    // Distances use the actor's actual subcell endpoints, not a requested waypoint.
+    let dx = i128::from(to.x.to_bits() - from.x.to_bits());
+    let dy = i128::from(to.y.to_bits() - from.y.to_bits());
+    let duration = (((dx * dx + dy * dy).isqrt() >> 24) / 48).max(16) as u64;
+    let due = game.sims[0].frame() + duration;
+    if cancel {
+        game.step(&[Command::Stop {
+            house: AGENT,
+            entities: vec![actor],
+        }]);
+    }
+    while game.sims[0].frame() < due {
+        assert_eq!(game.sims[0].health(building), full);
+        assert!(!armed(&game));
+        assert_eq!(game.sims[0].ability_cooldown_until(actor, skill), None);
+        game.step(&[]);
+    }
+    if cancel {
+        game.until(game.frame + 60);
+        assert_eq!(game.sims[0].health(building), full);
+        assert!(!armed(&game));
+        assert_eq!(game.sims[0].ability_cooldown_until(actor, skill), None);
+    } else if name == "CIVAN" {
+        assert!(armed(&game));
+        assert_eq!(game.sims[0].health(building), full);
+        assert_eq!(
+            game.sims[0].ability_cooldown_until(actor, skill),
+            Some(due + 50)
+        );
+    } else {
+        assert!(
+            !game.sims[0].is_alive(building),
+            "{:?}",
+            game.sims[0].diagnostics()
+        );
+        assert_eq!(
+            game.sims[0].ability_cooldown_until(actor, skill),
+            Some(due + 10)
+        );
+    }
+    assert!(game.sims[0].cast_sessions(actor).is_empty());
+    assert!(game.sims[0].is_alive(actor));
+    duration
 }
 
 #[test]

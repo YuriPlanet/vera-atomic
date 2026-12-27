@@ -71,3 +71,46 @@ fn contact_and_lifetime_validate_mode_range_and_arc() {
         .is_err()
     );
 }
+
+#[test]
+fn drift_and_lifetime_range_are_bounded_orthogonal_launch_options() {
+    let ini = "[Locomotor:Free]\nMode=Ballistic\nSpeedPerTick=0.25\nInitialAim=None\nVelocitySpread=Vector3(0.25,0,64)\nDrift.Step=0.125\nDrift.Interval=2\nDrift.Chance=12.5%\nLifetime=200\nLifetimeMax=65535\n";
+    let c = compile_ini("drift.ini", ini).unwrap();
+    let motion = c.rules.locomotors[0].vector_motion.as_ref().unwrap();
+    assert_eq!(motion.lifetime, Some(200));
+    assert_eq!(motion.lifetime_max, Some(65535));
+    assert_eq!(
+        motion.launch.velocity_spread,
+        Some((1 << 30, 0, 64_i64 << 32))
+    );
+    assert_eq!(
+        motion.drift,
+        Some(engine_schema::Drift {
+            chance: 1 << 29,
+            step: 1 << 29,
+            interval: 2
+        })
+    );
+    let bytes = vrules::export_runtime_rules(&c, vrules::StripMode::All).unwrap();
+    assert_eq!(vrules::read_runtime_rules(&bytes).unwrap().rules, c.rules);
+    for (from, to) in [
+        ("0.25,0,64", "0,0,0"),
+        ("0.25,0,64", "-0.1,0,0"),
+        ("0.25,0,64", "0,0,65"),
+        ("Interval=2", "Interval=0"),
+        ("Step=0.125", "Step=0"),
+        ("Step=0.125", "Step=0.251"),
+        ("Chance=12.5%", "Chance=0"),
+        ("Chance=12.5%", "Chance=101%"),
+        ("Drift.Step=0.125", ""),
+        ("Max=65535", "Max=200"),
+        ("Max=65535", "Max=199"),
+        ("Max=65535", "Max=65536"),
+        ("Aim=None", "Aim=Full"),
+        ("Aim=None", "Aim=None\nThrust=0.25"),
+        ("Ballistic", "Flight"),
+    ] {
+        let bad = ini.replace(from, to);
+        assert!(compile_ini("bad.ini", &bad).is_err(), "{bad}");
+    }
+}

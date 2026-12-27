@@ -35,6 +35,7 @@ fn params() -> VectorParams {
     VectorParams {
         planar: false,
         ascent: None,
+        blend_span: 0,
         speed_per_tick: ONE,
         min_speed_per_tick: 0,
         thrust: 0,
@@ -334,7 +335,8 @@ fn climb_turns_continuously_and_converges_from_every_launch_quadrant() {
                 rest: 0,
                 pitch: ONE / 2,
                 wait: 0,
-                descent: ONE,
+                descent: engine_schema::Descent::Dive(ONE),
+                probe: 0,
                 raise_rate: 0,
             }),
             ..params()
@@ -388,4 +390,15 @@ fn climb_turns_continuously_and_converges_from_every_launch_quadrant() {
             }
         }
     }
+}
+
+#[test]
+fn blended_pitch_uses_captured_distance_and_clamps_turning_away() {
+    let start = ONE / 2;
+    let drop = i128::from(4 * ONE);
+    assert_eq!(blended_pitch(start, 8 * ONE, 11 * ONE, drop), start);
+    assert_eq!(blended_pitch(start, 8 * ONE, 8 * ONE, drop), start);
+    assert_eq!(blended_pitch(start, 8 * ONE, 4 * ONE, drop), 0);
+    assert_eq!(blended_pitch(start, 8 * ONE, 0, drop), -ONE);
+    assert_eq!(blended_pitch(start, 0, 0, drop), -ONE);
 }

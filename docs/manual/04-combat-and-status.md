@@ -70,15 +70,45 @@ MaxTargets=4          ; 整数，默认 1
 
 ### 自动选择技能
 
-同一实体的同一 `Ability` 在主动、自动与强制攻击入口共用冷却。[纯 INI 运行时回归](../../crates/engine-sim/tests/ability_weapon_unified.rs)覆盖三入口连发逐发扣费、`Prepay` 后目标失效退款、手动首目标射程检查、首发无效果时的后备选择，以及队列缺少目标时不扣费的行为；这些均已通过本地回归。
+同一实体的同一 `Ability` 在主动、自动与强制攻击入口共用冷却。[纯 INI 运行时回归](../../crates/engine-sim/tests/ability_weapon_unified.rs)覆盖三入口连发逐发扣费、`Prepay` 后目标失效退款、手动首目标射程检查、首发无效果时的后备选择，以及队列缺少目标时不扣费的行为。
 
-运行时验收原稿见 [自动技能优先与筛选 fixture](../../crates/engine-sim/tests/fixtures/auto-weapons.ini)、[连发与开火事件测试](../../crates/engine-sim/tests/combat/weapon_burst_order.rs) 和[队列武器付款矩阵](../../crates/engine-sim/tests/combat/weapon_costs.rs)；这些测试的存在不代表跨平台或规模性能已经验收。
+`Targeting.Acquire` 可选 `Always`（默认）、`Stationary` 或 `CombatOrder`。它决定何时自动搜敌，手动点攻单独检查命令资格。[实战策略](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)中 `Diplomacy.InitialScanSpread` 分散首轮查找，`AutoTargetExemptTag` 排除有对应可见身份或所属方标签的自动目标，`AutoTargetLeaseDelay` 约束刚被控制的目标。`AttackMove.Pursue` 决定是否追击。参见[主动、被动和混编命令回归](../../crates/engine-client/tests/yr_core_equivalence/field/acquisition.rs)。
+
+玩家控制的步兵默认保留手动部署。需要自动策略时，复用[可选部署覆盖层](../../crates/engine-client/scenarios/skirmish-pack/testing/auto-deploy.ini)的 `AutoDeploy.Order` 和 `AutoDeploy.When`。切换姿态仍提交实际技能，不能靠换图跳过技能条件。
+
+运行时验收原稿见 [自动技能优先与筛选原稿](../../crates/engine-sim/tests/fixtures/auto-weapons.ini)、[连发与开火事件测试](../../crates/engine-sim/tests/combat/weapon_burst_order.rs) 和[队列武器付款矩阵](../../crates/engine-sim/tests/combat/weapon_costs.rs)。
+
+**独立瞄准轴**。在挂有自动选敌技能的实体上声明 `Aim.TurnRate=1..128`，每帧转角上限按整圈的 1/256 计，多个技能共享一次转向预算。`Aim.Tolerance=0..128` 使用同一单位，缺省要精确对准。冷却期间仅复核上一发的目标、归属、射程、条件和可见性。仍然合法时追随其位置，不扫描新目标，不产生额外费用。失去目标后，距上次提交已达到 `Aim.HoldFrames` 才按 `Aim.ReturnRate` 转向车体，缺省与转速相同，0 禁用回正，此时不能指定正保持时间。没有独立轴的对象沿用原有动作。移动对象可用 `Turret.ROT=5` 配合 `Turret.Tolerance`、`Turret.Hold` 和 `Turret.Return`。该预设的保持时间缺省 41 帧，禁用回正时也要把保持时间设为 0。固定阵位只需 `Emplacement.ROT=8`，精确瞄准且空闲不回正。见 [YRTracking 与 YREmplacement](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)，转向、预扣时机、回正和哈希回归见[纯 INI 测试](../../crates/engine-sim/src/combat/weapons/tests/axis.rs)。
+
+`Aim.InitialFacing` 只设独立轴的第一帧朝向，单位为整圈的 1/256。若要在固定阵位上朝屏幕正北，参考 [YREmplacementNorth](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)。`Targeting.TrackBody` 使用主体跟随确认的目标，适用于没有独立旋转部件的对象。
+
+### 强制攻击
+
+**点名与提交**。关闭地图雾仍需通过隐形与探测校验。指定实体的主动技能、攻击和强攻都要获得目标权限，盲打地格沿用独立的地格目标。单发、连射和蓄能武器在本帧收集后统一复验，先提交的效果若令目标不再满足筛选条件，后续候选不能凭旧结果开火。见[隐形目标对照](../../crates/engine-sim/tests/fog_targets.rs)。
+
+自动选敌默认只找敌军。若希望强攻允许可见友军，在武器的目标筛选器省略 `AllowRelation`，保留标签、层、高度与射程限制。显式写出的关系过滤仍生效。对地格的直接命中需要绑定地格效果。在[遭遇战原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)中，瞬发主武器的实体命中与 `Eff_SearchArea(TargetCell,DirectImpact,...)` 共用一个伤害定义和一次冷却，空地也能触发开火。带弹体的武器继续用实际落点。
+
+### 协作与来源占用
+
+在接收实体上用 `Assist.Area` 选择具名区域，`Assist.SourceAbility` 指定同主协作者必须挂载的能力。可用来源按区域顺序加入，来源技能按来源为 `Self`、直接接收者为 `Target` 检查 `StartCondition`，不会对友军施放攻击效果。原地警戒可参与，有移动任务、交战目标、强攻命令、技能占用或冷却、待放与未上图对象不可参与。区域 `MaxTargets` 是整棵树的来源上限（1–32），`Assist.Depth` 缺省 1，最大 8 且不能超过来源上限。多级转发广度优先，每个来源只能归属一个接收者，父边失效时释放整支。无生命的来源请用 `IndexTag`，普通区域默认检索生命索引。每帧复核有单次和全帧预算，超支释放不完整的树并记录诊断。全帧预算用完时，下一帧从第一个未完成搜索的接收者继续。
+
+- 设 `Assist.WhileCharging` 时，接收者只在指定的单发直接选敌技能蓄能时招募。提交后才给参与的来源应用 `Assist.Cooldown`，取消不扣来源冷却。
+- 省略该键时保持常驻连接，可用正 `Assist.Interval` 设定表现脉冲间隔。第一次连接立刻发出一次，间隔不改变贡献值。
+- `Contributors(Self)`、`Contributors(Source)`、`Contributors(Target)` 返回唯一来源数，可复用在条件和数值表达式中。实体攻击与地格攻击各绑定一种目标。后者在 `Distance(Self,Target)` 中以目标格中心计距，不会提供实体血量。
+
+[YRRelay 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)将来源标签、能力、距离与总数收为 `Relay.Source`、`Relay.Ability`、`Relay.Range` 和 `Relay.Limit`。`Relay.Shape` 沿用搜索区形状，磁暴充能用边缘距离 1.5 格的方形，避免第二圈的子格进入充能范围。可运行原稿见[两种接收策略](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini)、[多级转发测试](../../crates/engine-sim/src/combat/weapons/tests/cooperation.rs)与[实战供电边界测试](../../crates/engine-client/tests/yr_core_equivalence/networks.rs)。
 
 ### 命中后派生投射物
 
-`Eff_EmitAt` 的可选参数 `From` 指定发射位置，可取 `Self`、`Target`、`Source`。在接触时取样，父弹销毁后子弹仍保留原发射者。与即时分配效果不同，每发子弹独立推进并独立终止。运行时用例见 [空爆九格与补发误伤](../../crates/engine-sim/src/combat/area_rebound_tests.rs)。
+`Eff_ChooseWeighted` 的种子后可以插入 `Draws(最少次数,最多次数)`，0 ≤ 最少次数 ≤ 最多次数 ≤ 256，最多次数必须为正，两端均可取，省略时只抽一次。每次有放回选择一条效果，整桶仍受事件预算限制。`YRShatter` 把该选择器与真实死亡事件组合，离体载荷以 `FootprintCenter` 为发射原点。画面预算不影响接触结算。参见[实际发射与抽取](../../crates/engine-client/scenarios/skirmish-pack/rules/fragments.ini)、[预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/shatter.ini)与[三路回归](../../crates/engine-client/tests/yr_core_equivalence/field/fragments.rs)。
+
+`Eff_Distribute(中心,候选区域,接触区域,补发半径,子效果)` 适合立即分发效果。两个区域分别引用 `SearchArea`。先按候选区域筛选目标，再按它的 `MaxTargets` 补足余次。每次补发在半径 0–64 格的方形内独立抽格，用接触区域判断实际命中。允许重复抽中同格。空格、无效格或越界均消耗一次机会。若接触区域未排除己方，就有误伤可能。对照[分发预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)和[空位与误伤回归](../../crates/engine-sim/src/combat/area_rebound_tests.rs)。
+
+`Eff_EmitAt` 的可选参数 `From` 指定发射位置，可取 `Self`、`Target`、`Source`。在接触时取样，父弹销毁后子弹仍保留原发射者。与即时分配效果不同，每发子弹独立推进并独立终止。运行时用例见[空爆九格](../../crates/engine-sim/src/combat/area_rebound_tests.rs)。
 
 ### 范围伤害
+
+**接触与受害资格。** `Shape=Line` 配合 `StopAtTarget=yes` 将直线截在瞄准点，命中对象按句柄去重。多格单位穿过几格也只结算一次。`Shape=GridSquare`、`Radius=0`、`Sample=Occupied` 和 `SurfaceSource=Support` 组合时查询中心下方最近有效支承面，只检查占到该格的对象。桥面完好时不得穿透到桥下。实际命中仍由过滤器和效果决定，烧灼可在移动载体到期前终止。见[独立 INI 原稿](../../crates/engine-client/scenarios/skirmish-pack/testing/contact-weapons.ini)和[运行回归](../../crates/engine-client/tests/yr_core_equivalence/field/contact.rs)。
 
 - `Eff_SearchArea` 从指定位置搜索对象，对每个选中的目标执行一次效果。
 - `Eff_Distribute(中心,候选区域,补发区域,散布半径,子效果)` 按候选区域的排序每格取一个目标，排除中心格、原点实体和发起者。数量取候选区域的 `MaxTargets`。缺额在中心前后各半径格的方形内有放回地逐次抽格，半径 0–64。越界或无连通面的抽取消耗次数，空格不执行伤害，也不重新选敌。补发区域须设 `MaxTargets=1` 并与候选区使用相同的表面来源，它的过滤条件独立决定是否误伤。命中时只绑定 `Target`，补发落空时只绑定所抽取的 `TargetCell` 及表面。默认分裂预设只消费对象命中，作者可在子效果中显式选择 `TargetCell` 处理落空。所有分支仍受原桶预算和引用环检查。示例见 [YRSpread](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 和[实战回归](../../crates/engine-client/tests/yr_core_equivalence/distribution.rs)。
@@ -142,13 +172,17 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 
 ### 数值表达式
 
-`PowInt` 将第二个参数向零取整并限制在 0 到 4294967295，指数为零时返回 1。每次定点乘法沿用 `Mul` 的截断和饱和。事件中 `Eff_SetModifier` 的倍率可以填非负定点常量或具名 `ValueExpr`。按事件前态求一次，动态结果最低为零，条件变化后须再次触发才能刷新。持续关联的 `DataLink` 仍只接收常量倍率。
-
 - `[ValueExpr:名称]` 中的 `Expr` 定义可以反复使用的数值表达式，也可以把表达式直接写入接受它的参数。
 - 最多嵌套 16 层、包含 64 条指令。按 Q32.32 定点数计算，向零截断，溢出时取边界值。
 
 | 原语 | 含义 |
 | :--- | :--- |
+| `OwnedCount(标签)` / `Side(OwnerHouse)` | 事件所属玩家持有该标签的实体数 / 玩家国家编号 |
+| `Contributors(角色)` | [协作网络](#协作与来源占用)的唯一有效来源数 |
+| `FieldLevel(角色,场名)` / `SiteLevel(角色,场名)` | [脚下合计强度 / 本格场源等级](#地格场如何结算) |
+| `HeightAboveSupport(角色)` | 相对支承面的高度，单位为格 |
+| `Draw(最大值,盐值)` | 根据当前事件、逻辑帧和盐值确定 0 至最大值之间的整数，两端均包含 |
+| `HealAmount()` | `OnPostHeal` 中实际增加的生命值 |
 | `HP(选择器)` / `MaxHP(选择器)` | 实体的当前生命 / 最大生命 |
 | `ContentsCount(选择器)` | 实体容器中的直属成员数，不含外挂与嵌套成员 |
 | `Counter(选择器, 计数器)` | 读取作用域计数器数值 |
@@ -158,7 +192,16 @@ Effects=Eff_SearchArea(TargetCell,PulseArea,Damage)
 | `DamageContext.Raw` / `Absorbed` / `Final` | 简写 `Raw` / `Absorbed` / `Final`：护甲前原伤 / 已被改写吸收量 / 当前剩余（或战后实损） |
 | `Add(a,b)` / `Sub(a,b)` / `Mul(a,b)` / `Div(a,b)` | 四则运算（除零按分子符号饱和，`0/0=0`） |
 | `Min(a,b)` / `Max(a,b)` / `Clamp(v,min,max)` / `Floor(v)` | 极值、限幅与下取整 |
+| `PowInt(底数,指数)` | 整数次幂，指数的转换与乘法规则见下文 |
 | `IfGTE(a, b, 真值, 假值)` | 若 `a >= b` 取真值，否则取假值 |
+
+`PowInt` 将第二个参数向零取整并限制在 0 到 4294967295，指数为零时返回 1。每次定点乘法沿用 `Mul` 的截断和饱和。事件中 `Eff_SetModifier` 的倍率可以填非负定点常量或具名 `ValueExpr`。按事件前态求一次，动态结果最低为零，条件变化后须再次触发才能刷新。持续关联的 `DataLink` 仍只接收常量倍率。
+
+### 实际治疗与经验继承
+
+`OnPostHeal` 在同桶治疗结算后仅对实际增加的生命派生。`HealAmount()` 读取本次实际增量，满血或无效治疗不派生该事件。能确定治疗来源时可引用 `Source`。发电厂受伤和治疗后重算出力。
+
+[变形的 `Counter` 选项](02-entities-and-world.md#实体变形)只携带指定的实体计数器。新形态通过计数变化重建派生状态。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) · [治疗回归](../../crates/engine-sim/src/events/events/cast/tests.rs)
 
 ## 状态和地格效果
 
@@ -189,15 +232,41 @@ Event=OnCustomSignal(TreeBurnTick)
 Effect=Eff_DealDamage(Self,5)
 ```
 
-完整配置见[沙盒中的树木](../../crates/engine-client/scenarios/yr-sandbox/rules/economy.ini)。
+上例为可独立编译的最小组合。地图对象的注册与条件请参阅[遭遇战包地形配置](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)。
 
 ### 状态、隐形和地格效果的设置
 
 | 字段 | 说明 |
 | :--- | :--- |
-| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority`。声明覆盖运动器时可用 `LandingFacing=0..7` 指定八方向的着陆朝向，按运动器转速逐帧对准。`CancelOnMove=yes` 允许移动命令撤销该状态。`AcquireAllies=yes` 让自动索敌也考虑己方和盟军的其他对象，首次生效清除原攻击指令，默认关闭。显式 `AllowRelation` 优先，所有权和视野不变，详见[混乱回归](../milestones/m10-foundations-plan.md#special-ops) |
-| **隐形与反隐** | `[Entity]` 配 `Visibility.HiddenTag=隐形标签` 进入隐身（所有自动索敌、区域与快照均遵循同盟共享可见性）；探测单位配 `Visibility.DetectorTag` + `Visibility.DetectorArea`（引用 `SearchArea`，支持 `Cylinder`/`Sphere`）实施反隐 |
+| **`[Status:名称]`** | 同一实体同种状态同时挂载 1 份，重复挂载保留周期：`Modifiers=WeaponDamage(1.2),...`、`Duration`（正整数帧，到期派发 `OnStatusExpired(状态名)`）、`Period` 与 `Pulse`（成对必填，周期派发 `OnCustomSignal`）、`DamageResponse`（关联同步伤害钩子 `Event`）、`DisableValidator` / `RemoveValidator`（引出具名 `Condition`，先检查移除再检查禁用）、`OverrideLocomotor` / `OverridePriority`。声明覆盖运动器时可用 `LandingFacing=0..7` 指定八方向的着陆朝向，按运动器转速逐帧对准。`CancelOnMove=yes` 允许移动命令撤销该状态。`AutoTargets=Ally` 只允许自动获取本方和同盟的其他对象，`Any` 允许获取敌我双方，缺省只搜敌方。多个同时有效时 `Ally` 优先。首次生效清除原攻击指令。用 `BlockOrders=yes` 独立控制新指令。显式 `AllowRelation` 优先，所有权和视野不变，详见[混乱回归](../milestones/m10-foundations-plan.md#special-ops) |
+| **隐形与反隐** | 隐藏对象声明 `Visibility.HiddenTag` 和 `Visibility.DetectorTag`。具有后一个标签的探测者用 `Visibility.DetectorArea` 作几何查询，或用 `Vision.Sensors` 作中心格传感。两者都不扩大普通视野 |
 | **`[TileEffect:名称]`** | 必填 `Duration`（正帧）、`Interval`（正帧）、`Signal`（具名 `Event`）；通过 `Eff_ApplyTileEffect(位置, 名称)` 施加于地格（辐射/修理区/检查点），按周期向该格占用地面实体派发 `OnCustomSignal`（同格每类仅保留 1 份，最大同时保留 65,536 个格-类型组合，每帧最多处理 4,096 节点） |
+
+<a id="follow-transform"></a>
+
+<a id="observable-identity"></a>
+
+### 观察身份
+
+[可运行的原生用例](../../crates/engine-sim/tests/identity.rs)和[实战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/identity.ini)分别验证身份及其组合。`Eff_SetAppearance` 的第一个参数是接收外观的实体。第二个参数有三种形式。
+
+- `Template(模板,所属选择器)` 保存指定模板和当时的颜色归属。所属写 `None` 可表示无主的环境物。
+- `Copy(Target)` 复制当前外观及所属，不追踪样本后续的易主、死亡或槽位复用。`Clear` 清除替身。
+- 同桶快照从写前读取。给同一对象同时指定冲突外观会拒绝整桶。外观不能改变占格、阵营、武器或控制权。
+
+有普通视野仍需独立判定反隐。传感距离按探测者足迹中心格到目标格，平方距离严格小于半径平方。`Vision.Sensors` 可共享同盟反隐。`Vision.IdentityRadius` 要求有目标指定的识破标签，向探测者所属方授权。`Vision.ActiveCondition` 同时控制这两个正半径，待放蓝图不参与。具备识破标签但没有范围的射手只能自行识别。
+
+`Visibility.ExposedTag` 生效时按真实对象处理。`Visibility.BlinkTag` 只闪现真身，不自动准许索敌。允许手动攻击也要通过射程和武器筛选。未识破的普通交互只能用当前外观的静态标签和展示归属，无法从选目标条件试探真实标签、计数或载员。
+
+### 变形时保留限时状态
+
+在 `[Status:名称]` 声明 `FollowTransform=yes`，让 `Eff_TransformEntity` 换代后保留该状态的**原始到期帧和下一次脉冲**。默认关闭。重新赋予完整时长会使单位能靠反复部署延长保护，因而不能用重新施加替代。若新模板也挂载同一状态，只保留一份。原地变化沿用原实体。
+
+该选项不能与 `OverrideLocomotor` 同时声明。新形态必须通过自身的占格与通行检查。见[铁幕配置](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)、[步兵双向变形测试](../../crates/engine-client/tests/yr_core_equivalence/standard.rs)及[设计边界](../reference/primitive-contracts.md)。
+
+### 行进状态与卧倒
+
+`Cond_NavigationIdle(Self)` 可换用 `Source` 或 `Target`。对象须存活、已在场、无待完成的移动或飞行任务，原地警戒可满足。用它约束开始卧倒即可，已经卧倒后仍可匍匐。[YRCrawl](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) 只把恐惧计数器和四个事件挂给符合条件的实体。[受击和恢复规则](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)独立计算恐惧衰减、姿态标签、移速和护甲。动作表中有卧倒图像不自动授予减伤。
 
 ### 地格场如何结算
 
@@ -206,6 +275,45 @@ Effect=Eff_DealDamage(Self,5)
 脉冲以当前受影响实体为 Self，没有攻击者与施法方。遭遇战包的 RadPulse 只允许 FieldRecipient，排除 RadImmune 和离地达到 208/256 格的单位。用 `Div(FieldLevel(Self,Radiation),5)` 取得基础伤害，满级为 100，再走 RadSite 弹头、护甲和修正。保留通用定点截断，避免把 0.2 的近似值提前乘进基础伤害。直接武器另按目标过滤器判定，不能只在环境脉冲里检查免疫。
 
 ## 事件、条件与效果
+
+即时事件用 `[Event:*]` 声明。跨帧达标和操作完成使用下面两类订阅。参见[触发系统边界](../reference/triggers-and-ai.md#l3)。
+
+<a id="watch"></a>
+
+### 持续条件与真实回执
+
+最常见的写法可以直接用 [YR-Core 事件预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/events.ini)。`YRObserve` 监听发现和守区，`YRThreshold` 监听资金等计数达标，`YRWatchOrder` 请求工厂增援，`YRCountReceipt` 统计真实回执。[五个组合示例](../../crates/engine-client/scenarios/skirmish-pack/testing/watch-presets.ini)用于静态编译。常规事件和原生 `Watch.*` 仍可独立使用。
+
+以下摘自[桥头场景](../../crates/engine-client/scenarios/skirmish-pack/testing/bridge-watch.ini)，运行时还需该文件的桥、筛选器、回执和实战包。1 号观察方在 7 号桥面连续识破目标 45 帧，随后申请一次坦克生产。没有空位时每隔 12 帧再试，最多两次。普通遭遇战不会安装这条地图任务。
+
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/testing/bridge-watch.ini -->
+```ini
+[Event:BridgeAlarm]
+WatchOrder.Filter=BridgeRaid
+WatchOrder.Factory=NAWEAP
+WatchOrder.Ability=TrainHTNK
+WatchOrder.Hold=45
+WatchOrder.RetryDelay=12
+WatchOrder.Retries=2
+Watch.House=1
+Watch.Rect=20,6,26,6
+Watch.Surface=7
+```
+
+| `Event=OnWatch` 字段 | 作者可选择的行为 |
+|---|---|
+| `Watch.Scope` 必填 | `Global` 整局、`House` 每家、`Entity` 每个实体代际、`Visible` 每名观察者的可见对象、`Identified` 已获准确认身份的对象。只有 Entity 可由模板的 `Events` 订阅，其他范围需 `Global=yes` |
+| `Watch.House` | House、Visible、Identified 可指定一个有效槽位 0–31，省略时对各槽位独立判断 |
+| `Watch.Rect`、`Watch.Surface` | 空间条件可填闭区间 `x0,y0,x1,y1` 和地面支承面 ID。面 0 是主面。要求明确支承面时不匹配飞越上空的对象 |
+| `Watch.Filter` | 仅观察订阅使用。关系和静态标签按该玩家所见外观判断，未获授权时不提供真实对象句柄。`Condition` 另外约束主体自身可读的标签、计数或所属方持有量 |
+| `Watch.Edge`、`Watch.Initial` | 缺省 `Rise` 从假到真，`Fall` 从真到假。首帧默认 `Evaluate`，`Baseline` 只记首帧初值。`Enter`、`Leave` 限 Entity 区域，传送只计算端点。`Death` 仅在观察者可确认死亡时触发，撤出场景不算死亡 |
+| `Watch.Hold` | 缺省 1。连续 N 帧满足后在下一逻辑帧命令处理完毕时复核，再执行。Enter、Leave、Death 是瞬时事实，按提交顺序在当帧处理，不能延期或重试 |
+| `Watch.Enabled`、`Watch.Disable` | 用具名条件启停。默认 `Reset` 清除未提交的等待，`Pause` 保存剩余等待。停用不清除已经用掉的次数，不撤销真实受理的订单 |
+| `Watch.Quota`、`Watch.Limit`、`Watch.Cooldown` | 默认 `Instance`，也可按 `House`（玩家或观察订阅）或 `Global` 共享次数与冷却。两数缺省 0 表示不限次数、无冷却。持续保持真值不会反复触发 |
+| `Watch.Until` | 默认 `Dispatch` 按事件派发，`Committed` 等关联操作首次提交，`Released` 等非蓝图产物出厂。后两者只允许一次可追踪请求，可从本方有资格的设施中选一家。受理即占用可用名额，失败释放 |
+| `Watch.RetryDelay`、`Watch.Retries` | 两者同时为正才启用，且只重试未受理请求。已受理的生产由原订单负责等待、取消与退款 |
+
+`Event=OnReceipt(BridgeAlarm,Released)` 只响应这条触发器发起的那一笔订单。声明 `Global=yes`，按受理时的玩家 `CasterHouse` 结算。`Accepted` 表示受理，`Committed` 是首个有效提交，`Released` 是真实出厂，`Rejected` 是未受理，`Cancelled` 和 `Failed` 对应取消和失败。订阅范围到 `Watch.Until` 指定的终点为止。执行实体有效时可用 `Source`，未受理或玩家直接发起的操作没有执行实体。只有放行时才有产物 `Target`。身份或归属失效时不给出旧句柄。
 
 ### 事件与效果
 
@@ -216,8 +324,9 @@ Effect=Eff_DealDamage(Self,5)
 - `[Effect:名称]` 恰选其一：`Op=<EffectOp>`、`Set=<同桶并行效果列表>`、`Sequence=<同帧分阶段串联效果列表>`（前阶段含其派生事件和命中全部结算后，才以新前态进入下一阶段）。
 
 ### `ActorSelector`（角色选择器）与 `ModifierKind`（修饰器种类）
+
 - **选择器**：`Self`（订阅者/主体）、`Target`（目标/受击者/接触者）、`Source`（触发来源）、`Actor`（当前操作发起者）、`Child`（生产/出厂子体）、`OwnerHouse`（当前所属方）、`CasterHouse`（捕获的施法/发射方，来源死亡后仍有效）、`OwnerAlliance`、`OwnerSide`、`Global`、`PreviousOwner`、`NewOwner`（仅 `OnOwnerChanged`）、`TargetGroup`（仅 `CastStep` 捕获组）。
-- **地格与目的地选择器**：地格 `CellSelector` 支持 `Self` / `Source` / `Target` / `TargetCell`；移动目的地 `DestinationSelector` 支持 `RallyPoint` / `Target` / `TargetCell`。
+- **地格与目的地选择器**：地格 `CellSelector` 支持 `Self` / `Source` / `Target` / `TargetCell`，部分效果还可使用 `FootprintCenter` 或 `PreviousCell`。移动目的地 `DestinationSelector` 支持 `RallyPoint` / `Target` / `TargetCell`。
 - **修饰器 `ModifierKind`**：`WeaponDamage`、`DamageTaken`、`MoveSpeed`、`BuildSpeed`、`RechargeSpeed`、`AttackSpeed`、`Range`。
 
 ### 事件列表
@@ -227,69 +336,44 @@ Effect=Eff_DealDamage(Self,5)
 | 生命周期 | `OnSpawn`、`OnDeath`、`OnOwnerChanged`、`OnProducedFromFactory`、`OnCounterChanged(计数器)` |
 | 移动与接触 | `OnOrderAccepted`、`OnReachTarget`、`OnLanded`、`OnLandingBlocked`、`OnMotionTimeout`、`OnContact`、`OnCellEntered`、`OnCellContact` |
 | 容器与状态 | `OnEnterContainer`、`OnExitContainer`、`OnStatusExpired(状态)` |
-| 战斗与伤害 | `OnFire`、`OnPreArmorDamage`、`OnPreTakeDamage`、`OnPreFatalDamage`、`OnPostTakeDamage`、`OnPostDealDamage` |
-| 计时与阵营 | `OnPeriodicTick(正整数帧)`、`OnCustomSignal(事件名)`、`OnHouseDefeated`、`OnHouseTagLost(标签)` |
+| 战斗与伤害 | `OnFire`、`OnPreArmorDamage`、`OnPreTakeDamage`、`OnPreFatalDamage`、`OnPostTakeDamage`、`OnPostDealDamage`、`OnPostHeal` |
+| 计时与阵营 | `OnPeriodicTick(正整数帧)`、`OnCustomSignal(事件名)`、`OnHouseDefeated`、`OnHouseTagChanged(标签,Lost)` 或 `OnHouseTagChanged(标签,Any)` |
+
+`OnOrderAccepted` 仅在对象收到有效的玩家行动指令时发布，涵盖移动、巡逻、停止、警戒、攻击、散开、采集和主动施法。无效指令、效果器内部的移动和队列下单不触发。与 `OnOwnerChanged` 配合，可撤销自动任务的延迟信号。
+
+计时效果的目标可用 `Global`、`OwnerHouse`、`CasterHouse` 或受支持的实体选择器。玩家计时以具体玩家和信号为键，复用 `Global=yes` 监听器，回调主体为该玩家。`Global` 只有一条同名期限。重设、延长、取消都限定在同一目标内。[两个玩家的错峰计时](../../crates/engine-sim/tests/c1_subject.rs)给出全局与独立计时对照。
+
+`Cond_FramePhase(周期,相位)` 按全局逻辑帧取余。相位须在 0 至周期减 1 之间，不随附着时刻重置。例 `Cond_FramePhase(30,0)` 见[持续汲取](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/weapons.ini)。
 
 ### 条件列表
 
 - 在 `[Condition:名称]` 中，使用 `Op` 声明单个条件，`All` 要求所有条件满足，`Any` 要求至少满足一个条件，`Not` 对一个条件取反。每节只能选择一种写法。
 - 无条件或随机触发可用 `Cond_Always`、`Cond_Chance(pct[,salt])`。概率为 0 至 100%，可指定随机盐值。
 - 检查对象可用 `Cond_EntityAlive(角色)`、`Cond_HasStatus(角色,状态)`、`Cond_SameOwner(A,B)`、`Cond_TriggeredTimesGTE(角色,事件,次数)`。
+- `Cond_SameOwner` 和 `Cond_SameAlliance` 接受实体选择器、`OwnerHouse` 与 `CasterHouse`。前者要求同一玩家，后者按当前联盟判定。例如筛选施法玩家本人拥有的设施时，用 `Cond_SameOwner(Target,CasterHouse)` 排除盟友。
+
 - 检查标签可用 `Cond_HasTag(角色,标签[,true|false])`、`Cond_OwnerHasEntityWithTag(标签)`。
-- 检查武器交战可用 `Cond_WeaponEngaged(角色)`，只接受 `Self`、`Source`、`Target`。角色存活时，以当前帧武器选择的同一有界候选扫描判断当前阶段任一自动武器是否仍有合法可见目标；瞄准、连射间隔和装填冷却期间保持为真，目标失效、超出射程、能力准入或阶段条件不满足时为假。它只读观察结果，不替代开火、扣费、冷却或目标选择。见 [YRGattlingMeter](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 与 `weapon_engagement.rs` 纯 INI 回归。
+- 检查武器交战可用 `Cond_WeaponEngaged(角色)`，只接受 `Self`、`Source`、`Target`。角色存活时，以当前帧武器选择的同一有界候选扫描判断当前阶段任一自动武器是否仍有合法可见目标；瞄准、连射间隔和装填冷却期间保持为真，目标失效、超出射程、能力准入或阶段条件不满足时为假。它只读观察结果，不替代开火、扣费、冷却或目标选择。见 [YRGattlingMeter](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 与[纯 INI 回归](../../crates/engine-sim/tests/weapon_engagement.rs)。
 - 计数器作为普通数值输入，例如 `Cond_ValueGT(Counter(Self,Placed),0)`。比较表达式可用 `Cond_ValueGT(左值,右值)`、`Cond_ValueGTE`、`Cond_ValueLT`。
+
+`Cond_TransformFits(Self,模板,yes)` 只读预检当前锚点的零偏移变形，末项表示是否继承容器内容。支持实体选择器 `Self`、`Source`、`Target`。它不预约地格，提交时仍重新仲裁。不要用作客户端探查隐藏占位的条件。[YRArrival](../../crates/engine-client/scenarios/skirmish-pack/yr-core/economy.ini) 把此预检与一次性计时器组合，在自动选址受阻 30 帧后再试一次，仍受阻才重新选址。手动落点不会被重新指派。[实战包回归](../../crates/engine-client/tests/yr_core_equivalence/skirmish.rs)覆盖释放、持续阻挡、改令、停止和易主。
 
 ### 效果列表
 
 | 类别 | 效果与参数 |
 | :--- | :--- |
-| 标签与计数 | `Eff_SetTag(角色,标签,true\|false)`、`Eff_AddCounter(角色,计数器,值)`、`Eff_SetCounter(角色,计数器,值)`、`Eff_ResetCounter(角色,计数器)`、`Eff_TransferCounterScaled(源,源计数,目,目计数,正倍率[,Limit=上限])` |
-| 修饰与状态 | `Eff_SetModifier(目标,来源,种类,非负倍率)`、`Eff_RemoveModifier(目标,来源,种类)`、`Eff_ApplyStatus(角色,状态)`、`Eff_RemoveStatus(角色,状态)` |
+| 标签与计数 | `Eff_SetTag(角色,标签,true\|false)`、`Eff_AddCounter(角色,计数器,值)`、`Eff_SetCounter(角色,计数器,值)`、`Eff_ResetCounter(角色,计数器)`、`Eff_TransferCounterScaled(源,源计数,目,目计数,正倍率[,Limit=上限])`。可选 [`Share`、`Scale` 与 `Remainder`](05-abilities-and-econ.md#按余额提取) |
+| 修饰与状态 | `Eff_SetModifier(目标,来源,种类,非负倍率或具名表达式)`、`Eff_RemoveModifier(目标,来源,种类)`、`Eff_ApplyStatus(角色,状态)`、`Eff_RemoveStatus(角色,状态)` |
 | 伤害与治疗 | `Eff_DealDamage(目标,值[,Warhead=弹头,Source=来源])`、`Eff_Heal(目标,正值)`、`Eff_SetDamage(值)`（仅同步伤害钩子）、`Eff_PreventDeath`（仅 `OnPreFatalDamage`） |
-| 空间与搜索 | `Eff_SearchArea(中心角色或TargetCell,SearchArea,效果)`、`Eff_SearchCells(中心格,CellQuery,效果)`、`Eff_PlaceEntity(CellPlacement)`、`Eff_ChooseWeighted(种子,Choice(权,效果),...)` |
-| 区域视野 | `Eff_RevealArea(地格,半径,持续帧数[,Beneficiary=实体][,IfHidden=yes])`、`Eff_ShroudArea(地格,半径,关系)`。半径为 `0..64` 格，持续帧数为 `0` 时仅探索，正值提供限时实时视野。默认给事件所属方。Beneficiary 选择实体所属方，目标缺失时不执行。IfHidden 按该方及授权共享视野判断中心格，已有实时视野时跳过。实战包的 `OnFire` 用 `Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)`，按射击提交时的目标所属方结算，支持致死一击，强攻空地无对象。重盖可按 `Self`、`Ally` 或 `Enemy` 筛选 House。全图实时视野源用 `Eff_SetMapSight(实体,true|false)` 增删，局部遮蔽源用 `Eff_SetMapShroud(实体,半径0..64,true|false)` 增删；两类源按实体计数、实体移除或易主时清理或转移，解除后只保留已写入的探索记忆 |
+| 空间与搜索 | `Eff_SearchArea(中心角色或TargetCell,SearchArea,效果)`、`Eff_SearchCells(中心格,CellQuery,效果)`、`Eff_PlaceEntity(CellPlacement)`、`Eff_ChooseWeighted(种子,Choice(权,效果),...)`、[即时分发与派生弹体](#命中后派生投射物) |
+| 区域视野 | `Eff_RevealArea(地格,半径,持续帧数[,Beneficiary=实体][,IfHidden=yes])`、`Eff_ShroudArea(地格,半径,关系)`。半径为 `0..64` 格，持续帧数为 `0` 时仅探索，正值提供限时实时视野。默认给事件所属方。Beneficiary 选择实体所属方，目标缺失时不执行。IfHidden 按该方及授权共享视野判断中心格，已有实时视野时跳过。实战包的 `OnFire` 用 `Eff_RevealArea(Self,3,1,Beneficiary=Target,IfHidden=yes)`，按射击提交时的目标所属方结算，支持致死一击，强攻空地无对象。重盖可按 `Self`、`Ally` 或 `Enemy` 筛选 House。全图实时视野源用 `Eff_SetMapSight(实体,true\|false)` 增删，局部遮蔽源用 `Eff_SetMapShroud(实体,半径0..64,true\|false)` 增删；两类源按实体计数、实体移除或易主时清理或转移，解除后只保留已写入的探索记忆 |
 | 瓦片 | `Eff_ApplyTileEffect(地格,TileEffect)`、`Eff_AddTileResource(地格,TileResource,正数量)`、`Eff_TransferTileCounter(TileResource,角色,计数器,正倍率[,上限])`、`Eff_SetSurfaceSpan(SurfaceSpan,true\|false,Reject\|Destroy)` |
-| 移动与拓扑 | `Eff_MoveTo(角色,目的地)`、`Eff_Relocate(角色,目的地)`、`Eff_ApplyImpulse(目标,原点,x,y,z,径向[,Locomotor])`、`Eff_SpawnEntity(模板)`、`Eff_DestroyEntity(角色)`、`Eff_EnterContainer(成员,宿主)`、`Eff_ExitContainer(成员)`、`Eff_AttachEntity(部件,宿主)`、`Eff_DetachEntity(部件)`、`Eff_PlaceBlueprint(角色)`、`Eff_PlaceBlueprintAt(角色,目的地)`、`Eff_TransformEntity(角色,模板[,Inherit=HealthRatio][,Offset=dx,dy])` |
+| 移动与拓扑 | `Eff_MoveTo(角色,目的地)`、`Eff_Relocate(角色,目的地)`、`Eff_ApplyImpulse(目标,原点,x,y,z,径向[,Locomotor])`、`Eff_SpawnEntity(模板)`、`Eff_DestroyEntity(角色)`、`Eff_EnterContainer(成员,宿主)`、`Eff_ExitContainer(成员)`、`Eff_AttachEntity(部件,宿主)`、`Eff_DetachEntity(部件)`、`Eff_PlaceBlueprint(角色)`、`Eff_PlaceBlueprintAt(角色,目的地)`、[`Eff_TransformEntity` 选项](02-entities-and-world.md#实体变形) |
+| 关联与成员 | [`Eff_LinkEntities`、`Eff_VisitLinks`](05-abilities-and-econ.md#已有实体之间建链)、[`Eff_VisitContents`、`Eff_VisitAttachments`](02-entities-and-world.md#外吊与嵌套)、[`Eff_VisitAttachmentHost`](#挂接关系与接触效果) |
 | 归属与技能 | `Eff_RecordOwner(角色)`、`Eff_TransferOwner(角色,新主)`、`Eff_RestoreOwner(角色)`、`Eff_EnqueueAbility(主体,Ability)` |
 | 计时器与胜负 | `Eff_SignalAfter(角色,事件,正延迟)`、`Eff_SignalAfterIf(角色,事件,正延迟,Condition)`、`Eff_ResetTimer(角色,事件,正延迟)`、`Eff_CancelTimer(角色,事件)`、`Eff_AddTimerDuration(角色,事件,正增量)`、`Eff_SetTimerPaused(角色,事件,true或false)`、`Eff_VictoryHouse(角色)`、`Eff_DefeatHouse(角色)` |
 
 > **安全熔断预算**：同步事件单链最大派生深度 **16**、每根最多 **256** 个事件、全帧最多 **4,096** 个事件、全帧效果工作预算 **65,536**；超限仅丢弃违规桶并记录带源位置行号的诊断。
-
-[← 移动与寻路](03-movement-and-map.md) · [说明书目录](README.md) · [技能、生产与经济 →](05-abilities-and-econ.md)
-
-## 实际治疗与经验继承
-
-`OnPostHeal` 在同桶治疗结算后仅对实际增加的生命派生。`HealAmount()` 读取本次实际增量，满血或无效治疗不派生该事件。能确定治疗来源时可引用 `Source`。发电厂受伤和治疗后重算出力。
-
-`Cond_SameOwner` 和 `Cond_SameAlliance` 接受实体选择器、`OwnerHouse` 与 `CasterHouse`。前者要求同一玩家，后者按当前联盟判定。例如筛选施法玩家本人拥有的设施时，用 `Cond_SameOwner(Target,CasterHouse)` 排除盟友。变形的 `Counter` 选项只携带指定的实体计数器，可与 `Inherit=HealthRatio`、`Inherit=Contents` 或两者以 `|` 连接的组合共用。新形态通过计数变化重建派生状态。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) · [治疗回归](../../crates/engine-sim/src/events/events/cast/tests.rs)
-
-## 强制攻击
-
-**独立瞄准轴**。在挂有自动选敌技能的实体上声明 `Aim.TurnRate=1..128`，每帧转角上限按整圈的 1/256 计，多个技能共享一次转向预算。`Aim.Tolerance=0..128` 使用同一单位，缺省要精确对准。冷却期间仅复核上一发的目标、归属、射程、条件和可见性。仍然合法时追随其位置，不扫描新目标，不产生额外费用。失去目标后，距上次提交已达到 `Aim.HoldFrames` 才按 `Aim.ReturnRate` 转向车体，缺省与转速相同，0 禁用回正，此时不能指定正保持时间。没有独立轴的对象沿用原有动作。移动对象可用 `Turret.ROT=5` 配合 `Turret.Tolerance`、`Turret.Hold` 和 `Turret.Return`。该预设的保持时间缺省 41 帧，禁用回正时也要把保持时间设为 0。固定阵位只需 `Emplacement.ROT=8`，精确瞄准且空闲不回正。见 [YRTracking 与 YREmplacement](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)，转向、预扣时机、回正和哈希回归见[纯 INI 测试](../../crates/engine-sim/src/combat/weapons/tests/axis.rs)。
-
-**点名与提交**。关闭地图雾仍需通过隐形与探测校验。指定实体的主动技能、攻击和强攻都要获得目标权限，盲打地格沿用独立的地格目标。单发、连射和蓄能武器在本帧收集后统一复验，先提交的效果若令目标不再满足筛选条件，后续候选不能凭旧结果开火。见[隐形目标对照](../../crates/engine-sim/tests/fog_targets.rs)。
-
-自动选敌默认只找敌军。若希望强攻允许可见友军，在武器的目标筛选器省略 `AllowRelation`，保留标签、层、高度与射程限制。显式写出的关系过滤仍生效。对地格的直接命中需要绑定地格效果。在[遭遇战原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)中，瞬发主武器的实体命中与 `Eff_SearchArea(TargetCell,DirectImpact,...)` 共用一个伤害定义和一次冷却，空地也能触发开火。带弹体的武器继续用实际落点。
-
-### 协作与来源占用
-
-在接收实体上用 `Assist.Area` 选择具名区域，`Assist.SourceAbility` 指定同主协作者必须挂载的能力。可用来源按区域顺序加入，来源技能按来源为 `Self`、直接接收者为 `Target` 检查 `StartCondition`，不会对友军施放攻击效果。原地警戒可参与，有移动任务、交战目标、强攻命令、技能占用或冷却、待放与未上图对象不可参与。区域 `MaxTargets` 是整棵树的来源上限（1–32），`Assist.Depth` 缺省 1，最大 8 且不能超过来源上限。多级转发广度优先，每个来源只能归属一个接收者，父边失效时释放整支。无生命的来源请用 `IndexTag`，普通区域默认检索生命索引。每帧复核有单次和全帧预算，超支释放不完整的树并记录诊断。全帧预算用完时，下一帧从第一个未完成搜索的接收者继续。
-
-- 设 `Assist.WhileCharging` 时，接收者只在指定的单发直接选敌技能蓄能时招募。提交后才给参与的来源应用 `Assist.Cooldown`，取消不扣来源冷却。
-- 省略该键时保持常驻连接，可用正 `Assist.Interval` 设定表现脉冲间隔。第一次连接立刻发出一次，间隔不改变贡献值。
-- `Contributors(Self)`、`Contributors(Source)`、`Contributors(Target)` 返回唯一来源数，可复用在条件和数值表达式中。实体攻击与地格攻击各绑定一种目标。后者在 `Distance(Self,Target)` 中以目标格中心计距，不会提供实体血量。
-
-[YRRelay 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)将来源标签、能力、距离与总数收为 `Relay.Source`、`Relay.Ability`、`Relay.Range` 和 `Relay.Limit`。`Relay.Shape` 沿用搜索区形状，磁暴充能用边缘距离 1.5 格的方形，避免第二圈的子格进入充能范围。可运行原稿见[两种接收策略](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini)、[多级转发测试](../../crates/engine-sim/src/combat/weapons/tests/cooperation.rs)与[实战供电边界测试](../../crates/engine-client/tests/yr_core_equivalence/networks.rs)。
-
-### 行进状态与卧倒
-
-`OnOrderAccepted` 仅在对象收到有效的玩家行动指令时发布，涵盖移动、巡逻、停止、警戒、攻击、散开、采集和主动施法。无效指令、效果器内部的移动和队列下单不触发。与 `OnOwnerChanged` 配合，可撤销自动任务的延迟信号。
-
-计时效果的目标可用 `Global`、`OwnerHouse`、`CasterHouse` 或受支持的实体选择器。玩家计时以具体玩家和信号为键，复用 `Global=yes` 监听器，回调主体为该玩家。`Global` 只有一条同名期限。重设、延长、取消都限定在同一目标内。[两个玩家的错峰计时](../../crates/engine-sim/tests/c1_subject.rs)给出全局与独立计时对照。
-
-`Cond_TransformFits(Self,模板,yes)` 只读预检当前锚点的零偏移变形，末项表示是否继承容器内容。支持实体选择器 `Self`、`Source`、`Target`。它不预约地格，提交时仍重新仲裁。不要用作客户端探查隐藏占位的条件。[YRArrival](../../crates/engine-client/scenarios/skirmish-pack/yr-core/economy.ini) 把此预检与一次性计时器组合，在自动选址受阻 30 帧后再试一次，仍受阻才重新选址。手动落点不会被重新指派。[实战包回归](../../crates/engine-client/tests/yr_core_equivalence/skirmish.rs)覆盖释放、持续阻挡、改令、停止和易主。
-
-`Cond_NavigationIdle(Self)` 可换用 `Source` 或 `Target`。对象须存活、已在场、无待完成的移动或飞行任务，原地警戒可满足。用它约束开始卧倒即可，已经卧倒后仍可匍匐。[YRCrawl](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) 只把恐惧计数器和四个事件挂给符合条件的实体。[受击和恢复规则](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)独立计算恐惧衰减、姿态标签、移速和护甲。动作表中有卧倒图像不自动授予减伤。
 
 ## 容器条件与来源生命周期
 
@@ -297,20 +381,22 @@ Effect=Eff_DealDamage(Self,5)
 
 实体计数器比较使用 `Cond_Value*` 和 `Counter` 输入。直接属性写入、关联贡献与状态修改按既有顺序合成。同一状态再次施加会刷新期限。要按来源单独撤销倍率，可用来源关联，或在目标明确时由原来源发延迟信号撤销其自身贡献。离开范围后重新搜索可能选到其他目标，不能代替稳定关联。见[机制边界与实测](../milestones/m10-1-acceptance.md)。
 
-## F–H　施法位置、归属与可见反馈
+## 施法位置、归属与可见反馈
 
 | 接口 | 唯一语义与限制 | 可执行原稿 |
 | --- | --- | --- |
 | `PreviousCell`、`Eff_Relocate` 的 `Available` | 使用已确认的上一步位置，再次检查实际可用的成员和空位。移动与原区域效果分别声明 | [区域释放](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini) |
 | `Cond_HitBy`、`CasterHouse` | 判定实际命中的弹头，延迟转换使用施法玩家。致死才由死亡事件派生新形态 | 同上 |
-| `Eff_BindOwner`、`Eff_ReleaseOwners`、`Eff_ClaimOwner` | 已存在的两个实体间建立临时归还关系，按来源释放或永久撤销归还权。`Replace` 与正数容量互斥，普通易主不占用归还快照 | [控制关系](../../crates/engine-sim/tests/g1_owner_links.rs) |
+| `Eff_BindOwner`、`Eff_ReleaseOwners`、`Eff_ClaimOwner` | 临时接管、按来源释放或永久接管。来源战死、效果移除或主动释放时，仍存活的临时对象按原方归还。实际易主只发一次 `OnOwnerChanged`，未完成订单按原付款方结算。可信场景管理命令 `Despawn` 不派发玩法事件 | [控制关系](../../crates/engine-sim/tests/g1_owner_links.rs) |
 | `Cond_OwnerBound`、`Cond_OwnerLinksGTE` | 分别查询是否存在临时或永久接管标记、指定来源的当前临时关联数 | [实战控制](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/control.ini) |
 | `Eff_EmitAt` | `TargetCell` 或 `Self` 的分层地格。可选方形半径、尝试上限及同层同模板曼哈顿最小距离。非排他标记或非制导弹体。弹体默认从落点上方起射，须声明正的发射高度。末参数 `From=Self`、`From=Source` 或 `From=Target` 可改用提交前的实体姿态作为发射原点，子弹保留母弹的射手代际与火力，不重新借用发射平台。禁用挂载等待 | [独立投射](../../crates/engine-sim/tests/c1_subject/emission.rs) |
-| `Source=PublicTimer` 与 `Clock.*` | 只读公开计时绑定。按玩家、计时事件和库存取值 | [反馈](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini) |
-| `Lighting:优先级` | 只允许一个全局标签或全局正计数条件。优先级 0–255 且唯一，最高生效值退出时重新选取，最后回到基础设置或地图 | [光照配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini) |
+
+展示公开计时、控制关系与全局光照时，见[战术反馈与光照绑定](06-visuals-audio-ui.md#全局光照关联标记与计时)。
 
 ### 挂接关系与接触效果
 
-`Eff_VisitAttachmentHost(Self,效果)` 只将当前有效的挂接宿主绑定为子效果目标。没有宿主时跳过，宿主失效不会改选邻近单位。反向遍历用 `Eff_VisitAttachments`。见[挂接和解缠规则](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/guns.ini)与三路时序测试 `yr_core_equivalence/naval/grip.rs`。
+`Eff_VisitAttachmentHost(Self,效果)` 只将当前有效的挂接宿主绑定为子效果目标。没有宿主时跳过，宿主失效不会改选邻近单位。反向遍历用 `Eff_VisitAttachments`。见[挂接和解缠规则](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/guns.ini)与[三路时序测试](../../crates/engine-client/tests/yr_core_equivalence/naval/grip.rs)。
 
-可选的运动器 `Bounce.Count`、`Bounce.Restitution`、`Bounce.Loss`、`Bounce.MinSpeed` 控制接触后的反弹次数、恢复系数、损失和停止速度。遭遇战包不启用该扩展。命中后发射子弹使用独立的分发效果。
+运动器的[反弹选项](03-movement-and-map.md#飞行与弹道设置)控制弹体自身接触后的运动，遭遇战包不启用该扩展。命中后发射子弹使用[派生投射物](#命中后派生投射物)。
+
+[← 移动与寻路](03-movement-and-map.md) · [说明书目录](README.md) · [技能、生产与经济 →](05-abilities-and-econ.md)

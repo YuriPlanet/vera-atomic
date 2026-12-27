@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use engine_schema::{ConditionId, CounterId, LandType};
+
+fn counter(s: &Symbols, name: &str) -> CounterId {
+    s.iter()
+        .find(|sym| sym.kind == RuleKind::Counter && sym.name == name)
+        .map(|sym| CounterId(sym.id))
+        .unwrap()
+}
+
 fn draw(sim: &mut Sim, s: &Symbols, unit: EntityId, n: i64) {
-    let id = |name| {
-        s.iter()
-            .find(|sym| sym.kind == RuleKind::Counter && sym.name == name)
-            .map(|sym| engine_schema::CounterId(sym.id))
-            .unwrap()
-    };
-    let counter = id("SupplyRoll");
+    let counter = counter(s, "SupplyRoll");
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(unit),
         counter,
@@ -137,4 +140,164 @@ fn house_recovery_reaches_a_remote_wounded_unit() {
     let collector = unit(&sim, &s, "GTNK");
     draw(&mut sim, &s, collector, 3);
     assert_eq!(sim.health(tank), Some((400, 400)));
+}
+
+fn field(side: u32, land: LandType, width: i32) -> (Match, Symbols) {
+    let input = inputs();
+    let s = input[0].symbols.clone();
+    let ground = TerrainCell {
+        ramp: 0,
+        land_type: land as u8,
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..width)
+                .flat_map(|y| (0..width).map(move |x| (CellCoord { x, y }, ground)))
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let houses = vec![
+        HouseSetup { side, alliance: 0 },
+        HouseSetup {
+            side: 1,
+            alliance: 1,
+        },
+        HouseSetup {
+            side: 0,
+            alliance: 2,
+        },
+    ];
+    let game = Match {
+        sims: input.map(|p| Sim::try_new_on_map(p.rules, houses.clone(), map.clone()).unwrap()),
+        frame: 0,
+    };
+    (game, s)
+}
+
+fn gate(game: &Match, s: &Symbols, collector: EntityId, name: &str) -> bool {
+    let id = s
+        .iter()
+        .find(|sym| sym.kind == RuleKind::Condition && sym.name == name)
+        .unwrap()
+        .id;
+    game.sims[0]
+        .observe_entity_condition(PLAYER, collector, ConditionId(id), &mut 1024)
+        .unwrap()
+}
+
+fn add(s: &Symbols, target: ScopeTarget, name: &str, delta: i64) -> Command {
+    Command::AddCounter {
+        target,
+        counter: counter(s, name),
+        delta,
+    }
+}
+
+#[test]
+fn rescue_requires_more_than_1500_bases_no_national_vehicle_and_no_counted_structures() {
+    for (side, vehicle, other) in [(0, "AMCV", "SMCV"), (5, "SMCV", "PCV"), (9, "PCV", "AMCV")] {
+        let (mut game, s) = field(side, LandType::Clear, 24);
+        game.step(&[
+            spawn(&s, PLAYER, "GTNK", 8, 8),
+            spawn(&s, PLAYER, other, 13, 14),
+            spawn(&s, PLAYER, "CAAIRP", 16, 16),
+        ]);
+        let tank = unit(&game.sims[0], &s, "GTNK");
+        // A random vehicle reward can also yield a base unit. Check the actual
+        // guaranteed-recovery gate, then exercise it on a real box.
+        for (change, balance, eligible) in [(1499, 1499, false), (1, 1500, false), (1, 1501, true)]
+        {
+            game.step(&[add(&s, ScopeTarget::House(PLAYER), "Money", change)]);
+            assert_eq!(funds(&game.sims[0], &s), balance);
+            assert_eq!(
+                gate(&game, &s, tank, "RescueBase"),
+                eligible,
+                "side={side}, funds={balance}"
+            );
+        }
+        game.step(&[add(&s, ScopeTarget::Global, "WithBases", -1)]);
+        assert!(!gate(&game, &s, tank, "RescueBase"));
+        game.step(&[
+            add(&s, ScopeTarget::Global, "WithBases", 1),
+            spawn(&s, PLAYER, "GACNST", 2, 2),
+        ]);
+        assert!(!gate(&game, &s, tank, "RescueBase"));
+        let yard = unit(&game.sims[0], &s, "GACNST");
+        game.step(&[
+            Command::Despawn { entity: yard },
+            spawn(&s, HouseId(2), "LandSupply", 9, 8),
+        ]);
+        assert!(gate(&game, &s, tank, "RescueBase"));
+        game.step(&[Command::Move {
+            house: PLAYER,
+            entities: vec![tank],
+            target: CellCoord { x: 9, y: 8 },
+            append: false,
+        }]);
+        game.until(50);
+        assert_eq!(find(&game.sims[0], &s, vehicle).len(), 1, "side {side}");
+        assert!(!gate(&game, &s, tank, "RescueBase"));
+        assert_eq!(funds(&game.sims[0], &s), 1501);
+    }
+}
+
+#[test]
+fn water_beach_and_occupied_arena_convert_a_vehicle_to_cash_once() {
+    for (land, width, name) in [
+        (LandType::Water, 12, "HYD"),
+        (LandType::Beach, 12, "GTNK"),
+        (LandType::Clear, 1, "GTNK"),
+    ] {
+        let (mut game, s) = field(0, land, width);
+        game.step(&[spawn(&s, PLAYER, name, 0, 0)]);
+        let tank = unit(&game.sims[0], &s, name);
+        assert_eq!(gate(&game, &s, tank, "NoUnitDrop"), width > 1);
+        game.step(&[add(&s, ScopeTarget::Entity(tank), "SupplyRoll", 8)]);
+        game.until(8);
+        let sim = &game.sims[0];
+        assert_eq!(sim.entities().count(), 1, "{land:?}");
+        assert!((2000..=2900).contains(&funds(sim, &s)), "{land:?}");
+        assert_eq!(
+            sim.counter(ScopeTarget::Entity(tank), counter(&s, "SupplyRoll")),
+            Some(0)
+        );
+    }
+}
+
+#[test]
+fn terrain_selects_real_box_and_vehicle_limit_includes_flying_hulls() {
+    for (land, name) in [
+        (LandType::Water, "WaterSupply"),
+        (LandType::Beach, "LandSupply"),
+        (LandType::Clear, "LandSupply"),
+    ] {
+        let (mut game, s) = field(0, land, 14);
+        game.step(&[spawn(&s, HouseId(2), "SupplySeed", 0, 0)]);
+        game.until(4);
+        let sim = &game.sims[0];
+        let boxes = sim
+            .entities()
+            .filter(|&e| sim.owner(e) == Some(HouseId(2)))
+            .collect::<Vec<_>>();
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(sim.template(boxes[0]), s.template(name));
+    }
+    let (mut game, s) = field(0, LandType::Clear, 20);
+    game.step(
+        &(0..50)
+            .map(|i| spawn(&s, PLAYER, "GTNK", i % 10, i / 10))
+            .collect::<Vec<_>>(),
+    );
+    let tank = find(&game.sims[0], &s, "GTNK")[0];
+    assert!(!gate(&game, &s, tank, "DropFull"));
+    game.step(&[spawn(&s, PLAYER, "SHAD", 13, 13)]);
+    assert!(gate(&game, &s, tank, "DropFull"));
+    game.step(&[add(&s, ScopeTarget::Entity(tank), "SupplyRoll", 8)]);
+    game.until(5);
+    assert_eq!(game.sims[0].entities().count(), 51);
+    assert!((2000..=2900).contains(&funds(&game.sims[0], &s)));
 }

@@ -5,15 +5,15 @@
 use crate::ui_canvas::assets::CanvasAssetSource;
 use crate::ui_canvas::{CanvasConfig, assets::CanvasAssets};
 use engine_assets::{ArchiveSource, AssetError, SharedBytes, mix_archive::MixArchive};
-use std::path::Path;
 use std::{cell::RefCell, collections::BTreeMap};
+use std::{path::Path, sync::Arc};
 
 const MAX_ARCHIVE_BYTES: usize = 1024 * 1024 * 1024;
 
 pub(super) struct Sources<'a> {
     local: Option<&'a dyn ArchiveSource>,
     base: Option<&'a dyn ArchiveSource>,
-    archives: RefCell<BTreeMap<String, Option<MixArchive>>>,
+    archives: RefCell<BTreeMap<String, Option<Arc<MixArchive>>>>,
 }
 
 impl<'a> Sources<'a> {
@@ -43,8 +43,14 @@ impl<'a> Sources<'a> {
     ) -> Result<Option<SharedBytes>, AssetError> {
         let key = archive.to_ascii_lowercase();
         if !self.archives.borrow().contains_key(&key) {
-            let data = self.read_base(archive, MAX_ARCHIVE_BYTES)?;
-            let parsed = data.map(MixArchive::from_shared).transpose()?;
+            let local = self.local.filter(|_| !archive.starts_with('@'));
+            let mut parsed = None;
+            for source in [local, self.base].into_iter().flatten() {
+                parsed = source.open_mix(archive, MAX_ARCHIVE_BYTES)?;
+                if parsed.is_some() {
+                    break;
+                }
+            }
             self.archives.borrow_mut().insert(key.clone(), parsed);
         }
         self.archives
@@ -122,5 +128,40 @@ mod tests {
                 .is_none()
         );
         assert_eq!(&*base.0.borrow(), &["first.mix", "second.mix"]);
+    }
+
+    #[test]
+    fn hud_named_archive_is_scoped_falls_back_only_inside_the_list() {
+        use crate::app::retail::{
+            fixtures::{TempDir, empty_install, mix},
+            open_visual_sources,
+        };
+        let install = empty_install();
+        let pack = TempDir::new();
+        std::fs::create_dir(pack.0.join("assets")).unwrap();
+        pack.put(
+            "assets.ini",
+            b"[Mix:One]\nFile=first.mix\n[Mix:Two]\nFile=second.mix",
+        );
+        pack.put("assets/first.mix", &mix(&[("image.shp", b"one")]));
+        pack.put("assets/second.mix", &mix(&[("image.shp", b"two")]));
+        pack.put("image.shp", b"local");
+        pack.put("@Two", &mix(&[("image.shp", b"unwanted")]));
+        let mut base = open_visual_sources(&install.0).unwrap();
+        base.mount_pack(&pack.0).unwrap();
+        let local = engine_assets::DirectorySource::open(&pack.0).unwrap();
+        let icons = base.cameo_source().unwrap();
+        let source = Sources::new(Some(&local), Some(&icons));
+        let read = |scope| {
+            source
+                .read(scope, "image.shp", 32)
+                .unwrap()
+                .map(|v| v.to_vec())
+        };
+        assert_eq!(read(None).unwrap(), b"local");
+        assert_eq!(read(Some("@missing, @TWO, @one")).unwrap(), b"two");
+        assert_eq!(read(Some("@one, @two")).unwrap(), b"one");
+        assert!(read(Some("@missing")).is_none());
+        assert!(read(Some("")).is_none());
     }
 }

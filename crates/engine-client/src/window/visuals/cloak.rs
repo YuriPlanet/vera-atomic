@@ -87,7 +87,7 @@ impl CloakFades {
             self.tracked.clear();
             return;
         };
-        for entity in &frame.entities {
+        for entity in frame.entities.iter().filter(|e| e.identity.identified()) {
             let Some(fade) = config
                 .definition(entity.template_id)
                 .and_then(|visual| visual.cloak_fade)

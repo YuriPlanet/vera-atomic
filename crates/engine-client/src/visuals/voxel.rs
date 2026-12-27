@@ -25,6 +25,7 @@ pub(crate) use geometry::Model;
 pub(crate) use image::{Gradient, Paint, VoxelImage};
 pub use lighting::LightingMode;
 pub(crate) use plan::{Plan, Receiver};
+pub(crate) use shadow::HeightScale;
 pub use shadow::{ShadowSection, ShadowSlope, rasterize_shadow, rasterize_shadow_with_pose};
 use std::{error::Error, fmt};
 

@@ -15,16 +15,13 @@
 - `TurnSpeed` 直接使用圈/逻辑帧，`TurnSpeed=0.01953125` 表示每帧最多转动 5/256 圈。`MoveWhileTurningAngle` 使用角度。下例允许单位在偏角不超过 60 度时边走边转。旧原生键 `Speed`、`MinSpeed`、`Acceleration`、`Deceleration`、`TurnRate`、`AngularTurns` 已退役，填写会明确报错。
 - `SpeedByLand` 设置不同地面的速度倍率。下例在道路上提速 50%，在崎岖地面上减速 25%。
 
-旧原生键到当前原生字段的迁移对应：
+同一个数写在原生字段与预设参数中，可能代表不同单位。请先选定一种写法，再核对[预设换算](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
 
-| 旧原生键 | 当前原生字段 | 换算与说明 |
-| :--- | :--- | :--- |
-| `Speed` | `SpeedPerTick` | 旧值 ÷ 64，每点为每帧 1/64 格 |
-| `MinSpeed` | `MinSpeedPerTick` | 旧值 ÷ 64，每点为每帧 1/64 格 |
-| `Acceleration` | `AccelFraction`（`Ground`）或 `Thrust`（`Flight` / `Ballistic`） | 数值不变；地面为每帧满速比例，向量为格/帧² |
-| `Deceleration` | `BrakeFraction` | 数值不变，每帧满速比例 |
-| `TurnRate` | `TurnSpeed`；向量增益模式改用 `SteeringGain` | 地面旧值 ÷ 256 圈/帧；带 `AngularTurns=yes` 的向量直接作为圈/帧写入 `TurnSpeed`；其余向量值直接写入 `SteeringGain` |
-| `AngularTurns` | 删除 | 向量填写 `TurnSpeed` 即按角度转向，填写 `SteeringGain` 即按增益转向，两者互斥 |
+| 写法 | 速度 | 转向与加速 |
+| --- | --- | --- |
+| 原生 `Ground` | `SpeedPerTick` 以格/帧计 | `TurnSpeed` 以圈/帧计，`AccelFraction` 与 `BrakeFraction` 表示每帧满速比例 |
+| 原生 `Flight`、`Ballistic` | `SpeedPerTick` 和 `MinSpeedPerTick` 以格/帧计 | `TurnSpeed` 按角度转向，`SteeringGain` 按增益转向，两者互斥。`Thrust` 以格/帧²计 |
+| 遭遇战 `YRDrive` | `Drive.Speed` 限制在 0–100，乘 256 后除以 100 取整，封顶 255，再除以 256。例 `6` 对应 `15/256` 格/帧 | `Drive.TurnRate` 除以 256 得圈/帧 |
 
 **在 `rules.ini` 中** · 静态编译
 
@@ -94,7 +91,7 @@ CornerMode=Loose       ; Loose、TerrainOnly 或 Strict
 | 键 | 缺省值 | 范围与语义 |
 | :--- | :--- | :--- |
 | `PassageRules` | 空 | 见[通行规则](#通行规则) |
-| `OutsidePlayableTag` | 无 | 持有该标签的实体可进入地图可玩边界外的已著地形 |
+| `OutsidePlayableTag` | 无 | 持有该标签的实体可进入地图可玩边界外的已有地形 |
 | `GroupFormation` | `Gather` | `Gather` 向点击位置聚拢，`PreserveOffset` 保留原始编队偏移优先级 |
 | `CloseEnoughRadius` | `3` | `u16`。普通 Move 近目标时，若反复被静止友军挡住，可在后排停稳。`0` 使用一格范围 |
 | `BlockedGoal` | `Adjacent` | `Adjacent`（目标格不可进入时自动落到最近可达邻格） \| `Fail`（直接失败） |
@@ -133,11 +130,11 @@ CornerMode=Loose       ; Loose、TerrainOnly 或 Strict
 
 连锁让格先派遣有出口的单位，再在相邻格实际腾空后派遣下一层。同格需要多个占用者让开时，无法整组派遣会撤销本轮试派的租约。接近终点时，以阻挡者为单位记录已经尝试的让格，避免重复推动同一单位。
 
-<a id="s3-0-sandbox"></a>
+<a id="s3-0-driving"></a>
 
-### `yr-sandbox` 驾驶手测
+### 遭遇战包驾驶手测
 
-1. 在 `yr-sandbox` 寻路区观察格内紧弯。用 `CornerArc=CellArc` 开启格内转向。子格数在 [Entity](02-entities-and-world.md) 声明。
+1. 用 `./scripts/play.ps1` 开启[三方场景](01-quickstart.md#自动化场景)，让 `(82,54)` 的坦克连续转向。用 `CornerArc=CellArc` 开启格内转向。子格数在 [Entity](02-entities-and-world.md) 声明。
 2. 框选数辆地面载具，依次移动到同一个空地点、障碍格和狭窄通道另一侧。观察成员是否各自取得有效落点，以及通道内等待时原命令是否继续执行。
 3. 在弯中停止，再点一侧相邻格。用 `Shift+F4` 对照车辆当前位置与目标，观察离开格心的车是否先对准实际行驶方向。再让第二辆车通过刚刚腾出的格。对照场景可使用 `pathfinding-low-strict.ini` 在 `Strict` 下检查侧格限制。默认窗口按每个仿真帧显示车身 `facing`，另开 `-SubframeInterpolation` 可观察渲染侧插值。
 
@@ -202,7 +199,11 @@ To=83,54,0
   - `Destroy`：按统一销毁事务清理桥面残留单位与租赁；
   - 修改后只增量重算受影响的 **8×8 局部连通块**，不重建全图。
 
-向量冲量与 `Flight` 覆写从实体当前表面的实际高度离地，并释放该表面的占位。受控飞行的目标高度相对于当前位置下方启用的支撑面计算；在桥面上起飞和移动不会以底层地面作为桥面高度。下降时按高度穿过表面，选择可用且能取得租约的落点；上层关闭或被占时可继续落到底层。实体位于桥面下方时不会被向上拉到桥面。桥面与底层均被占用时，实体停在接触高度并保留空中状态；惯性运动或返回地面的运动器会继续尝试落地。 [运行时纯 INI 原稿](../../crates/engine-sim/tests/fixtures/vector-surface-bridge.ini)
+向量冲量与 `Flight` 覆写从实体当前表面的实际高度离地，释放该表面的占位。受控飞行的目标高度相对于当前位置下方启用的支承面计算。桥下实体不会被向上拉到桥面。
+
+- 从上方下降时，完好的桥面即使已被占用也会截住实体。允许改降时只在同一表面找空位，无合法位置则停在接触高度并保留空中状态。不会穿过桥面占用底层空位。
+- 桥面关闭后重新检查下方支承。实体实际下降到下层后才能落位。受阻恢复与 `OnLandingBlocked` 见[冲量与覆写](#冲量与状态覆盖移动器)。
+- [运行时纯 INI 原稿](../../crates/engine-sim/tests/fixtures/vector-surface-bridge.ini) · [占用、断桥与同层改降回归](../../crates/engine-sim/tests/fixtures/vector-surface-bridge.rs)
 
 ### 威胁规避
 
@@ -267,7 +268,7 @@ Condition=Cond_HasTag(Target,Crushable)  ; 检查被接触者的标签
 Effect=Eff_DestroyEntity(Target)         ; 移除被接触者
 ```
 
-`Prospective` 只允许搜索预判，实际进入仍须在接触事件处理后取得空闲占格；同一移动命令对同一目标只触发一次接触，目标存活时不会反复触发。新移动命令可重试，标签变化影响之后的匹配。可在现有 `yr-sandbox` 中将坦克驶向敌方步兵手测，友方和无 `Crushable` 标签目标不会被此规则碾压。
+`Prospective` 只允许搜索预判，实际进入仍须在接触事件处理后取得空闲占格。同一移动命令对同一目标只触发一次接触。新移动命令可重试，标签变化影响之后的匹配。在[接触回归](../../crates/engine-client/tests/skirmish_presets.rs)中对照敌军、友军及不带 `Crushable` 的目标。
 
 ## 飞行与落地
 
@@ -321,8 +322,8 @@ Lifetime=15               ; 正整数，逻辑帧
 | `LandingRadius` | 整数 `0..16` | `4` | 自由运动尝试普通落位时的最大搜索圈数。`0` 只试当前格。明确命中支承面时先试接触节点，改降只能选同一表面上的合法候选。自动选点逐格复查最高有效支承，受阻沿用 `OnLandingBlocked` |
 | `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
 | `ReachTolerance` / `PassRadius` | 格，0–64 | 0 | 仅 Ballistic 追踪。相对运动线段进入容差即可命中。非零掠过半径不得小于容差，开始远离时在弹体当前位置引爆 |
-| GroundReachDelay | 0–65535 帧 | 0 | 地面目标的近炸延迟，不延迟直接接触。空中目标立即允许近炸 |
-| ExpireOnTargetLoss | yes / no | no | 追踪实体代际失效后走一次 OnMotionTimeout，固定地格没有代际目标。Lifetime 仍限制总飞行帧数 |
+| `GroundReachDelay` | 0–65535 帧 | 0 | 地面目标的近炸延迟，不延迟直接接触。空中目标立即允许近炸 |
+| `ExpireOnTargetLoss` | yes / no | no | 追踪实体代际失效后走一次 OnMotionTimeout，固定地格没有代际目标。Lifetime 仍限制总飞行帧数 |
 | `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
 | `FlightTime` | `1..65535` | 省略 | 仅 `InitialAim=Ballistic` 可指定帧数。省略时按距离和正重力求解 |
 | `ArcTimeScale` | 定点数，(0,4] | 1 | 自动弧线的飞行时间倍率，在向上取整前生效。与下项均要求 `InitialAim=Ballistic` 且省略固定帧数 |
@@ -335,7 +336,7 @@ Lifetime=15               ; 正整数，逻辑帧
 | `LaunchOffset` | `Vector3(forward,left,up)`，水平两轴 `-64..64` 格，高度 `-128..128` 格 | `(0,0,0)` | 仅 `Mode=Ballistic` 的武器抛射体。以瞄准方向为前向，移动出生位置。水平瞄准距离为零时使用发射者朝向 |
 | `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `Flight` 无超时、`Ballistic` 为 `3600` | 水平落点散布半径、运动持续帧数；显式 `Lifetime=0` 报错，到期派发 `OnMotionTimeout` |
 | `BlockedByTerrain` / `BlockedByTags` | `yes\|no` / 最多 8 个 Tag | `no` / 空 | 扫掠沿途地形或实体柱体（依被撞实体 `Collider.Height` 判定）；撞击提前终止派发 `OnReachTarget` |
-| `Bounce.Count` / `Bounce.Restitution` / `Bounce.Loss` / `Bounce.MinSpeed` | `0..16` / `0..1` / `>=0` 格每帧 / `>=0` 格每帧 | `0` / `1` / `0` / `0` | 仅 `Mode=Ballistic`。每次撞击按接触法向反射，速度乘保留率再减损耗；剩余速度低于最低值、次数耗尽或总 `Lifetime` 到期时不再反弹并走原到达/超时事件。未声明 `Bounce.Count` 的旧 `Bouncy` 标签不会开启反弹 |
+| `Bounce.Count` / `Bounce.Restitution` / `Bounce.Loss` / `Bounce.MinSpeed` | `0..16` / `0..1` / `>=0` 格每帧 / `>=0` 格每帧 | `0` / `1` / `0` / `0` | 仅 `Mode=Ballistic`。每次撞击按接触法向反射，速度乘保留率再减损耗；剩余速度低于最低值、次数耗尽或总 `Lifetime` 到期时不再反弹并走原到达/超时事件。须显式设置正的 `Bounce.Count` 才会反弹 |
 
 自动弧线按炮口至落点的三维距离 `d` 估算飞行时间 `sqrt(2d / Gravity) × ArcTimeScale`，向上取整并夹到寿命内，再用实际积分步数解初速度。默认使用出生时的目标位置，启用 `LeadFactor` 时估计一次目标位移，沿途地形扫掠和命中事件照常执行。炮口、机翼挂架或发射管均可用同一个位置偏移表达。INI 原稿见 [遭遇战炮弹配置](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)，运行验证见 [炮口与地形碰撞回归](../../crates/engine-client/tests/skirmish_pack_projectiles.rs)。
 
@@ -351,19 +352,23 @@ Lifetime=15               ; 正整数，逻辑帧
 - **落地与事件预算**：落地成功派发 `OnLanded`；找不到可用落点时派发一次 `OnLandingBlocked`，本次受阻期间不会每帧重复派发。惯性或返回地面的运动器继续尝试，落点恢复后可落地；受控航点飞行若没有可用抬升则等待配置提供抬升或规则介入。待处理的运动事件根须先于新运动器重新启动；根尚未执行但本帧已熔断时保留到后续帧，已开始执行的根若耗尽派生预算则遵循整桶丢弃规则，不重复执行。 [事件预算回归](../../crates/engine-sim/src/motion/airborne/tests/overrides.rs)
 - **绝对高度标尺**：逻辑 `z` 单位为世界格，**每 1 级地图地形高度 = `13/32` 世界格**（客户端按每格 60×30 像素、每级高 15 像素投影）。
 
-[← 单位、建筑与地图](02-entities-and-world.md) · [说明书目录](README.md) · [战斗与事件 →](04-combat-and-status.md)
-
-## 独立资源时钟与返厂
-
-- 在 `TileResource` 下，`GrowthBatch` 和 `SpreadBatch` 分别配合正的 `Growth`、`Spread`。格式为 `Batch(周期帧数,候选百分比,批量下限,批量上限)`。百分比取整数 1–100，批量范围为 1–256。到期时按有效候选数计算限额，限额经上下限钳制，再在 1 至限额间确定本批次数，最多处理候选总数。未配置批次的项目沿用原资源周期。
-- 地格采集路线可同时指定 `RouteCycle.ReturnMotion` 和正整数 `RouteCycle.TransferRange`。前者引用传送运动器，并要求有泊位偏移。仅返厂段在距离内尝试占位，交货仍要通过有效矿厂、抵达与卸货计时检查。
-
-[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) · [独立时钟测试](../../crates/engine-sim/tests/production/tile_resources.rs)
-
 ## 悬浮与待发阶段
 
 地面运动器选择可走表面、地表速度与制动。条件 `Cond_OnLand(Self,Water)` 按当前支撑层取地表，多种地表为任选其一。只在水面失去支撑的对象使用此条件，桥上与桥下不能按同一个底图水格处理。读[断电条件与脉冲](../../crates/engine-client/scenarios/skirmish-pack/rules/power.ini)和[通行表](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/roster.ini)。仅希望画面起伏时使用视觉配置。
 
 弹道运动器可成对声明 `LaunchLink`、`LaunchDelay`。关联须以 Detach 断开并占用实体作用域的保留队列。待发帧数须大于零且小于 Lifetime。释放时归还名额，按关联的 `ReuseDelay` 延迟可用。多发镜像由 `MirrorBurst` 控制，奇数序号反转横向偏移，序号从 0 起算。
 
+当每根炮管的位置都不同时，使用 `FollowupOffsets` 列出 1–255 个 `Vector3`。按第二发起的顺序查表，坐标以发射者为原点，覆盖该发次的镜像。首发使用 `LaunchOffset`，没有对应项的后续发次沿用原有回退。发射者在待发期间旋转时，未脱离的载荷按当前朝向换算。见[交错挂点预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)与[雷鸣潜艇原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini)。
+
 分段爬升使用 `InitialAim=None`、正 `SpeedPerTick` 和正 `Thrust`。显式给出 `ClimbHeight`、`ClimbPitch`。有待发关联时，挂点与起竖方向跟随来源的瞄准轴，未配置独立轴时跟随来源朝向。离架后保持该航向爬升，转入巡航或俯冲时才朝目标转向。角度模式下，水平转向和三维转角共用 `TurnSpeed` 上限。近距横向转弯时，单帧步长还受转弯剩余空间约束，避免绕目标打转。可用 `TiltDelay` 留出起竖前的静止期，`RestPitch` 和 `ClimbPitch` 分别指定初始和爬升姿态。角度尺度为四分之一圈等于 1，0.5 表示仰角 45°。俯冲系数 `DescentRatio` 默认 1。完整原稿与实测见[两类发射平台](../milestones/m10-1-acceptance.md#launch)。
+
+- `BlendDescent=yes` 进入下降段时记下剩余水平距离，随后按距离混合俯冲姿态，不能同时指定固定的 `DescentRatio`。`DescentProbe` 是向前探测的长度（0–16 格），为零时使用轴心。下降追踪时探针前端也参与连续碰撞。`Stage.BodyLength`、`Stage.LazyCurve`、`Stage.RaiseRate` 分别设置预设的弹体长度、俯冲曲线和起竖抬升速度。见[连发、起竖及拦截验收](../milestones/m10-completion-plan.md#batch-e)。
+- 需要抛洒时使用 `VelocitySpread` 的三轴初速扰动，同一模板可独立抽取多次。需要在途漂移时成组配置 `Drift.Step`、`Drift.Interval` 与 `Drift.Chance`，分别表示每次位移格数、正帧周期和触发概率。`LifetimeMax` 为含端点的寿命上限，不能低于 `Lifetime`。移动检查、脉冲和可见动画各按自己的时钟推进。可直接查看[实体碎片](../../crates/engine-client/scenarios/skirmish-pack/rules/fragments.ini)和[漂移气体](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/clouds.ini)的完整原稿。
+
+## 独立资源时钟与返厂
+
+矿格生长和扩散的批次节拍见[矿石生长和扩散](02-entities-and-world.md#矿石生长和扩散)。采集、返程和入账见[采矿和卸货](05-abilities-and-econ.md#采矿和卸货)。
+
+- 地格采集路线可同时指定 `RouteCycle.ReturnMotion` 和正整数 `RouteCycle.TransferRange`。前者引用传送运动器，并要求有泊位偏移。仅返厂段在距离内尝试占位，交货仍要通过有效矿厂、抵达与卸货计时检查。
+
+[← 单位、建筑与地图](02-entities-and-world.md) · [说明书目录](README.md) · [战斗与事件 →](04-combat-and-status.md)

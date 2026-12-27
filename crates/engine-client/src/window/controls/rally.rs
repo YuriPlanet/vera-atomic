@@ -181,20 +181,10 @@ impl Ink {
         // Clip the parameter interval before walking dashes on very long maps.
         let lo = camera.world([0.; 2]);
         let hi = camera.world(camera.size);
-        let (mut first, mut last) = (0f32, length);
-        for axis in 0..2 {
-            let l = lo[axis] - margin - a[axis];
-            let h = hi[axis] + margin - a[axis];
-            if unit[axis] == 0. {
-                if l > 0. || h < 0. {
-                    return;
-                }
-                continue;
-            }
-            let (l, h) = (l / unit[axis], h / unit[axis]);
-            first = first.max(l.min(h));
-            last = last.min(l.max(h));
-        }
+        let Some((first, last)) = crate::geometry::clip_distances(a, unit, length, lo, hi, margin)
+        else {
+            return;
+        };
         let dash = f32::from(style.dash_length);
         let period = u64::from(style.dash_length + style.gap_length);
         let phase = ((frame % period) * u64::from(style.phase_step) % period) as f32;

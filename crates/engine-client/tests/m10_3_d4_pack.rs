@@ -133,7 +133,10 @@ fn d4_bsub_cruise_config_uses_staged_slots_and_separate_clocks() {
         assert!(def.tags.contains(&symbols.tag("AirTarget").unwrap()));
         let motion = &rules.locomotors[def.locomotor.unwrap().0 as usize];
         let vector = motion.vector_motion.as_ref().unwrap();
-        assert!(vector.launch.mirror);
+        assert!(!vector.launch.mirror);
+        let lepton = 1_i64 << 24;
+        assert_eq!(vector.muzzle_offset(0), (0, 0, -30 * lepton));
+        assert_eq!(vector.muzzle_offset(1), (-70 * lepton, 0, -30 * lepton));
         let (link, delay) = vector.launch.hold.unwrap();
         assert_eq!(delay, 120, "{name}: pause 20 + rise 100");
         let ascent = vector.launch.ascent.unwrap();
@@ -480,9 +483,9 @@ fn cmisl_normal_and_elite_warheads_deliver_200_and_250_base_damage() {
             "elite={elite} expected {expected_round:?} got {launched:?}"
         );
         assert_eq!(damage.len(), 2, "elite={elite}");
-        // Base 200/250 on Heavy(80%) yields 159/199 before rank. Elite's
-        // existing WeaponDamage(1.35) scales the 250 base to 269 after armor.
-        let expected_hit = if elite { 269 } else { 159 };
+        // On heavy armor 200 gives 159. Elite uses 250 and snapshots one
+        // 1.1 firepower multiplier before the fixed-point 80% resistance.
+        let expected_hit = if elite { 219 } else { 159 };
         assert_eq!(damage, vec![expected_hit, expected_hit], "elite={elite}");
     }
 }

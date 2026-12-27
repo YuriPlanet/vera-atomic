@@ -47,13 +47,18 @@ fn dependencies_track_changes_and_absent_fallbacks_and_publish_is_atomic() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-fn replay(scene: Scene, dir: &Path) -> Vec<u64> {
+fn replay(scene: Scene, dir: &Path) -> (Vec<u64>, String) {
     let pack = Pack::read(dir, &scene.parts.typed_layer, 1).unwrap();
     let config = cncnet::parse("[Settings]\nUnitCount=0\n", "").unwrap();
     let mut game =
         ScenarioSession::from_spawn_pack(scene.loaded, &config, &scene.parts, pack).unwrap();
     let replay = game.record_empty(64).unwrap();
-    game.host.verify(&replay).unwrap()
+    let frames = game.host.verify(&replay).unwrap();
+    // Compare initial orders, map/rules fingerprints and every frame as well.
+    let scratch = retail::fixtures::TempDir::new();
+    let recording = scratch.0.join("observed.vareplay");
+    replay.write_file(&recording).unwrap();
+    (frames, digest(&fs::read(recording).unwrap()))
 }
 
 #[test]
@@ -157,6 +162,7 @@ fn retail_map_conversion_cache_three_pack_routes_and_standalone_scene() {
     )
     .unwrap();
     assert_eq!(expected, replay(convert(bytes, &dir).0, &dir));
+    verify_presentation_isolation(&sources, &root, &dir, &path, bytes, &native, &expected);
     let hash = digest(bytes);
     fs::create_dir(dir.join("maps")).unwrap();
     let layer = dir.join(format!("maps/{hash}.ini"));
@@ -262,4 +268,90 @@ fn retail_mixed_six_profiles_ramps_shores_and_hot_load() {
         assert_eq!(replay(cold, &pack), replay(Scene { loaded, ..hot }, &pack));
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+// Explicit presentation MIX files may contain stale maps, tile tables or INI
+// files. A map must never depend on any of them, even on a cold conversion.
+fn verify_presentation_isolation(
+    source: &retail::RetailSources,
+    root: &Path,
+    pack: &Path,
+    key: &Path,
+    input: &[u8],
+    native: &[u8],
+    expected: &(Vec<u64>, String),
+) {
+    let receipt = Scene::decode(native).unwrap().receipt;
+    let dependency = receipt
+        .dependencies
+        .iter()
+        .find(|(_, value)| value.is_some())
+        .unwrap()
+        .0;
+    let assets = pack.join("assets");
+    fs::create_dir(&assets).unwrap();
+    for (file, pixel) in [("a.mix", b"a"), ("b.mix", b"b")] {
+        let mut entries: Vec<(&str, &[u8])> = vec![
+            ("rules.ini", b"[Entity:Unwanted]"),
+            ("rulesmd.ini", b"invalid"),
+            ("skirmish.ini", b"invalid"),
+            ("XMP20T6.MAP", b"invalid"),
+            ("urbannmd.ini", b"invalid"),
+            ("marker.bin", pixel),
+        ];
+        if !entries
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(dependency))
+        {
+            entries.push((dependency, b"invalid"));
+        }
+        fs::write(assets.join(file), retail::fixtures::mix(&entries)).unwrap();
+    }
+    let a = "[Mix:A]\nFile=a.mix\n";
+    let b = "[Mix:B]\nFile=b.mix\n";
+    for (manifest, marker) in [
+        (String::new(), None),
+        (format!("{a}{b}"), Some(b'a')),
+        (format!("{b}{a}"), Some(b'b')),
+    ] {
+        fs::write(pack.join("assets.ini"), manifest).unwrap();
+        let mut sources = source.clone();
+        sources.mount_map_assets(pack).unwrap();
+        let cold = retail::fixtures::TempDir::new();
+        let prepare = |bytes: &[u8]| {
+            prepare_at(root, Some(pack), bytes, &sources, &cold.0, companion).unwrap()
+        };
+        let (from_map, pending) = prepare(input);
+        let pending = pending.unwrap();
+        assert_eq!(pending.0.file_name(), key.file_name());
+        assert_eq!(pending.1.as_slice(), native);
+        assert_eq!(from_map.receipt.dependencies, receipt.dependencies);
+        pending.publish().unwrap();
+        let (cached, pending) = prepare(input);
+        assert!(pending.is_none());
+        let (ready, pending) = prepare(native);
+        assert!(pending.is_none());
+        for scene in [from_map, cached, ready] {
+            assert_eq!(scene.receipt.dependencies, receipt.dependencies);
+            assert_eq!(&replay(scene, pack), expected);
+        }
+        assert!(matches(&receipt, &sources));
+        sources.mount_pack(pack).unwrap();
+        assert_eq!(sources.read("marker.bin", 1).unwrap().map(|x| x[0]), marker);
+        if marker.is_some() {
+            assert!(
+                !matches(&receipt, &sources),
+                "control must distinguish the poisoned inputs"
+            );
+        }
+        eprintln!(
+            "M10 assets marker={marker:?} key={} receipt={} dependencies={} replay={} frames={} final={:016x}",
+            key.file_stem().unwrap().to_string_lossy(),
+            digest(native),
+            receipt.dependencies.len(),
+            expected.1,
+            expected.0.len(),
+            expected.0.last().unwrap()
+        );
+    }
 }

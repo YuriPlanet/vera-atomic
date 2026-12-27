@@ -83,6 +83,8 @@ pub(super) fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
                 }
                 *seen = true;
                 let status = &rules.statuses[index];
+                // A transferred pulse may run on a template without a static mount.
+                dynamic[index] |= status.policy.follow_transform;
                 work.extend(
                     [status.pulse, status.damage_response]
                         .into_iter()

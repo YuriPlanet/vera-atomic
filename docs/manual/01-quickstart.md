@@ -2,7 +2,7 @@
 
 [说明书](README.md) · [按键名查找](README.md#索引) · [项目文档](../README.md)
 
-日常对局直接修改[盟苏遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/)，或用[离线编译器](yr-compiler.md)把 YR 风格的增量 INI 转为 Atomic 包。单独验证引擎原语时可以使用沙盒。
+日常对局与自动化使用同一份[三阵营遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/)。局部试验使用包内的 [testing](../../crates/engine-client/scenarios/skirmish-pack/testing/) 场景和覆盖层。已有 YR 风格增量 INI 的作者可先用[离线编译器](yr-compiler.md)核对支持范围，再转成原生包。
 
 ## 开始游戏
 
@@ -12,26 +12,33 @@
 
 ```powershell
 $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
-./scripts/sync-cncnet.ps1 -TargetDir '<CnCNet 客户端目录>'
+$cnc = '<CnCNet 客户端目录>'
+./scripts/sync-cncnet.ps1 -TargetDir $cnc
+Start-Process -WorkingDirectory $cnc -FilePath (Join-Path $cnc 'YRLauncher.exe')
 ```
 
-要测试生成包，在上述同步命令后加 `-Pack '<生成包目录>'`。在局内按 `F9` 可以保存画面、指令录像和现场配置。复现问题时一并记录地图、战区和窗口标题中的构建编号。详见[两分钟手测与现场包](../reference/cncnet-and-testing.md#playtest)。
+在同步命令上选用以下参数。先退出上一局，再同步。
 
-### 在沙盒中修改初始资金
+- `-Pack '<生成包目录>'` 指定自己的包。默认安装仓库自带的 `skirmish-pack`。
+- `-Profile` 选择一项专题 `Storage`、`Drivers`、`Fence` 或 `IFV`，`Extended` 一起装配这些扩展。使用独立于安装目录的明文源包。
+- `-AllTech` 选用包内的[全科技测试配置](../../crates/engine-client/scenarios/skirmish-pack/testing/all-tech.ini)，仅用于本地测试。
 
-- `yr-sandbox` 自带地图和测试单位。请先准备正版《尤里的复仇》素材。在仓库根目录运行以下命令，脚本默认使用 Release 构建。需要调试时加上 `-Debug`。
+在局内按 `F9` 保存画面、指令录像和现场配置。复现问题时记录地图、战区和窗口标题中的构建编号。详见[两分钟手测与现场包](../reference/cncnet-and-testing.md#playtest)。
+
+### 修改初始资金
+
+直接启动 `skirmish-pack` 时，客户端从包内地图和 [scene.ini](../../crates/engine-client/scenarios/skirmish-pack/scene.ini) 开始。下面的练习只影响这张本地场景。请先准备正版素材。在仓库根目录运行以下命令，脚本默认使用 Release 构建。调试时加 `-Debug`。
 
 ```powershell
 $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 ./scripts/play.ps1
 ```
 
-- 打开 [common.ini](../../crates/engine-client/scenarios/yr-sandbox/rules/common.ini)，找到 `[Counter:Money]`。将 `Initial=50000` 改为 `Initial=60000`。
-- 切回游戏，按 `F5`。新对局开始时应显示 60,000 资金。试验结束后将数值改回并重新加载。
+- 关闭窗口。在 `scene.ini` 的 `[House:0]` 下，将 `Counter.Money=10000` 改成 `Counter.Money=15000`。这是该玩家的初值，允许范围由阵营计数器定义。
+- 重新运行 `./scripts/play.ps1`，确认资金为 15,000，其他玩家仍从 10,000 起步。练习结束后恢复原值。CnCNet 开局仍使用房间配置。
 - 要让某个单位拥有独立的计数器，请参阅[计数器](02-entities-and-world.md#计数器)。
 
-> [!IMPORTANT]
-> 修改玩法或 AI 会重新开始对局和录像。修改地图或 `scene.ini` 后需重启客户端。只修改美术、界面、音效、字符串或热键时，`F5` 会保留当前进度。
+有关重新载入、保留进度和错误处理，见[调试按键](#调试按键)。
 
 ## 配置文件
 
@@ -40,12 +47,15 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 | 要修改的内容 | 使用的文件 |
 | --- | --- |
 | 单位、技能、资源、移动与视野 | [rules.ini](../../crates/engine-client/scenarios/skirmish-pack/rules.ini) |
-| 玩家、出生位置与地形覆盖 | [scene.ini](../../crates/engine-client/scenarios/yr-sandbox/scene.ini) |
+| 遭遇战开局与地图对象映射 | [skirmish.ini](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini) |
+| 同图混用地块和战区素材 | [tiles.ini](../../crates/engine-client/scenarios/skirmish-pack/tiles.ini) 与[地块注册](02-entities-and-world.md#mixed-tiles) |
+| 本地场景的玩家、初始计数器与出生位置 | [scene.ini](../../crates/engine-client/scenarios/skirmish-pack/scene.ini) |
+| 只读扩展档案及优先顺序 | [assets.ini](../../crates/engine-client/scenarios/skirmish-pack/assets.ini) |
 | 模型、动画、阴影与光标 | [visuals.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini) |
 | 声音、音乐与 EVA | [audio.ini](../../crates/engine-client/scenarios/skirmish-pack/audio.ini) |
 | 生产按钮和面板 | [sidebar.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini) |
 | 阵营布局、雷达与动态控件 | [ui-layout.ini](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini) |
-| 电脑玩家的命令 | [ai-production.ini](../../crates/engine-client/scenarios/yr-sandbox/ai-production.ini)，使用 `--ai` 指定 |
+| 电脑玩家的命令 | [ai-production.ini](../../crates/engine-client/scenarios/skirmish-pack/testing/ai-production.ini)，使用 `--ai` 指定 |
 | 键位与滚屏 | [热键文件](interface.md#热键)，使用 `--hotkeys` 指定 |
 
 ### 节名和键值
@@ -69,8 +79,8 @@ core=yr-core/library.ini  ; 预设库
 host=rules/rules.ini      ; 使用这些预设的规则
 ```
 
-- 多个入口引用同一个子文件时，只读取一份文件内容，按最后一次展开的位置决定优先级。
-- 包含路径不能超出入口文件所在的目录。最多包含 64 个文件、256 条引用，单个文件最大 1 MiB，合计最大 4 MiB。文件之间不能循环包含。
+- 同一入口经多条路径引用同一个子文件时，只读取一份文件内容，按最后一次展开的位置决定优先级。
+- 包含路径不能超出入口文件所在的目录。含入口在内最多 64 个文件、256 条引用，单个文件最大 1 MiB，合计最大 4 MiB。文件之间不能循环包含。
 
 ## 调试与录像
 
@@ -80,7 +90,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 | :--- | :--- |
 | **`Alt+F3`** | 切换**只读因果检查器**：选中实体查看其当前标签、实体计数器、活动 `Status` 与有效修饰器倍率；清空选区查看全局/阵营事件、胜负结算。用 `Page Up` / `Page Down` 翻页，`F` 为帧号、`B` 为事件桶编号，明文来源条目附带 INI 节名与行号，规则包只显示公开名称或数字 ID（关闭时零分配、零哈希影响；单帧最多记录 2,048 条）。 |
 | **`Shift+F4`** | 切换只读路径和占格叠层。选中活动单位后查看路线、弧线、目标格及附近的占用和预约。 |
-| **`F5`** | **沙盒热重载**：重新校验所有配置。若只改了视觉、侧栏、音频、字符串或键位，**保留当前帧与录像**继续；若改了玩法规则或 AI，则从初始场景重开对局；候选配置有语法/引用错误时显示诊断并保留当前对局，按 `Esc` 关闭诊断。修改 `scene.ini` 或 `.map` 需重启客户端。 |
+| **`F5`** | 本地场景热重载。只改视觉、侧栏、音频、字符串或键位时保留当前帧与录像。玩法规则或 AI 发生变化时从初始场景重开。候选配置错误时显示诊断并保留原对局，按 `Esc` 关闭诊断。修改 `scene.ini` 或 `.map` 需重启客户端。 |
 | **`F6` / `F7`** | 降低 / 提高客户端播放速度（仅改变墙钟节拍，若开启 `--subframe-interpolation` 也影响亚帧插值，不改变 15 TPS 逻辑基准与 `state_hash`）。 |
 | **`F9`** | 保存当前画面、录像、规则和选中单位状态，HUD 短暂显示现场包路径。 |
 | **`Esc`** | 取消当前选中/指令模式，或打开局内暂停覆盖层。 |
@@ -89,8 +99,8 @@ host=rules/rules.ini      ; 使用这些预设的规则
 
 ```powershell
 # 指定资产目录、自定义场景目录或覆盖 scene.ini
-./scripts/play.ps1 -Assets '<本机 YR 素材目录>' -Scenario yr-sandbox
-./scripts/play.ps1 -Scene crates/engine-client/scenarios/yr-sandbox/scene.ini
+./scripts/play.ps1 -Assets '<本机 YR 素材目录>' -Scenario skirmish-pack
+./scripts/play.ps1 -Scene crates/engine-client/scenarios/skirmish-pack/testing/oil.scene.ini
 
 # 可选开启逻辑帧之间的亚帧插值（默认关闭）
 ./scripts/play.ps1 -SubframeInterpolation
@@ -101,6 +111,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 
 - 默认录像保存至 `target/manual-recordings/`，拒绝覆盖已有文件；`-RecordingPath` 的父目录须已存在。
 - 校验复用相同的场景目录、`-Scene` 覆盖与素材目录。如果局内按 `F5` 热重载修改了玩法规则或 AI，对局与录像会从新规则重开，校验时须使用最终生效的配置。
+
 ### 命令行选项
 
 直接启动 `vera-client` 时可以指定下列参数。
@@ -117,46 +128,36 @@ host=rules/rules.ini      ; 使用这些预设的规则
 
 ### 导出规则包
 
+开发期的规则、规则包、录像和地图快照不写入版本号。请保留明文配置。切换引擎提交后，按对应源码重新导出规则包和地图快照，历史录像使用录制时的引擎与配置复验。
+
 - `PresetPack` 保存预设。用 `--presets` 按顺序加载一个或多个预设库，来源可以是 INI 或已导出的库。
 - `RuntimeRules` 保存编译后的规则。加载这种文件时不能再指定 `--presets`。
 - 使用 `@PublicBinding=yes` 保留供外部配置引用的名称。对预设生成的共享名称，另见[公开名称](07-presets-cookbook.md#自定义预设)。
 - `export rules --strip-all` 会删除全部名称。依赖具名绑定的场景、美术、音频和 AI 将无法解析这些名称。
 
-以下命令在仓库根目录运行，依次导出预设和规则，再用独立场景录制并校验 30 帧录像。
+以下命令用同一套配置独立导出预设库和实战规则包，再用公开绑定的运行包录制并校验 40 帧录像。
 
 ```powershell
-cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export preset crates/engine-client/tests/fixtures/vrules-equivalence/library.ini target/example-presets.vrules
-cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export rules --rules crates/engine-client/tests/fixtures/vrules-equivalence/rules.ini --presets target/example-presets.vrules target/example-rules.vrules
-
-# 可执行的公开绑定示例：复用沙盒地图与独立的纯 INI 场景
-cargo run -p engine-client --no-default-features --features app --bin vera-headless -- export rules --rules crates/engine-client/tests/fixtures/vrules-cli-demo/rules.ini target/example-scene.vrules
-cargo run -p engine-client --no-default-features --features app --bin vera-headless -- record --scenario crates/engine-client/tests/fixtures/vrules-cli-demo target/example.vareplay 30 --map crates/engine-client/scenarios/yr-sandbox/yrsandbox.map --rules target/example-scene.vrules
-cargo run -p engine-client --no-default-features --features app --bin vera-headless -- verify --scenario crates/engine-client/tests/fixtures/vrules-cli-demo target/example.vareplay --map crates/engine-client/scenarios/yr-sandbox/yrsandbox.map --rules target/example-scene.vrules
+$pack = 'crates/engine-client/scenarios/skirmish-pack'
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export preset "$pack/yr-core/library.ini" target/yr-core.vrules
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export skirmish $pack target/skirmish.vrules
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record --scenario skirmish-pack --rules target/skirmish.vrules target/example.vareplay 40
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify --scenario skirmish-pack --rules target/skirmish.vrules target/example.vareplay
 ```
 
-## 沙盒地图
+[三路对照测试](../../crates/engine-client/tests/yr_core_equivalence/scenario.rs)还会独立编译明文包、以 `--rules "$pack/rules/rules.ini" --presets target/yr-core.vrules` 挂载预设库，逐帧复验后比较三份完整录像。提供 `--rules` 时须给出完整规则入口。
 
-仓库提供原创地图 [yrsandbox.map](../../crates/engine-client/scenarios/yr-sandbox/yrsandbox.map)（`NEWURBAN` 战区）及 [scene.ini](../../crates/engine-client/scenarios/yr-sandbox/scene.ini)：
+## 自动化场景
 
-| 区域 | 典型实体与锚点 | 用途 |
-| :--- | :--- | :--- |
-| `A` 寻路区 | 寻路坦克 `(82,54)`、基地车 `(84,52)`、零售犀牛 `(87,57)`、两栖车 `(92,73)` | L 形障碍、子槽与绕行测试 |
-| `B` 战斗区 | 战斗坦克 `(120,58)`、激光/导弹站、空中/地面靶标 | 武器、弹道、护甲与冲量 |
-| `C` 基地与经济 | 建造场 `(154,56)`、电厂、矿场、兵营、重工、科技中心 | 建造、研发与生产数据链 |
-| `D` 矿区与地形物 | 南部矿场 `(123,112)`、矿车 `(127,114)`、围墙、可燃/不可燃树 | 采矿循环、占格与燃烧状态 |
-| `E` 视觉样本 | 坦克 `(92,118)`、步兵 `(95,118)`、战机 `(98,118)` | 三阵营 Remap 与素材绘制 |
-| `F` 本地控制台 | `SandboxConsole (111,81)` | 触发局部测试效果 |
+`--scenario skirmish-pack` 使用包内原创 [scenario.map](../../crates/engine-client/scenarios/skirmish-pack/scenario.map) 和 [scene.ini](../../crates/engine-client/scenarios/skirmish-pack/scene.ini)。三个玩家分别持有基地车、装甲和步兵，一共 11 个在场实体。直接启动时，开局覆盖只来自明确选用的场景。CnCNet 从所选地图和 `skirmish.ini` 开局。
 
-仓库同时在 [yr-sandbox 目录](../../crates/engine-client/scenarios/yr-sandbox/) 预置了可点击观察的手测专题：
+| 目的 | 入口 |
+| --- | --- |
+| 验证入账与占地 | 单独指定 [oil.scene.ini](../../crates/engine-client/scenarios/skirmish-pack/testing/oil.scene.ini)，使用工程师占领油井 |
+| 步坦混编 | 单独指定 [mixed-formation.scene.ini](../../crates/engine-client/scenarios/skirmish-pack/testing/mixed-formation.scene.ini) |
+| 生产脚本 | 用 `--ai` 指定 [ai-production.ini](../../crates/engine-client/scenarios/skirmish-pack/testing/ai-production.ini) |
+| 通行、威胁、跨层、视野和装备 | 由[专题测试](../../crates/engine-client/src/app/skirmish/pack/)依次组合实战规则与 [testing](../../crates/engine-client/scenarios/skirmish-pack/testing/) 的局部覆盖。覆盖文件本身不构成完整规则包 |
 
-- **步坦混合行军** 使用 `mixed-formation-demo-scene.ini` 与 `mixed-formation-demo-rules.ini`。先把三名步兵从 `(82,56)`、`(82,57)`、`(82,58)` 调到 `(85,56)` 共用三个子格，再与 `(82,54)` 的坦克编队，向 `(89,54)` 下达移动命令。场景加载和抵达行为由沙盒测试覆盖。
-
-- **可选生产 AI**：`--ai crates/engine-client/scenarios/yr-sandbox/ai-production.ini`（观察 House 0 自动造兵与资金条件）。
-- **寻路两档与角点对照**（`OrthogonalStepCost=1000`，低对角 `1004` vs 几何 `1414`，`Loose` vs `Strict`）：`pathfinding-scene.ini` / `pathfinding-obstacle-scene.ini` 搭配 `pathfinding-low.ini`、`pathfinding-geometric.ini`、`pathfinding-low-strict.ini`、`pathfinding-geometric-strict.ini`。
-- **威胁规避对照**：`threat-demo-scene.ini` + `threat-demo-rules.ini`（对比 `ThreatAvoidanceCoefficient=0` 与 `1` 绕过 4×4 威胁区）。
-- **同盟通行门对照**：`passage-demo-scene.ini` + `passage-demo-rules.ini`（`PassageRules` + `OnContact` 开门让行）。
-- **双层表面桥梁对照**：`surface-demo-scene.ini` + `surface-demo-rules.ini`（`SurfaceId=7` 桥面周期禁用/修复与跨层下桥）。
-
-> 无头无素材时，引擎使用仓库内合成 `NEWURBAN` 头信息表 [theater-headers.txt](../../crates/engine-client/scenarios/yr-sandbox/theater-headers.txt) 与 [theater.ini](../../crates/engine-client/scenarios/yr-sandbox/theater.ini) 投影地形；若自行编辑 `.map` 引入了表中未登记的地砖或地形对象/建筑/覆盖物，无素材无头模式会拒绝加载，需传入 `--assets`。
+这张图采用 `NEWURBAN` 素材。无头运行未提供素材时，使用项目自制的 [地块头表](../../crates/engine-client/scenarios/skirmish-pack/testing/theater-headers.txt) 和 [战区定义](../../crates/engine-client/scenarios/skirmish-pack/testing/theater.ini)。引入额外地砖或零售对象时需指定 `--assets`。
 
 [说明书目录](README.md) · [单位、建筑与地图 →](02-entities-and-world.md)

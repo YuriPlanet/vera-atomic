@@ -51,7 +51,7 @@ impl Services {
             self.observer = frame.observer;
         }
         let now = frame.frame;
-        for actor in &frame.entities {
+        for actor in frame.entities.iter().filter(|e| e.identity.identified()) {
             let Some(id) = engine_sim::EntityId::from_wire(actor.handle.0) else {
                 continue;
             };

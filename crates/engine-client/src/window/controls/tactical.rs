@@ -20,6 +20,7 @@ use std::{
 
 mod indicators;
 mod lines;
+pub(in crate::window) use indicators::RangeContext;
 pub(in crate::window) use lines::Orders;
 
 pub(in crate::window) fn disclosed(frame: &RenderFramePacket, entity: &Entity) -> bool {
@@ -33,8 +34,10 @@ pub(in crate::window) fn disclosed(frame: &RenderFramePacket, entity: &Entity) -
 
 #[derive(Default)]
 pub(in crate::window) struct Feedback {
+    pub(in crate::window) examined: Option<engine_render_proto::ObservedKey>,
     amounts: VecDeque<indicators::Amount>,
     confirmed: Option<u64>,
+    last_capture_check: Option<u64>,
     hover: crate::window::hover::Hover<Handle>,
     messages: VecDeque<(Instant, String)>,
 }
@@ -69,7 +72,7 @@ impl Feedback {
         }
     }
 
-    fn push(&mut self, style: &TacticalStyle, now: Instant, text: String) {
+    pub(super) fn push(&mut self, style: &TacticalStyle, now: Instant, text: String) {
         while self.messages.len() >= style.limit {
             self.messages.pop_front();
         }
@@ -91,12 +94,57 @@ impl Feedback {
             *self = Self::default();
             return;
         }
+        if self.examined.is_some_and(|key| {
+            !current
+                .entities
+                .iter()
+                .any(|e| e.observed_key() == key && disclosed(current, e))
+        }) {
+            self.examined = None;
+        }
+        if style.has_captures()
+            && current.observer == Some(LOCAL_HOUSE.0)
+            && previous.frame.checked_add(1) == Some(current.frame)
+            && self.last_capture_check.replace(current.frame) != Some(current.frame)
+        {
+            let mut prior = None;
+            for entity in &current.entities {
+                if !entity.identity.controlled_by(LOCAL_HOUSE.0) {
+                    continue;
+                }
+                let Some(text) = style.capture_message(entity.template_id) else {
+                    continue;
+                };
+                if !disclosed(current, entity) {
+                    continue;
+                }
+                let index = prior.get_or_insert_with(|| {
+                    previous
+                        .entities
+                        .iter()
+                        .filter(|e| {
+                            style.capture_message(e.template_id).is_some() && disclosed(previous, e)
+                        })
+                        .filter_map(|e| {
+                            Some((e.handle, (e.template_id, e.identity.known_house()?)))
+                        })
+                        .collect::<HashMap<_, _>>()
+                });
+                if crate::presentation::tag_edges::gained(
+                    LOCAL_HOUSE.0,
+                    entity,
+                    index.get(&entity.handle).copied(),
+                ) {
+                    self.push(style, now, text.to_string());
+                }
+            }
+        }
         // Build each index lazily, even when thousands of cues share a tick.
         let owned = |frame: &RenderFramePacket| {
             frame
                 .entities
                 .iter()
-                .filter(|e| e.house == LOCAL_HOUSE.0 && disclosed(frame, e))
+                .filter(|e| e.identity.controlled_by(LOCAL_HOUSE.0) && disclosed(frame, e))
                 .map(|e| (e.handle, e.template_id))
                 .collect::<HashMap<_, _>>()
         };
@@ -149,10 +197,9 @@ impl Feedback {
         let tip = hovered
             .filter(|h| !hud.hidden.contains(h))
             .and_then(|h| {
-                hud.frame
-                    .entities
-                    .iter()
-                    .find(|e| e.handle == h && disclosed(hud.frame, e))
+                hud.frame.entities.iter().find(|e| {
+                    e.handle == h && e.identity.display_house().is_some() && disclosed(hud.frame, e)
+                })
             })
             .and_then(|e| style.label(e.template_id).map(|name| (e.handle, name)));
         if !self.hover.visible(
@@ -179,40 +226,109 @@ pub(in crate::window) fn append_tip(
     draws: &mut Vec<SidebarDraw>,
     cursor: [f32; 2],
     name: &str,
+    clip: [f32; 4],
+) {
+    append_tip_lines(style, draws, cursor, [name], clip)
+}
+
+pub(in crate::window) fn append_tip_lines<'a>(
+    style: &TacticalStyle,
+    draws: &mut Vec<SidebarDraw>,
+    cursor: [f32; 2],
+    lines: impl IntoIterator<Item = &'a str>,
     [left, top, right, bottom]: [f32; 4],
 ) {
     let scale = f32::from(style.tip_scale) / 100.;
-    let width = (measure_scaled_text(name, scale) + 10.).min(right - left);
-    let height = (10. + scale * 8.).min(bottom - top);
-    if width < 10. || height < 16. {
+    let stride = (scale * 8.).ceil() + 3.;
+    let viewport = (right - left - 10.).max(0.);
+    let limit = if style.tip_width == 0 {
+        viewport
+    } else {
+        viewport.min(f32::from(style.tip_width))
+    };
+    let max_lines = (((bottom - top - 7.) / stride).floor() as usize).min(24);
+    if limit < 6. || max_lines == 0 {
         return;
     }
+    let mut rows = Vec::with_capacity(max_lines.min(4));
+    let mut widest = 0f32;
+    'wrap: for line in lines {
+        let mut rest = line.trim();
+        while !rest.is_empty() {
+            if rows.len() == max_lines {
+                break 'wrap;
+            }
+            let mut split = rest.len();
+            let mut last_space = 0;
+            let mut advance = 0.;
+            for (i, ch) in rest.char_indices() {
+                let next = i + ch.len_utf8();
+                advance += measure_scaled_text(&rest[i..next], 1.);
+                if i > 0 && advance * scale > limit {
+                    split = if last_space == 0 { i } else { last_space };
+                    break;
+                }
+                if ch.is_whitespace() {
+                    last_space = next;
+                }
+            }
+            let row = rest[..split].trim_end();
+            widest = widest.max(measure_scaled_text(row, scale));
+            rows.push(row);
+            rest = rest[split..].trim_start();
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    let width = widest.min(limit) + 10.;
+    let height = 7. + stride * rows.len() as f32;
     let x = (cursor[0] + f32::from(style.tip_x))
         .min(right - width)
         .max(left);
-    let y = if cursor[1] + f32::from(style.tip_y) + height <= bottom {
-        cursor[1] + f32::from(style.tip_y)
+    let y = (cursor[1] + f32::from(style.tip_y)).max(top);
+    let y = if y + height <= bottom {
+        y
     } else {
-        (cursor[1] - height - 4.).max(top)
+        (cursor[1] - height - 4.).min(bottom - height).max(top)
     };
+    let r = x + width;
+    let b = y + height;
+    let area = [x + 1., y + 1., r - 1., b - 1.];
+    if style.tip_blur > 0 && style.tip_opacity < 100 {
+        draws.push(SidebarDraw::Backdrop {
+            rect: area,
+            sigma: style.tip_blur,
+        });
+    }
+    let mut fill = rgba(style.tip_fill);
+    fill[3] = f32::from(style.tip_opacity) / 100.;
     draws.push(SidebarDraw::Rect {
-        rect: [x, y, x + width, y + height],
-        color: rgba(style.tip_border),
+        rect: area,
+        color: fill,
     });
-    draws.push(SidebarDraw::Rect {
-        rect: [x + 1., y + 1., x + width - 1., y + height - 1.],
-        color: rgba(style.tip_fill),
-    });
-    paint_label(
-        draws,
-        [left, top, right, bottom],
-        [x + 5., y + 4.],
-        name,
-        rgba(style.tip_text),
-        scale,
-    );
+    for rect in [
+        [x, y, r, y + 1.],
+        [x, b - 1., r, b],
+        [x, y + 1., x + 1., b - 1.],
+        [r - 1., y + 1., r, b - 1.],
+    ] {
+        draws.push(SidebarDraw::Rect {
+            rect,
+            color: rgba(style.tip_border),
+        });
+    }
+    for (i, line) in rows.iter().enumerate() {
+        paint_label(
+            draws,
+            area,
+            [x + 5., y + 4. + stride * i as f32],
+            line,
+            rgba(style.tip_text),
+            scale,
+        );
+    }
 }
-
 fn paint_label(
     draws: &mut Vec<SidebarDraw>,
     clip: [f32; 4],
@@ -233,12 +349,26 @@ fn paint_label(
 }
 
 pub(in crate::window) struct Hud<'a> {
+    pub health_numbers: bool,
     pub style: &'a TacticalStyle,
     pub frame: &'a RenderFramePacket,
     pub groups: &'a ControlGroups,
     pub hidden: &'a BTreeSet<Handle>,
     pub clip: [f32; 4],
     pub draws: Vec<SidebarDraw>,
+}
+
+fn clock_text(label: &str, frames: u64, total: u64, paused: bool, percent: bool) -> String {
+    let hold = if paused { "|| " } else { "" };
+    if percent {
+        let value = u128::from(total.saturating_sub(frames)) * 100 / u128::from(total.max(1));
+        format!("{label} {hold}{value}%")
+    } else if frames == 0 && !paused {
+        format!("{label} READY")
+    } else {
+        let seconds = frames.div_ceil(15);
+        format!("{label} {hold}{:02}:{:02}", seconds / 60, seconds % 60)
+    }
 }
 
 impl Hud<'_> {
@@ -250,28 +380,20 @@ impl Hud<'_> {
         let [left, top, right, bottom] = self.clip;
         let mut y = bottom - 20.;
         for (&binding, label) in &self.style.public_clocks {
-            for owner in 0..32 {
-                let Some((frames, paused)) = sim.public_timer(
-                    engine_schema::UiBindingId(binding),
-                    engine_sim::HouseId(owner),
-                ) else {
+            for (owner, timer) in sim
+                .public_timers(engine_schema::UiBindingId(binding))
+                .into_iter()
+                .enumerate()
+            {
+                let Some((frames, total, paused)) = timer else {
                     continue;
                 };
+                let owner = owner as u32;
                 if y < top {
                     return;
                 }
                 let color = config.representative_color(owner).unwrap_or([255; 3]);
-                let seconds = frames.div_ceil(15);
-                let text = if frames == 0 && !paused {
-                    format!("{label} READY")
-                } else {
-                    format!(
-                        "{label} {}{:02}:{:02}",
-                        if paused { "|| " } else { "" },
-                        seconds / 60,
-                        seconds % 60
-                    )
-                };
+                let text = clock_text(label, frames, total, paused, self.style.clock_percent);
                 let x = (right - measure_scaled_text(&text, 1.) - 8.).max(left);
                 self.label(
                     [x, y],
@@ -300,7 +422,7 @@ impl Hud<'_> {
         offset: Option<[i16; 2]>,
     ) {
         if !self.style.groups
-            || entity.house != LOCAL_HOUSE.0
+            || !entity.identity.controlled_by(LOCAL_HOUSE.0)
             || !disclosed(self.frame, entity)
             || self.hidden.contains(&entity.handle)
         {
@@ -355,4 +477,14 @@ impl Hud<'_> {
             clip: self.clip,
         });
     }
+}
+
+#[test]
+fn public_clock_reports_progress_without_early_completion() {
+    assert_eq!(clock_text("A", 9000, 9000, false, true), "A 0%");
+    assert_eq!(clock_text("A", 4500, 9000, true, true), "A || 50%");
+    assert_eq!(clock_text("A", 1, 9000, false, true), "A 99%");
+    assert_eq!(clock_text("A", 0, 9000, false, true), "A 100%");
+    assert_eq!(clock_text("A", 8999, 9000, false, false), "A 10:00");
+    assert_eq!(clock_text("A", 0, 9000, false, false), "A READY");
 }

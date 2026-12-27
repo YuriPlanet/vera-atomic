@@ -81,6 +81,7 @@ fn gpu_refraction_samples_visible_world_only_and_respects_depth() {
             pick_through: false,
             band: Default::default(),
             depth_offset: 0.,
+            color_mask: [0; 3],
             ignore_fog: false,
             frame: Arc::new(SpriteFrame::new(160, 80, -80, -40, rgba, depth)),
         }],

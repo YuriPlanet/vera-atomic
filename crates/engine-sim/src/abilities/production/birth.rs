@@ -14,6 +14,18 @@ pub(crate) struct AbilityBirthPlan {
     pub(crate) target_surface: Option<SurfaceTarget>,
 }
 
+impl Production {
+    pub(crate) fn reserve_exit_work(&mut self, cell_work: usize) -> Result<(), ()> {
+        let work = &mut self.work;
+        if cell_work > MAX_PRODUCTION_EXIT_CELL_WORK - work.exit_cell_budget_used {
+            work.exit_budget_deferred = true;
+            return Err(());
+        }
+        work.exit_probes += 1;
+        work.exit_cell_budget_used += cell_work;
+        Ok(())
+    }
+}
 impl Sim {
     pub(crate) fn exit_surface_filter(
         &self,
@@ -132,14 +144,7 @@ impl Sim {
         }
         let cell_work = child.footprint.len().max(1);
         for cell in candidates() {
-            if cell_work
-                > MAX_PRODUCTION_EXIT_CELL_WORK - self.production.work.exit_cell_budget_used
-            {
-                self.production.work.exit_budget_deferred = true;
-                return Err(());
-            }
-            self.production.work.exit_probes += 1;
-            self.production.work.exit_cell_budget_used += cell_work;
+            self.production.reserve_exit_work(cell_work)?;
             let Some(cell) = cell else { continue };
             let position = Position::at_cell_center(cell);
             let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
@@ -244,7 +249,7 @@ impl Sim {
             self.spawn_topology_as_with_lease(child, plan.template, position, false, plan.lease);
             if let Some(lease) = plan.service
                 && let Some(state) = self.entities.service_hosts.get_mut(caster.slot)
-                && state.queue == lease.queue.0
+                && state.queue == lease.assignment.0
                 && let Some(slot) = state.slots.get_mut(lease.index as usize)
             {
                 slot.rebuild_due = None;

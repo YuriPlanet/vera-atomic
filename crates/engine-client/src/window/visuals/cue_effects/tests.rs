@@ -85,6 +85,7 @@ fn committed_impact_flares_merge_using_target_and_projectile_handles() {
             .find(|cue| matches!(cue.kind, CueKind::DamageApplied { .. }))
             .unwrap();
         let CueKind::ProjectileArrived {
+            contact_land,
             projectile,
             target: Some(target),
             pose: impact,
@@ -105,6 +106,7 @@ fn committed_impact_flares_merge_using_target_and_projectile_handles() {
             (arrival.frame, target, impact.position),
             (damage.frame, entity, victim.position)
         );
+        assert_eq!(contact_land, Some(0));
         assert_ne!(impact.layer, victim.layer);
         assert!(events.iter().any(|cue| cue.frame == arrival.frame && matches!(cue.kind, CueKind::EntityDestroyed { entity, pose: Some(pose), .. } if entity == projectile && pose == impact)));
         assert_eq!(
@@ -162,6 +164,7 @@ fn fake_arrival(frame: u64, projectile: u64, target: Option<u64>, position: Poin
         frame,
         sequence: projectile as u32,
         kind: CueKind::ProjectileArrived {
+            contact_land: None,
             projectile: Handle(projectile),
             template: 0,
             pose: Pose {
@@ -179,7 +182,8 @@ fn fake_damage(frame: u64, entity: u64, position: Point) -> Cue {
         sequence: 100,
         kind: CueKind::DamageApplied {
             hit: engine_render_proto::fx::Hit {
-                environmental: false,
+                alerts_owner: true,
+                alerts_ally: false,
                 warhead: None,
                 previous: 10,
                 current: 9,

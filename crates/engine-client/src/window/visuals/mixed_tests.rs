@@ -125,7 +125,11 @@ fn retail_mixed_theater_geometry_and_regions() {
             }
         }
         assert_eq!(tex.palette.len() == 1024, name == "single");
-        let unit = frame.entities.iter().find(|e| e.house == 0).unwrap();
+        let unit = frame
+            .entities
+            .iter()
+            .find(|e| e.identity.known_house() == Some(0))
+            .unwrap();
         let id = engine_sim::EntityId::from_wire(unit.handle.0).unwrap();
         let initial = host.sim().position(id).unwrap();
         check_memory(&mut scene, frame, &index, host);

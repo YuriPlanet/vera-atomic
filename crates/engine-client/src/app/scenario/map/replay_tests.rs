@@ -127,7 +127,7 @@ fn retail_verification_reloads_matching_retained_map_with_and_without_scene() {
         },
     )
     .unwrap();
-    let compiled = crate::app::session::compile_demo_rules(None).unwrap();
+    let compiled = crate::app::session::compile_scenario_rules(None).unwrap();
     let scout = compiled.symbols.template("Scout").unwrap();
     let setup = engine_sim::Command::Spawn {
         template: scout,

@@ -12,6 +12,8 @@ impl ConditionOp {
     ) -> bool {
         match self {
             Self::HasStatus(actor, _)
+            | Self::OwnerBound(actor)
+            | Self::OwnerLinksGte(actor, _)
             | Self::LinkedSurface(actor, _)
             | Self::ContentTag(actor, ..)
             | Self::HasContents(actor)
@@ -29,6 +31,7 @@ impl ConditionOp {
             | Self::Contains(a, b)
             | Self::SameAlliance(a, b)
             | Self::SameOwner(a, b) => available(a) && available(b),
+            Self::OwnerHasEntityWithTag(_) => available(ActorSelector::OwnerHouse),
             Self::CompareValue { left, right, .. } => {
                 left.actors_available(expressions, available)
                     && right.actors_available(expressions, available)
@@ -59,6 +62,9 @@ impl ValueInput {
                     | ValueOp::MaxHp(actor)
                     | ValueOp::Counter(actor, _) => available(actor),
                     ValueOp::Distance(a, b) => available(a) && available(b),
+                    ValueOp::OwnedCount(_) | ValueOp::AllianceCount(_) => {
+                        available(ActorSelector::OwnerHouse)
+                    }
                     _ => true,
                 })
             }),
@@ -68,6 +74,40 @@ impl ValueInput {
 
 impl AbilityDef {
     pub(crate) fn validate_subject(&self, t: &TypedTables) -> Result<(), &'static str> {
+        if self.activation.public_activation
+            && !self
+                .activation
+                .triggers
+                .is_some_and(TriggerMode::allows_active)
+        {
+            return Err("PublicActivation requires a player-activated ability");
+        }
+        for (i, id) in self.cast_steps.iter().enumerate() {
+            if t.cast_steps
+                .get(id.0 as usize)
+                .is_some_and(|step| step.admission == StepAdmission::Service)
+                && (i + 1 != self.cast_steps.len()
+                    || self.activation.subject != AbilitySubject::Entity
+                    || self.queue_manager.is_some()
+                    || self.burst != 1)
+            {
+                return Err(
+                    "Approach=Service requires the final step of a direct single entity cast",
+                );
+            }
+            if t.cast_steps
+                .get(id.0 as usize)
+                .is_some_and(|step| step.context)
+                && (i != 0
+                    || self.activation.subject != AbilitySubject::Entity
+                    || !self
+                        .activation
+                        .triggers
+                        .is_some_and(TriggerMode::allows_active))
+            {
+                return Err("Context requires the first step of an active entity ability");
+            }
+        }
         if let Some(policy) = self.activation.dispatch {
             if self.activation.subject != AbilitySubject::Entity
                 || !self
@@ -120,69 +160,183 @@ impl AbilityDef {
             return Err("Subject=House can only pay with House counters");
         }
         let mut requirements = Bindings::default();
+        let role = Inputs::HOUSE_ABILITY;
         requirements.conditions.extend(
             self.start_conditions
                 .iter()
                 .chain(&self.select_conditions)
                 .chain(self.abandon_when.iter())
-                .copied(),
+                .map(|&c| (role, c)),
         );
-        requirements.effects.extend_from_slice(&self.effects);
-        requirements.filter(t, self.target_filter)?;
+        requirements
+            .effects
+            .extend(self.effects.iter().map(|&e| (role, e)));
+        requirements.filter(t, self.target_filter, role)?;
         for id in &self.cast_steps {
             let step = t.cast_steps.get(id.0 as usize).ok_or("invalid CastStep")?;
-            if step.approach_adjacent() || step.auto_search_area.is_some() {
+            if step.admission.requires_approach() || step.auto_search_area.is_some() {
                 return Err("Subject=House cannot approach or auto-search without an executor");
             }
-            requirements.effects.extend_from_slice(&step.effects);
-            requirements.filter(t, step.target_filter)?;
+            requirements
+                .effects
+                .extend(step.effects.iter().map(|&e| (role, e)));
+            requirements.filter(t, step.target_filter, role)?;
             if let Some(area) = step.capture.area() {
-                requirements.area(t, area)?;
+                requirements.area(t, area, role)?;
             }
         }
         requirements.check(t)
     }
 }
 
-#[derive(Default)]
-struct Bindings {
-    effects: Vec<EffectOp>,
-    conditions: Vec<ConditionOp>,
-}
+impl EventDef {
+    pub(crate) fn validate_event_bindings(
+        &self,
+        t: &TypedTables,
+        receipt_subject: Option<AbilitySubject>,
+    ) -> Result<(), &'static str> {
+        use super::super::{ReceiptStage, WatchScope};
+        let inputs = match self.event {
+            EventOp::Sustain(_) => Inputs {
+                root: Root::Sustain,
+                target: true,
+                cell: true,
+            },
+            EventOp::Watch(watch) => Inputs {
+                root: match watch.scope {
+                    WatchScope::Entity => Root::Entity,
+                    WatchScope::Global => Root::Global,
+                    _ => Root::House,
+                },
+                target: false,
+                cell: watch.spatial(),
+            },
+            EventOp::Receipt(_, stage) => Inputs {
+                // An executor can disappear before dispatch. Only a rejection
+                // or a House cast can never supply one at all.
+                root: if stage != ReceiptStage::Rejected
+                    && receipt_subject == Some(AbilitySubject::Entity)
+                {
+                    Root::Receipt
+                } else {
+                    Root::House
+                },
+                target: stage == ReceiptStage::Released,
+                cell: false,
+            },
+            _ => return Ok(()),
+        };
+        self.validate_inputs(t, inputs)
+    }
 
-fn bound(a: ActorSelector) -> bool {
-    !matches!(
-        a,
-        ActorSelector::Self_
-            | ActorSelector::Source
-            | ActorSelector::FootprintCenter
-            | ActorSelector::Child
-    )
-}
-fn cell(s: CellSelector) -> bool {
-    match s {
-        CellSelector::Actor(a) => bound(a),
-        CellSelector::TargetCell => true,
+    pub(crate) fn validate_house_signal(&self, t: &TypedTables) -> Result<(), &'static str> {
+        self.validate_inputs(
+            t,
+            Inputs {
+                root: Root::House,
+                target: false,
+                cell: false,
+            },
+        )
+    }
+
+    fn validate_inputs(&self, t: &TypedTables, inputs: Inputs) -> Result<(), &'static str> {
+        Bindings {
+            conditions: self.conditions.iter().map(|&c| (inputs, c)).collect(),
+            effects: self.effects.iter().map(|&e| (inputs, e)).collect(),
+        }
+        .check(t)
     }
 }
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Root {
+    HouseAbility,
+    Global,
+    House,
+    Entity,
+    Receipt,
+    Sustain,
+}
+
+/// Actor availability is lexical. A sub-query can bind its own Target or
+/// TargetCell without exposing the observed object's real identity.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+struct Inputs {
+    root: Root,
+    target: bool,
+    cell: bool,
+}
+
+impl Inputs {
+    const HOUSE_ABILITY: Self = Self {
+        root: Root::HouseAbility,
+        target: true,
+        cell: true,
+    };
+
+    fn bind_target(self) -> Self {
+        Self {
+            target: true,
+            ..self
+        }
+    }
+
+    fn has(self, a: ActorSelector) -> bool {
+        use ActorSelector::*;
+        match a {
+            Global => true,
+            OwnerHouse | CasterHouse | OwnerAlliance | OwnerSide => self.root != Root::Global,
+            Target => self.target,
+            TargetCell => self.cell,
+            Source => matches!(self.root, Root::Receipt | Root::Sustain),
+            Self_ | FootprintCenter => matches!(self.root, Root::Entity | Root::Sustain),
+            Child => false,
+            Actor | PreviousCell | TargetGroup | PreviousOwner | NewOwner => {
+                self.root == Root::HouseAbility
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Bindings {
+    effects: Vec<(Inputs, EffectOp)>,
+    conditions: Vec<(Inputs, ConditionOp)>,
+}
+
 impl Bindings {
-    fn area(&mut self, t: &TypedTables, id: SearchAreaId) -> Result<(), &'static str> {
+    fn area(
+        &mut self,
+        t: &TypedTables,
+        id: SearchAreaId,
+        inputs: Inputs,
+    ) -> Result<(), &'static str> {
         let area = t
             .search_areas
             .get(id.0 as usize)
             .ok_or("invalid SearchArea")?;
-        if matches!(area.shape, AreaShape::Cone { .. } | AreaShape::Line { .. }) {
+        if !inputs.has(ActorSelector::Self_)
+            && matches!(area.shape, AreaShape::Cone { .. } | AreaShape::Line { .. })
+        {
             return Err("directional area requires an entity facing or an explicit direction");
         }
-        self.filter(t, area.target_filter)
+        self.filter(t, area.target_filter, inputs.bind_target())
     }
-    fn filter(&mut self, t: &TypedTables, id: Option<FilterId>) -> Result<(), &'static str> {
+    fn filter(
+        &mut self,
+        t: &TypedTables,
+        id: Option<FilterId>,
+        inputs: Inputs,
+    ) -> Result<(), &'static str> {
         if let Some(id) = id {
-            self.conditions.extend_from_slice(
-                &t.filters
+            self.conditions.extend(
+                t.filters
                     .get(id.0 as usize)
                     .ok_or("invalid Filter")?
-                    .conditions,
+                    .conditions
+                    .iter()
+                    .map(|&c| (inputs, c)),
             );
         }
         Ok(())
@@ -190,19 +344,28 @@ impl Bindings {
 
     fn check(mut self, t: &TypedTables) -> Result<(), &'static str> {
         use EffectOp::*;
-        let value = |v: ValueInput| v.actors_available(&t.value_exprs, &bound);
         let mut seen = std::collections::BTreeSet::new();
         // Iterative traversal also handles invalid cyclic inputs before the graph check.
-        while let Some(effect) = self.effects.pop() {
+        while let Some((inputs, effect)) = self.effects.pop() {
+            let bound = |a| inputs.has(a);
+            let value = |v: ValueInput| v.actors_available(&t.value_exprs, &bound);
+            let cell = |selector| match selector {
+                CellSelector::Actor(a) => bound(a),
+                CellSelector::TargetCell => inputs.cell,
+            };
             let valid = match effect {
                 Ref(id) => {
-                    if !seen.insert(id) {
+                    if !seen.insert((inputs, id)) {
                         continue;
                     }
                     let def = t.effects.get(id.0 as usize).ok_or("invalid named effect")?;
-                    self.effects.extend(def.op);
-                    self.effects
-                        .extend(def.sequence.iter().chain(&def.set).copied().map(Ref));
+                    self.effects.extend(def.op.map(|op| (inputs, op)));
+                    self.effects.extend(
+                        def.sequence
+                            .iter()
+                            .chain(&def.set)
+                            .map(|&id| (inputs, Ref(id))),
+                    );
                     true
                 }
                 ChooseWeighted(id) => {
@@ -211,7 +374,7 @@ impl Bindings {
                         .get(id.0 as usize)
                         .ok_or("invalid choice")?;
                     self.effects
-                        .extend(table.choices.iter().map(|c| Ref(c.effect)));
+                        .extend(table.choices.iter().map(|c| (inputs, Ref(c.effect))));
                     true
                 }
                 VisitLinks(a, _, id)
@@ -219,24 +382,31 @@ impl Bindings {
                 | VisitAttachmentHost(a, id)
                 | VisitAttachments(a, id)
                 | VisitOwned(a, _, id) => {
-                    self.effects.push(Ref(id));
+                    self.effects.push((inputs.bind_target(), Ref(id)));
                     bound(a)
                 }
                 Distribute(a, area, contact, _, id) => {
-                    self.area(t, contact)?;
-                    self.area(t, area)?;
-                    self.effects.push(Ref(id));
+                    self.area(t, contact, inputs)?;
+                    self.area(t, area, inputs)?;
+                    self.effects.push((inputs.bind_target(), Ref(id)));
                     bound(a)
                 }
                 SearchArea(a, area, id) => {
-                    self.area(t, area)?;
-                    self.effects.push(Ref(id));
+                    self.area(t, area, inputs)?;
+                    self.effects.push((inputs.bind_target(), Ref(id)));
                     bound(a)
                 }
                 SearchCells(c, _, id) => {
-                    self.effects.push(Ref(id));
+                    self.effects.push((
+                        Inputs {
+                            cell: true,
+                            ..inputs
+                        },
+                        Ref(id),
+                    ));
                     cell(c)
                 }
+                SetAppearance(a, source) => bound(a) && source.selector().is_none_or(bound),
                 SetTag { actor: a, .. }
                 | ExploreMap(a, _)
                 | SetMapSight(a, _)
@@ -245,8 +415,6 @@ impl Bindings {
                 | EnqueueAbility(a, _)
                 | SetLinkedSurface(a, ..)
                 | DestroyEntity(a)
-                | MoveTo(a, _)
-                | Relocate(a, ..)
                 | SignalAfter(a, ..)
                 | ResetTimer(a, ..)
                 | SetTimerPaused(a, ..)
@@ -256,7 +424,7 @@ impl Bindings {
                 | RemoveStatus(a, _)
                 | ReleaseAirborne(a, ..)
                 | ExitContainer(a, _)
-                | DetachEntity(a)
+                | DetachEntity(a, _)
                 | DefeatHouse(a)
                 | VictoryHouse(a)
                 | TransformEntity(a, ..)
@@ -299,6 +467,14 @@ impl Bindings {
                 | BindOwner(a, b, ..)
                 | TransferOwner(a, b) => bound(a) && bound(b),
                 ReleaseOwners(a) => bound(a),
+                MoveTo(a, dest) | Relocate(a, dest, _) => {
+                    bound(a)
+                        && match dest {
+                            DestinationSelector::Target => inputs.target,
+                            DestinationSelector::TargetCell => inputs.cell,
+                            DestinationSelector::RallyPoint => true,
+                        }
+                }
                 RevealArea {
                     beneficiary,
                     center,
@@ -309,41 +485,72 @@ impl Bindings {
                 | AddTileResource(center, ..) => cell(center),
                 AddField(c, _, v, _) => cell(c) && value(v),
                 SignalAfterIf(a, _, _, id) => {
-                    self.conditions.push(ConditionOp::Ref(id));
+                    self.conditions.push((inputs, ConditionOp::Ref(id)));
                     bound(a)
                 }
                 PlaceBlueprint(_) | PlaceBlueprintAt(..) | SpawnEntity(_) | PreventDeath
                 | SetDamage(_) => false,
                 EmitAt(a, _, _, _, _, from) => {
-                    a == ActorSelector::TargetCell && from.is_none_or(bound)
+                    bound(a)
+                        && (a == ActorSelector::TargetCell || inputs.root == Root::Entity)
+                        && from.is_none_or(bound)
                 }
-                SendFlight(..) | SetSurfaceSpan(..) | PlaceEntity(_) | ReconcileSpan(_) => true,
+                SendFlight(..) => inputs.cell,
+                SetSurfaceSpan(..) => true,
+                PlaceEntity(id) | ReconcileSpan(id) => {
+                    use crate::{CellPlacementOrder, PlacementHouse};
+                    let p = t
+                        .cell_placements
+                        .get(id.0 as usize)
+                        .ok_or("invalid placement")?;
+                    let anchor = match p.order {
+                        CellPlacementOrder::NearSubject => bound(ActorSelector::Self_),
+                        CellPlacementOrder::NearTarget => bound(ActorSelector::Target),
+                        CellPlacementOrder::RowMajor | CellPlacementOrder::DeterministicRandom => {
+                            true
+                        }
+                    };
+                    anchor
+                        && match p.house {
+                            PlacementHouse::Owner => bound(ActorSelector::OwnerHouse),
+                            PlacementHouse::Caster => bound(ActorSelector::CasterHouse),
+                            PlacementHouse::Fixed(_) => true,
+                        }
+                }
             };
             if !valid {
-                return Err("Subject=House has no implicit entity, launch point or Self position");
+                return Err(if inputs.root == Root::HouseAbility {
+                    "Subject=House has no implicit entity, launch point or Self position"
+                } else {
+                    "event effect requires an unbound actor or location"
+                });
             }
         }
         let mut visited = std::collections::BTreeSet::new();
-        while let Some(condition) = self.conditions.pop() {
+        while let Some((inputs, condition)) = self.conditions.pop() {
             if let ConditionOp::Ref(id) = condition {
-                if !visited.insert(id) {
+                if !visited.insert((inputs, id)) {
                     continue;
                 }
                 let def = t
                     .conditions
                     .get(id.0 as usize)
                     .ok_or("invalid named condition")?;
-                self.conditions.extend(def.op);
+                self.conditions.extend(def.op.map(|op| (inputs, op)));
                 self.conditions.extend(
                     def.any
                         .iter()
                         .chain(&def.all)
                         .copied()
                         .chain(def.not)
-                        .map(ConditionOp::Ref),
+                        .map(|id| (inputs, ConditionOp::Ref(id))),
                 );
-            } else if !condition.actors_available(&t.value_exprs, &bound) {
-                return Err("Subject=House condition requires an unbound entity");
+            } else if !condition.actors_available(&t.value_exprs, &|a| inputs.has(a)) {
+                return Err(if inputs.root == Root::HouseAbility {
+                    "Subject=House condition requires an unbound entity"
+                } else {
+                    "event condition requires an unbound actor"
+                });
             }
         }
         Ok(())

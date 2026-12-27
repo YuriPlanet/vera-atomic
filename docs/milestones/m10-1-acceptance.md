@@ -1,10 +1,14 @@
-# M10-1 架构与实战验收
+# M10-1 · 七领域审计与实战验收
+
+[文档目录](../README.md) · [乘员模式](#crew) · [分段导弹](#launch) · [支撑与属性](#support) · [本地验收](#checks) · [后续经济与载员](m10-2-acceptance.md)
+
+本页保留从 `8a4dd03e` 起的试验与对照，数字只适用于当时构建。查现行行为时，乘员扩展见 [M10-2](m10-2-acceptance.md#profiles)，悬浮、舰载和潜射见 [M10-3](../reference/skirmish-pack-yr-parity.md#m10-3-ab)，工时、计费和回放首差见[后续核查](m10-foundations-plan.md#evidence)。
 
 ## 对照组
 
-本地 main 的 `8a4dd03e`，未改源码时用 debug 无头入口按默认工人配置 record 和 verify。三份录像保留在本机。movement-lifecycle 与 combat 各 500 帧，分别为 `32265c7d0eba294e`、`a63fdb791edbee4e`，yr-sandbox 10 帧为 `3ce4a0a1315e0a61`。yr_core_equivalence 42 通过、1 忽略。这里的读数是对照，不代表新增机制已通过。
+改动前使用 Debug 无头入口与默认 worker 配置录制及复验。`movement-lifecycle` 和 `combat` 各 500 帧，末帧分别为 `32265c7d0eba294e`、`a63fdb791edbee4e`。`yr_core_equivalence` 42 项通过、1 项忽略。录像留在本机，[后续基准](m10-foundations-plan.md#verification)另列。
 
-20,000 实体的 gpu_twenty_thousand_visible_entities_gpu_profile 各三轮，60 样本，CPU 等待提交完成，不含场景构造及回读。依次为纯不透明、九成不透明、载荷和满血条，P95 中位数为 6.919、14.982、13.218、8.418 ms。
+20,000 实体的 `gpu_twenty_thousand_visible_entities_gpu_profile` 各三轮，60 样本，CPU 等待提交完成，不含场景构造及回读。依次为纯不透明、九成不透明、载荷和满血条，P95 中位数为 6.919、14.982、13.218、8.418 ms。
 
 ## 七领域检查
 
@@ -20,22 +24,23 @@
 
 ## 现场对照清单
 
-参考版本 `2b49b6823`。下表是静态定位与验收目标，尚未记录的帧号不得推断为实测。
+此阶段以 `vera-mod-base` 的 `2b49b6823` 及原版词典和 INI 为参考。表中是改动前观察及目标。实际通过范围见[行为与编译](#行为与编译)。
 
 |最小场景|参考与原版数据|原行为与检查点|
 |---|---|---|
 |低电工厂切换|rulesmd 的 Power，实战包 yr-core/power.ini|每 15 帧低电更新与手动关机叠加，当时查固定中档，现按[动态倍率](m10-foundations-plan.md#evidence)验证|
 |两个限时来源|Atomic 状态和延迟信号|同 ID 刷新，检查各来源撤销而不串写|
-|单座车换乘|rulesmd 的 FV、IFVMode，artmd 的 WeaponN，src/sim/passenger.rs 与 game_entity/gunner.rs|车只能作为乘客，要求四塔共用真实载员|
+|单座车换乘|rulesmd 的 FV、IFVMode，artmd 的 WeaponN，src/sim/passenger.rs 与 game_entity/gunner.rs|区分载车与乘客，四种炮塔共用一个实际座位|
 |跨岸失电|rulesmd 的 Hover 参数，src/sim/movement/hover.rs、powered_unit.rs|已可过水，查水陆支撑与控制失效|
 |单发及双发|rulesmd 的 V3、DRED，src/sim/spawn_manager.rs、movement/rocket_movement.rs|炮弹近似，查离架、逐槽再生和拦截|
 
 <a id="crew"></a>
+
 ## 乘员与真实挂点
 
 基于原版 `rulesmd.ini` 的 FV 武器顺序和步兵 IFVMode、`artmd.ini` 的 WeaponN FLH、`soundmd.ini`，以及参考实现的 `src/sim/passenger/departure.rs`、`src/sim/passenger/gunner_tests.rs`。表内为注册槽号，从 0 开始，不等于容器索引。容器只有一个座位。
 
-|模式|乘员或限制|车载用途|
+| 模式 | 乘员或限制 | 车载用途 |
 |---|---|---|
 |0|空车及默认合法乘员|HoverMissile，普通和精英按条件互斥|
 |1|ENGINEER、SENGINEER、YENGINEER|自动维修受损友方地面机械，半径 1.8，恢复 50，间隔 80|
@@ -45,19 +50,20 @@
 |5|SNIPE|AWPE|
 |6|SHK|电击|
 |7|IVAN|CRNuke，自毁与辐射场|
-|8|心控乘员未开放|CRMindControl|
+| 8 | 心控乘员未接车载模式 | CRMindControl |
 |9|DESO|CRRadBeam|
-|10|CLEG 未开放|CRNeutron|
+| 10 | CLEG 车载抹除未接 | CRNeutron |
 |11|TERROR|CRTerrorBomb，自毁|
-|12|无可用乘员来源|CowShot|
+| 12 | 默认包无该来源，[IFV 扩展](m10-2-acceptance.md#profiles)使用 PRES | CowShot |
 |13|INIT|CRPsychicJab|
 |14|VIRUS|CRVirusGun|
-|15|YURIPR 未开放|CRSuperMindBlast|
+| 15 | [IFV 扩展](m10-2-acceptance.md#profiles)使用 YURIPR | CRSuperMindBlast |
 |16|GGI|CRMissileLauncher 双发|
 
-[装卸和武器原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)按实际座位标签选择模式。装卸请求本身不能换装。选敌和启动同时受条件约束，冷却指向同一技能键。四个 VXL 在同一挂点择一显示，无观察授权时不读取敌方载员。三路输入测 17 个乘员逐个进出、恢复基础模式及维修实效。逐乘员每个精英变体、参考端逐帧射速差和全部音效尚未逐个实测。
+[装卸和武器原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)按实际座位标签选择模式。装卸请求本身不能换装。选敌和启动同时受条件约束，冷却指向同一技能键。四个 VXL 在同一挂点择一显示，无观察授权时不读取敌方载员。[乘员回归](../../crates/engine-client/tests/yr_core_equivalence/gunners.rs)用三路输入测 17 个乘员逐个进出、恢复基础模式及维修实效。逐乘员每个精英变体、参考端逐帧射速差和全部音效尚未逐个实测。 后续[普通心控](m10-ability-acceptance.md#strategic-cases)和[合力抹除](m10-foundations-plan.md#special-ops)验证了独立单位，未据此标记车载模式 8、10 已实现。
 
 <a id="launch"></a>
+
 ## 待发、脱离与补充
 
 对照 `src/sim/spawn_manager.rs`、`src/sim/movement/rocket_movement.rs`、`src/sim/world/rocket_flight.rs`、`src/sim/combat/fire_coord.rs`、`src/rules/missile_spawn.rs` 和 `src/app/presentation/instances/units.rs`。实际飞弹使用 Air、Special2 和 50 生命。待发时不可被防空选择，离架时移除来源关联并启动该槽的复用延时。此后平台损失不撤销飞行。使用既有飞弹命中和终止管线，致死拦截不再结算落点爆炸。
@@ -81,12 +87,16 @@
 
 参考端巡航会直接设置方位。Atomic 对水平和三维两种转角都限制角速度，仍用向量步进。仅在偏航未对准且转弯空间不足时，按水平距离与半转角正弦约束步长，防止近距绕圈。向量回归覆盖两组速度和转率、32 个发射方位、7 种距离，共 448 条固定平面目标轨迹。每条逐步检查角度变化上限和最终抵达，包含运动器独立压力用例，不等于允许在最小射程内下单。
 
+<a id="support"></a>
+
 ## 支撑、属性与到期
 
-- 对照 `src/sim/movement/hover.rs`、`src/sim/movement/hover_process.rs`、`src/sim/powered_unit.rs` 与原版 Hover 参数。`YRHover` 复用格网运动，0.02 与 0.03 分钟按 15 TPS 换算为 18 和 27 帧，视觉浮高 120 leptons、振幅 2、周期 36 帧。画面高度不改变航路、受击层或占格。尚未逐点还原阻尼、越障增益和断电下沉过渡。
+- 对照 `src/sim/movement/hover.rs`、`src/sim/movement/hover_process.rs`、`src/sim/powered_unit.rs` 与原版 Hover 参数。本阶段的 `YRHover` 复用格网运动，0.02 与 0.03 分钟按 15 TPS 换算为 18 和 27 帧，视觉浮高 120 leptons、振幅 2、周期 36 帧。画面高度不改变航路、受击层或占格。后续已按[当前支承面校准悬浮](../reference/skirmish-pack-yr-parity.md#m10-3-ab)，两轮数据分开比较。
 - `Cond_OnLand` 使用当前表面。实测水上控制失效、陆地停机、桥面与桥下隔离，以及 LCRF、SAPC、YHVR 不继承控制依赖。三路测试让 12 艘 YHVR 分别携带乘员跨岸、返航和卸载。供电恢复与易主另由控制中心测试覆盖。
-- `low_power_and_manual_switch_revoke_only_their_own_factor` 验证手动关机只撤销本来源，该阶段使用固定中档 0.65，后续按实际供需比计算。延时信号和状态到期共享索引实现，各自保留载荷与提交顺序。两个固定来源的限时属性通过来源键和撤销信号分开，到期或失效独立清理。相同状态 ID 依然刷新同一实例，未增加任意多来源状态栈。重搜区域撤销不能保证撤销已移出范围的对象。
+- `low_power_and_manual_switch_revoke_only_their_own_factor` 验证手动关机只撤销本来源，该阶段使用固定中档 0.65，[现行预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)已改用供需比、停电与同组厂数。延时信号和状态到期共享索引实现，各自保留载荷与提交顺序。两个固定来源的限时属性通过来源键和撤销信号分开，到期或失效独立清理。相同状态 ID 依然刷新同一实例，未增加任意多来源状态栈。重搜区域撤销不能保证撤销已移出范围的对象。
 - 在 12 个双槽来源与防空单位的并发用例中，峰值至少 24 枚，每个平台两轮共离架四枚，未触发武器预算诊断。这个回归不代表 20,000 实体仿真吞吐。
+
+<a id="checks"></a>
 
 ## 本地验收
 
@@ -131,4 +141,4 @@ Release 离屏测试程序 SHA-256 前缀 `0316B158B5B085EA`，包括甲板遮�
 
 ### 外部验收
 
-保留 CnCNet 安装。后续使用陆地与水域图各至少两分钟复测，异常导出 F9。远端 Windows/Linux 规模流、跨平台差分与真人复测未在本轮执行。
+本阶段未执行 Windows/Linux 规模回放和真人复测。[CnCNet 手测](../reference/cncnet-and-testing.md#playtest)需分别在陆地与水域图复核至少两分钟，异常用 F9 留档。

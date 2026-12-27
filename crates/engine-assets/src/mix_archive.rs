@@ -324,6 +324,56 @@ impl MixArchive {
         self.data.len()
     }
 
+    /// Check an explicitly mounted index before making it visible. Unlike
+    /// map transfers, these archives may contain padding and shared ranges.
+    pub fn validate_index(&self) -> Result<(), AssetError> {
+        let body = self.checked_body()?;
+        if self.entries.iter().any(|entry| {
+            (entry.offset as usize)
+                .checked_add(entry.size as usize)
+                .is_none_or(|end| end > body.len())
+        }) {
+            return Err(AssetError::InvalidMixHeader {
+                reason: "MIX entry exceeds its body".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    fn checked_body(&self) -> Result<&[u8], AssetError> {
+        let invalid = |reason: &str| AssetError::InvalidMixHeader {
+            reason: reason.to_owned(),
+        };
+        if self.flags & !(FLAG_CHECKSUM | FLAG_ENCRYPTED) != 0 {
+            return Err(invalid("Unsupported MIX flags"));
+        }
+        let data = self.data.as_slice();
+        let body_end = self
+            .body_offset
+            .checked_add(self.body_size)
+            .filter(|&end| end <= data.len())
+            .ok_or_else(|| invalid("Invalid MIX body length"))?;
+        let checksum_size = if self.flags & FLAG_CHECKSUM != 0 {
+            CHECKSUM_SIZE
+        } else {
+            0
+        };
+        if data.len().checked_sub(body_end) != Some(checksum_size) {
+            return Err(invalid("Unreferenced MIX trailer"));
+        }
+        let body = &data[self.body_offset..body_end];
+        // The flagged retail trailer is SHA-1 of the complete physical body,
+        // including alignment bytes (Hills.mmx, Dustbowl.mmx, RiverRam.yro).
+        if checksum_size != 0 && crate::util::sha1::sha1_bytes(body).as_slice() != &data[body_end..]
+        {
+            return Err(invalid("MIX checksum mismatch"));
+        }
+        if self.entries.windows(2).any(|pair| pair[0].id == pair[1].id) {
+            return Err(invalid("Duplicate MIX file IDs"));
+        }
+        Ok(body)
+    }
+
     /// Validate a completely accounted-for container for an untrusted consumer.
     /// Ordinary retail asset loading keeps its permissive index lookup. A
     /// network map additionally forbids aliases, overlapping entries and
@@ -335,33 +385,7 @@ impl MixArchive {
         let invalid = |reason: &str| AssetError::InvalidMixHeader {
             reason: reason.to_owned(),
         };
-        if self.flags & !(FLAG_CHECKSUM | FLAG_ENCRYPTED) != 0 {
-            return Err(invalid("Unsupported transfer MIX flags"));
-        }
-        let data = self.data.as_slice();
-        let body_end = self
-            .body_offset
-            .checked_add(self.body_size)
-            .filter(|&end| end <= data.len())
-            .ok_or_else(|| invalid("Invalid transfer MIX body length"))?;
-        let checksum_size = if self.flags & FLAG_CHECKSUM != 0 {
-            CHECKSUM_SIZE
-        } else {
-            0
-        };
-        if data.len().checked_sub(body_end) != Some(checksum_size) {
-            return Err(invalid("Unreferenced transfer MIX trailer"));
-        }
-        let body = &data[self.body_offset..body_end];
-        // The flagged retail trailer is SHA-1 of the complete physical body,
-        // including alignment bytes (Hills.mmx, Dustbowl.mmx, RiverRam.yro).
-        if checksum_size != 0 && crate::util::sha1::sha1_bytes(body).as_slice() != &data[body_end..]
-        {
-            return Err(invalid("Transfer MIX checksum mismatch"));
-        }
-        if self.entries.windows(2).any(|pair| pair[0].id == pair[1].id) {
-            return Err(invalid("Duplicate transfer MIX file IDs"));
-        }
+        let body = self.checked_body()?;
         let mut ranges: Vec<_> = self.entries.iter().collect();
         ranges.sort_by_key(|entry| entry.offset);
         let padding_is_valid = |start: usize, end: usize| {

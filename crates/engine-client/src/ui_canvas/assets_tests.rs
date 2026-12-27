@@ -19,7 +19,29 @@ impl CanvasAssetSource for Source {
             return Ok(None);
         }
         let bytes = match name {
+            "rail.pcx" => {
+                let mut bytes = vec![0; 128];
+                bytes[0] = 10;
+                bytes[3] = 8;
+                bytes[65] = 1;
+                bytes[66] = 1;
+                bytes.extend([1, 12]);
+                let mut palette = [0; 768];
+                palette[3..6].copy_from_slice(&[34, 56, 78]);
+                bytes.extend(palette);
+                bytes
+            }
             "test.pal" => vec![63; 768],
+            "wide.shp" => {
+                let mut bytes = Vec::new();
+                for v in [0u16, 3928, 1, 1, 0, 0, 3928, 1] {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+                bytes.extend_from_slice(&[0; 12]);
+                bytes.extend_from_slice(&32u32.to_le_bytes());
+                bytes.resize(32 + 3928, 1);
+                bytes
+            }
             "test.shp" => {
                 let mut bytes = Vec::new();
                 for v in [0u16, 3, 3, 1, 0, 0, 3, 3] {
@@ -188,6 +210,43 @@ fn split_stretch_keeps_left_pixels_and_stretches_only_the_right_half() {
 }
 
 #[test]
+fn split_stretch_reuses_gpu_sized_pages_across_resizes() {
+    let source = Source {
+        reads: Cell::new(0),
+    };
+    let mut cache = CanvasAssets::default();
+    let mut spec = spec(ImageMode::SplitStretchX);
+    spec.insets = [428, 0, 56, 0];
+    spec.image = Some("wide.shp".into());
+    cache.preload_image(&source, &spec);
+    let mut pages = |width| {
+        let rect = [0., 0., width, 1.];
+        cache
+            .draw(&spec, None, rect, rect, 1.)
+            .into_iter()
+            .map(|d| match d {
+                SidebarDraw::Texture { rect, clip, image } => {
+                    assert!(image.width <= crate::sprite::MAX_SPRITE_FRAME_EXTENT);
+                    assert_eq!(clip[2], width - 56.);
+                    (rect, image)
+                }
+                _ => panic!("invalid fallback"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let wide = pages(3000.);
+    assert_eq!(wide.len(), 2);
+    assert_eq!(wide[0].0[2], wide[1].0[0]);
+    let small = pages(1024.);
+    assert_eq!(small.len(), 1);
+    assert!(Arc::ptr_eq(&small[0].1, &wide[0].1));
+    let stretched = pages(4096.);
+    assert_eq!(stretched.len(), 3);
+    assert_eq!(stretched[0].0[2], 428.);
+    assert_eq!(stretched[2].0[2], 4040.);
+}
+
+#[test]
 fn inset_tiling_clips_its_last_piece_before_the_end_cap() {
     let source = Source {
         reads: Cell::new(0),
@@ -319,4 +378,25 @@ fn invalid_or_missing_art_is_a_clipped_color_fallback() {
         1.0,
     );
     assert!(matches!(&draws[..], [SidebarDraw::Rect { .. }]));
+}
+
+#[test]
+fn canvas_native_pcx_uses_embedded_palette_and_cache() {
+    let source = Source {
+        reads: Cell::new(0),
+    };
+    let mut cache = CanvasAssets::default();
+    let mut tile = spec(ImageMode::Image);
+    tile.image = Some("rail.pcx".into());
+    tile.palette = None;
+    cache.preload_image(&source, &tile);
+    cache.preload_image(&source, &tile);
+    assert_eq!(source.reads.get(), 1);
+    assert_eq!(cache.frame_count(&tile), 1);
+    let rect = [0., 0., 1., 1.];
+    let draws = cache.draw(&tile, None, rect, rect, 1.);
+    let [SidebarDraw::Texture { image, .. }] = draws.as_slice() else {
+        panic!("expected pcx texture")
+    };
+    assert_eq!(image.rgba(), &[34, 56, 78, 255]);
 }

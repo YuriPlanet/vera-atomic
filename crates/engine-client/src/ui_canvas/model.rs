@@ -126,9 +126,11 @@ pub enum DispatchCount {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Button {
+    pub multiplayer_only: bool,
     pub dispatch_count: Option<DispatchCount>,
     pub action: Action,
     pub image: Option<ImageSpec>,
+    pub progress_image: Option<Box<ImageSpec>>,
     pub hover_frame: Option<u32>,
     pub pressed_frame: Option<u32>,
     pub disabled_frame: Option<u32>,
@@ -155,12 +157,50 @@ pub struct SlotGrid {
     pub disabled_overlay: Option<ImageSpec>,
     pub hold_badge: Option<ImageSpec>,
     pub row_chrome: Option<ImageSpec>,
+    pub rail: Option<Box<ButtonRail>>,
+}
+
+/// Compact projection of an explicit subset of a named panel. The source
+/// panel owns eligibility, selection, commands, labels and icon resources.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ButtonRail {
+    pub rows: u16,
+    pub pyramid: bool,
+    pub min_significance: u8,
+    pub toggle: [u32; 2],
+    pub entries: BTreeMap<engine_schema::UiButtonId, RailEntry>,
+    pub skins: Vec<RailSkin>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RailEntry {
+    pub significance: u8,
+    pub timer: Option<std::num::NonZeroU8>,
+    pub required: Vec<u32>,
+    pub priority: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RailSkin {
+    pub sides: Vec<u32>,
+    pub on: ImageSpec,
+    pub off: ImageSpec,
+    pub top: ImageSpec,
+    pub center: ImageSpec,
+    pub bottom: ImageSpec,
+    pub clock: ImageSpec,
+}
+impl ButtonRail {
+    pub fn skin(&self, side: u32) -> Option<&RailSkin> {
+        self.skins.iter().find(|skin| skin.sides.contains(&side))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TextValue {
     Counter(NamedId<CounterId>),
     MatchTime,
+    RouteActivity(Vec<engine_schema::TagId>),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextAlign {
@@ -174,8 +214,60 @@ pub enum TextVAlign {
     Center,
     Bottom,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UserReadout {
+    RouteActivity,
+    PowerBalance,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ReadoutPreferences {
+    pub hide_routes: bool,
+    pub hide_power_balance: bool,
+    pub hide_placement_preview: bool,
+}
+impl ReadoutPreferences {
+    pub fn allows(self, widget: &Widget) -> bool {
+        let Widget::CounterText(text) = widget else {
+            return true;
+        };
+        match text.preference {
+            Some(UserReadout::RouteActivity) => !self.hide_routes,
+            Some(UserReadout::PowerBalance) => !self.hide_power_balance,
+            None => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RatioTest {
+    AtMost,
+    Above,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextBands {
+    pub test: RatioTest,
+    pub warning: u16,
+    pub critical: u16,
+    pub warning_color: [u8; 4],
+    pub critical_color: [u8; 4],
+    pub zero_color: Option<[u8; 4]>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OfflineText {
+    pub flag: NamedId<CounterId>,
+    pub text: String,
+    pub color: [u8; 4],
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CounterText {
+    pub fit_width: bool,
+    pub preference: Option<UserReadout>,
+    pub bands: Option<TextBands>,
+    pub offline: Option<OfflineText>,
     pub ticker: bool,
     pub value: TextValue,
     pub compare: Option<NamedId<CounterId>>,
@@ -327,8 +419,18 @@ pub struct NodeLocation {
     pub fields: BTreeMap<String, usize>,
 }
 
+#[derive(Clone, Default, Debug, Eq, PartialEq)]
+pub struct LocalComms {
+    pub chat: bool,
+    pub beacon_limit: u8,
+    pub replace_oldest: bool,
+    pub beacon: Option<ImageSpec>,
+    pub radar_beacon: Option<ImageSpec>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CanvasConfig {
+    pub comms: LocalComms,
     pub source: String,
     pub node_locations: Vec<NodeLocation>,
     pub nodes: Vec<Node>,

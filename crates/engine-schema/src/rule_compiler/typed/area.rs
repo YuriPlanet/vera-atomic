@@ -11,11 +11,15 @@ pub enum AreaShape {
     Cylinder,
     Sphere,
     Square,
+    /// Chebyshev distance between cells, independent of subcell offsets.
+    GridSquare,
     Cone {
         cos_half_angle: i64,
     },
     Line {
         half_width: i64,
+        /// Restrict the strip to the normal plane through the actual target.
+        stop_at_target: bool,
     },
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -34,12 +38,14 @@ pub enum AreaLayer {
     Air,
     Subterranean,
 }
-/// Chooses either the authored surface number or the concrete hit surface.
+/// How an area selects its physical surface.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AreaSurfaceSource {
     #[default]
     Fixed,
     Contact,
+    /// Highest active support below the *current* search origin.
+    Support,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AreaSample {

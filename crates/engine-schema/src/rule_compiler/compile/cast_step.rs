@@ -37,11 +37,22 @@ pub(super) fn compile(s: &Section, r: &mut Reader<'_>) -> CastStepDef {
     {
         r.report(field, "AutoSearchOrigin requires AutoSearchArea");
     }
-    let approach_adjacent = r.optional("ApproachAdjacent").unwrap_or(false);
-    if approach_adjacent && (input != Some(CastInput::Entity) || target_filter.is_none()) {
+    let context = r.optional("Context").unwrap_or(false);
+    if context
+        && (input != Some(CastInput::Entity)
+            || target_filter.is_none()
+            || auto_search_area.is_some())
+    {
         r.report(
-            &s.fields["ApproachAdjacent"],
-            "ApproachAdjacent requires entity input and TargetFilter",
+            &s.fields["Context"],
+            "Context requires manual entity input and TargetFilter",
+        );
+    }
+    let approach = r.optional::<StepAdmission>("Approach");
+    if approach.is_some() && (input != Some(CastInput::Entity) || target_filter.is_none()) {
+        r.report(
+            &s.fields["Approach"],
+            "Approach requires entity input and TargetFilter",
         );
     }
     let admission = if let Some(field) = s
@@ -54,7 +65,7 @@ pub(super) fn compile(s: &Section, r: &mut Reader<'_>) -> CastStepDef {
         if input != Some(CastInput::Cell)
             || auto_search_area.is_some()
             || radius > 16
-            || approach_adjacent
+            || approach.is_some()
         {
             r.report(
                 field,
@@ -62,13 +73,12 @@ pub(super) fn compile(s: &Section, r: &mut Reader<'_>) -> CastStepDef {
             );
         }
         StepAdmission::KnownTerrain(mask, radius)
-    } else if approach_adjacent {
-        StepAdmission::ApproachAdjacent
     } else {
-        StepAdmission::Direct
+        approach.unwrap_or_default()
     };
     CastStepDef {
         admission,
+        context,
         input,
         capture,
         auto_search_area,

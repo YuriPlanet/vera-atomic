@@ -68,6 +68,7 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
             pick_through: false,
             band: Default::default(),
             depth_offset: 0.0,
+            color_mask: [0; 3],
             ignore_fog: false,
         }],
     };
@@ -189,6 +190,7 @@ fn gpu_fog_world_terrain_sprite_and_hud_pixels() {
                     pick_through: true,
                     band: Default::default(),
                     depth_offset: 0.0,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 })
                 .collect(),
@@ -496,7 +498,7 @@ fn gpu_fog_placeholder_entity_uses_world_pipeline() {
                 layer: engine_render_proto::Layer::Ground,
                 surface_id: 0,
                 facing: 0,
-                house: 0,
+                identity: engine_render_proto::Identity::trusted(0),
                 template_id: 0,
                 blueprint_pending: false,
                 health: None,
@@ -705,9 +707,10 @@ fn gpu_fog_live_layer_matches_ground_edge_and_light_cannot_lift_fog() {
         pick_through: false,
         band: Default::default(),
         depth_offset: 0.,
+        color_mask: [0; 3],
         ignore_fog: false,
     };
-    let render = |layer: bool, glow: bool| {
+    let render = |layer: bool, glow: Option<[u8; 3]>| {
         let sprites = SpriteScene {
             instances: layer.then(|| sprite.clone()).into_iter().collect(),
         };
@@ -735,8 +738,9 @@ fn gpu_fog_live_layer_matches_ground_edge_and_light_cannot_lift_fog() {
             [0; 3],
             0.75,
         )));
-        if glow {
+        if let Some(color) = glow {
             scene.stamp(geometry::LightStamp {
+                color,
                 origin: [0, 12],
                 size: [40, 8],
                 indices: vec![218; 320].into(),
@@ -744,9 +748,10 @@ fn gpu_fog_live_layer_matches_ground_edge_and_light_cannot_lift_fog() {
         }
         pollster::block_on(render_offscreen(&camera, &ground, &scene)).unwrap()
     };
-    let flat = render(false, false);
-    let layer = render(true, false);
-    let lit = render(true, true);
+    let flat = render(false, None);
+    let layer = render(true, None);
+    let lit = render(true, Some([255; 3]));
+    let red = render(true, Some([255, 0, 0]));
     let pixel = |image: &[u8], x: usize| image[(40 * 80 + x) * 4];
     for x in 40..69 {
         assert!(pixel(&flat, x).abs_diff(pixel(&layer, x)) <= 1, "x={x}");
@@ -757,4 +762,8 @@ fn gpu_fog_live_layer_matches_ground_edge_and_light_cannot_lift_fog() {
     // One row lower: the diamond to the east, not its visible NE neighbour.
     let dim = (41 * 80 + 72) * 4;
     assert_eq!(lit[dim], layer[dim]);
+    let center = (40 * 80 + 40) * 4;
+    assert_eq!(red[center], lit[center]);
+    assert_eq!(red[center + 1..center + 4], layer[center + 1..center + 4]);
+    assert_eq!(red[dim..dim + 4], layer[dim..dim + 4]);
 }

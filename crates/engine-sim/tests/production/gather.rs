@@ -255,6 +255,11 @@ fn invalid_tile_service_options_are_rejected() {
         "RouteCycle.DockOffset=Offset(65,0)",
         "RouteCycle.LoadTicks=-1",
         "RouteCycle.ContinueRadius=65536",
+        "RouteCycle.SearchRadius=0",
+        "RouteCycle.SearchRadius=65536",
+        "RouteCycle.ReturnEmpty=yes",
+        "RouteCycle.RescanAfterUnload=maybe",
+        "RouteCycle.SortieRadius=1",
     ] {
         let input = RULES.replace(
             "RouteCycle.Period=1",

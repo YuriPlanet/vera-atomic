@@ -24,6 +24,20 @@ impl ConfigFiles {
                     )
                 })
         };
+        let check_selector = |name| {
+            sidebar
+                .and_then(|s| s.model().selection_rules().selector(name))
+                .map(|_| ())
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Select.{} requires a [Selection] predicate", name.as_str()),
+                    )
+                })
+        };
+        for name in hotkeys.selectors() {
+            check_selector(name)?;
+        }
         for (tool, _) in hotkeys.tools() {
             check(tool)?;
         }
@@ -32,15 +46,18 @@ impl ConfigFiles {
             for node in &canvas.nodes {
                 if let Widget::Button(button) = &node.widget
                     && let UiAction::CommandAction(name) = &button.action
-                    && name.starts_with("Tool.")
+                    && (name.starts_with("Tool.") || name.starts_with("Select."))
                 {
-                    let Some(controls::Action::Tool(tool)) = controls::action_named(name) else {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("Invalid tool command {name}"),
-                        ));
-                    };
-                    check(tool)?;
+                    match controls::action_named(name) {
+                        Some(controls::Action::Tool(tool)) => check(tool)?,
+                        Some(controls::Action::Select(name)) => check_selector(name)?,
+                        _ => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("Invalid sidebar command {name}"),
+                            ));
+                        }
+                    }
                 }
             }
         }

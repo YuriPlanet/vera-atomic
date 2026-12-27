@@ -3,6 +3,7 @@
 
 //! Read-only observations for presentation. The caller binds the observer identity.
 use super::*;
+use crate::rules_eval::timers::TimerTarget;
 use engine_schema::{
     AbilityId, QueueManagerId, SourceOp, UiBindingId, UiButtonId, UiSlotId, ValueInput, ValueOp,
 };
@@ -530,24 +531,99 @@ impl Sim {
 }
 
 impl Sim {
-    /// Only rules declaring a public clock grant cross-house observation.
-    /// Neither the provider nor the target is part of the result.
-    pub fn public_timer(&self, binding: UiBindingId, house: HouseId) -> Option<(u64, bool)> {
-        let SourceOp::PublicTimer(signal, stock) =
-            self.rules.ui_bindings.get(binding.0 as usize)?.source?
-        else {
+    /// Read one authored reset clock from an owned ability, including its initial
+    /// charge. The 1-based ordinal counts resets on the caster and its house
+    /// in ability/step order. Other actors' signal identities remain private.
+    pub fn observe_ability_timer(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        ability: AbilityId,
+        ordinal: std::num::NonZeroU8,
+    ) -> Option<(u64, u64, bool)> {
+        use engine_schema::ActorSelector;
+        let slot = self.ui_owned(observer, entity).ok()?;
+        let template = &self.rules.templates()[self.template_slot(slot)?.0 as usize];
+        if !template.abilities.contains(&ability) {
             return None;
+        }
+        let def = self.rules.abilities.get(ability.0 as usize)?;
+        let (actor, signal, total) = def.observable_reset(&self.rules.cast_steps, ordinal)?;
+        let target = match actor {
+            ActorSelector::Self_ => TimerTarget::Entity(slot),
+            ActorSelector::OwnerHouse => TimerTarget::House(observer),
+            _ => return None,
         };
-        if house.0 as usize >= self.houses.len() {
-            return None;
+        let (remaining, paused) = self.timers.time_left(target, signal, self.frame)?;
+        Some((remaining, total, paused))
+    }
+
+    /// One reviewed, non-positional progress report per participating house.
+    /// A running clock beats a held one. Equal clocks never expose slot order.
+    /// Entity sources traverse a single tag index, never the entire world.
+    pub fn public_timers(
+        &self,
+        binding: UiBindingId,
+    ) -> [Option<(u64, u64, bool)>; crate::MAX_PLAYERS as usize] {
+        let mut out = [None; crate::MAX_PLAYERS as usize];
+        let Some(SourceOp::PublicTimer(ability, ordinal, stock, provider)) = self
+            .rules
+            .ui_bindings
+            .get(binding.0 as usize)
+            .and_then(|b| b.source)
+        else {
+            return out;
+        };
+        let def = &self.rules.abilities[ability.0 as usize];
+        let Some((_, signal, total)) = std::num::NonZeroU8::new(ordinal)
+            .and_then(|n| def.observable_reset(&self.rules.cast_steps, n))
+        else {
+            return out;
+        };
+        let max = self.rules.counters[stock.0 as usize].max;
+        let mut offer = |owner: HouseId, target: SlotTarget, timer: TimerTarget| {
+            if self.house_outcome(owner) != Some(crate::HouseOutcome::Active) {
+                return;
+            }
+            let Some(value) = self.counter_slot(target, stock).filter(|v| *v > 0) else {
+                return;
+            };
+            let (frames, paused) = if value == max {
+                (0, false)
+            } else if let Some(state) = self.timers.time_left(timer, signal, self.frame) {
+                state
+            } else {
+                return;
+            };
+            let dst = &mut out[owner.0 as usize];
+            if dst.is_none_or(|(old, _, held)| (paused, frames) < (held, old)) {
+                *dst = Some((frames, total, paused));
+            }
+        };
+        if let Some(tag) = provider {
+            for slot in self.tagged_handles(tag) {
+                if self.topology_blueprint_pending(slot) || !self.is_alive_slot(slot) {
+                    continue;
+                }
+                let (Some(owner), Some(template)) =
+                    (self.owner_slot(slot), self.template_slot(slot))
+                else {
+                    continue;
+                };
+                let mounted = &self.rules.templates()[template.0 as usize];
+                if mounted.abilities.contains(&ability)
+                    && mounted.events.contains(&signal)
+                    && mounted.counters.contains(&stock)
+                {
+                    offer(owner, SlotTarget::Entity(slot), TimerTarget::Entity(slot));
+                }
+            }
+        } else {
+            for i in 0..self.houses.len() {
+                let house = HouseId(i as u32);
+                offer(house, SlotTarget::House(house), TimerTarget::House(house));
+            }
         }
-        let value = self.counter_slot(SlotTarget::House(house), stock)?;
-        if value == 0 {
-            return None;
-        }
-        if value == self.rules.counters[stock.0 as usize].max {
-            return Some((0, false));
-        }
-        self.timers.time_left(house, signal, self.frame)
+        out
     }
 }

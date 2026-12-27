@@ -5,6 +5,13 @@
 use super::super::fog::{FogMode, FogOfWarDef};
 use super::Encode;
 
+impl Encode for crate::IntentSignal {
+    fn encode(&self, out: &mut Vec<u8>) {
+        matches!(self, Self::Impact(_)).encode(out);
+        self.detector().encode(out);
+    }
+}
+
 impl Encode for FogMode {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {

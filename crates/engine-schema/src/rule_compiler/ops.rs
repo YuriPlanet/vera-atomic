@@ -6,6 +6,8 @@ use super::typed::*;
 use super::{CellSelector, OccupiedSurfacePolicy};
 use crate::{CounterId, TagId, TemplateId};
 
+mod appearance;
+mod event;
 mod transfer;
 impl ActorSelector {
     /// Only these selectors denote a player or an entity with a player owner.
@@ -14,6 +16,14 @@ impl ActorSelector {
             self,
             Self::Self_ | Self::Source | Self::Target | Self::CasterHouse | Self::OwnerHouse
         )
+    }
+
+    pub(crate) fn terrain_subject(self) -> Result<Self, &'static str> {
+        if self == Self::TargetCell {
+            Ok(self)
+        } else {
+            self.entity_subject()
+        }
     }
 
     pub(crate) fn entity_subject(self) -> Result<Self, &'static str> {
@@ -70,43 +80,6 @@ impl Parse for ActorSelector {
         })
     }
 }
-impl Parse for EventOp {
-    fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
-        let (name, args) = call(s)?;
-        let result = match (name, args.as_slice()) {
-            ("OnSpawn", []) => Self::Spawn,
-            ("OnCounterChanged", [a0]) => Self::CounterChanged(CounterId::parse(a0, i)?),
-            ("OnHouseDefeated", []) => Self::HouseDefeated,
-            ("OnHouseTagLost", [tag]) => Self::HouseTagLost(TagId::parse(tag, i)?),
-            ("OnProducedFromFactory", []) => Self::ProducedFromFactory,
-            ("OnReachTarget", []) => Self::ReachTarget,
-            ("OnLanded", []) => Self::Landed,
-            ("OnLandingBlocked", []) => Self::LandingBlocked,
-            ("OnMotionTimeout", []) => Self::MotionTimeout,
-            ("OnOrderAccepted", []) => Self::OrderAccepted,
-            ("OnContact", []) => Self::Contact,
-            ("OnCellEntered", []) => Self::CellEntered,
-            ("OnCellContact", []) => Self::CellContact,
-            ("OnOwnerChanged", []) => Self::OwnerChanged,
-            ("OnFire", []) => Self::Fire,
-            ("OnStatusExpired", [status]) => Self::StatusExpired(StatusId::parse(status, i)?),
-            ("OnEnterContainer", []) => Self::EnterContainer,
-            ("OnExitContainer", []) => Self::ExitContainer,
-            ("OnPreTakeDamage", []) => Self::PreTakeDamage,
-            ("OnPreArmorDamage", []) => Self::PreArmorDamage,
-            ("OnPreFatalDamage", []) => Self::PreFatalDamage,
-            ("OnPostHeal", []) => Self::PostHeal,
-            ("OnPostTakeDamage", []) => Self::PostTakeDamage,
-            ("OnPostDealDamage", []) => Self::PostDealDamage,
-            ("OnDeath", []) => Self::Death,
-            ("OnPeriodicTick", [a0]) => Self::PeriodicTick(i64::parse(a0, i)?),
-            ("OnCustomSignal", [a0]) => Self::CustomSignal(EventId::parse(a0, i)?),
-            _ => return Err(format!("unknown operation or invalid arguments: {s}")),
-        };
-        validate_event(&result).map_err(str::to_owned)?;
-        Ok(result)
-    }
-}
 impl Parse for ConditionOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
@@ -137,7 +110,7 @@ impl Parse for ConditionOp {
                 Self::InPassRange(ActorSelector::parse(a, i)?, u16::parse(n, i)?)
             }
             ("Cond_OnLand", [a, lands @ ..]) if !lands.is_empty() => Self::OnLand(
-                ActorSelector::parse(a, i)?.entity_subject()?,
+                ActorSelector::parse(a, i)?.terrain_subject()?,
                 super::LandTypeMask::parse(&lands.join(","), i)?,
             ),
             ("Cond_OnLayer", [a, l]) => Self::OnLayer(
@@ -303,7 +276,7 @@ impl Parse for EffectOp {
                 let a = ActorSelector::parse(actor, i)?;
                 let (tail, from) = match tail.split_last() {
                     Some((arg, rest)) if arg.starts_with("From=") => {
-                        (rest, Some(ActorSelector::parse(&arg[5..], i)?))
+                        (rest, Some(area_origin(&arg[5..], i)?))
                     }
                     _ => (tail, None),
                 };
@@ -382,19 +355,31 @@ impl Parse for EffectOp {
             ("Eff_EnterContainer", [a, b]) => {
                 Self::EnterContainer(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }
-            ("Eff_ExitContainer", [a]) => Self::ExitContainer(ActorSelector::parse(a, i)?, false),
-            ("Eff_ExitContainer", [a, mode]) if *mode == "Blocked=Stay" => {
-                Self::ExitContainer(ActorSelector::parse(a, i)?, true)
+            (op @ ("Eff_ExitContainer" | "Eff_DetachEntity"), [a, options @ ..]) => {
+                let actor = ActorSelector::parse(a, i)?;
+                let stay = match options {
+                    [] => false,
+                    [mode] if *mode == "Blocked=Stay" => true,
+                    _ => return Err("expected optional Blocked=Stay".into()),
+                };
+                if op == "Eff_ExitContainer" {
+                    Self::ExitContainer(actor, stay)
+                } else {
+                    Self::DetachEntity(actor, stay)
+                }
             }
             ("Eff_AttachEntity", [a, b]) => {
                 Self::AttachEntity(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }
+            ("Eff_SetAppearance", [target, source]) => Self::SetAppearance(
+                ActorSelector::parse(target, i)?,
+                appearance::parse(source, i)?,
+            ),
             ("Eff_LinkEntities", [a, b, link]) => Self::LinkEntities(
                 ActorSelector::parse(a, i)?,
                 ActorSelector::parse(b, i)?,
                 DataLinkId::parse(link, i)?,
             ),
-            ("Eff_DetachEntity", [a]) => Self::DetachEntity(ActorSelector::parse(a, i)?),
             ("Eff_PlaceBlueprint", [a]) => Self::PlaceBlueprint(ActorSelector::parse(a, i)?),
             ("Eff_PlaceBlueprintAt", [actor, destination]) => Self::PlaceBlueprintAt(
                 ActorSelector::parse(actor, i)?,
@@ -656,6 +641,9 @@ impl Parse for EffectOp {
 }
 
 pub(super) fn validate_event(op: &EventOp) -> Result<(), &'static str> {
+    if let EventOp::Watch(watch) = op {
+        return watch.validate_shape().map_err(|(_, message)| message);
+    }
     if matches!(op, EventOp::PeriodicTick(n) if *n <= 0) {
         return Err("OnPeriodicTick interval must be positive");
     }
@@ -673,6 +661,9 @@ pub(super) fn validate_condition(op: &ConditionOp) -> Result<(), &'static str> {
 }
 
 pub(super) fn validate_effect(op: &EffectOp) -> Result<(), &'static str> {
+    if let EffectOp::SetAppearance(target, source) = *op {
+        source.validate(target)?;
+    }
     if let EffectOp::Distribute(origin, _, _, radius, _) = op
         && (!matches!(
             origin,
@@ -777,9 +768,12 @@ impl Parse for SourceOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
-            ("PublicTimer", [signal, stock]) => {
-                Self::PublicTimer(EventId::parse(signal, i)?, CounterId::parse(stock, i)?)
-            }
+            ("PublicTimer", [ability, ordinal, stock, ..]) if args.len() <= 4 => Self::PublicTimer(
+                AbilityId::parse(ability, i)?,
+                u8::parse(ordinal, i)?,
+                CounterId::parse(stock, i)?,
+                args.get(3).map(|s| TagId::parse(s, i)).transpose()?,
+            ),
             ("EntityCounter", [a0]) => Self::EntityCounter(CounterId::parse(a0, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };

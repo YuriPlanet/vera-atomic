@@ -21,7 +21,14 @@ impl Sim {
                 continue;
             }
             let origin = EffectOrigin::Event(EventId(index as u32));
-            for &condition in &rule.conditions {
+            // An edge consumes the sampled predicate. Requiring it to be
+            // true here a second time would discard every falling edge.
+            let predicates = if matches!(event.bucket, Some(Bucket::Watch(..))) {
+                &[][..]
+            } else {
+                rule.conditions.as_slice()
+            };
+            for &condition in predicates {
                 match self.target_condition(event, condition, effects_remaining) {
                     Ok(true) => {}
                     Ok(false) => {
@@ -80,7 +87,7 @@ impl Sim {
     ) -> BucketResult {
         let bound_direct = match origin {
             EffectOrigin::Event(id) => self.rules.rules()[id.0 as usize].order.is_some(),
-            EffectOrigin::Ability(..) | EffectOrigin::Cast(..) => true,
+            EffectOrigin::Ability(..) | EffectOrigin::Cast(..) | EffectOrigin::Retirement => true,
         };
         for &effect in requested {
             if bound_direct && !matches!(effect, Effect::Ref(_)) {

@@ -1,12 +1,22 @@
 # M10-2 · 经济与载员验收
 
+[文档目录](../README.md) · [仓储与支付](#storage) · [驻军与座位](#garrison) · [扩展组合](#profiles) · [房间互动](#pickups) · [三路与性能](#checks) · [后续运动与载荷](m10-3-plan.md)
+
+本页记录 `d08b7164` 修改前对照与 M10-2 收口时的分批结果。实战默认按货值直接入账。仓储、驾驶员、栅栏和 IFV 试用组合按需装配。后续生产锁价、余数、偷科技和设施入账见[战斗与科技核查](m10-foundations-plan.md#evidence)。
+
+| 问题 | 可复查证据 | 范围 |
+|---|---|---|
+| 哪些地图存在可驻军民房 | [按类型汇总](../reference/m10-2-garrisons.csv) | 270 份报告中 151 份命中 145 种，包含 4 份装配失败报告 |
+| 仓满、收放、出售如何结算 | [仓储测试](../../crates/engine-client/tests/yr_core_equivalence/storage.rs) | 真实交货与独立扩展，默认包保持直接入账 |
+| 为何保留两组 GPU 对照 | [交替对照](#gpu-comparison) | 初测超过 5% 后，同机交替重测 |
+| 修复后是否把零售档再跑了一遍 | [本地门禁](#gates) | 两项失败后定向复跑，未从头重跑完整零售档 |
+
 ## A1 · 修改前对照
 
-本地 main 的 `d08b7164`，在修改前分别使用 vera-headless 录制并逐帧复验。以下是对照值，后续验证必须独立重录比较。
+改动前分别使用 `vera-headless` 录制和逐帧复验。以下哈希仅对应当时输入。当前回放首差说明见 [J38](m10-foundations-plan.md#verification)。
 
 |场景|帧数|末帧|录像 SHA-256|
 |---|---:|---|---|
-|yr-sandbox|10|3ce4a0a1315e0a61|371AAE93D53C51CA719962BA1380BC32599B561CCE4A4C42CD79A4DE931F1557|
 |movement-lifecycle|500|32265c7d0eba294e|BBE15D6DA3ED30E27C2C00A506631B965D96A9E8AA99C4F7F67A14D9DD871959|
 |combat|500|a63fdb791edbee4e|BED117DDB83CE5DCE872EE3129928E78C30053832304583D9D0E8CDA982118AC|
 
@@ -25,15 +35,19 @@
 
 ## A2 · 官方地图复扫
 
-按本地正版档案重新执行 `vera-yr map --official`。对 270 份报告逐文件比较战区及可驻军建筑的注册名、坐标和归属，和 M9-3 的同名报告差异为零。原版 BuildingTypes 中 164 种可进驻且可开火，151 份报告命中 145 种民房。[按类型和战区汇总](../reference/m10-2-garrisons.csv) 中 4,334 条界内记录的原归属为 none，另有 73 条 outside。每种 ART 的 MuzzleFlash 键数均不小于容量。这只证明地图需求与静态声明，未证明素材或实战进驻。
+当时用本地正版档案执行 `vera-yr map --official`。对 270 份报告逐文件比较战区及可驻军建筑的注册名、坐标和归属，和 M9-3 的同名报告差异为零。原版 BuildingTypes 中 164 种可进驻且可开火，151 份报告命中 145 种民房。[按建筑类型和地图来源汇总](../reference/m10-2-garrisons.csv) 中 4,334 条界内记录的原归属为 none，另有 73 条 outside。每种 ART 的 MuzzleFlash 键数均不小于容量。这只证明地图需求与静态声明，未证明素材或实战进驻。
 
-全量命令退出 1。MP32MW、XMP32MW 的 TIBTRE01 在 (124,97)、ARENA33FOREVER 的 TREE03 在 (88,46) 未通过占地验证，RETURNTOFORESTFIRES 出生点不足。四份失败报告仍计入统计。
+全量命令退出 1。MP32MW、XMP32MW 的 TIBTRE01 在 (124,97)、ARENA33FOREVER 的 TREE03 在 (88,46) 未通过占地验证，RETURNTOFORESTFIRES 出生点不足。四份失败报告仍计入统计。 表中的战区是地图来源属性。当前运行包沿用统一战区入口，详见[M9 地图审计](m9-plan.md#m9-1)。
+
+<a id="storage"></a>
 
 ## B · 仓储与支付
 
 默认包仍按货值直接入账。独立 Storage 通过 `Reserve.Items` 绑定实体存货、单价和源载荷，`Reserve.Stores` 指定仓库标签。容量按总份数计算，空位不足时默认保留余货，`Reserve.Overflow=Discard` 仅丢弃合法交付的超额部分。支出先付现金，库存补差后找零。收起的移动矿场保有库存但不参与支付。出售时优先转存其他仓库。
 
-参考 `src/sim/miner/refinery_dock.rs`、`src/sim/ares_tiberium_storage.rs` 和 `src/sim/building_art_storage.rs`。灯只向所属玩家显示。六套零售素材均解码通过，盟军第四组缺零售 SHP，按 `src/rules/effect_asset_catalog.rs` 的素材边界保持第三组，苏军四组，尤里没有声明。自动化验证了混矿、满仓释放泊位与恢复、五人采矿与收放、出售、阈值、三路矿车交货。production 174 项、yr_core_equivalence 59 项通过，后者另有 1 项忽略。尚未真人复测。
+参考 `src/sim/miner/refinery_dock.rs`、`src/sim/ares_tiberium_storage.rs` 和 `src/sim/building_art_storage.rs`。灯只向所属玩家显示。当时按原图来源核对的六组零售素材均通过解码，盟军第四组缺零售 SHP，按 `src/rules/effect_asset_catalog.rs` 的素材边界保持第三组，苏军四组，尤里没有声明。自动化验证了混矿、满仓释放泊位与恢复、五人采矿与收放、出售、阈值、三路矿车交货。production 174 项、yr_core_equivalence 59 项通过，后者另有 1 项忽略。本阶段未真人复测。
+
+<a id="garrison"></a>
 
 ## C · 驻军与可见座位
 
@@ -46,12 +60,24 @@
 - 进驻成功即转交占位。通过 `DrivingIn` 24 帧及墙体 10 帧图 × 2 逻辑帧组合，`SecuringSeat` 阻止前 44 帧开火与主动卸载。驶出使用 24 帧，保留底板深度直到车身离开。时长为本包可调近似，未复制原版逐步移动判定。交接途中不增加第二个可拾取单位。敌方不反推未见的入场起点，直接看已公开的驻防模型。
 - `retail_staged_emplacement_and_passenger_fire` 在遭遇战包的 The Alamo 上分别采集三组 100 帧画面。犀牛场景采样第 6、15、18、21、34 帧，检查二维坐标连续朝堡心推进。第 34 帧同场关闭车身、炮塔与炮管后，变化 3,828 像素。第 85 帧检查驶出中的车身仍可见。该检查不等于原版逐像素对照。
 
+<a id="profiles"></a>
+
 ## D · 扩展与退出
 
-在 [同步脚本](../../scripts/sync-cncnet.ps1) 的原命令后加 `-Profile Storage`、`-Profile Drivers`、`-Profile Fence` 或 `-Profile IFV`。选 `-Profile Extended` 按上述顺序开启四组，可叠加 `-AllTech`。省略 Profile 使用默认包。扩展仅从明文装配，先在暂存目录导出验证，拒绝二次叠加已编译包。本轮未更新真人安装目录。
+[同步脚本](../../scripts/sync-cncnet.ps1)按 [装配顺序](../../scripts/assemble-profile.ps1)接收以下 `-Profile` 参数，可另加 `-AllTech`。省略 `-Profile` 就用默认规则。专题从明文包在暂存目录组装、导出并验证，拒绝二次叠加已编译包。
+
+| `-Profile` | 组合与用途 |
+|---|---|
+| [Storage](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/storage.ini) | 实体仓储、支付找零和库存显示 |
+| [Drivers](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/drivers.ini) | 移除驾驶员、夺取中立车辆 |
+| [Fence](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/fence.ini) | 通电连接、占格、重连与拦截 |
+| [IFV](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/ifv.ini) | 为两个试用座位模式提供乘员 |
+| Extended | 同时装配上面四项 |
 
 - Drivers 参考 `src/sim/vehicle_theft.rs` 和 `src/sim/vehicle_theft/driver_kill.rs`。三类工程师可接近移除 GTNK、HTNK、LTNK 驾驶员，唯一中立方接管。另一技能接近夺车并消耗工程师。无唯一接收方时转移失败。用现有技能示范，不给默认工程师新增能力。
-- IFV 在 FV 生成后通过队列提供 PRES 与 YURIPR，仅供试用。12 模式用 CowShot，300 伤害、12 格、75 帧。15 模式距离 1 格触发，以车为中心半径 5 格，基础 250、间隔 50 帧，边缘倍率 0.85，筛除友方及配置的豁免标签。参考 `src/sim/combat/combat_aoe.rs`。模式 8 心控和 10 抹除仍属 M10-5。
+- IFV 在 FV 生成后通过队列提供 PRES 与 YURIPR，仅供试用。12 模式用 CowShot，300 伤害、12 格、75 帧。15 模式距离 1 格触发，以车为中心半径 5 格，基础 250、间隔 50 帧，边缘倍率 0.85，筛除友方及配置的豁免标签。参考 `src/sim/combat/combat_aoe.rs`。[模式 8 心控和 10 抹除](m10-1-acceptance.md#crew)没有对应车载武器绑定，不能用独立单位的能力替代该项验收。
+
+<a id="pickups"></a>
 
 ## E · 房间与地图互动
 
@@ -60,6 +86,8 @@
 - 标准房间忽略零售地图导入的预置箱，`Crates` 默认关。独立场景仍保留原图预置箱。原生地图显式声明的拾取物有独立标记，在房间中也保留。开启随机箱时按非 AI 玩家数初始化，至少一个。拾取或到期触发受限重投。房间种子与基地开关进入对局初态。装甲、火力、全军恢复、资金、揭图、速度、晋升、单位权重依次为 10、10、10、20、10、10、20、20。揭图只授予探索记忆。测试分别注入八种结果验证效果，另测真实接触、补箱与过期。
 - 差异仍包括固定 2700 帧到期、单位奖励候选只取已接入对象、按已声明的机械标签判断持有量。资格不足时可按规则发钱。受限搜索最终无位置时不保证替代发钱或持续补投。
 - Fence 在苏军建造厂提供节点。周期 3 帧，沿两轴各查最多 8 格。通电时区段占格并可截弹，断电撤除。重连时按标签处理段上对象。通过断电、重连、变卖与拦截对照验证。使用现有防御素材及红色线段作为示范，未提供独立原版栅栏美术。
+
+<a id="checks"></a>
 
 ## F · 集成验证与自审
 
@@ -87,9 +115,11 @@
 
 以上场景检查仿真诊断。20k 绘制专项独立衡量提交耗时，无法由命中数或成交数推断画面丢弃。
 
+<a id="gpu-comparison"></a>
+
 ### 20,000 实体离屏对照
 
-沿用 A1 的显卡、后端、分辨率和样本数。先在当前版本独立跑三轮。不透明、载荷和满血条相对早先 A1 分别增加 6.62%、16.64% 和 6.36%，触发排查。核对基线与本次代码，`gpu` 模块和 `scale_capture.rs` 没有差异。随后使用 `d08b7164` 的源码归档在同机重编对照程序，两版依次按旧新、新旧、旧新顺序交替运行。下表最后一列仅用交替组的 P95 中位数计算。
+沿用 A1 的显卡、后端、分辨率和样本数。先在 M10-2 构建上独立跑三轮。不透明、载荷和满血条相对早先 A1 分别增加 6.62%、16.64% 和 6.36%，触发排查。核对基线与本次代码，`gpu` 模块和 `scale_capture.rs` 没有差异。随后使用 `d08b7164` 的源码归档在同机重编对照程序，两版依次按旧新、新旧、旧新顺序交替运行。下表最后一列仅用交替组的 P95 中位数计算。
 
 |画面|本次独立三轮 (ms)|交替旧版三轮 (ms)|交替新版三轮 (ms)|中位数变化|
 |---|---|---|---|---:|
@@ -100,6 +130,8 @@
 
 四组均提交 20,000 个实体，省略数为零。每组各一次不透明绘制，混合组另有一次透明绘制，载荷和血条分别另有两次和一次纹理绘制。交替对照未复现超过 5% 的增幅。该比较不覆盖实际地图加载、全局仿真成本及真人帧率。
 
+<a id="gates"></a>
+
 ### 本地门禁
 
 最终代码 `97369f11` 复跑 `-Tier ci`，工作区测试 2,974 项通过。依赖、许可、GPL 头、仿真禁用项、格式、严格 Clippy、文档链接与无头隔离通过，本批改动的 Rust 文件最长 800 行。另用 `--no-default-features --features app` 验证两项地图拾取物测试。Release 客户端与无头程序均构建成功，三份新录录像逐帧复验，整文件 SHA-256 与 A1 一致。
@@ -108,7 +140,7 @@
 
 - 生态地图的原生拾取物一度在标准房间被过滤。用原生与导入箱共存的测试验证分类，再用 `examples/ecology.amap` 核对实际出图。
 - `examples/mixed.amap` 混排测得源文件 138,033,444 字节，解码预算用量 208,532,611，分别超过原来的 128 MiB、160 MiB。当时额外外观预设共享 160 MiB 源文件和 224 MiB 解码总预算。当前共用解码预算见[表现手册](../manual/06-visuals-audio-ui.md)。
-- 用临时目录验证默认、Storage、Drivers、IFV、Fence、Extended 及其与全科技的组合。保留现有手测安装，未执行真人操作或远端 Windows/Linux 规模回放。下一步用有驻军建筑和水陆交界的正版图，分别对默认与扩展组合执行至少两分钟 CnCNet 手测，异常用 F9 记录。
+- 用临时目录验证默认、Storage、Drivers、IFV、Fence、Extended 及其与全科技的组合。本阶段未执行真人操作或远端 Windows/Linux 规模回放。[真人复验](../reference/cncnet-and-testing.md#playtest)需在有驻军建筑和水陆交界的正版图，分别对默认与扩展组合测试至少两分钟，异常用 F9 记录。
 
 ### 五维自审
 

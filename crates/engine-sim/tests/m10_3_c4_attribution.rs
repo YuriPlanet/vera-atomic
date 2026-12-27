@@ -83,7 +83,8 @@ RequireTags=OpenCarrier
 
 [CastStep:C4SeizeHostTarget]
 Input=Entity
-ApproachAdjacent=yes
+Context=yes
+Approach=Adjacent
 TargetFilter=C4OpenCarrierFilter
 Effects=Eff_TransferOwner(Target,CasterHouse)
 

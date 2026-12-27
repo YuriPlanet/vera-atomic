@@ -19,6 +19,7 @@ pub enum OperationPhase {
 pub struct OperationFeedback {
     pub issued_frame: u64,
     pub command: usize,
+    pub ability: engine_schema::AbilityId,
     pub operation: OperationId,
     pub phase: OperationPhase,
 }
@@ -42,11 +43,13 @@ impl PresentationCapture {
         issued_frame: u64,
         command: usize,
         operation: OperationId,
+        ability: engine_schema::AbilityId,
     ) {
         let index = handle.slot as usize;
         let update = OperationFeedback {
             issued_frame,
             command,
+            ability,
             operation,
             phase: OperationPhase::Waiting,
         };
@@ -85,6 +88,24 @@ impl PresentationCapture {
     }
 }
 impl Sim {
+    /// The public part of a successful request, never its order, house, or target.
+    pub fn broadcast_activations(
+        &self,
+        observer: HouseId,
+    ) -> impl Iterator<Item = engine_schema::AbilityId> + '_ {
+        self.presentation
+            .iter()
+            .filter(move |_| self.house_setup.get(observer.0 as usize).is_some())
+            .flat_map(|p| p.operations.changes.iter())
+            .filter_map(move |(_, update)| {
+                (update.phase == OperationPhase::FirstEffect
+                    && self.rules.abilities[update.ability.0 as usize]
+                        .activation
+                        .public_activation)
+                    .then_some(update.ability)
+            })
+    }
+
     /// Changes committed this frame. Use the trusted local observer. Admission
     /// without a terminal change is still outstanding. No target is disclosed.
     pub fn operation_feedback(

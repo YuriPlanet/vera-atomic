@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::{MotionOptions, Recovery, Suspension};
+use crate::{Clearance, ClearanceSource, MotionOptions, Recovery, Suspension};
 
 pub(super) fn compile(
     r: &mut Reader<'_>,
@@ -41,6 +41,14 @@ pub(super) fn compile(
         r.report(field, "MinimumRecovery requires RecoveryDistancePerTick");
     }
     let ahead = r.optional::<u16>("ClearanceAhead");
+    let source = r
+        .optional::<ClearanceSource>("ClearanceSource")
+        .unwrap_or_default();
+    if ahead.is_none()
+        && let Some(field) = fields.get("ClearanceSource")
+    {
+        r.report(field, "ClearanceSource requires ClearanceAhead");
+    }
     let opts = MotionOptions {
         suspension,
         straight_factor: r.optional::<Fixed>("StraightFactor").map(|v| v.0),
@@ -48,7 +56,10 @@ pub(super) fn compile(
             distance_per_tick: v.0,
             minimum: minimum.unwrap_or(0),
         }),
-        lookahead: ahead.map(|v| u8::try_from(v).unwrap_or(0)),
+        lookahead: ahead.map(|v| Clearance {
+            steps: u8::try_from(v).unwrap_or(0),
+            source,
+        }),
         departure_fraction: r.optional::<Fixed>("DepartureFraction").map(|v| v.0),
     };
     if !opts.valid(mode, motion)

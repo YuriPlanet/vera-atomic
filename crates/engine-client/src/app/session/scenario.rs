@@ -107,27 +107,22 @@ impl RuleLayerFile {
     }
 }
 
-pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
+pub fn compile_scenario_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
     use engine_schema::vrules::compile_with_preset_packs;
-    if let Some(RuleLayerFile {
-        input: RuleInput::Runtime { compiled, .. },
-        ..
-    }) = layer
-    {
-        return Ok(compiled.clone());
-    }
-    let base = IniLayer {
-        name: "demo.ini",
-        text: BASE_RULES,
+    let Some(layer) = layer else {
+        return compile_layers(&[IniLayer {
+            name: "demo.ini",
+            text: BASE_RULES,
+        }])
+        .map_err(rule_errors);
     };
-    let sources = layer.and_then(|layer| match &layer.input {
-        RuleInput::Ini(sources) => Some(sources),
-        _ => None,
-    });
-    let layers = std::iter::once(base)
-        .chain(sources.into_iter().flat_map(RuleSources::layers))
-        .collect::<Vec<_>>();
-    if let Some(layer) = layer.filter(|layer| !layer.presets.is_empty()) {
+    // An explicit input describes the entire ruleset, just like its binary export.
+    let input = match &layer.input {
+        RuleInput::Runtime { compiled, .. } => return Ok(compiled.clone()),
+        RuleInput::Ini(input) => input,
+    };
+    let layers = input.layers().collect::<Vec<_>>();
+    if !layer.presets.is_empty() {
         compile_with_preset_packs(&layer.presets, &layers).map_err(rule_errors)
     } else {
         compile_layers(&layers).map_err(rule_errors)
@@ -158,7 +153,12 @@ impl ScenarioSession {
         layer: Option<&RuleLayerFile>,
         scene: &crate::app::scenario::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::from_compiled(Arc::new(map), compile_demo_rules(layer)?, 0, Some(scene))
+        Self::from_compiled(
+            Arc::new(map),
+            compile_scenario_rules(layer)?,
+            0,
+            Some(scene),
+        )
     }
 
     pub fn load_scene(
@@ -203,7 +203,7 @@ impl ScenarioSession {
         count: usize,
         layer: Option<&RuleLayerFile>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::from_compiled(Arc::new(map), compile_demo_rules(layer)?, count, None)
+        Self::from_compiled(Arc::new(map), compile_scenario_rules(layer)?, count, None)
     }
 
     pub fn from_compiled(
@@ -266,14 +266,7 @@ impl ScenarioSession {
         config: &crate::app::cncnet::MatchConfig,
         parts: &crate::app::cncnet::map::MapParts,
     ) -> Result<Self, Box<dyn Error>> {
-        if config.players.len() > parts.player_limit {
-            return Err(io::Error::other(format!(
-                "map allows {} players, launch has {}",
-                parts.player_limit,
-                config.players.len()
-            ))
-            .into());
-        }
+        parts.validate_room(config)?;
         let compiled = compile_layers(&[
             IniLayer {
                 name: "demo.ini",
@@ -289,63 +282,13 @@ impl ScenarioSession {
             .symbols
             .template("Scout")
             .ok_or_else(|| io::Error::other("missing Scout template"))?;
-        let mut used = BTreeSet::new();
-        let mut occupied = BTreeSet::new();
-        for player in &config.players {
-            if let Some(start) = player.start {
-                if start >= parts.player_limit {
-                    return Err(io::Error::other(format!(
-                        "starting waypoint {start} exceeds map player range 0..{}",
-                        parts.player_limit
-                    ))
-                    .into());
-                }
-                let cell = *parts.starts.get(&start).ok_or_else(|| {
-                    io::Error::other(format!("missing starting waypoint {start}"))
-                })?;
-                if map
-                    .cell(cell)
-                    .is_none_or(|terrain| !terrain.allows_surface(1))
-                    || !used.insert(start)
-                    || !occupied.insert(cell)
-                {
-                    return Err(io::Error::other(format!(
-                        "starting waypoint {start} is blocked, outside the map, or duplicated"
-                    ))
-                    .into());
-                }
-            }
-        }
+        let starts = parts.starting_cells(config, |cell| {
+            map.is_playable(cell) == Some(true)
+                && map.cell(cell).is_some_and(|t| t.allows_surface(1))
+        })?;
         let mut setup = Vec::new();
         let mut houses = Vec::new();
-        let mut local_start = None;
-        for player in &config.players {
-            let start = if let Some(start) = player.start {
-                start
-            } else {
-                let start = parts
-                    .starts
-                    .iter()
-                    .find(|(key, cell)| {
-                        !used.contains(key)
-                            && !occupied.contains(cell)
-                            && map
-                                .cell(**cell)
-                                .is_some_and(|terrain| terrain.allows_surface(1))
-                    })
-                    .map(|(&key, _)| key)
-                    .ok_or_else(|| io::Error::other("not enough playable starting waypoints"))?;
-                used.insert(start);
-                occupied.insert(parts.starts[&start]);
-                start
-            };
-            let cell = *parts
-                .starts
-                .get(&start)
-                .ok_or_else(|| io::Error::other(format!("missing starting waypoint {start}")))?;
-            if local_start.is_none() {
-                local_start = Some((cell.x, cell.y));
-            }
+        for (player, cell) in config.players.iter().zip(&starts) {
             houses.push(HouseSetup {
                 side: player.side,
                 alliance: player.team.map_or(32 + player.slot as u32, |v| v as u32),
@@ -359,11 +302,14 @@ impl ScenarioSession {
                 },
             });
         }
-        let local_start =
-            local_start.ok_or_else(|| io::Error::other("match has no local player"))?;
+        let local_start = starts
+            .first()
+            .ok_or_else(|| io::Error::other("match has no local player"))?;
+        let host = SessionHost::new(map, compiled, houses, setup)?;
+        config.validate_diplomacy(&host, None)?;
         Ok(Self {
-            host: SessionHost::new(map, compiled, houses, setup)?,
-            waypoints: [local_start; 3],
+            host,
+            waypoints: [(local_start.x, local_start.y); 3],
             #[cfg(feature = "window")]
             retail_plan: None,
         })

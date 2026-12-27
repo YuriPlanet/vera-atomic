@@ -16,10 +16,7 @@ impl Sim {
         let (actor, template, radius, tries, gap, from) = config;
         // Snapshot before commit. The parent can die in the same bucket.
         let launch = if let Some(selector) = from {
-            let Some(SlotTarget::Entity(anchor)) = self.actor_target(event, selector) else {
-                return Ok(());
-            };
-            let Some(pose) = self.spatial_pose_slot(anchor) else {
+            let Some(pose) = self.event_pose(event, selector) else {
                 return Ok(());
             };
             let parent = event.entity().filter(|&e| self.is_alive_slot(e));

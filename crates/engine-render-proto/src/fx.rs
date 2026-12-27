@@ -29,7 +29,10 @@ pub enum ChargePhase {
 /// threshold crossings from two frames (healing and several hits can interleave).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
-    pub environmental: bool,
+    /// A hostile hit committed against this observer. Reveals no attacker.
+    pub alerts_owner: bool,
+    /// A hostile hit against an ally visible to this observer.
+    pub alerts_ally: bool,
     pub warhead: Option<u32>,
     pub previous: i64,
     pub current: i64,
@@ -85,6 +88,8 @@ pub enum CueKind {
         aim: Point,
     },
     ProjectileArrived {
+        /// Land code at confirmed contact, independent of the flight pose.
+        contact_land: Option<u8>,
         projectile: Handle,
         template: u32,
         pose: Pose,

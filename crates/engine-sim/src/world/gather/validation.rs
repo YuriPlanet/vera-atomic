@@ -61,8 +61,7 @@ pub(super) fn validate(
         let resources =
             match &cycle.source {
                 engine_schema::RouteCycleSource::TileResources(resources) => {
-                    cycle.valid_service()
-                        && !resources.is_empty()
+                    !resources.is_empty()
                         && resources.len() <= 16
                         && resources.len() == cycle.counters.len()
                         && resources.iter().all(|id| {
@@ -115,6 +114,13 @@ pub(super) fn validate(
                 RuntimeUnsupportedReason::Field(
                     "route cycle depot filter unsupported or exceeds 8192 work",
                 ),
+            );
+        }
+        if let Err(message) = cycle.validate_service() {
+            errors.reject(
+                RuntimeUnsupported::Entity(TemplateId(index as u32)),
+                None,
+                RuntimeUnsupportedReason::Field(message),
             );
         }
         if !has_map

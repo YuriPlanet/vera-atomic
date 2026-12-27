@@ -35,7 +35,8 @@ StartCondition=Cond_HasTag(Self,FieldService)
 CastSteps=DefuseBombStep
 [CastStep:DefuseBombStep]
 Input=Entity
-ApproachAdjacent=yes
+Context=yes
+Approach=Adjacent
 TargetFilter=IvanBombedTargets
 Effects=Eff_RemoveStatus(Target,IvanBomb),Eff_SetTag(Target,IvanBomb,false)
 [Status:IvanBomb]

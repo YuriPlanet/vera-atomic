@@ -54,7 +54,8 @@ pub(super) fn snapshot_condition(rules: &Rules, condition: Condition) -> bool {
 pub(super) fn snapshot_effect(rules: &Rules, effect: Effect) -> bool {
     match effect {
         Effect::AddField(_, _, level, _) => snapshot_value(rules, level),
-        Effect::SetTag { actor, .. }
+        Effect::VisitOwned(actor, _, _)
+        | Effect::SetTag { actor, .. }
         | Effect::ResetCounter(actor, _)
         | Effect::DefeatHouse(actor)
         | Effect::VictoryHouse(actor) => snapshot_actor(actor),
@@ -102,14 +103,15 @@ pub(super) fn condition_supported(
     condition: Condition,
     damage_context: bool,
 ) -> bool {
-    condition_supported_with_target(rules, condition, damage_context, true)
+    condition_supported_with_target(rules, condition, damage_context, true, false)
 }
 
-fn condition_supported_with_target(
+pub(super) fn condition_supported_with_target(
     rules: &Rules,
     condition: Condition,
     damage_context: bool,
     target_entity: bool,
+    target_point: bool,
 ) -> bool {
     let actor_ok = |actor| entity_actor(actor) && (actor != ActorSelector::Target || target_entity);
     conditions::supported(rules, condition, &|op| match op {
@@ -127,6 +129,7 @@ fn condition_supported_with_target(
             actor_ok(a) && actor_ok(b)
         }
         Condition::OwnerHasEntityWithTag(_) => true,
+        Condition::OnLand(ActorSelector::TargetCell, _) => target_point,
         Condition::LinkedSurface(actor, _)
         | Condition::ContentTag(actor, ..)
         | Condition::HasContents(actor)
@@ -204,7 +207,10 @@ pub(in crate::events_domain::events) fn effect_supported(
         }
         Effect::EmitAt(actor, _, _, _, _, from) => {
             context.has_map
-                && from.is_none_or(bound_entity)
+                && from.is_none_or(|a| {
+                    bound_entity(a)
+                        || (a == ActorSelector::FootprintCenter && context.entity_subject)
+                })
                 && match actor {
                     ActorSelector::TargetCell => context.target_point,
                     ActorSelector::Self_ => context.entity_subject,
@@ -258,7 +264,8 @@ pub(in crate::events_domain::events) fn effect_supported(
                 .weighted_choices
                 .get(id.0 as usize)
                 .is_some_and(|def| {
-                    !def.choices.is_empty()
+                    def.valid_draws()
+                        && !def.choices.is_empty()
                         && def.choices.len() <= 256
                         && def
                             .choices
@@ -284,11 +291,28 @@ pub(in crate::events_domain::events) fn effect_supported(
         Effect::EnterContainer(entity, host) | Effect::AttachEntity(entity, host) => {
             context.has_map && bound_entity(entity) && bound_entity(host)
         }
+        Effect::SetAppearance(target, source) => {
+            bound_entity(target)
+                && match source {
+                    engine_schema::AppearanceSource::Copy(actor) => bound_entity(actor),
+                    engine_schema::AppearanceSource::Template(id, owner) => {
+                        (id.0 as usize) < rules.templates().len()
+                            && owner.is_none_or(|o| {
+                                bound_entity(o)
+                                    || matches!(
+                                        o,
+                                        ActorSelector::OwnerHouse | ActorSelector::CasterHouse
+                                    )
+                            })
+                    }
+                    engine_schema::AppearanceSource::Clear => true,
+                }
+        }
         Effect::LinkEntities(a, b, link) => {
             bound_entity(a) && bound_entity(b) && (link.0 as usize) < rules.data_links.len()
         }
         Effect::ExitContainer(entity, _)
-        | Effect::DetachEntity(entity)
+        | Effect::DetachEntity(entity, _)
         | Effect::PlaceBlueprint(entity) => context.has_map && bound_entity(entity),
         Effect::MoveTo(actor, engine_schema::DestinationSelector::TargetCell) => {
             context.has_map && bound_entity(actor)
@@ -389,7 +413,15 @@ pub(in crate::events_domain::events) fn effect_supported(
                 && warhead.is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
         }
         Effect::VisitOwned(actor, t, _) => {
-            bound_entity(actor) && (t.0 as usize) < rules.tag_count()
+            (bound_entity(actor)
+                || matches!(
+                    actor,
+                    ActorSelector::OwnerHouse
+                        | ActorSelector::CasterHouse
+                        | ActorSelector::PreviousOwner
+                        | ActorSelector::NewOwner
+                ))
+                && (t.0 as usize) < rules.tag_count()
         }
         Effect::ExploreMap(actor, _) => context.has_map && bound_entity(actor),
         Effect::SetMapSight(actor, _) => context.has_map && bound_entity(actor),
@@ -579,6 +611,7 @@ pub(in crate::events_domain::events) fn effect_supported(
                     Condition::Ref(id),
                     context.damage_values,
                     context.target_entity,
+                    context.target_point,
                 )
         }
         Effect::SetTimerPaused(actor, signal, _) | Effect::CancelTimer(actor, signal) => {

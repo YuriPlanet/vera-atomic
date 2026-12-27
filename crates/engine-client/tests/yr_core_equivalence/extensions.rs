@@ -21,6 +21,8 @@ fn driver_changes_revoke_the_old_controller_and_allow_recovery() {
         let (mut sim, s) = match_with_houses(input, 0, 0, &[], true);
         sim.step(&[
             spawn(&s, HouseId(2), "NeutralMarker", 1, 1),
+            spawn(&s, PLAYER, "AMCV", 40, 30),
+            spawn(&s, HouseId(1), "SMCV", 40, 35),
             spawn(&s, HouseId(1), "HTNK", 10, 10),
             spawn(&s, PLAYER, "ENGINEER", 11, 10),
         ])

@@ -63,7 +63,19 @@ impl Sim {
         self.registry
             .get(id)
             .filter(|&slot| self.is_alive_slot(slot))
-            .and_then(|slot| self.movement.units.get(slot.slot))
+            .into_iter()
+            .flat_map(|slot| self.ordered_destinations(slot))
+            .map(|(cell, _, attack)| (cell, attack))
+    }
+
+    pub(crate) fn ordered_destinations(
+        &self,
+        slot: SlotHandle,
+    ) -> impl DoubleEndedIterator<Item = (CellCoord, Option<engine_map::SurfaceId>, bool)> + '_
+    {
+        self.movement
+            .units
+            .get(slot.slot)
             .into_iter()
             .flat_map(|unit| &unit.orders)
             .filter(|order| {
@@ -77,7 +89,7 @@ impl Sim {
                     .points
                     .iter()
                     .skip(order.index)
-                    .map(move |&point| (point, order.kind == OrderKind::AttackMove))
+                    .map(move |&point| (point, order.surface, order.kind == OrderKind::AttackMove))
             })
     }
 

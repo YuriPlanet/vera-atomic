@@ -161,3 +161,80 @@ fn supports_32_and_refuses_33_slots() {
     input.push_str("Multi33=1\n");
     assert!(parse(&input, "").is_err());
 }
+
+#[test]
+fn standard_map_category_and_room_policy_are_independent() {
+    let battle = parse(INPUT, "").unwrap();
+    assert_eq!(battle.mode, MatchMode::Battle);
+    for flag in ["GameMode=2", "GameMode=FreeForAll", "AlliesAllowed=No"] {
+        let single = parse(&format!("[Settings]\n{flag}"), "").unwrap();
+        assert_eq!(single.mode, MatchMode::FreeForAll);
+        for filter in ["", "standard", "naval, STANDARD,foo"] {
+            let map = map::extract(format!("[Basic]\nGameMode={filter}").as_bytes()).unwrap();
+            map.validate_room(&single).unwrap();
+            map.validate_room(&battle).unwrap();
+        }
+        let map = map::extract(b"[Basic]\nGameMode=teamgame,naval").unwrap();
+        assert!(map.validate_room(&single).is_err());
+        assert!(map.validate_room(&battle).is_err());
+        assert!(parse(&format!("{INPUT}\n[Settings]\n{flag}"), "").is_err());
+        assert!(parse(&format!("[Settings]\n{flag}\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n[HouseTeams]\nMulti1=2\nMulti2=2"),"").is_err());
+    }
+    assert!(map::extract(b"[Basic]\nGameMode=standard\nGameMode=teamgame").is_err());
+    for invalid in ["TeamGame", "9", "FreeForAll\nAlliesAllowed=true"] {
+        assert!(parse(&format!("[Settings]\nGameMode={invalid}"), "").is_err());
+    }
+}
+
+#[test]
+fn captured_rooms_reject_aliased_slots_and_reserved_alliance_ids() {
+    let map = map::extract(b"[Basic]\nGameMode=standard").unwrap();
+    let mut captured = parse(INPUT, "").unwrap();
+    captured.mode = MatchMode::FreeForAll;
+    assert!(map.validate_room(&captured).is_err());
+    captured.players[0].team = None;
+    map.validate_room(&captured).unwrap();
+    captured.players[1].team = Some(32);
+    assert!(map.validate_room(&captured).is_err());
+    captured.players[1].team = None;
+    captured.players[1].slot = 0;
+    assert!(map.validate_room(&captured).is_err());
+    captured.players[1].slot = usize::MAX;
+    assert!(map.validate_room(&captured).is_err());
+}
+
+#[test]
+fn automatic_starts_use_seed_then_maximum_total_distance_and_skip_duplicate_cells() {
+    let map =
+        map::extract(b"[Waypoints]\n0=3003\n1=4004\n2=16016\n3=16016\n4=3016\n5=16003").unwrap();
+    let room = "[Settings]\nAIPlayers=2\n[HouseHandicaps]\nMulti2=1\nMulti3=1";
+    let first = parse(&format!("{room}\n[SpawnLocations]\nMulti3=0"), "").unwrap();
+    let assigned = map.starting_cells(&first, |_| true).unwrap();
+    assert_eq!(assigned, [map.starts[&2], map.starts[&4], map.starts[&0]]);
+    let mut randomized = parse(room, "").unwrap();
+    let mut first_cells = BTreeSet::new();
+    for seed in 0..32 {
+        randomized.seed = seed;
+        let points = map.starting_cells(&randomized, |_| true).unwrap();
+        assert_eq!(points, map.starting_cells(&randomized, |_| true).unwrap());
+        assert_eq!(points.iter().collect::<BTreeSet<_>>().len(), 3);
+        first_cells.insert(points[0]);
+    }
+    assert!(first_cells.len() > 1);
+    let overlap = parse(&format!("{room}\n[SpawnLocations]\nMulti2=2\nMulti3=3"), "").unwrap();
+    assert!(map.starting_cells(&overlap, |_| true).is_err());
+}
+
+#[test]
+fn health_numbers_and_selection_flash_are_independent_opt_ins() {
+    assert_eq!(parse(INPUT, "").unwrap().selection, Default::default());
+    let active = parse(
+        INPUT,
+        "[Phobos]\nDigitalDisplay.Enable=true\nShowFlashOnSelecting=false",
+    )
+    .unwrap();
+    assert!(active.selection.health_numbers && !active.selection.show_flash);
+    let flash = parse(INPUT, "[Phobos]\nShowFlashOnSelecting=yes").unwrap();
+    assert!(flash.selection.show_flash && !flash.selection.health_numbers);
+    assert!(parse(INPUT, "[Phobos]\nDigitalDisplay.Enable=maybe").is_err());
+}

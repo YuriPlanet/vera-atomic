@@ -82,7 +82,7 @@ impl Sinking {
             layer: pose.layer,
             surface_id: pose.surface_id,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: template,
             blueprint_pending: false,
             health: None,
@@ -172,6 +172,7 @@ impl Sinking {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             });
             index += 1;

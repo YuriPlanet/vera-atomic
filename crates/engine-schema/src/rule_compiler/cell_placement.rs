@@ -4,7 +4,7 @@
 //! Typed configuration for bounded cell placement and weighted effects.
 
 use super::parse::{Index, Parse, Reader, call};
-use super::typed::{EffectId, WeightedChoiceId};
+use super::typed::{EffectId, EventId, EventOp, TypedTables, WeightedChoiceId};
 use super::{LandTypeMask, error};
 use crate::{TagId, TemplateId};
 
@@ -90,6 +90,8 @@ pub struct CellPlacementDef {
     pub seed: u64,
     pub seed_counter: Option<crate::CounterId>,
     pub order: CellPlacementOrder,
+    /// Signal addressed to the placement house after a proven empty search.
+    pub no_cell_signal: Option<EventId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,7 +103,15 @@ pub struct WeightedChoice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WeightedChoiceDef {
     pub seed: u64,
+    pub min_draws: u16,
+    pub max_draws: u16,
     pub choices: Vec<WeightedChoice>,
+}
+
+impl WeightedChoiceDef {
+    pub fn valid_draws(&self) -> bool {
+        self.min_draws <= self.max_draws && (1..=256).contains(&self.max_draws)
+    }
 }
 
 #[derive(PartialEq)]
@@ -187,12 +197,27 @@ pub(super) fn compile(r: &mut Reader<'_>) -> CellPlacementDef {
         seed,
         seed_counter,
         order,
+        no_cell_signal: if span.is_none() {
+            r.optional("NoCellSignal")
+        } else {
+            None
+        },
     }
 }
 
 pub(super) fn weighted(args: &[&str], index: &mut Index) -> Result<WeightedChoiceId, String> {
     let Some((seed, choices)) = args.split_first() else {
         return Err("Eff_ChooseWeighted requires a seed and choices".into());
+    };
+    let (min_draws, max_draws, choices) = if let Some((first, rest)) = choices.split_first()
+        && let ("Draws", range) = call(first)?
+    {
+        let [low, high] = range.as_slice() else {
+            return Err("expected Draws(min,max)".into());
+        };
+        (u16::parse(low, index)?, u16::parse(high, index)?, rest)
+    } else {
+        (1, 1, choices)
     };
     if choices.is_empty() || choices.len() > 256 {
         return Err("Eff_ChooseWeighted requires 1 to 256 choices".into());
@@ -219,18 +244,69 @@ pub(super) fn weighted(args: &[&str], index: &mut Index) -> Result<WeightedChoic
     }
     let id = u32::try_from(index.inline_weighted_choices.len())
         .map_err(|_| "too many weighted choices")?;
-    index.inline_weighted_choices.push(WeightedChoiceDef {
+    let definition = WeightedChoiceDef {
         seed,
+        min_draws,
+        max_draws,
         choices: result,
-    });
+    };
+    if !definition.valid_draws() {
+        return Err("Draws requires 0 <= min <= max <= 256 and max > 0".into());
+    }
+    index.inline_weighted_choices.push(definition);
     Ok(WeightedChoiceId(id))
 }
 
+impl TypedTables {
+    pub(crate) fn invalid_no_cell_signal(&self) -> Option<(usize, &'static str)> {
+        let mut signals = std::collections::BTreeMap::new();
+        for (i, placement) in self.cell_placements.iter().enumerate() {
+            let Some(id) = placement.no_cell_signal else {
+                continue;
+            };
+            if placement.span.is_some()
+                || !self
+                    .events
+                    .get(id.0 as usize)
+                    .is_some_and(|e| e.global && e.event == EventOp::CustomSignal(id))
+            {
+                return Some((
+                    i,
+                    "NoCellSignal requires a matching global OnCustomSignal outside a span",
+                ));
+            }
+            signals.entry(id).or_insert(i);
+        }
+        if !signals.is_empty() {
+            // All global listeners receive the same House context, not just the named one.
+            for e in self.events.iter().filter(|e| e.global) {
+                if let EventOp::CustomSignal(id) = e.event
+                    && let Some(&i) = signals.get(&id)
+                    && let Err(msg) = e.validate_house_signal(self)
+                {
+                    return Some((i, msg));
+                }
+            }
+        }
+        None
+    }
+}
+
 pub(super) fn check(
-    t: &super::typed::TypedTables,
+    t: &TypedTables,
     sections: &std::collections::BTreeMap<(String, String), super::Section>,
     errors: &mut Vec<super::Diagnostic>,
 ) {
+    if let Some((index, msg)) = t.invalid_no_cell_signal()
+        && let Some(field) = sections
+            .values()
+            .filter(|s| s.kind == "CellPlacement")
+            .nth(index)
+            .and_then(|section| section.fields.get("NoCellSignal"))
+    {
+        let loc = &field.location;
+        errors.push(error(&loc.source, &loc.section, loc.line, msg));
+    }
     for (def, section) in t
         .cell_placements
         .iter()

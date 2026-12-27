@@ -65,6 +65,7 @@ fn node(id: u32, dock: Dock, width: Length, height: Length) -> Node {
 
 fn config(nodes: Vec<Node>, roots: Vec<NodeId>) -> CanvasConfig {
     CanvasConfig {
+        comms: Default::default(),
         source: String::new(),
         node_locations: Vec::new(),
         nodes,
@@ -391,6 +392,7 @@ fn native_slot_grid_and_scaled_hits_share_geometry() {
             disabled_overlay: None,
             hold_badge: None,
             row_chrome: None,
+            rail: None,
         }));
         let mut c = config(vec![grid], vec![NodeId(0)]);
         c.fixed_scale_percent = 150;
@@ -426,6 +428,7 @@ fn footer_follows_grid_complete_rows_even_when_declared_first() {
         disabled_overlay: None,
         hold_badge: None,
         row_chrome: None,
+        rail: None,
     }));
     let mut footer = node(2, Dock::None, Length::Px(168), Length::Px(20));
     footer.geometry.after_grid = Some(NodeId(1));
@@ -462,6 +465,7 @@ fn fill_after_grid_stops_at_the_parent_bottom() {
         disabled_overlay: None,
         hold_badge: None,
         row_chrome: None,
+        rail: None,
     }));
     let mut tail = node(2, Dock::None, Length::Px(168), Length::Fill);
     tail.geometry.after_grid = Some(NodeId(1));

@@ -32,7 +32,7 @@ fn opaque_bezel_precedes_map_and_markers_and_uses_same_hit_rect() {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,
@@ -51,6 +51,34 @@ fn opaque_bezel_precedes_map_and_markers_and_uses_same_hit_rect() {
     assert!(draws.iter().skip(1).any(
         |draw| matches!(draw, SidebarDraw::Rect { color, .. } if *color == map.house_colors[0])
     ));
+    // A hit on the old identity must not light up its substitute.
+    let mut frame = frame;
+    map.pulses.push_back(Pulse {
+        at: 0,
+        point: Point { x: 0, y: 0, z: 0 },
+        hit: Some(Handle(1)),
+        shown: 12,
+        color: [255; 3],
+        spin: 0.,
+    });
+    let [r, g, b] = crate::geometry::UNOWNED_RGB;
+    for (house, expected) in [(Some(1), map.house_colors[1]), (None, [r, g, b, 1.])] {
+        frame.entities[0].identity = engine_render_proto::Identity::Appearance {
+            house,
+            manual_attack: true,
+        };
+        let draws = map.draws(rect, inner, layout.tactical, &camera, &frame);
+        assert!(
+            draws
+                .iter()
+                .any(|d| matches!(d, SidebarDraw::Rect {color,..} if *color == expected))
+        );
+        assert!(
+            !draws.iter().any(
+                |d| matches!(d, SidebarDraw::Rect {color,..} if *color == map.house_colors[0])
+            )
+        );
+    }
 }
 
 #[test]
@@ -208,7 +236,7 @@ fn configured_house_colors_drive_dots_and_reset_after_removal() {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,

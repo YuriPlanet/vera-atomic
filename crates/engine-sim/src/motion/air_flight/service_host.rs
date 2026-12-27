@@ -51,9 +51,9 @@ impl Sim {
                         .entities
                         .vector_bodies
                         .get(client.slot)
-                        .and_then(|b| b.service)
+                        .and_then(|b| b.service_lease())
                         .is_some_and(|lease| {
-                            lease.host == host && lease.queue == queue && lease.index == index
+                            lease.host == host && lease.assignment == queue && lease.index == index
                         })
             })
     }
@@ -123,34 +123,25 @@ impl Sim {
             if !self.is_alive_slot(client) {
                 continue;
             }
+            if self
+                .entities
+                .surface_visits
+                .get(client.slot)
+                .is_some_and(|lease| lease.host == host)
+            {
+                self.entities.retire_visit(client);
+                continue;
+            }
             let Some(lease) = self
                 .entities
                 .vector_bodies
                 .get(client.slot)
-                .and_then(|b| b.service)
+                .and_then(|b| b.service_lease())
                 .filter(|lease| lease.host == host)
             else {
                 continue;
             };
-            if self.rules.queue_managers[lease.queue.0 as usize]
-                .service
-                .is_some_and(|s| s.dependent)
-                || lease.phase == ServicePhase::Parked
-            {
-                // Only independent airborne clients can divert.
-                self.destroy_entity_with_refund::<false>(client, false);
-                continue;
-            }
-            // Fixed airfields keep the existing divert-to-another-pad strategy,
-            // applied immediately so no stale lease survives the owner change.
-            let Some(mut next) = self.alternative_service(client, lease) else {
-                self.destroy_entity_with_refund::<false>(client, false);
-                continue;
-            };
-            next.phase = ServicePhase::Returning;
-            self.clear_force_attack(client);
-            self.cancel_weapon_operations(client);
-            self.entities.bind_service(client, next);
+            self.lose_service::<false>(client, lease);
         }
         self.settle_service_releases();
     }
@@ -231,11 +222,14 @@ impl Sim {
                 .entities
                 .vector_bodies
                 .get(client.slot)
-                .and_then(|b| b.service)
+                .and_then(|b| b.service_lease())
             else {
                 continue;
             };
-            if lease.host != host || lease.queue != queue || lease.phase != ServicePhase::Parked {
+            if lease.host != host
+                || lease.assignment != queue
+                || lease.phase != ServicePhase::Parked
+            {
                 continue;
             }
             if lease.due != 0 {
@@ -319,7 +313,7 @@ impl Sim {
                     .entities
                     .vector_bodies
                     .get(client.slot)
-                    .and_then(|b| b.service)
+                    .and_then(|b| b.service_lease())
                     .map(|s| s.phase)
                 else {
                     continue;
@@ -337,7 +331,9 @@ impl Sim {
                 .cloned()
                 .unwrap_or_default();
             for client in clients {
-                if self.is_alive_slot(client) {
+                if self.is_alive_slot(client)
+                    && self.entities.vector_bodies.get(client.slot).is_some()
+                {
                     self.clear_force_attack(client);
                 }
             }

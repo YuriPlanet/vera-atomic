@@ -3,7 +3,7 @@
 
 use super::match_observation::MatchObservation;
 use super::*;
-use crate::app::session::compile_demo_rules;
+use crate::app::session::compile_scenario_rules;
 use crate::session::SessionHost;
 use engine_map::CellCoord;
 use engine_net::ReplayError;
@@ -19,7 +19,7 @@ fn preset(file: &str) -> PathBuf {
 #[test]
 fn classic_optional_visuals_compile_against_classic_rules() {
     let layer = RuleLayerFile::read(&preset("rules.ini")).unwrap();
-    let compiled = compile_demo_rules(Some(&layer)).unwrap();
+    let compiled = compile_scenario_rules(Some(&layer)).unwrap();
     let path = preset("visuals.ini");
     let text = std::fs::read_to_string(&path).unwrap();
     let config = crate::visuals::VisualConfig::compile(
@@ -43,7 +43,7 @@ fn classic_optional_visuals_compile_against_classic_rules() {
 #[test]
 fn retail_capture_layer_preserves_infantry_abilities_and_visual_bindings() {
     let layer = RuleLayerFile::read(&preset("retail-rules.ini")).unwrap();
-    let compiled = compile_demo_rules(Some(&layer)).unwrap();
+    let compiled = compile_scenario_rules(Some(&layer)).unwrap();
     let infantry = compiled.symbols.template("Infantry").unwrap();
     let expected = ["InfantryFire", "Treat", "RetailCapture"]
         .map(|name| compiled.symbols.ability(name).unwrap());
@@ -72,7 +72,7 @@ fn retail_classic_retail_resources_and_cameo_assets_decode_headlessly() {
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail asset directory"));
     let source = open_visual_sources(&root).unwrap();
     let layer = RuleLayerFile::read(&preset("retail-rules.ini")).unwrap();
-    let compiled = crate::app::session::compile_demo_rules(Some(&layer)).unwrap();
+    let compiled = crate::app::session::compile_scenario_rules(Some(&layer)).unwrap();
     let ini = std::fs::read_to_string(preset("visuals.ini")).unwrap();
     let config =
         VisualConfig::compile("visuals.ini", &ini, &compiled.rules, &compiled.symbols).unwrap();
@@ -705,13 +705,11 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // TankFire now records the first round’s shared three-tick cooldown.
-    // First difference at frame 2, identical winner, finish frame and final state.
-    // AbilityDef gained the AbandonWhen field (an Option tag byte), shifting
-    // rules_fingerprint mixed into state_hash from frame 1; winner, finish frame
-    // and all milestone and damage assertions above are unchanged.
-    assert_eq!(replayed.last(), Some(&0x6493_7ab7_e0fb_627d));
-    assert_eq!(digest, 0x2b2f_d2c3_0330_b987);
+    // The crate reward in extended.ini encodes Draws(1,1) (two u16s).
+    // Only the rule fingerprint shifts from frame 1. The 2,774 per-frame
+    // entity projections, winner, command milestones and finish frame agree.
+    assert_eq!(replayed.last(), Some(&0x3454_88c8_5d0b_4b9f));
+    assert_eq!(digest, 0x16ce_f3e0_9a94_a3f9);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

@@ -37,7 +37,8 @@ Debris.Trigger=EntityDestroyed\nDebris.Visual=Debris\nDebris.Count=3\nDebris.Mot
     };
     let damage = CueKind::DamageApplied {
         hit: engine_render_proto::fx::Hit {
-            environmental: false,
+            alerts_owner: true,
+            alerts_ally: false,
             warhead: None,
             previous: 10,
             current: 9,

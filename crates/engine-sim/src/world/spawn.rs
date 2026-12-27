@@ -139,6 +139,10 @@ impl Sim {
                 .unwrap_or(new_max)
         });
         let old_pose = self.spatial_pose_slot(entity);
+        self.entities.retire_visit(entity);
+        if old_def.surface_service.is_some() {
+            self.invalidate_service_clients(entity);
+        }
         let cooldowns = self.detach_ability_cooldowns(entity);
         self.retire_entity_operations(entity, false, &[]);
         self.auto_production.unmount(house, entity);
@@ -148,6 +152,7 @@ impl Sim {
             self.fog_sight(house, old_template, old_pose.position.cell_floor(), false);
         }
         if let Some(old_pose) = old_pose {
+            self.watch_sensor_removal(old_template, old_pose);
             let membership = Membership::for_pose(old_pose, old_hp.is_some());
             self.spatial.remove(entity, old_pose.position, membership);
         }
@@ -187,10 +192,11 @@ impl Sim {
         }
         self.mount_template_statuses(entity, template);
         let has_weapon = self.template_has_weapon(template);
-        self.weapons.spawn(entity, usize::from(has_weapon));
+        // An in-place form change is not a fresh birth wave.
+        self.weapons.spawn(entity, has_weapon, self.frame, 0);
         self.entities.aim_axes.remove(slot);
-        if new_def.aim.is_some() {
-            self.entities.aim_axes.insert(slot, Default::default());
+        if let Some(axis) = crate::weapons::AxisState::mounted(&new_def) {
+            self.entities.aim_axes.insert(slot, axis);
         }
         if new_def
             .assistance
@@ -216,6 +222,9 @@ impl Sim {
         self.mount_house_factory(entity, template, house);
         self.mount_route_cycle(entity, template);
         self.attach_ability_cooldowns(entity, cooldowns);
+        if self.watches.is_some() {
+            self.watch_pose(entity, old_pose, Some(pose), &[]);
+        }
         self.event_rules
             .arm_entity(&mut self.timers, entity, template, self.frame);
     }
@@ -273,14 +282,19 @@ impl Sim {
 
         let def = &self.rules.templates()[template.0 as usize];
         let has_weapon = self.template_has_weapon(template);
-        self.weapons.spawn(entity, usize::from(has_weapon));
+        self.weapons.spawn(
+            entity,
+            has_weapon,
+            self.frame,
+            self.rules
+                .diplomacy
+                .map_or(0, |policy| policy.initial_scan_spread),
+        );
         if def.assistance.is_some_and(|a| a.while_charging.is_none()) {
             self.entities.network.listen(entity.slot);
         }
-        if def.aim.is_some() {
-            self.entities
-                .aim_axes
-                .insert(entity.slot, Default::default());
+        if let Some(axis) = crate::weapons::AxisState::mounted(def) {
+            self.entities.aim_axes.insert(entity.slot, axis);
         }
         if let Some(max_hp) = def.max_hp {
             self.entities.health.insert(entity.slot, max_hp);
@@ -318,6 +332,14 @@ impl Sim {
         }
         self.event_rules
             .arm_entity(&mut self.timers, entity, template, self.frame);
+        if self.watches.is_some() {
+            self.watch_pose(
+                entity,
+                None,
+                (spatial && !self.rules.templates()[template.0 as usize].blueprint).then_some(pose),
+                &[],
+            );
+        }
         Ok(entity)
     }
 }

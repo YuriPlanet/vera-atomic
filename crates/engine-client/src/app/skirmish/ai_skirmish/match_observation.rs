@@ -196,18 +196,18 @@ impl MatchObservation {
             }
         }
         for entity in sim.entities() {
-            let active = sim.active_statuses(entity);
-            for status in active {
-                let hp_damage = sim.modifier_factor(entity, ModifierKind::WeaponDamage);
-                if status == self.veteran
-                    && hp_damage.is_some_and(|multiplier| multiplier > BASE_RATE)
+            // This isolated rules fixture expresses ranks as validated statuses.
+            for status in sim.active_statuses(entity) {
+                if (status == self.veteran || status == self.elite)
+                    && sim
+                        .modifier_factor(entity, ModifierKind::WeaponDamage)
+                        .is_some_and(|factor| factor > BASE_RATE)
                 {
-                    self.evidence.veteran.get_or_insert(frame);
-                }
-                if status == self.elite
-                    && hp_damage.is_some_and(|multiplier| multiplier > BASE_RATE)
-                {
-                    self.evidence.elite.get_or_insert(frame);
+                    if status == self.veteran {
+                        self.evidence.veteran.get_or_insert(frame);
+                    } else {
+                        self.evidence.elite.get_or_insert(frame);
+                    }
                 }
                 if status == self.low_power
                     && sim.modifier_factor(entity, ModifierKind::BuildSpeed) == Some(BASE_RATE / 2)

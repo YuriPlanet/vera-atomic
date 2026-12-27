@@ -28,47 +28,21 @@ fn client_control_area_fixture_compiles_with_demo() {
 }
 
 #[test]
-fn sandbox_retail_projectile_area_fixture_compiles() {
-    let files = [
-        (
-            "common.ini",
-            include_str!("../../engine-client/scenarios/yr-sandbox/rules/common.ini"),
-        ),
-        (
-            "units.ini",
-            include_str!("../../engine-client/scenarios/yr-sandbox/rules/units.ini"),
-        ),
-        (
-            "combat.ini",
-            include_str!("../../engine-client/scenarios/yr-sandbox/rules/combat.ini"),
-        ),
-        (
-            "base.ini",
-            include_str!("../../engine-client/scenarios/yr-sandbox/rules/base.ini"),
-        ),
-        (
-            "economy.ini",
-            include_str!("../../engine-client/scenarios/yr-sandbox/rules/economy.ini"),
-        ),
-        (
-            "console.ini",
-            include_str!("../../engine-client/scenarios/yr-sandbox/rules/console.ini"),
-        ),
-        (
-            "yr-retail.ini",
-            include_str!("../../engine-client/scenarios/yr-sandbox/rules/yr-retail.ini"),
-        ),
-    ];
-    let layers: Vec<_> = files
-        .into_iter()
-        .map(|(name, text)| IniLayer { name, text })
-        .collect();
+fn skirmish_guided_and_timed_projectiles_compile() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine-client/scenarios/skirmish-pack");
+    let sources = engine_schema::RuleSources::read(&root.join("rules.ini")).unwrap();
+    let mut layers: Vec<_> = sources.layers().collect();
+    layers.push(IniLayer {
+        name: "projectiles.ini",
+        text: include_str!("../../engine-client/scenarios/skirmish-pack/testing/projectiles.ini"),
+    });
     let compiled = compile_layers(&layers).unwrap();
     let symbol = compiled
         .symbols
         .iter()
-        .find(|symbol| symbol.kind == RuleKind::Locomotor && symbol.name == "MissileFlight")
-        .expect("MissileFlight locomotor");
+        .find(|symbol| symbol.kind == RuleKind::Locomotor && symbol.name == "TestSteer")
+        .expect("TestSteer locomotor");
     let missile = &compiled.rules.locomotors[symbol.id as usize];
     assert_eq!(missile.speed_per_tick, Some(1_i64 << 31));
     assert_eq!(missile.turn_speed, 0);

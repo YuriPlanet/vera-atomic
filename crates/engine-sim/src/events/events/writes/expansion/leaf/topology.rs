@@ -43,14 +43,14 @@ impl Sim {
                 }
             }
             Effect::ExitContainer(actor, _)
-            | Effect::DetachEntity(actor)
+            | Effect::DetachEntity(actor, _)
             | Effect::PlaceBlueprint(actor) => {
                 let Some(SlotTarget::Entity(entity)) = self.actor_target(event, actor) else {
                     return true;
                 };
                 match effect {
                     Effect::ExitContainer(_, stay) => TopologyOp::Exit { entity, stay },
-                    Effect::DetachEntity(_) => TopologyOp::Detach { entity },
+                    Effect::DetachEntity(_, stay) => TopologyOp::Detach { entity, stay },
                     _ => TopologyOp::Place { entity },
                 }
             }

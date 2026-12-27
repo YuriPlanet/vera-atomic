@@ -154,7 +154,7 @@ impl Sim {
             None
         };
         if let MotionAction::Travel { position, .. }
-        | MotionAction::Recenter { position, .. }
+        | MotionAction::AnchoredTravel { position, .. }
         | MotionAction::Retreat { position, .. }
         | MotionAction::Straight { position, .. }
         | MotionAction::ArcAdvance { position, .. } = &action
@@ -185,7 +185,11 @@ impl Sim {
                 })
                 .expect("ground movement stays on terrain");
             pose.position = *position;
-            self.commit_spatial_pose(entity, pose);
+            let crossed: &[Option<CellCoord>] = match &action {
+                MotionAction::Straight { crossed, .. } => crossed,
+                _ => &[],
+            };
+            self.commit_spatial_path(entity, pose, crossed);
             if entered_cell {
                 if let MotionAction::Straight { crossed, .. } = &action {
                     for cell in crossed.iter().flatten() {
@@ -269,7 +273,10 @@ impl Sim {
                 movement.active.set(i, resume_compatible);
                 return;
             }
-            MotionAction::Recenter { arrived, .. } => {
+            MotionAction::AnchoredTravel {
+                arrived, facing, ..
+            } => {
+                anchor.facing = facing;
                 if !arrived {
                     return;
                 }

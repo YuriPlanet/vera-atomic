@@ -152,6 +152,7 @@ fn gpu_twenty_thousand_beam_impact_and_trail_gpu_abba() {
             frame: 2,
             sequence: (BEAMS + i) as u32,
             kind: CueKind::ProjectileArrived {
+                contact_land: None,
                 projectile: Handle(entity.handle.0),
                 template: rocket,
                 pose: pose(entity),

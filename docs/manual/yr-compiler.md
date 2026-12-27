@@ -2,13 +2,15 @@
 
 [说明书](README.md) · [字段索引](#字段索引) · [遭遇战包](../reference/cncnet-and-testing.md#atomic-pack)
 
-`vera-yr` 可以将少量 YR 风格的 INI 设置应用到[盟苏遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/)。例如，想让苏军也能生产一种灰熊坦克，只需注册新车，指定图像和所属国家。没有填写的属性沿用原单位。
+> **适用范围**　[标准化 YR 主表与正式扩展](../milestones/m10-completion-plan.md#sources)是默认包的核对依据。`aimd.ini` 的[四表编译](../reference/triggers-and-ai.md#aimd)安排在 M11，整包、地图脚本和扩展方言的[离线迁移](../roadmap.md#m14)安排在 M14。下文只列当前支持的输入。
 
-> 本工具处理增量修改。不要将整份原版 INI 放入输入目录。首版不读取 Ares、Phobos、AI、战区或地图内联规则。
+`vera-yr` 离线编译少量 YR 风格的增量修改，输出客户端可直接加载的 Atomic 包。例如，苏军可通过新注册的单位生产灰熊坦克变种，未填写的属性沿用模板。
+
+[遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/)有三个阵营。本章只介绍[编译器映射表](../../crates/engine-client/src/bin/vera-yr/catalog.ini)覆盖的盟苏子集。表外单位和特殊行为请使用[原生配置](01-quickstart.md)。不要将整份原版 INI 放入输入目录。增量编译不处理 Ares、Phobos、AI、战区或地图内联规则。地图地块的离线转换另见[统一地块](02-entities-and-world.md#mixed-tiles)。
 
 ## 安装与使用
 
-从源码构建时，在仓库根目录执行以下命令。单独分发时，将 `skirmish-pack` 连同其中的 `rules/` 和 `yr-core/` 放在可执行文件旁边，或使用 `--base`。
+从源码构建时，在仓库根目录执行以下命令。单独分发时，将 `skirmish-pack` 整个目录 放在可执行文件旁边，或使用 `--base`。
 
 ```powershell
 cargo build --locked -p engine-client --no-default-features --features app --bin vera-yr
@@ -41,19 +43,10 @@ MyMod/
 
 ### 在 CnCNet 中测试
 
-首次使用请先完成[启动器配置](../reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)。在仓库根目录打开 PowerShell 7，将 `$cnc` 换成本机的启动器目录。同步前退出上一局。
-
-测试仓库自带的遭遇战包时，直接同步并启动。
+先完成[启动器配置](../reference/cncnet-and-testing.md#cncnet-客户端配置文件设置)，退出上一局。执行上文的 `build` 后，指定 `-Pack` 同步生成包。省略 `-Pack` 会[重新安装仓库自带的包](01-quickstart.md#cncnet-自选图手测)。
 
 ```powershell
 $cnc = '<CnCNet 客户端目录>'
-.\scripts\sync-cncnet.ps1 -TargetDir $cnc
-Start-Process -WorkingDirectory $cnc -FilePath (Join-Path $cnc 'YRLauncher.exe')
-```
-
-测试自己编译的包时，先执行上文的 `build`，再指定 `-Pack`。如果省略这个参数，脚本会重新安装仓库自带的包。
-
-```powershell
 .\scripts\sync-cncnet.ps1 -TargetDir $cnc -Pack .\MyMod-Build
 Start-Process -WorkingDirectory $cnc -FilePath (Join-Path $cnc 'YRLauncher.exe')
 ```
@@ -141,7 +134,7 @@ Strength=160
 | `InfantryTypes` | `GI`、`CONS`、`ENGINEER` | 美国大兵、动员兵、工程师 |
 | `VehicleTypes` | `GTNK`、`HTNK`、`FV`、`HTK` | 灰熊、犀牛、多功能步兵车、防空履带车 |
 
-`E1` 对应 `GI`，`E2` 对应动员兵。`ENGINEER` 与 `SENGINEER` 对应同一工程师。矿车、基地车和建筑只能修改已有对象。首版不新增战机、舰船或其他特殊单位。具体别名、国家和倍率见[映射表](../../crates/engine-client/src/bin/vera-yr/catalog.ini)。
+`E1` 对应 `GI`，`E2` 对应动员兵。此工具的 `SENGINEER` 是 `ENGINEER` 的别名，原生包中不同阵营的工程师仍有独立定义。矿车、基地车和建筑只能修改已有对象。首版不新增战机、舰船或其他特殊单位。具体别名、国家和倍率见[映射表](../../crates/engine-client/src/bin/vera-yr/catalog.ini)。
 
 ## 字段索引
 
@@ -205,3 +198,5 @@ Limit=2
 - `approximate` 表示已近似转换。例如修改建筑主体图像时，独立装饰层仍使用原图。`warning` 表示该项被跳过。模板缺失或存在多个候选时，检查注册表和基础包图像，避免两个可复制模板使用相同文件名。未知字段可移到相应的原生补丁中改写。
 - 无法解码、非法数值、名称冲突、无效引用和原生编译错误会终止构建。请按终端提示修改输入。失败不会替换上次成功的包。
 - 输出目录包含 `.vera-yr.json`，用于识别生成文件。直接修改过生成包时，换一个输出目录，或把手工修改整理到原生补丁后另行构建。
+
+[← 预设与实例](07-presets-cookbook.md) · [说明书目录](README.md)

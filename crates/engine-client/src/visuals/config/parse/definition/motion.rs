@@ -31,3 +31,37 @@ pub(super) fn offset(
         })
         .transpose()
 }
+
+pub(super) fn body_turn(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    vxl: bool,
+    layer: bool,
+) -> Result<u16, IniError> {
+    if layer && fields.contains_key("BodyTurnPerTick") {
+        return Err(error(
+            source,
+            section,
+            line,
+            "BodyTurnPerTick requires the primary Visual",
+        ));
+    }
+    let body_turn_per_tick: u16 = super::number(
+        fields,
+        source,
+        section,
+        "BodyTurnPerTick",
+        if vxl { 4096 } else { 0 },
+    )?;
+    if body_turn_per_tick > 32768 {
+        return Err(error(
+            source,
+            section,
+            line,
+            "BodyTurnPerTick must be 0..=32768",
+        ));
+    }
+    Ok(body_turn_per_tick)
+}

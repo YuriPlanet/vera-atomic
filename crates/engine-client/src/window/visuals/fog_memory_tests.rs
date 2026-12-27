@@ -37,7 +37,7 @@ fn entity() -> Entity {
         layer: Layer::Ground,
         surface_id: 0,
         facing: 100,
-        house: 1,
+        identity: engine_render_proto::Identity::trusted(1),
         template_id: 9,
         blueprint_pending: false,
         health: None,
@@ -65,6 +65,7 @@ fn sprite(value: u8) -> SpriteInstance {
         pick_through: false,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
     }
 }
@@ -87,8 +88,11 @@ fn frozen_body_and_resource_only_use_last_observed_values() {
     let shadow = sprite(8);
     memory.begin(&visible);
     memory.observe(&visible, &entity(), &[shadow, body.clone()]);
-    memory.buildings.get_mut(&Handle(42)).unwrap().tint = [0.5, 0.75, 1.0];
-    memory.buildings.get_mut(&Handle(42)).unwrap().brightness = 0.5;
+    memory.buildings.get_mut(&Handle(42)).unwrap().tint = ObservedTint {
+        color: [0.5, 0.75, 1.0],
+        brightness: 0.5,
+        offset: 0.25,
+    };
     let hidden = frame(2, 0, [2, 1, 0], vec![]);
     memory.begin(&hidden);
     let mut scene = SpriteScene::default();
@@ -106,7 +110,7 @@ fn frozen_body_and_resource_only_use_last_observed_values() {
     );
     memory.apply_tints(&mut scene);
     assert_eq!(scene.instances[1].tint, [0.5, 0.75, 1.0]);
-    assert_eq!(scene.instances[1].lighting[3], 0.5);
+    assert_eq!(scene.instances[1].lighting[3], 0.75);
     assert_eq!(memory.resources().next(), Some(&resource()));
     assert_eq!(memory.buildings().next().unwrap().house, 1);
     let exposed_empty = frame(3, 0, [2, 2, 0], vec![]);
@@ -157,7 +161,7 @@ fn admitted_live_identity_supersedes_ghost_even_when_ownership_changed_in_fog() 
     memory.observe(&visible, &entity(), &[sprite(1)]);
     let mut hidden = frame(2, 0, [2, 1, 0], vec![]);
     let mut transferred = entity();
-    transferred.house = 0;
+    transferred.identity = engine_render_proto::Identity::trusted(0);
     hidden.entities.push(transferred);
     memory.begin(&hidden);
     assert_eq!(memory.buildings().count(), 0);

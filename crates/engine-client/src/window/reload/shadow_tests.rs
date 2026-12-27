@@ -29,7 +29,7 @@ impl ArchiveSource for Source {
 
 #[test]
 fn paused_visual_reload_retains_air_shadow_ground_anchor() {
-    let (mut reload, active) = super::tests::sandbox();
+    let (mut reload, active) = super::tests::scenario();
     let host = &active.host;
     let visual = |anchor| {
         format!(
@@ -59,13 +59,11 @@ fn paused_visual_reload_retains_air_shadow_ground_anchor() {
     let staged = reload
         .prepare(
             ConfigFiles {
-                rules: super::tests::rule(
-                    "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
-                ),
+                rules: super::tests::rule(super::tests::BASE),
                 visuals: file(visual("1,0")),
                 ..Default::default()
             },
-            CurrentSandbox {
+            CurrentScenario {
                 terrain: Some(&terrain),
                 host,
                 frame: &frame,
@@ -98,7 +96,7 @@ fn paused_visual_reload_retains_air_shadow_ground_anchor() {
 #[test]
 fn terrain_shadow_f5_stages_same_topology_and_preserves_old_on_error() {
     use engine_map::retail::TerrainVisualCell;
-    let (mut reload, active) = super::tests::sandbox();
+    let (mut reload, active) = super::tests::scenario();
     let host = &active.host;
     let file = |text: String| {
         Some(IniFile {
@@ -140,13 +138,11 @@ fn terrain_shadow_f5_stages_same_topology_and_preserves_old_on_error() {
         reload
             .prepare(
                 ConfigFiles {
-                    rules: super::tests::rule(
-                        "[Locomotor:OverlayWalk]\nMode=Ground\nSpeedPerTick=0.5\n",
-                    ),
+                    rules: super::tests::rule(super::tests::BASE),
                     visuals: file(text),
                     ..Default::default()
                 },
-                CurrentSandbox {
+                CurrentScenario {
                     terrain: None,
                     host,
                     frame: &frame,

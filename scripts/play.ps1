@@ -3,7 +3,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$Scenario = 'yr-sandbox',
+    [string]$Scenario = 'skirmish-pack',
     [string]$Assets = $env:VERA_ASSET_ROOT,
     [string]$Scene,
     [switch]$Record,
@@ -45,7 +45,7 @@ try {
         if (-not $RecordingPath) {
             $outputDir = Join-Path $workspaceRoot 'target/manual-recordings'
             New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
-            $RecordingPath = Join-Path $outputDir (('yr-sandbox-{0}-{1}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), [guid]::NewGuid().ToString('N')))
+            $RecordingPath = Join-Path $outputDir (('skirmish-pack-{0}-{1}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), [guid]::NewGuid().ToString('N')))
         }
         if (Test-Path -LiteralPath $RecordingPath) {
             throw "Recording path already exists: $RecordingPath"

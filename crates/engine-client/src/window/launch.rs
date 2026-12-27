@@ -3,7 +3,7 @@
 
 use super::*;
 use engine_net::MAX_RECORDING_FRAMES;
-use reload::{ConfigPaths, SandboxReload};
+use reload::{ConfigPaths, ScenarioReload};
 use std::path::{Path, PathBuf};
 
 fn spawn_rate(speed: u8) -> u32 {
@@ -205,9 +205,17 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     if (legacy || is_spawn) && asset_dir.is_some() {
         return Err("--assets is supported only with scenario launches".into());
     }
+    let mut scenario_root = None;
     if !legacy && !is_spawn {
-        let name = scenario_name.as_deref().unwrap_or(Path::new("yr-sandbox"));
+        let name = scenario_name
+            .as_deref()
+            .unwrap_or(Path::new("skirmish-pack"));
         let defaults = support::scenario::ScenarioPaths::resolve(name)?;
+        scenario_root = defaults
+            .scene
+            .as_deref()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from);
         map_file = map_file.or(defaults.map);
         scene_file = scene_file.or(defaults.scene);
         config_paths.rules = config_paths.rules.or(defaults.rules);
@@ -247,9 +255,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     let mut spawn_audio = None;
+    let mut selection_preferences = crate::sidebar::SelectionPreferences::default();
+    let mut readouts = crate::ui_canvas::ReadoutPreferences::default();
     let mut spawn_colors = None;
     let mut spawn_inputs = None;
-    let (mut session, window_size, art) = if is_spawn {
+    let (mut session, window_size, mut art) = if is_spawn {
         let (config, launch, map) = support::cncnet::read_spawn_inputs(Path::new("."))?;
         let (config, session, art) = support::cncnet::load_session_with_art_from_inputs(
             Path::new("."),
@@ -261,6 +271,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         support::cncnet::report(&config, &session);
         tps = Some(tps.unwrap_or_else(|| spawn_rate(config.speed)));
         spawn_audio = Some(config.audio);
+        selection_preferences = config.selection;
+        readouts = config.readouts;
         spawn_colors = Some(
             config
                 .players
@@ -305,6 +317,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             Some(art),
         )
     };
+    if let (Some(art), Some(dir)) = (&mut art, scenario_root.as_deref()) {
+        art.mount_pack(dir)?;
+    }
     if let Some(art) = &art
         && config_paths.csf.is_none()
     {
@@ -312,8 +327,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
     let canvas_config = files.canvas(session.host.symbols())?;
-    let panel_ids = sidebar.as_ref().map(|sidebar| sidebar.panel_info());
-    canvas_config.validate_context(session.host.rules(), panel_ids.as_deref())?;
+    canvas_config.validate_sidebar(session.host.rules(), sidebar.as_ref().map(|s| s.model()))?;
     files.validate_tools(&hotkeys, &canvas_config, sidebar.as_ref())?;
     let canvas_assets = if crate::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config) {
         if let Some(art) = &art {
@@ -336,7 +350,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     } else {
         crate::ui_canvas::assets::CanvasAssets::default()
     };
-    let canvas = hud::CanvasState::prepared(
+    let mut canvas = hud::CanvasState::prepared(
         canvas_config,
         canvas_assets,
         &session.host,
@@ -344,6 +358,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         window_size,
         sidebar.as_ref(),
     )?;
+    canvas.set_readouts(readouts);
     let ai = files.ai(&session.host, session.host.symbols())?;
     session.host.configure_ai(ai)?;
     if record.is_some() {
@@ -474,7 +489,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     } else {
         Default::default()
     };
-    let reload = (!is_spawn).then(|| SandboxReload {
+    let reload = (!is_spawn).then(|| ScenarioReload {
         theater: art.as_ref().map(|art| art.theater.clone()),
         sources,
         retail_plan: session.retail_plan(),
@@ -530,6 +545,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         formation_key: None,
         formation_locks: Default::default(),
         controls: Default::default(),
+        selection_preferences,
         center_on_observer: scene_file.is_some() || is_spawn,
         debug_overlay: false,
         spawn_inputs,

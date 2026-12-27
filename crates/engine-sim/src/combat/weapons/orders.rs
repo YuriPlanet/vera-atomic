@@ -4,27 +4,51 @@
 use super::*;
 
 impl Sim {
-    pub(crate) fn order_target_visible(&mut self, observer: HouseId, target: SlotHandle) -> bool {
+    fn order_target_visible(
+        &mut self,
+        observer: HouseId,
+        shooters: &[SlotHandle],
+        target: SlotHandle,
+    ) -> bool {
         let mut budget = self.area_work_remaining;
-        let visible = self
-            .visible_to_slot(observer, target, &mut budget)
-            .unwrap_or(false);
+        let allowed = if self.entities.appearances.get(target.slot).is_none() {
+            self.visible_to_slot(observer, target, &mut budget)
+                .unwrap_or(false)
+        } else {
+            shooters.iter().all(|&shooter| {
+                self.identity_permits_attack(observer, shooter, target, true, &mut budget)
+                    == Ok(true)
+            })
+        };
         self.area_work_remaining = budget;
-        visible
+        allowed
     }
 
-    // Only the implicit enemy filter of an automatic weapon is widened.
-    // Explicit relation filters, player orders and damage attribution keep their owners.
-    pub(crate) fn acquires_allies(&self, shooter: SlotHandle) -> bool {
-        self.entities
+    /// Applies only when the weapon did not author an explicit relation.
+    pub(crate) fn automatic_relation(
+        &self,
+        shooter: SlotHandle,
+    ) -> Option<engine_schema::Relation> {
+        use engine_schema::{AutoTargets, Relation};
+        match self
+            .entities
             .statuses
             .active(shooter)
-            .any(|id| self.rules.statuses[id.0 as usize].policy.acquire_allies)
+            .filter_map(|id| self.rules.statuses[id.0 as usize].policy.auto_targets)
+            .max()
+        {
+            None => Some(Relation::Enemy),
+            Some(AutoTargets::Ally) => Some(Relation::Ally),
+            Some(AutoTargets::Any) => None,
+        }
     }
 
     pub(crate) fn automatic_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
         shooter != target
-            && (self.hostile_attack_pair(shooter, target) || self.acquires_allies(shooter))
+            && self.automatic_relation(shooter).is_none_or(|relation| {
+                self.hostile_attack_pair(shooter, target)
+                    == (relation == engine_schema::Relation::Enemy)
+            })
     }
 
     pub(crate) fn hostile_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
@@ -49,10 +73,11 @@ impl Sim {
             return Ok(false);
         };
         match target {
-            ForceTarget::Entity(target) => Ok(self.visible_to_slot(house, target, budget)?
+            ForceTarget::Entity(target) => Ok(self
+                .identity_permits_attack(house, shooter, target, true, budget)?
                 && self.spatial_pose_slot(target).is_some()),
             ForceTarget::HostileEntity(target) => Ok(self
-                .visible_to_slot(house, target, budget)?
+                .identity_permits_attack(house, shooter, target, true, budget)?
                 && self.spatial_pose_slot(target).is_some()
                 && self.hostile_attack_pair(shooter, target)),
             ForceTarget::Cell(cell) => Ok(self.ground_pose_at_cell(cell).is_some()),
@@ -106,7 +131,7 @@ impl Sim {
             });
             return;
         };
-        if !self.order_target_visible(house, target)
+        if !self.order_target_visible(house, shooters, target)
             || !self.hostile_attack_pair(shooters[0], target)
         {
             self.weapons.diagnostics.push(WeaponDiagnostic {
@@ -180,6 +205,28 @@ impl Sim {
         }
     }
 
+    pub(super) fn resolve_attack_target(
+        &self,
+        house: HouseId,
+        target: AbilityTarget,
+    ) -> Option<ForceTarget> {
+        match target {
+            AbilityTarget::Entity(id) => self
+                .registry
+                .get(id)
+                .filter(|&target| self.spatial_pose_slot(target).is_some())
+                .map(ForceTarget::Entity),
+            AbilityTarget::Cell(cell) => self
+                .map
+                .as_ref()
+                .and_then(|map| map.cell(cell))
+                .map(|_| ForceTarget::Cell(cell)),
+            AbilityTarget::Surface(target) => self
+                .authorized_surface(house, target)
+                .map(|_| ForceTarget::Surface(target)),
+        }
+    }
+
     pub(crate) fn issue_force_attack(
         &mut self,
         house: HouseId,
@@ -216,21 +263,7 @@ impl Sim {
                 return;
             }
         }
-        let target = match target {
-            AbilityTarget::Entity(id) => self
-                .registry
-                .get(id)
-                .filter(|&target| self.spatial_pose_slot(target).is_some())
-                .map(ForceTarget::Entity),
-            AbilityTarget::Cell(cell) => self
-                .map
-                .as_ref()
-                .and_then(|map| map.cell(cell))
-                .map(|_| ForceTarget::Cell(cell)),
-            AbilityTarget::Surface(target) => self
-                .authorized_surface(house, target)
-                .map(|_| ForceTarget::Surface(target)),
-        };
+        let target = self.resolve_attack_target(house, target);
         let Some(target) = target else {
             self.weapons.diagnostics.push(WeaponDiagnostic {
                 entity: None,
@@ -239,7 +272,7 @@ impl Sim {
             return;
         };
         if let ForceTarget::Entity(entity) = target
-            && !self.order_target_visible(house, entity)
+            && !self.order_target_visible(house, shooters, entity)
         {
             self.weapons.diagnostics.push(WeaponDiagnostic {
                 entity: None,

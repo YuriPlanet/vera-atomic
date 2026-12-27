@@ -23,44 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const CLIP_PREFIXES: [&str; 4] = ["Idle.", "Move.", "Fire.", "InfDeath."];
 
-fn array<const N: usize>(
-    source: &str,
-    section: &str,
-    line: usize,
-    key: &str,
-    text: &str,
-) -> Result<[i32; N], IniError> {
-    let v = text
-        .split(',')
-        .map(|s| s.trim().parse::<i32>())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| error(source, section, line, format!("invalid {key}")))?;
-    v.try_into().map_err(|_| {
-        error(
-            source,
-            section,
-            line,
-            format!("{key} requires {N} integers"),
-        )
-    })
-}
-fn parse_alpha(source: &str, section: &str, line: usize, value: &str) -> Result<f32, IniError> {
-    let (v, scale) = value.strip_suffix('%').map_or((value, 1.0), |v| (v, 0.01));
-    let alpha = v
-        .trim()
-        .parse::<f32>()
-        .map_err(|_| error(source, section, line, "invalid Alpha"))?
-        * scale;
-    if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
-        return Err(error(
-            source,
-            section,
-            line,
-            "Alpha must be between 0 and 1",
-        ));
-    }
-    Ok(alpha)
-}
+mod scalars;
+use scalars::{array, parse_alpha};
 
 pub(super) fn compile(
     result: &mut VisualConfig,
@@ -248,6 +212,7 @@ pub(super) fn compile(
         shadow,
         no_shadow,
         shadow_index,
+        shadow_scale,
         shadow_offset,
         shadow_image,
         shadow_frame,
@@ -258,30 +223,10 @@ pub(super) fn compile(
         line,
         vxl,
         primary.is_some_and(|def| def.no_shadow),
+        (rules, index),
     )?;
-    if layer_name.is_some() && fields.contains_key("BodyTurnPerTick") {
-        return Err(error(
-            source,
-            section,
-            line,
-            "BodyTurnPerTick requires the primary Visual",
-        ));
-    }
-    let body_turn_per_tick: u16 = number(
-        fields,
-        source,
-        section,
-        "BodyTurnPerTick",
-        if vxl { 4096 } else { 0 },
-    )?;
-    if body_turn_per_tick > 32768 {
-        return Err(error(
-            source,
-            section,
-            line,
-            "BodyTurnPerTick must be 0..=32768",
-        ));
-    }
+    let body_turn_per_tick =
+        motion::body_turn(fields, source, section, line, vxl, layer_name.is_some())?;
     let vehicle_motion = super::super::vehicle_motion::compile(
         symbols,
         fields,
@@ -409,8 +354,30 @@ pub(super) fn compile(
             charge_actions.push((id, ticks));
         }
     }
+    let link_ports = if let Some((at, raw)) = fields.remove("LinkFLH") {
+        let ports = raw
+            .split('|')
+            .map(|t| array::<3>(source, section, at, "LinkFLH", t))
+            .collect::<Result<Vec<_>, _>>()?;
+        if layer_name.is_some()
+            || ports.len() > 32
+            || ports.iter().flatten().any(|v| v.unsigned_abs() > 16384)
+        {
+            return Err(error(
+                source,
+                section,
+                at,
+                "LinkFLH requires 1..32 primary ports within ±16384 leptons",
+            ));
+        }
+        ports.into_boxed_slice()
+    } else {
+        Box::default()
+    };
     let fire_pivot: i32 = number(fields, source, section, "FirePivot", 0)?;
-    if fire_pivot != 0 && (fire_flh.is_empty() || fire_pivot.unsigned_abs() > 16384) {
+    if fire_pivot != 0
+        && (fire_flh.is_empty() && link_ports.is_empty() || fire_pivot.unsigned_abs() > 16384)
+    {
         return Err(error(
             source,
             section,
@@ -426,7 +393,22 @@ pub(super) fn compile(
         symbols,
         index,
         layer_name.is_some(),
+        animation.infantry.as_deref(),
     )?;
+    let charge_arcs = super::super::beam::charge_arcs(
+        fields,
+        source,
+        section,
+        rules,
+        symbols,
+        &beams,
+        &result.beam_styles,
+    )?;
+    let turret_spin_per_tick = if layer_name.is_none() {
+        number(fields, source, section, "TurretSpinPerTick", 0_i16)?
+    } else {
+        0
+    };
     if beams.keys().any(|(ability, kind)| {
         *kind == super::super::beam::Binding::Fire && fire_beam.contains(ability)
     }) {
@@ -482,19 +464,22 @@ pub(super) fn compile(
     }
     let (sink_frames, wake) =
         water::parse(result, fields, source, section, line, layer_name.is_some())?;
-    let primary_flag = |fields: &mut Fields, key: &str, default: bool| -> Result<bool, IniError> {
-        match fields.remove(key) {
-            None => Ok(default),
-            Some((_, value)) if value == "yes" => Ok(true),
-            Some((_, value)) if value == "no" => Ok(false),
-            Some((at, _)) => Err(error(
-                source,
-                section,
-                at,
-                format!("{key} must be yes or no"),
-            )),
+    let primary_flag = |fields: &mut Fields, key: &str, default: bool| {
+        if fields.contains_key(key) {
+            effects::flag(fields, source, section, key)
+        } else {
+            Ok(default)
         }
     };
+    let airborne_motion = layer_name.is_none() && primary_flag(fields, "AirborneMotion", false)?;
+    if airborne_motion && animation.moving.is_none() {
+        return Err(error(
+            source,
+            section,
+            line,
+            "AirborneMotion requires a Move clip",
+        ));
+    }
     let fallback_flash = layer_name.is_none() && primary_flag(fields, "FallbackFlash", true)?;
     let (pickable, pick_through, hide_pending_blueprint) = if layer_name.is_none() {
         let hide_pending = match fields.remove("PendingBlueprint") {
@@ -635,14 +620,22 @@ pub(super) fn compile(
         shadow,
         no_shadow,
         shadow_index,
+        shadow_scale,
         shadow_offset,
         shadow_image,
         shadow_frame,
         idle: animation.idle,
+        idle_ticks_max: if layer_name.is_none() && !vxl {
+            super::animation::idle_ticks_max(fields, source, section, &animation)?
+        } else {
+            None
+        },
         infantry: animation.infantry,
         prone_tag,
         action_tags,
         body_turn_per_tick,
+        turret_spin_per_tick,
+        charge_arcs,
         vehicle_motion,
         impact,
         cloak_fade,
@@ -652,6 +645,7 @@ pub(super) fn compile(
         trail,
         debris,
         moving: animation.moving,
+        airborne_motion,
         fire: animation.fire,
         inf_death: animation.inf_death,
         inf_death_warheads,
@@ -659,6 +653,7 @@ pub(super) fn compile(
         alpha,
         fallback_flash,
         fire_pivot,
+        link_ports,
         seat,
         fire_ports,
         fire_flh,

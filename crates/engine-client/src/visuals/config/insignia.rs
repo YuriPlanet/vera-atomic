@@ -8,14 +8,36 @@ use super::{
 };
 use crate::ini::{self, IniError, Section, diagnostic};
 use engine_schema::{CounterId, Rules, Symbols, TagId};
+mod digits;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Badge {
     pub tag: TagId,
+    pub rank: Option<u8>,
     pub art: OverlayArt,
     pub frame: u16,
     pub offset: [i16; 2],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CycleBadge {
+    pub status: engine_schema::StatusId,
+    pub art: OverlayArt,
+    pub offset: [i16; 2],
+    pub center: bool,
+    pub stages: u16,
+    pub frames: u16,
+    pub ticks: u64,
+}
+#[cfg(any(feature = "window", test))]
+impl CycleBadge {
+    pub fn index(&self, frame: u64, (remaining, total): (u64, u64)) -> u16 {
+        let elapsed = total.saturating_sub(remaining);
+        let stage = (u128::from(elapsed) * u128::from(self.stages) / u128::from(total.max(1)))
+            .min(u128::from(self.stages - 1)) as u16;
+        stage * self.frames + ((frame / self.ticks) % u64::from(self.frames)) as u16
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,14 +162,17 @@ impl HealthBar {
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub(crate) struct Insignia {
+    pub digits: Option<digits::Digits>,
     pub owner_marks: [Option<OwnerMark>; 2],
     pub health: BTreeMap<u32, HealthBar>,
     pub badges: Vec<Badge>,
+    pub cycles: Vec<CycleBadge>,
     pub pips: BTreeMap<u32, Pips>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OwnerMark {
+    pub height: i16,
     pub art: OverlayArt,
     pub offset: [i16; 2],
     pub frames: u16,
@@ -156,6 +181,14 @@ pub(crate) struct OwnerMark {
 impl Insignia {
     pub(super) fn frames(&self) -> Vec<(&OverlayArt, u16)> {
         let mut result: Vec<_> = self.badges.iter().map(|b| (&b.art, b.frame)).collect();
+        if let Some(d) = &self.digits {
+            for (start, slash) in d.glyphs {
+                result.extend((start..=start + 9).chain([slash]).map(|i| (&d.art, i)));
+            }
+        }
+        for b in &self.cycles {
+            result.extend((0..b.stages * b.frames).map(|i| (&b.art, i)));
+        }
         for m in self.owner_marks.iter().flatten() {
             result.extend((0..m.frames).map(|i| (&m.art, i)));
         }
@@ -191,6 +224,10 @@ impl Insignia {
         rules: &Rules,
         symbols: &Symbols,
     ) -> Result<(), IniError> {
+        if entry.name == "HealthDigits" {
+            self.digits = Some(digits::Digits::read(source, entry)?);
+            return Ok(());
+        }
         let art = OverlayArt::read(source, &mut entry)?;
         let section = entry.name.as_str();
         let line = entry.line;
@@ -256,6 +293,7 @@ impl Insignia {
                     OverlayArt {
                         image: image.to_ascii_lowercase(),
                         palette: art.palette.clone(),
+                        opacity: 255,
                     },
                     index,
                     pos,
@@ -309,6 +347,7 @@ impl Insignia {
             let ticks = bounded(fields, source, section, "Ticks", 1u64, 1..=3600)?;
             if self.owner_marks[index]
                 .replace(OwnerMark {
+                    height: bounded(fields, source, section, "Height", 0i16, -4096..=4096)?,
                     art,
                     offset,
                     frames,
@@ -318,6 +357,42 @@ impl Insignia {
             {
                 return Err(error("duplicate binding mark"));
             }
+        } else if kind == "Badge" && fields.contains_key("When.Status") {
+            let name = ini::required(fields, source, section, line, "When.Status")?;
+            let status = symbols
+                .iter()
+                .find(|s| s.kind == engine_schema::RuleKind::Status && s.name == name)
+                .map(|s| engine_schema::StatusId(s.id))
+                .ok_or_else(|| error("unknown When.Status"))?;
+            let period = rules.statuses[status.0 as usize]
+                .period
+                .ok_or_else(|| error("When.Status requires a periodic status"))?;
+            let stages = bounded(fields, source, section, "Stages", 1u16, 1..=256)?;
+            let frames = bounded(fields, source, section, "Frames", 1u16, 1..=256)?;
+            let ticks = bounded(fields, source, section, "Ticks", 1u64, 1..=3600)?;
+            let center = match fields.remove("Anchor").as_ref().map(|(_, v)| v.as_str()) {
+                None | Some("Origin") => false,
+                Some("FootprintCenter") => true,
+                _ => return Err(error("Anchor must be Origin or FootprintCenter")),
+            };
+            if self.cycles.len() >= 32
+                || self.cycles.iter().any(|b| b.status == status)
+                || u64::from(stages) > period
+                || u32::from(stages) * u32::from(frames) > 256
+            {
+                return Err(error(
+                    "expected unique timed badge, up to 32 bindings, one tick per stage and at most 256 total frames",
+                ));
+            }
+            self.cycles.push(CycleBadge {
+                art,
+                status,
+                offset,
+                stages,
+                frames,
+                ticks,
+                center,
+            });
         } else if kind == "Badge" {
             let name = ini::required(fields, source, section, line, "When.Tag")?;
             let tag = symbols
@@ -329,7 +404,17 @@ impl Insignia {
             let frame = ini::required(fields, source, section, line, "Frame")?
                 .parse()
                 .map_err(|_| error("invalid Frame"))?;
+            let rank = fields
+                .remove("Rank")
+                .map(|(_, v)| {
+                    v.parse::<u8>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| error("Rank must be 1..255"))
+                })
+                .transpose()?;
             self.badges.push(Badge {
+                rank,
                 art,
                 tag,
                 frame,
@@ -456,6 +541,36 @@ impl Insignia {
             ));
         }
         Ok(())
+    }
+}
+
+#[test]
+fn period_badge_follows_six_stages_and_does_not_select_a_rank() {
+    let rules=engine_schema::compile_ini("r","[Entity:A]\n[Status:Cycle]\nPeriod=450\nPulse=Tick\n[Event:Tick]\nEvent=OnCustomSignal(Tick)\nEffect=Eff_DestroyEntity(Self)\n[Status:Other]\nDuration=450\n").unwrap();
+    let parse =
+        |src: &str| crate::visuals::VisualConfig::compile("v", src, &rules.rules, &rules.symbols);
+    let input = "[Badge:Time]\nWhen.Status=Cycle\nImage=x.shp\nPalette=p.pal\nOffset=0,0\nAnchor=FootprintCenter\nStages=6\nFrames=2\nTicks=8\n";
+    let config = parse(input).unwrap();
+    let layout = &config.insignia;
+    assert!(layout.badges.is_empty());
+    assert_eq!(layout.frames().len(), 12);
+    let style = &layout.cycles[0];
+    for t in 0..450 {
+        assert_eq!(
+            style.index(13 + t, (450 - t, 450)),
+            ((t / 75) * 2 + (13 + t) / 8 % 2) as u16
+        );
+    }
+    assert_eq!(style.index(450, (0, 450)), 10);
+    for (old, bad) in [
+        ("Cycle", "Other"),
+        ("Cycle", "Missing"),
+        ("Ticks=8", "Ticks=0"),
+        ("Stages=6", "Stages=129"),
+        ("FootprintCenter", "Unsupported"),
+        ("Frames=2", "Frames=0"),
+    ] {
+        assert!(parse(&input.replace(old, bad)).is_err(), "{bad}");
     }
 }
 

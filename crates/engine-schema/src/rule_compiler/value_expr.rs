@@ -66,8 +66,18 @@ fn expression(
             ValueOp::HeightAboveSupport(ActorSelector::parse(a, index)?.entity_subject()?)
         }
         ("Draw", [max, salt]) => ValueOp::Draw(u32::parse(max, index)?, u64::parse(salt, index)?),
+        ("ActiveCount", [group]) => ValueOp::ActiveCount(match *group {
+            "House" => crate::HouseGroup::House,
+            "Alliance" => crate::HouseGroup::Alliance,
+            "Side" => crate::HouseGroup::Side,
+            _ => return Err("ActiveCount requires House, Alliance or Side".to_owned()),
+        }),
         ("OwnedCount", [tag]) => ValueOp::OwnedCount(crate::TagId::parse(tag, index)?),
+        ("OwnedCount", [tag, "Alliance"]) => {
+            ValueOp::AllianceCount(crate::TagId::parse(tag, index)?)
+        }
         ("HealAmount", []) => ValueOp::HealAmount,
+        ("TagDelta", []) => ValueOp::TagDelta,
         ("Side", [a]) => ValueOp::Side(ActorSelector::parse(a, index)?),
         ("Contributors", [a]) => {
             ValueOp::Contributors(ActorSelector::parse(a, index)?.entity_subject()?)

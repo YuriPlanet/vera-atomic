@@ -24,6 +24,10 @@ pub(crate) struct EntityStore {
     pub(crate) vector_bodies: DenseSparseSet<super::vector_body::VectorBody>,
     // Derived reverse edges only. Queue, pad and phase belong to VectorBody.
     pub(crate) service_clients: DenseSparseSet<Vec<SlotHandle>>,
+    /// Rebuildable deadline index. The waiting assignment lives on the client.
+    pub(crate) service_retries:
+        crate::slot_deadline::SlotDeadlineHeap<crate::slot_deadline::EntityDeadline>,
+    pub(crate) surface_visits: DenseSparseSet<crate::motion::service::SurfaceVisit>,
     // Per-host replayable manager timers and slot rebuild deadlines.
     pub(crate) service_hosts: DenseSparseSet<super::air_flight::ServiceHostState>,
     // Transient lease-release notifications drained by the simulation.
@@ -41,6 +45,7 @@ pub(crate) struct EntityStore {
     pub(crate) attachment_children: DenseSparseSet<super::topology::TopologyChildren>,
     pub(crate) ownership: DenseSparseSet<crate::world::owner::Ownership>,
     pub(crate) dependents: DenseSparseSet<Vec<SlotHandle>>,
+    pub(crate) appearances: DenseSparseSet<crate::ObservedIdentity>,
     pub(crate) recorded_owner: DenseSparseSet<HouseId>,
     pub(crate) modifiers: super::modifiers::Modifiers,
     pub(crate) data_links: super::data_link::DataLinks,
@@ -66,6 +71,8 @@ impl EntityStore {
             health: DenseSparseSet::default(),
             vector_bodies: DenseSparseSet::default(),
             service_clients: DenseSparseSet::default(),
+            service_retries: Default::default(),
+            surface_visits: DenseSparseSet::default(),
             service_hosts: DenseSparseSet::default(),
             service_releases: Vec::new(),
             vector_events: DenseSparseSet::default(),
@@ -81,6 +88,7 @@ impl EntityStore {
             ownership: DenseSparseSet::default(),
             dependents: DenseSparseSet::default(),
             recorded_owner: DenseSparseSet::default(),
+            appearances: DenseSparseSet::default(),
             modifiers: super::modifiers::Modifiers::default(),
             data_links: super::data_link::DataLinks::default(),
             statuses: super::status::Statuses::default(),
@@ -156,6 +164,7 @@ impl EntityStore {
         self.live[i] = false;
         self.health.remove(entity.slot);
         self.retire_vector_body(entity);
+        self.retire_visit(entity);
         self.service_hosts.remove(entity.slot);
         self.vector_events.remove(entity.slot);
         self.network.retire(entity);
@@ -165,6 +174,7 @@ impl EntityStore {
         self.force_attack.remove(entity.slot);
         self.rally_points.remove(entity.slot);
         self.topology.remove(entity.slot);
+        self.appearances.remove(entity.slot);
         self.recorded_owner.remove(entity.slot);
         for tag in self.entity_components[i].tags.drain(..) {
             self.entity_tags[tag as usize]

@@ -3,6 +3,8 @@
 
 //! Canvas grids reuse the same observer-bound sidebar operations as the legacy view.
 use super::*;
+#[path = "canvas_tips.rs"]
+mod tips;
 use crate::sidebar::UiPanelId;
 use crate::{
     session::ui::UiRequest,
@@ -33,6 +35,7 @@ pub(super) struct CanvasSnapshot {
 #[derive(Default)]
 pub(super) struct GridState {
     pub(super) scroll_rows: usize,
+    pub(super) rail_slots: Option<Vec<crate::ui_canvas::layout::PlacedSlot>>,
     scroll_max: Option<usize>,
     active_panel: Option<UiPanelId>,
     follows_active: bool,
@@ -392,6 +395,9 @@ impl WindowSidebar {
         for state in self.canvas_grids.values_mut() {
             state.layout = None;
             state.scroll_max = None;
+            if let Some(slots) = &mut state.rail_slots {
+                slots.clear();
+            }
             if state.follows_active {
                 state.presented = None;
             }
@@ -445,7 +451,9 @@ impl WindowSidebar {
                     frame
                         .entities
                         .iter()
-                        .filter(|entity| entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending)
+                        .filter(|entity| {
+                            entity.identity.controlled_by(LOCAL_HOUSE.0) && entity.blueprint_pending
+                        })
                         .map(|entity| entity.handle)
                         .min()
                         .and_then(|handle| EntityId::from_wire(handle.0))
@@ -505,10 +513,9 @@ impl WindowSidebar {
             candidates,
             denied,
             pending,
-            blueprint_ready: frame
-                .entities
-                .iter()
-                .any(|entity| entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending),
+            blueprint_ready: frame.entities.iter().any(|entity| {
+                entity.identity.controlled_by(LOCAL_HOUSE.0) && entity.blueprint_pending
+            }),
         }))
     }
 
@@ -544,8 +551,12 @@ impl WindowSidebar {
         for state in self.canvas_grids.values_mut() {
             state.layout = None;
             state.scroll_max = None;
+            if let Some(slots) = &mut state.rail_slots {
+                slots.clear();
+            }
         }
         let active = self.sidebar.active_panel();
+        let mut quote_budget = MAX_TACTICAL_CONDITION_WORK;
         for placed in &canvas.nodes {
             let Some(node) = config.node(placed.id) else {
                 continue;
@@ -554,7 +565,11 @@ impl WindowSidebar {
                 continue;
             };
             budget.enter(node.id);
-            let slots_allowed = budget.take(placed.slots.len());
+            let slots_allowed = budget.take(
+                grid.rail
+                    .as_ref()
+                    .map_or(placed.slots.len(), |rail| rail.entries.len() + 1),
+            );
             if slots_allowed == 0 {
                 continue;
             }
@@ -576,6 +591,14 @@ impl WindowSidebar {
             let Some(observation) = snapshot.observations[&panel].as_ref() else {
                 continue;
             };
+            match self
+                .sidebar
+                .refresh_quotes(host, &observation.packet, &mut quote_budget)
+            {
+                Ok(()) => {}
+                Err(UiObservationError::BudgetExceeded) => continue,
+                Err(error) => return Err(error),
+            }
             let state = self.canvas_grids.entry(placed.id).or_default();
             state.context = Some((panel, observation.request.button_context));
             state.follows_active = matches!(grid.panel, PanelRef::Active);
@@ -585,6 +608,22 @@ impl WindowSidebar {
                 }
                 state.active_panel = Some(panel);
             }
+            let rail = grid.rail.as_ref().map(|rail| {
+                rail::Projection::new(
+                    rail,
+                    grid,
+                    placed,
+                    canvas.scale,
+                    observation,
+                    host,
+                    &self.rail,
+                    slots_allowed,
+                )
+            });
+            let slots = rail.as_ref().map_or_else(
+                || &placed.slots[..slots_allowed],
+                |projection| projection.slots.as_slice(),
+            );
             let mut view = GridView {
                 panel,
                 observer: LOCAL_HOUSE,
@@ -592,16 +631,30 @@ impl WindowSidebar {
                 button_context: observation.request.button_context,
                 bounds: placed.clip,
                 viewport: canvas.viewport,
-                slots: &placed.slots[..slots_allowed],
+                slots,
                 columns: grid.columns,
                 visible_rows: placed.grid.map_or(0, |grid| usize::from(grid.full_rows)),
                 scroll_rows: &mut state.scroll_rows,
                 house_abilities: &observation.candidates,
                 denied: &observation.denied,
                 pending_blueprints: &observation.pending,
-                background: grid.row_chrome.is_none(),
+                background: grid.row_chrome.is_none() && rail.is_none(),
             };
-            state.layout = self.sidebar.layout_grid(&observation.packet, &mut view);
+            state.layout = if let Some(projection) = rail.as_ref() {
+                self.sidebar.layout_grid_buttons(
+                    &observation.packet,
+                    Some(&projection.buttons),
+                    &mut view,
+                )
+            } else {
+                self.sidebar.layout_grid(&observation.packet, &mut view)
+            };
+            if let Some(projection) = rail
+                && let Some(layout) = &mut state.layout
+            {
+                state.rail_slots =
+                    Some(projection.finish(layout, observation, &self.sidebar, host, &self.rail));
+            }
             state.scroll_max = state.layout.as_ref().map(|layout| layout.scroll_max);
         }
         // Observe each gated panel at most once per frame, sharing the same
@@ -669,21 +722,6 @@ impl WindowSidebar {
         } else {
             layout.identity_at(point)
         }
-    }
-    pub fn canvas_grid_tooltip(
-        &self,
-        id: NodeId,
-        point: [f32; 2],
-        frame: u64,
-        selection: &BTreeSet<Handle>,
-    ) -> Vec<SidebarDraw> {
-        if !self.canvas_current(frame, selection) {
-            return Vec::new();
-        }
-        self.canvas_grids
-            .get(&id)
-            .and_then(|state| state.layout.as_ref())
-            .map_or_else(Vec::new, |layout| layout.tooltip(point))
     }
     #[cfg(test)]
     pub fn canvas_grid_click(

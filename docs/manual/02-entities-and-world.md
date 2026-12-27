@@ -1,7 +1,5 @@
 # 单位、建筑与地图
 
-从外部启动器加载旧图或预转换的原生场景，见[地图转换与排错](../reference/cncnet-and-testing.md#map-conversion)。预置静态物可在原图标明的位置保留阻挡基底。普通单位移动、动态建造和部署仍需通过地表与租约校验。
-
 [说明书](README.md) · [按键名查找](README.md#索引) · [项目文档](../README.md)
 
 步兵、载具、建筑、飞行器和地形物都可以用 `[Entity:名称]` 定义。本页介绍如何设置对象的属性、占地、归属与视野。
@@ -9,6 +7,8 @@
 <a id="mixed-tiles"></a>
 
 ## 同一地图使用多套地块
+
+从外部启动器加载旧图或预转换的原生场景，见[地图转换与排错](../reference/cncnet-and-testing.md#map-conversion)。预置静态物可在原图标明的位置保留阻挡基底。普通单位移动、动态建造和部署仍需通过地表与租约校验。
 
 **统一战区（Theater）**。一张地图共用同一套逻辑地格和通行规则。`TileSet` 选择地块集合，`Profile` 指定素材查找规则，`Biome` 决定区域外观。集合可以复用同一个素材预设，例如 `Garden` 和 `Temperate` 都引用 `TEMPERATE`。原版的温带、雪地、城市、新城市、沙漠和月球是随包提供的素材预设，作者可以另外注册集合。导入旧图时，原图的 Theater 只提供缺省外观。
 
@@ -48,7 +48,7 @@ Fill 与 Paint 可用 `Height` 设置绝对高度，`LandType` 覆盖集合默�
 ### 生命值和护甲
 
 - `Vitality.MaxHP` 指定最大生命值。没有生命值的对象不会受到伤害。
-- `Vitality.Armor` 引用一种[护甲](04-combat-and-status.md#护甲和弹头)。下例中的单位有 400 点生命值，并带有 `SandboxTarget` 标签。
+- `Vitality.Armor` 引用一种[护甲](04-combat-and-status.md#护甲和弹头)。下例中的单位有 400 点生命值，并带有 `ExerciseTarget` 标签。
 - 要让该单位出现在地图上，还需要在 [场景](#初始单位) 中放置它。
 
 **在 `rules.ini` 中** · 静态编译
@@ -57,12 +57,12 @@ Fill 与 Paint 可用 `Height` 设置绝对高度，`LandType` 覆盖集合默�
 ```ini
 [Armor:HeavyArmor]
 
-[Tag:SandboxTarget]
+[Tag:ExerciseTarget]
 
 [Entity:TargetVehicle]
 Vitality.MaxHP=400         ; 整数，生命值
 Vitality.Armor=HeavyArmor  ; 护甲名称
-Tags=SandboxTarget         ; 标签列表
+Tags=ExerciseTarget         ; 标签列表
 ```
 
 ### 单位和建筑可用的设置
@@ -73,8 +73,8 @@ Tags=SandboxTarget         ; 标签列表
 | `ProductionLimit` | 非零整数，绝对值 ≤ 20000 | 不限制 | 每位玩家按模板共享上限，所有工厂、直接施法和队列均预留剩余产物，取消释放未完成名额。正数统计当前持有（含蓝图及场景生成），易主或变形转移名额。负数按绝对值限制累计成功生产，实际生成才转为历史占用，损毁、易主、变形不返还，场景生成不消耗历史名额。 |
 | `AutoNameTag` | `yes \| no` | `yes`（受 `[EntityDefaults]` 控制） | 是否在出生时自动获得同名标签；实体同名标签始终在编译器注册，显式声明同名 `[Tag:名称]` 报错 |
 | `Tags` | `Tag` 列表 | 空 | 出生初始挂载标签（不允许重复） |
-| `Vitality.MaxHP` | 非负整数 | 无（无 `Vitality` 组件时不可受伤） | 最大生命值 |
-| `Vitality.Armor` | `Armor` 名 | 无 | 引用 `[Armor:名称]` |
+| `Vitality.MaxHP` | 正整数 | 无（无 `Vitality` 组件时不可受伤） | 最大生命值 |
+| `Vitality.Armor` | `Armor` 名 | 无 | 须有 `Vitality.MaxHP`，引用 `[Armor:名称]` |
 | `Vision.Radius` | 整数 `0..64` | `0` | 启用 `[FogOfWar]` 时每逻辑帧提供的迷雾实时视野半径（格） |
 | `Locomotor` | `Locomotor` 名 | 无 | 唯一移动器引用（见 [移动、寻路与桥梁](03-movement-and-map.md)） |
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 实体独立声明共享容量，静止部署态也适用。共享子格禁止多格占地、蓝图和整格弯道，包括状态覆写 |
@@ -98,7 +98,13 @@ Tags=SandboxTarget         ; 标签列表
 | `UiBindings` | `UiBinding` 列表 | 空 | 绑定实体计数器到 UI 槽 |
 | `Threat.Strength` / `Threat.Range` | 整数 | `0` / `0` | 向 4×4 威胁图贡献强度与切比雪夫半径 |
 | `ThreatAvoidanceCoefficient` | `u32` | `0` | 非 0 时该实体寻路会按系数规避敌对威胁区 |
-| `Visibility.*` | `HiddenTag` / `DetectorTag` / `DetectorArea` | 无 | 隐形与反隐探测（见 [战斗、伤害、状态与 ECA](04-combat-and-status.md)） |
+| `Visibility.HiddenTag` / `DetectorTag` / `DetectorArea` | 标签 / 标签 / 搜索区 | 无 | 隐藏目标指定隐藏及反隐来源标签，探测者指定区域 |
+| `Vision.Sensors` / `IdentityRadius` / `ActiveCondition` | 格 / 格 / 条件 | 0 / 0 / 无 | 反隐与身份识别半径独立，启用条件可受供电影响。普通视野不等于侦测资格 |
+| `Vision.Public` | 布尔 | no | 共享该来源的常规视野，要求正 `Vision.Radius`。不会把反隐和身份识别能力公开给所有玩家 |
+| `Vision.IntentRadius` / `Visibility.Intent` | 0–64 格 / 信号声明 | 0 / 无 | 接收端可用 `Vision.ActiveCondition` 控制。源端用 `Orders(标签)` 或 `Impact(标签)` 指定合格命令或落点。见[信号回归](../../crates/engine-client/tests/yr_core_equivalence/identity/signals.rs) |
+| `Muzzle.FireFLH` / `Muzzle.WorldOffset` | 三轴偏移 | 实体原点 | 两者互斥。`FireFLH` 随载体旋转，`WorldOffset` 固定于世界轴。两者都接受 `Offset3(x,y,z)`（定点格，每轴 ±64 以内）。只有 `FireFLH` 还接受三个整数的 leptons 写法。旋转炮口另由运动器 `LaunchOffset` 给出，不能重复加同一偏移 |
+| `Visibility.IdentityDetectorTag` / `ExposedTag` / `BlinkTag` | 标签 | 无 | 识破来源、解除伪装与短时闪现，见[观察身份](04-combat-and-status.md#observable-identity) |
+| `Visibility.StationaryOnly` / `ManualAttack` | 布尔 | no / no | 仅停稳时使用替身，允许手动攻击未识破的目标。两项独立 |
 | `RouteCycle.*` | 复合字段 | 无 | 采集/补给循环路线（见 [泛技能、生产、经济与 AI](05-abilities-and-econ.md)） |
 
 ### 自动添加同名标签
@@ -114,6 +120,14 @@ Tags=SandboxTarget         ; 标签列表
 [EntityDefaults]
 AutoNameTag=no  ; 布尔值，默认 yes
 ```
+
+## 落位范围与可见性
+
+`Blueprint=yes` 可成对声明 `Placement.ProviderFilter` 和 `Placement.Range`（1–32 格）。对目标足迹的外接矩形向四周扩展，检查环内实际占格。提供者必须存活、已落位并通过具名 `Filter`，其中 `Self` 是蓝图，`Target` 是候选提供者。省略这对字段时只做地表、足迹和占格检查。部署变形和地图出生仍走各自的占格事务。
+
+例如[遭遇战落位筛选](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)允许本方有效基地提供范围，开启盟友建造后也允许当前同盟的建造厂提供范围。盟友的普通电厂不提供范围。预览通过后若解盟，正式落位会重验并拒绝，蓝图保留。待放蓝图不揭雾，也不能扩展建造区。
+
+[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini)将 `Adjacent` 加一后传给范围，提供者挂 `BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
 
 `OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；需要临岸的建筑同时声明 `Footprint.Adjacent=Ground`。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
 
@@ -152,10 +166,14 @@ Counters=ShieldCharge  ; 计数器列表
 
 - 同桶对同一目标同一计数器的增量先合并求和再按 `[Min, Max]` 限幅；只有数值**实际发生变化**时才派发 `OnCounterChanged(计数器)`（事件主体为被修改的作用域，因此只有 `Entity` 计数器能触发实体模板订阅与 `Self`）。
 
+### 实物支持的资金
+
+[仓储预设](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/storage.ini)在玩家计数器上定义 `Reserve.Stores` 仓库标签和 `Reserve.Capacity` 单仓总份数。每个 `Reserve.Items` 条目按 `Stock(实体库存,单价,载荷计数器,…)` 声明。不同矿种共享容量，只有实际入库的货物计入可用资金。`Reserve.Overflow` 默认为 `Retain`，可改为 `Discard`。仅在存在有效仓库且合法入库事务已提交时丢弃超额货物。需要收放保存库存时设 `Reserve.FollowTransform=yes`。移动形态若无有效仓库标签，暂不参与支付。
+
 ## 运输、挂点和变形
 
 - 如需让乘员进入载具后从地图上消失，请在载具上指定 `Container.Capacity`。
-- 如需让部件随宿主转动且仍可单独受击，请在部件上指定 `Attachment.Offset`。两种关系都只支持一层。
+- 如需让部件随宿主转动且仍可单独受击，请在部件上指定 `Attachment.Offset`。若挂载的是有乘员的载具，须在宿主声明[外吊位](#外吊与嵌套)。
 - 使用 `Blueprint=yes` 可以让建筑在建造完毕后等待玩家选择位置。`Footprint` 指定实际占地。预览图由[建筑外观](06-visuals-audio-ui.md#建筑主体地基与状态槽)控制。
 
 **在 `rules.ini` 中** · 静态编译
@@ -178,13 +196,26 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | **离散容器 `Container`** | `Eff_EnterContainer(成员,宿主)` 释放地面占位并移出地图与帧快照；`Eff_ExitContainer(成员)` 在宿主所在承载面按乘员的地表资格、净空和占位检查相邻落点。全部失败时保留乘员。成功进出分别派发 `OnEnterContainer` / `OnExitContainer`（`Self`/`Target` 为成员，`Source` 为宿主）。 |
 | **容器条件** | `Cond_HasContents(宿主)` 检查是否已有乘员。`Cond_CanEnterContainer(成员,宿主)` 检查当前空间关系、同一地面承载面、尺寸和可用容量。阵营、标签和距离由目标筛选器及技能另行限定。查询不预占，提交仍须通过同桶容量仲裁。 |
 | **空间层条件** | `Cond_OnLayer(实体,Ground)` 读取实际空间层，可选 `Ground`、`Air`、`Subterranean`。无空间位姿时不成立。实战绑定见 [登乘与卸载](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。 |
-| **在图挂点 `Attachment`** | `Eff_AttachEntity(部件,宿主)` 释放独立占位但**保留地图空间索引与受击资格**，按宿主朝向旋转 `Attachment.Offset`；若移动会导致部件出图则宿主停止。`Eff_DetachEntity(部件)` 释放至邻近空格。当前限一层父子关系；宿主销毁会一并清理直接成员与挂点部件，宿主 `OnDeath` 事件可先用 `Eff_VisitAttachments` 解除子体再让宿主销毁（无出口时子体随宿主销毁）。挂接期间子体不能申请主动技能，所属不变。外吊位宿主默认要求子体同属，`Attachment.Foreign=yes` 放行他方子体；无外吊位宿主沿用他方挂接资格。宿主 `Attachment.Exclusive=yes` 拒绝第二个子体。 |
+| **在图挂点 `Attachment`** | `Eff_AttachEntity(部件,宿主)` 释放独立占位但**保留地图空间索引与受击资格**，按宿主朝向旋转 `Attachment.Offset`；若移动会导致部件出图则宿主停止。`Eff_DetachEntity(部件)` 释放至邻近空格。普通挂点只接收没有子体的部件。宿主销毁会一并清理直接成员与挂点部件，宿主 `OnDeath` 事件可先用 `Eff_VisitAttachments` 解除子体再让宿主销毁（无出口时子体随宿主销毁）。挂接期间子体不能申请主动技能，所属不变。外吊位宿主默认要求子体同属，`Attachment.Foreign=yes` 放行他方子体；无外吊位宿主沿用他方挂接资格。宿主 `Attachment.Exclusive=yes` 拒绝第二个子体。 |
 | **蓝图落位 `Blueprint`** | `Eff_PlaceBlueprint(Self)` 或 `Eff_PlaceBlueprintAt(Self,TargetCell)` 在提交前原子校验整块 `Footprint` 与 `Footprint.Surfaces`，通过后落位并扣除相关费用。 |
 | **容器成员选择** | `Eff_VisitContents(宿主,效果名)` 在同一前态枚举该代际宿主的实际乘员，按现有舱位顺序绑定 `Target`，不含挂点。成员不在空间索引中，相对距离为零。枚举计入效果预算，静态环及嵌套上限与区域搜索一致。可向乘员逐一发送延迟信号，由下一帧各自申请下车，避免同桶出口互相阻塞。参见[双宿主与释放用例](../../crates/engine-sim/tests/production/gather/passengers.rs)。 |
-| **实体变形 `TransformEntity`** | `Eff_TransformEntity(角色,新模板[,Inherit=HealthRatio][,Offset=dx,dy])` 在地面表面 0 上替换为新代际实体。`Offset` 为相对原格的有符号整数格偏移（每轴 `-511..=511`），省略时取 `0,0`。偏移后的格重新校验地形、足迹与占格，失败时保留原实体与移动。成功变形会释放原实体未完成生产订单，目标为蓝图时直接落位。使用 `Inherit=Contents` 或 `Inherit=HealthRatio\|Contents` 可原样携带容器乘员，保留计时和身份，不会再派发进入事件。容量不足、未声明继承但有乘员或另有附着物时拒绝整个变形。 |
-| **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。易主将待处理订单与技能退还给原付款方。 |
+| **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。取消的订单按原付款方结算。保留已完成产品须显式声明[完工交接](05-abilities-and-econ.md#product-handoff)。 |
 
 > 拓扑操作共用每帧 **65,536** 单位工作预算与每桶最多 **4,096** 条限制；同桶冲突或超限触发 `TopologyWorkLimit` 并回滚整桶。
+
+### 外吊与嵌套
+
+内舱与外吊独立计量。宿主通过 `Container.SlingCapacity` 指定外吊名额（1–16），由 `Eff_AttachEntity` 挂车。挂接双方须在同一地面承载面。外吊车可保留舱内成员，不能再带挂点子体。宿主到最内层成员最多经过两条关系，禁止成环。
+
+| 外吊宿主设置 | 用法 |
+| --- | --- |
+| `Container.SlingSizeLimit` | 单体 `CargoSize` 上限，1–256，默认 256 |
+| `Container.SlingRange` | 两格坐标的最大轴距上限，0–64，默认 0 不加此限制 |
+| `Container.SlingRequireTags` | 被吊实体须具备列出的全部标签 |
+| `Container.SlingOffset` | 相对位置，前、侧、高以 lepton 为单位，默认 `0,0,0` |
+| `Container.NestedFire` | 设置嵌套成员的射击资格，与直接乘员的 `FireFromHost` 分开声明 |
+
+对照[直升机的外吊位](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/roster.ini)与[装卸技能](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。`Eff_VisitAttachments` 枚举挂点，`Eff_VisitContents` 枚举直接乘员。放下车辆不会同时卸掉车内乘员。
 
 ### 宿主射击与离场
 
@@ -192,21 +223,23 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 
 `Eff_ExitContainer(Self,Blocked=Stay)` 可在宿主销毁时按可用落点部分撤离，没找到位置的成员不触发下车事件，仍由容器生命周期处理。省略选项走严格提交。民房所有权通过记录与归还效果处理，离场判定以最后一位乘员为准。
 
-### 实物支持的资金
+### 实体变形
 
-[仓储预设](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/storage.ini)在阵营计数器上定义 `Reserve.Stores` 仓库标签和 `Reserve.Capacity` 单仓总份数。每个 `Reserve.Items` 条目按 `Stock(实体库存,单价,载荷计数器,…)` 声明。不同矿种共享容量，只有实际入库的货物计入可用资金。`Reserve.Overflow` 默认为 `Retain`，可改为 `Discard`。仅在存在有效仓库且合法入库事务已提交时丢弃超额货物。需要收放保存库存时设 `Reserve.FollowTransform=yes`。移动形态若无有效仓库标签，暂不参与支付。
+`Eff_TransformEntity(角色,新模板)` 默认将原实体替换为新代际实体。原实体未完成的订单随之释放。切换目标为蓝图时直接落位。先校验目标地形、足迹与占格，失败保留原实体。可在模板名之后追加以下具名参数，每个参数最多出现一次。
 
-### 地格投放与区段
+| 参数 | 含义 |
+| --- | --- |
+| `Offset=dx,dy` | 相对原格的有符号整数格偏移，每轴 −511 至 511，默认 `0,0` |
+| `Counter=名称` | 继承一项指定的实体计数器，例如步兵部署时保留经验 |
+| `Inherit=标志` | 多个标志用竖线连接，不能重复。`HealthRatio` 保留生命比例，`Contents` 携带容器成员，`TargetCell` 将本次事件的目标格和表面传给出生事件，`InPlace` 保留实体身份并原位替换模板 |
 
-[箱子规则](../../crates/engine-client/scenarios/skirmish-pack/rules/supply.ini)通过 `CellPlacement` 的 `SeedCounter`、`AlternateLandTypes`、`AlternateTemplate` 和 `Order=NearSubject` 区分房间播种、水陆模板和拾取者附近落点。按已提交的拾取事件抽取结果。`Eff_ExploreMap` 只改探索记忆。按所属实体执行效果可用 `Eff_VisitOwned`。
-
-[栅栏预设](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/fence.ini)通过 `Eff_ReconcileSpan` 调用放置声明。`Span.Axis` 选 X 或 Y，`Span.Endpoint` 引用端点标签，`Span.Displace` 指定受影响标签。候选与总段数受 `MaxCandidates` 和 `MaxExisting` 约束。端点及区段按周期复验，切换电力后须等下一轮生效。
+有乘员时须声明 `Contents`，新容器应能容纳原成员。成功携带不重新派发进入事件。对照[矿场收放](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/mining.ini)和[直升机原位部署](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/weapons.ini)。
 
 ## 地图资源
 
 ### 矿石生长和扩散
 
-- `Capacity` 指定每格的最大储量。`Interval` 决定补充和扩散的间隔。下例每 150 帧补充 10 单位矿石，允许向邻格扩散。
+- `Capacity` 指定每格的最大储量。`Interval` 是默认的补充、扩散和采集信号周期。下例每 150 帧补充 10 单位矿石，允许向邻格扩散。
 - 需要采矿时，可用 `Pulse` 指定信号事件。参见[矿车与精炼厂](05-abilities-and-econ.md#采矿和卸货)。
 
 **在 `rules.ini` 中** · 静态编译
@@ -232,9 +265,13 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 | `Cells` | `Cell(x,y,初始量)` 列表 | 空 | 最多 20,000 格，不重复，初始量 `0..=Capacity` |
 | `Pulse` | `Event` 名 | 无 | 到期向占用该格地面实体派发的 `OnCustomSignal` |
 
+- 在 `TileResource` 下，`GrowthBatch` 和 `SpreadBatch` 分别配合正的 `Growth`、`Spread`。格式为 `Batch(周期帧数,候选百分比,批量下限,批量上限)`。百分比取整数 1–100，批量范围为 1–256。到期时按有效候选数计算限额，限额经上下限钳制，再在 1 至限额间确定本批次数，最多处理候选总数。未配置批次的项目沿用原资源周期。
+
+[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) · [独立时钟测试](../../crates/engine-sim/tests/production/tile_resources.rs)
+
 ### 具有连续强度的地格场
 
-只要按格维持计时器时用 TileEffect。需要叠加多个来源的强度、让每格只读到一个合计值时用 CellField。面积资源仍由 TileResource 记账。纯 INI 运行样例见 engine-sim 的 `tests/status_and_events/cell_fields.rs` 和遭遇战包 `rules/soviet/fields.ini`。
+按格倒计时用 `TileEffect`，合计多个来源的强度用 `CellField`，记录可采库存用 `TileResource`。对照[运行测试](../../crates/engine-sim/tests/status_and_events/cell_fields.rs)和[实战辐射场](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/fields.ini)。
 
 | [CellField:名称] 键 | 约束与用途 |
 |---|---|
@@ -254,11 +291,31 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 
 ### 搜索地格和放置对象
 
-- `[CellQuery:名称]` 全字段必填，配合 `Eff_SearchCells(中心,查询名,效果名)` 搜索候选格并逐格触发子效果（`TargetCell` 绑定命中格）：
-  - `Radius`（`0..64`）、`Shape`（`Square | Circle`）、`IncludeCenter`（`yes | no`）、`LandTypes`、`Blocked`（`Any | Yes | No`）、`Occupancy`（`Any | Empty | Occupied`）、`ResourceFilter`（`Any | Empty | Absent(名) | Present(名)`）、`MaxCandidates`（`1..65536`）、`MaxTargets`（`1..256`）、`Order`（`RowMajor | DeterministicRandom`）、`Seed`。
-- `[CellPlacement:名称]` 全字段必填，配合 `Eff_PlaceEntity(配置名)` 按预算随机或按序在图投放实体（如随机空投箱子）：
-  - `Template`、`House`（`0..31`）、`LandTypes`、`CountTag`（须存在于 `Template` 上）、`MaxExisting`（`0..20000`，为 `0` 时停止生成）、`MaxCandidates`（`1..65536`）、`Order`（`RowMajor | DeterministicRandom`）、`Seed`。
-- 随机加权：`Eff_ChooseWeighted(种子, Choice(权重1,效果1), Choice(权重2,效果2), ...)`（最多 256 项，权重总和为正 `u64`）。
+**先选格，再执行效果。** `Eff_SearchCells(中心,查询名,效果名)` 将每个命中格作为 `TargetCell`，调用子效果。`[CellQuery:名称]` 须填写下表中的字段。
+
+| 目的 | 必填项 |
+| --- | --- |
+| 范围 | `Radius` 0–64 格，`Shape` 取 `Square` 或 `Circle`，`IncludeCenter` 取 `yes` 或 `no` |
+| 通行与占用 | `LandTypes` 指定地表，`Blocked` 取 `Any`、`Yes`、`No`，`Occupancy` 取 `Any`、`Empty`、`Occupied` |
+| 资源 | `ResourceFilter` 取 `Any`、`Empty`、`Absent(名)`、`Present(名)` 或 `PresentAny` |
+| 预算 | `MaxCandidates` 1–65,536，`MaxTargets` 1–256 |
+| 顺序 | `Order` 取 `RowMajor` 或 `DeterministicRandom`，另填 `Seed` |
+
+`Site.Template` 等选址字段是可选扩展。启用时须用 `Present(名)` 或 `PresentAny`、`Order=RowMajor`、`MaxTargets=1` 和 `Site.Radius` 1–8 格。`Site.KeepWithin` 和 `Site.MinGain` 必须小于查询的 `Radius`。实战见[从属采集与迁矿](05-abilities-and-econ.md#从属采集与迁矿)。
+
+**直接在地图上投放对象。** `Eff_PlaceEntity(配置名)` 引用 `[CellPlacement:名称]`。填写 `Template`、`House`（0–31、`OwnerHouse` 或 `CasterHouse`）、`LandTypes`、模板持有的 `CountTag`、`MaxExisting`（0–20,000，0 停止生成）、`MaxCandidates`（1–65,536）、`Order` 和 `Seed`。排序支持上述两种顺序及下文两种邻近顺序。
+
+<a id="按目标落位与探索记录"></a>
+
+### 按目标落位
+
+`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)。
+
+### 地格投放与区段
+
+[箱子规则](../../crates/engine-client/scenarios/skirmish-pack/rules/supply.ini)通过 `CellPlacement` 的 `SeedCounter`、`AlternateLandTypes`、`AlternateTemplate` 和 `Order=NearSubject` 区分房间播种、水陆模板和拾取者附近落点。按已提交的拾取事件抽取结果。`SeedCounter` 必须为全局计数器。备用地表和模板须成对填写，备用地表是 `LandTypes` 的非空真子集。按所属实体执行效果可用 `Eff_VisitOwned`。
+
+[栅栏预设](../../crates/engine-client/scenarios/skirmish-pack/rules/profiles/fence.ini)通过 `Eff_ReconcileSpan` 调用放置声明。`Span.Axis` 选 X 或 Y，`Span.Endpoint` 引用端点标签，`Span.Displace` 指定受影响标签。区段须用 `House=OwnerHouse`、单一模板、`MaxCandidates` 2–64 和正的 `MaxExisting`，不填 `Order`、`Seed` 或 `SeedCounter`。端点及区段按周期复验，切换电力后须等下一轮生效。
 
 ## 场景
 
@@ -267,28 +324,29 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 - `House` 是玩家槽号。`Side` 指定所属国家或阵营，`Alliance` 指定同盟。两个玩家可使用相同的阵营而互为敌人。
 - 在同一位置放置两辆车时，若一辆在桥上、另一辆在桥下，分别填写对应的 `SurfaceId`。详见[桥面与出入口](03-movement-and-map.md#桥梁和隧道)。
 
-**在 [surface-demo-scene.ini](../../crates/engine-client/scenarios/yr-sandbox/surface-demo-scene.ini) 中** · 原稿节选
+**在 [surface.scene.ini](../../crates/engine-client/scenarios/skirmish-pack/testing/surface.scene.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/yr-sandbox/surface-demo-scene.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/testing/surface.scene.ini -->
 ```ini
 [House:0]
 Side=0
 Alliance=0
+Counter.Money=50000
 
 [Spawn:GroundTank]
-Template=HeavyTank  ; 单位名称
+Template=HTNK       ; 单位名称
 House=0             ; 玩家槽号，0 至 31
 Cell=84,54          ; X,Y
 SurfaceId=0         ; 表面编号，默认 0
 
 [Spawn:DeckTank]
-Template=HeavyTank  ; 单位名称
+Template=HTNK       ; 单位名称
 House=0             ; 玩家槽号，0 至 31
 Cell=84,54          ; X,Y
 SurfaceId=7         ; 表面编号，默认 0
 ```
 
-- **阵营与玩家**：支持至多 32 个 `[House:0..31]`，设置 `Side` 与 `Alliance`。
+- **阵营与玩家**：支持至多 32 个 `[House:0..31]`。除 `Side` 与 `Alliance`，可用 `Counter.名称=值` 指定本局的阵营计数器初值。未填写时沿用规则的 `Initial`。名称必须指向可解析的 House 计数器，不能重复配置或超出上下限。
 - **初始实体**：`[Spawn:名称]` 声明 `Template`、`House`、`Cell=x,y` 与可选 `SurfaceId`（缺省 `0`）。
 - **`.map` 映射段**（可选，用于把 `.map` 原生覆盖物/地形物/建筑实体化）：
   - `[Retail]`：`OreResource` / `GemResource` / `OreAmount` / `GemAmount`。
@@ -326,16 +384,8 @@ Vision.Radius=6          ; 整数，单位为格
 
 `Eff_RevealArea` 可永久探索或限时提供实时视野。`Eff_ShroudArea` 可按施法方与其他 House 的关系重盖探索。同一事件桶同时提交两种效果时，先重盖再揭幕。重盖影响探索记录，活动视野仍提供观测。`Eff_SetMapSight` 按实体增删持续全图实时视野源，`Eff_SetMapShroud` 按实体增删局部遮蔽源；两类来源都按计数管理，来源实体销毁或易主时清理或转移，解除实时源不会抹掉探索记录。临时来源到期后，已有的探索记录可继续保留地形轮廓。敌方超出实时视野时，实体、弹体、计量条和配套提示会从该观察方的实时快照中移除。 [区域视野原语](04-combat-and-status.md#效果列表)
 
-[← 入门与配置文件](01-quickstart.md) · [说明书目录](README.md) · [移动与寻路 →](03-movement-and-map.md)
-
-## 落位范围与可见性
-
-`Blueprint=yes` 可成对声明 `Placement.ProviderTag` 和 `Placement.Range`（1–32 格）。以目标足迹的外接矩形向四周扩展，环内至少有一格实际被己方存活、已落位且带所需标签的实体占据。省略这对字段就只做原有落位检查。待放蓝图不揭雾，也不充当提供者。部署变形和地图出生沿用各自的占格事务。
-
-[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini)将 `Adjacent` 加一后传给范围，提供者挂 `BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
-
-### 按目标落位与探索记录
-
-`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)。
+### 探索与实时视野
 
 `Eff_ExploreMap(角色,true)` 写入探索记忆，`false` 仅清除当前不可见格的探索记录。实时视野与遮蔽仍由各自的来源负责。
+
+[← 入门与配置文件](01-quickstart.md) · [说明书目录](README.md) · [移动与寻路 →](03-movement-and-map.md)

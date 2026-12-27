@@ -314,3 +314,231 @@ fn assert_rehome_competition(rules: &str) {
     sim.step(&[order(hubs[2])]).unwrap();
     assert_eq!(vacancy(&sim), 0);
 }
+
+#[test]
+fn service_retry_releases_capacity_on_capture_and_never_revives_a_reused_client_slot() {
+    let rules = RULES.replace("Service.Period=3", "Service.Period=3\nService.RetryDelay=4")
+        + "[Entity:Captor]\nAbilities=Capture\n[Ability:Capture]\nTriggerMode=Active\nCastSteps=Pick\n\
+        [CastStep:Pick]\nInput=Entity\nEffects=Eff_TransferOwner(Target,CasterHouse)\n";
+    let (mut sim, s) = setup(&rules);
+    sim.step(&[spawn(&s, "Hub", 0, 0, 0), spawn(&s, "Captor", 1, 3, 3)])
+        .unwrap();
+    let ids = sim.entities().collect::<Vec<_>>();
+    let [host, captor] = [ids[0], ids[1]];
+    let dispatch = s.ability("Dispatch").unwrap();
+    let train = Command::RequestAbility {
+        house: HouseId(0),
+        caster: host.into(),
+        ability: dispatch,
+    };
+    sim.step(&[train.clone(), train.clone(), train]).unwrap();
+    for _ in 0..5 {
+        sim.step(&[]).unwrap();
+    }
+    let drones: Vec<_> = sim
+        .entities()
+        .filter(|&e| sim.template(e) == s.template("Drone"))
+        .collect();
+    assert_eq!(drones.len(), 3);
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: drones[..2].to_vec(),
+        target: engine_map::CellCoord { x: 4, y: 4 },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    let capture = |sim: &mut engine_sim::Sim, who, agent: engine_sim::EntityId| {
+        sim.step(&[Command::RequestAbility {
+            house: HouseId(who),
+            caster: agent.into(),
+            ability: s.ability("Capture").unwrap(),
+        }])
+        .unwrap();
+        sim.step(&[Command::SelectAbilityTarget {
+            house: HouseId(who),
+            caster: agent.into(),
+            stage: 0,
+            attempt: 0,
+            cast: sim.cast_sessions(agent)[0].id,
+            target: engine_sim::AbilityTarget::Entity(host),
+        }])
+        .unwrap();
+    };
+    capture(&mut sim, 1, captor);
+    assert_eq!(sim.owner(host), Some(HouseId(1)));
+    assert_eq!(
+        sim.observe_production_batch_capacity(HouseId(1), host, dispatch),
+        Ok(4)
+    );
+    assert!(drones[..2].iter().all(|&e| sim.is_alive(e)));
+    assert!(!sim.is_alive(drones[2]));
+    sim.step(&[
+        Command::Despawn { entity: drones[1] },
+        spawn(&s, "Captor", 0, 3, 2),
+    ])
+    .unwrap();
+    let replacement = sim
+        .entities()
+        .find(|&e| sim.template(e) == s.template("Captor") && sim.owner(e) == Some(HouseId(0)))
+        .unwrap();
+    assert_ne!(replacement, drones[1]);
+    for _ in 0..18 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.observe_production_batch_capacity(HouseId(1), host, dispatch),
+        Ok(4)
+    );
+    capture(&mut sim, 0, replacement);
+    for _ in 0..45 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.observe_production_batch_capacity(HouseId(0), host, dispatch),
+        Ok(3)
+    );
+    assert_eq!(sim.spatial_pose(drones[0]).unwrap().z.to_bits(), 1 << 32);
+    assert!(sim.is_alive(replacement));
+    sim.step(&[Command::Despawn { entity: host }]).unwrap();
+    assert!(!sim.is_alive(drones[0]));
+    assert!(sim.is_alive(replacement));
+}
+
+#[test]
+fn a_full_work_queue_does_not_consume_unreserved_pads() {
+    let rules = RULES
+        .replace("Capacity=4", "Capacity=1")
+        .replace("Concurrency=4", "Concurrency=1")
+        .replace("ChargeTime=2", "ChargeTime=8");
+    let (mut sim, s) = setup(&rules);
+    sim.step(&[spawn(&s, "Hub", 0, 0, 0), spawn(&s, "Hub", 0, 2, 2)])
+        .unwrap();
+    let hosts = sim.entities().collect::<Vec<_>>();
+    let order = |i: usize| Command::RequestAbility {
+        house: HouseId(0),
+        caster: hosts[i].into(),
+        ability: s.ability("Dispatch").unwrap(),
+    };
+    sim.step(&[order(0)]).unwrap();
+    for _ in 0..10 {
+        sim.step(&[]).unwrap();
+    }
+    let drone = sim
+        .entities()
+        .find(|&e| sim.template(e) == s.template("Drone"))
+        .unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![drone],
+        target: engine_map::CellCoord { x: 4, y: 4 },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..5 {
+        sim.step(&[]).unwrap();
+    }
+    sim.step(&[order(1), Command::Despawn { entity: hosts[0] }])
+        .unwrap();
+    assert_eq!(sim.production_queue(hosts[1]).len(), 1);
+    // The returning client takes the first pad before the outstanding
+    // order finishes. Waiting for a free workstation would reverse them.
+    for _ in 0..45 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(sim.is_alive(drone));
+    assert_eq!(
+        sim.spatial_pose(drone).unwrap().position.cell_floor(),
+        engine_map::CellCoord { x: 2, y: 2 }
+    );
+}
+
+#[test]
+fn service_retry_respects_full_sites_and_real_queued_reservations() {
+    let rules = RULES
+        .replace("Service.Period=3", "Service.Period=3\nService.RetryDelay=4")
+        .replace(",Offset(1,0),Offset(0,1),Offset(1,1)", "")
+        .replace("Capacity=4", "Scope=House\nCapacity=4")
+        .replace("ChargeTime=2", "ChargeTime=8");
+    let (mut sim, s) = setup(&rules);
+    sim.step(&[spawn(&s, "Hub", 0, 0, 0), spawn(&s, "Hub", 0, 2, 2)])
+        .unwrap();
+    let hosts = sim.entities().collect::<Vec<_>>();
+    let ability = s.ability("Dispatch").unwrap();
+    let train = |i: usize| Command::RequestAbility {
+        house: HouseId(0),
+        caster: hosts[i].into(),
+        ability,
+    };
+    sim.step(&[train(0)]).unwrap();
+    for _ in 0..10 {
+        sim.step(&[]).unwrap();
+    }
+    let drone = sim
+        .entities()
+        .find(|&e| sim.template(e) == s.template("Drone"))
+        .unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![drone],
+        target: engine_map::CellCoord { x: 4, y: 4 },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..5 {
+        sim.step(&[]).unwrap();
+    }
+    sim.step(&[train(1)]).unwrap();
+    sim.step(&[
+        Command::Despawn { entity: hosts[0] },
+        Command::AddCounter {
+            target: ScopeTarget::Entity(drone),
+            counter: s.counter("Energy").unwrap(),
+            delta: -1,
+        },
+    ])
+    .unwrap();
+    for _ in 0..12 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(sim.is_alive(drone));
+    let second = sim
+        .entities()
+        .find(|&e| sim.template(e) == s.template("Drone") && e != drone)
+        .unwrap();
+    let energy = |sim: &engine_sim::Sim| {
+        sim.counter(ScopeTarget::Entity(drone), s.counter("Energy").unwrap())
+    };
+    assert_eq!(
+        energy(&sim),
+        Some(0),
+        "unassigned clients must not receive service"
+    );
+    let free = |sim: &engine_sim::Sim| {
+        sim.observe_production_batch_capacity(HouseId(0), hosts[1], ability)
+    };
+    sim.step(&[Command::Despawn { entity: second }]).unwrap();
+    for _ in 0..2 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(free(&sim), Ok(1), "slot not yet requested");
+    sim.step(&[]).unwrap();
+    assert_eq!(free(&sim), Ok(0), "slot retained on retry tick");
+    for _ in 0..46 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.spatial_pose(drone).unwrap().position.cell_floor(),
+        engine_map::CellCoord { x: 2, y: 2 }
+    );
+    assert_eq!(energy(&sim), Some(1));
+    assert_eq!(
+        sim.counter(
+            ScopeTarget::House(HouseId(0)),
+            s.counter("Credits").unwrap()
+        ),
+        Some(80)
+    );
+}

@@ -6,13 +6,26 @@
 use super::*;
 use engine_schema::{AreaShape, EntityDef};
 
-/// Observer-relative permissions separated by consumer. Identity and automatic
-/// targeting require current sight; tracking only requires concealment exposure
-/// once a projectile or order already exists.
+mod identity;
+mod signals;
+pub use signals::ObservedIntent;
+
+/// An observer's view of a template and its colors. Neither field grants authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedIdentity {
+    pub template: TemplateId,
+    pub owner: Option<HouseId>,
+}
+
+/// Current observation only. Last-seen images are owned by the observer.
+/// Attack permissions are identity gates, not substitutes for weapon checks.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VisibilityAccess {
     pub visible: bool,
     pub identified: bool,
+    pub appearance: Option<ObservedIdentity>,
+    pub controllable: bool,
+    pub manual_attack: bool,
     pub auto_attack: bool,
     pub tracking: bool,
 }
@@ -25,48 +38,92 @@ pub enum VisibilityError {
 }
 
 /// Maximum possible radius, including detectors whose tags are set at runtime.
-pub(crate) fn max_detector_radius(rules: &Rules) -> Option<i64> {
-    let area = rules
-        .templates()
-        .iter()
-        .filter_map(|entity| {
-            entity
-                .visibility_detector_area
-                .and_then(|id| rules.search_areas.get(id.0 as usize))
-                .map(|area| match area.shape {
-                    AreaShape::Line { half_width } => area.radius.saturating_add(half_width),
-                    _ => area.radius,
-                })
-        })
-        .max();
-    let sensor = rules
-        .templates()
-        .iter()
-        .filter(|entity| entity.vision_sensors > 0)
-        .map(|entity| i64::from(entity.vision_sensors) << 32)
-        .max();
-    area.zip(sensor).map(|(a, s)| a.max(s)).or(area).or(sensor)
+pub(crate) struct DetectionBounds {
+    concealment: Option<i64>,
+    identity: Option<i64>,
+    intent: Option<i64>,
 }
 
-/// Original sensor coverage is strictly inside the radius squared.
-fn sensor_within(origin: SpatialPose, target: SpatialPose, radius: u16) -> bool {
-    let radius = i128::from(radius) << 32;
-    let dx = i128::from(target.position.x.to_bits()) - i128::from(origin.position.x.to_bits());
-    let dy = i128::from(target.position.y.to_bits()) - i128::from(origin.position.y.to_bits());
-    let Some(distance) = dx
-        .checked_mul(dx)
-        .and_then(|x| dy.checked_mul(dy).and_then(|y| x.checked_add(y)))
-    else {
-        return false;
+pub(crate) fn detection_bounds(rules: &Rules, index: &spatial::SpatialIndex) -> DetectionBounds {
+    let mut bounds = DetectionBounds {
+        concealment: None,
+        identity: None,
+        intent: None,
     };
-    distance < radius * radius
+    for (id, def) in rules.templates().iter().enumerate() {
+        let extent = detector_extent(rules, index, id, def);
+        bounds.concealment = bounds.concealment.max(extent.concealment);
+        bounds.identity = bounds.identity.max(extent.identity);
+        bounds.intent = bounds.intent.max(extent.intent);
+    }
+    bounds
+}
+
+fn detector_extent(
+    rules: &Rules,
+    index: &spatial::SpatialIndex,
+    id: usize,
+    def: &EntityDef,
+) -> DetectionBounds {
+    let area = def
+        .visibility_detector_area
+        .and_then(|n| rules.search_areas.get(n.0 as usize))
+        .map(|area| match area.shape {
+            AreaShape::Line { half_width, .. } => area.radius.saturating_add(half_width),
+            _ => area.radius,
+        });
+    let cells = |r| (r > 0).then(|| index.cell_lookup_radius(id, r));
+    DetectionBounds {
+        concealment: area.max(cells(def.vision_sensors)),
+        identity: cells(def.identity.radius),
+        intent: cells(def.identity.intent_radius),
+    }
+}
+
+impl Sim {
+    pub(crate) fn watch_detector_radius(&self, id: TemplateId) -> Option<u16> {
+        let id = id.0 as usize;
+        let extent = detector_extent(&self.rules, &self.spatial, id, &self.rules.templates()[id]);
+        let r = extent.concealment.max(extent.identity)?;
+        Some(u16::try_from(r.saturating_add(i64::from(u32::MAX)) >> 32).unwrap_or(u16::MAX))
+    }
+}
+
+/// All sensor channels share the spatial index, but have independent grants.
+#[derive(Clone, Copy)]
+enum Detection {
+    Concealment(u32),
+    Identity(HouseId),
+    Intent(HouseId),
+}
+
+fn sensor_within(center: SpatialPose, target: SpatialPose, radius: u16) -> bool {
+    let center = center.position.cell_floor();
+    let cell = target.position.cell_floor();
+    let dx = i64::from(center.x) - i64::from(cell.x);
+    let dy = i64::from(center.y) - i64::from(cell.y);
+    let r = i64::from(radius);
+    dx.abs() < r && dy.abs() < r && dx * dx + dy * dy < r * r
 }
 
 pub(crate) fn supported(rules: &Rules, def: &EntityDef, has_map: bool) -> bool {
     if def.visibility_hidden_tag.is_some() != def.visibility_detector_tag.is_some() {
         return false;
     }
-    if !has_map && (def.visibility_hidden_tag.is_some() || def.visibility_detector_area.is_some()) {
+    if def.identity.invalid_for_sensors(def.vision_sensors)
+        || def
+            .identity
+            .active_condition
+            .is_some_and(|id| !target_filter::condition_supported(rules, Condition::Ref(id)))
+    {
+        return false;
+    }
+    if !has_map
+        && (def.visibility_hidden_tag.is_some()
+            || def.visibility_detector_area.is_some()
+            || def.identity.radius > 0
+            || def.identity.intent_radius > 0)
+    {
         return false;
     }
     def.visibility_detector_area.is_none_or(|id| {
@@ -115,19 +172,10 @@ impl Sim {
             .registry
             .get(entity)
             .ok_or(VisibilityError::InvalidObserverOrEntity)?;
-        let visible = self
-            .visible_to_slot(observer, slot, budget)
-            .map_err(|()| VisibilityError::BudgetExceeded)?;
-        let tracking = self
-            .tracking_permitted_slot(observer, slot, budget)
-            .map_err(|()| VisibilityError::BudgetExceeded)?;
-        Ok(VisibilityAccess {
-            visible,
-            identified: visible,
-            auto_attack: visible,
-            tracking,
-        })
+        self.access_for_slot(observer, slot, budget)
+            .map_err(|()| VisibilityError::BudgetExceeded)
     }
+
     /// Projectile lock permission after launch: dry terrain and fog do not
     /// cancel tracking, but an undisclosed cloaked target still does.
     pub fn tracking_permitted(
@@ -153,39 +201,33 @@ impl Sim {
         target: SlotHandle,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        let Some(owner) = self.owner_slot(target) else {
+        if !self.position_visible(observer, target) {
             return Ok(false);
+        }
+        self.tracking_permitted_slot(observer, target, budget)
+    }
+
+    fn position_visible(&self, observer: HouseId, target: SlotHandle) -> bool {
+        let Some(owner) = self.owner_slot(target) else {
+            return false;
         };
         let Some(observer_setup) = self.house_setup.get(observer.0 as usize) else {
-            return Ok(false);
+            return false;
         };
         if self.house_setup[owner.0 as usize].alliance == observer_setup.alliance {
-            return Ok(true);
+            return true;
         }
         if self.fog.is_some() {
             let Some(pose) = self.spatial_pose_slot(target) else {
-                return Ok(false);
+                return false;
             };
             let mask = self.fog_allied_mask(observer).expect("validated observer");
             if self.fog_cell_with_mask(mask, pose.position.cell_floor()) != crate::FogCell::Visible
             {
-                return Ok(false);
+                return false;
             }
         }
-        let template = self.entities.templates[target.slot as usize];
-        let def = &self.rules.templates()[template.0 as usize];
-        let (Some(hidden), Some(detectors)) =
-            (def.visibility_hidden_tag, def.visibility_detector_tag)
-        else {
-            return Ok(true);
-        };
-        if !self.has_tag_slot(SlotTarget::Entity(target), hidden) {
-            return Ok(true);
-        }
-        let Some(target_pose) = self.spatial_pose_slot(target) else {
-            return Ok(false);
-        };
-        self.hidden_detected(observer_setup.alliance, target_pose, detectors, budget)
+        true
     }
 
     /// Detection permission used by a projectile after launch: ordinary fog
@@ -219,17 +261,27 @@ impl Sim {
         let Some(target_pose) = self.spatial_pose_slot(target) else {
             return Ok(false);
         };
-        self.hidden_detected(observer_setup.alliance, target_pose, detectors, budget)
+        self.detected(
+            Detection::Concealment(observer_setup.alliance),
+            target_pose,
+            detectors,
+            budget,
+        )
     }
 
-    fn hidden_detected(
+    fn detected(
         &self,
-        alliance: u32,
+        channel: Detection,
         target_pose: SpatialPose,
         detectors: engine_schema::TagId,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        let Some(radius) = self.visibility_detector_radius else {
+        let bound = match channel {
+            Detection::Concealment(_) => self.detection_bounds.concealment,
+            Detection::Identity(_) => self.detection_bounds.identity,
+            Detection::Intent(_) => self.detection_bounds.intent,
+        };
+        let Some(radius) = bound else {
             return Ok(false);
         };
         spatial::spend(budget)?;
@@ -245,14 +297,26 @@ impl Sim {
                 let Some(house) = self.owner_slot(detector) else {
                     return Ok(());
                 };
-                if self.house_setup[house.0 as usize].alliance != alliance {
-                    return Ok(());
-                }
-                let def = &self.rules.templates()
-                    [self.entities.templates[detector.slot as usize].0 as usize];
-                let area = def
-                    .visibility_detector_area
-                    .and_then(|id| self.rules.search_areas.get(id.0 as usize));
+                let id = self.entities.templates[detector.slot as usize].0 as usize;
+                let def = &self.rules.templates()[id];
+                let (range, area) = match channel {
+                    Detection::Intent(observer) if house == observer => {
+                        (def.identity.intent_radius, None)
+                    }
+                    Detection::Identity(observer) if house == observer => {
+                        (def.identity.radius, None)
+                    }
+                    Detection::Concealment(alliance)
+                        if self.house_setup[house.0 as usize].alliance == alliance =>
+                    {
+                        (
+                            def.vision_sensors,
+                            def.visibility_detector_area
+                                .and_then(|id| self.rules.search_areas.get(id.0 as usize)),
+                        )
+                    }
+                    _ => return Ok(()),
+                };
                 let area_inside = if let Some(area) = area {
                     let direction =
                         matches!(area.shape, AreaShape::Cone { .. } | AreaShape::Line { .. }).then(
@@ -268,9 +332,20 @@ impl Sim {
                 } else {
                     false
                 };
-                let sensor_inside =
-                    def.vision_sensors > 0 && sensor_within(pose, target_pose, def.vision_sensors);
-                if area_inside || sensor_inside {
+                let sensor_inside = range > 0 && {
+                    let center = self.spatial.center(id, pose).ok_or(())?;
+                    match channel {
+                        Detection::Intent(_) => spatial::SearchArea::world(
+                            center,
+                            i64::from(range) << 32,
+                            AreaShape::Sphere,
+                        )?
+                        .distance_squared(target_pose)
+                        .is_some(),
+                        _ => sensor_within(center, target_pose, range),
+                    }
+                };
+                if area_inside || (sensor_inside && self.sensor_enabled(detector, def, budget)?) {
                     detected = true;
                     return Err(()); // Stop scanning as soon as exposure is established.
                 }

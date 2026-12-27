@@ -334,11 +334,8 @@ fn firer_palette_cache_uses_resolved_palette_and_remap_and_falls_back() {
                 None,
                 false,
                 VoxelOverrides {
-                    orientation: None,
-                    ground_gradient: None,
-                    body_rock: None,
                     firer,
-                    scale_percent: None,
+                    ..Default::default()
                 },
             )
             .unwrap()
@@ -423,6 +420,7 @@ fn vpl_bytes(mapped: u8) -> Vec<u8> {
 
 #[test]
 fn ini_voxel_shadow_is_bounded_cached_and_can_be_disabled() {
+    use crate::visuals::VoxelOverrides;
     let compiled = rules();
     let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\nShadowIndex=0\n";
     let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
@@ -498,12 +496,77 @@ fn ini_voxel_shadow_is_bounded_cached_and_can_be_disabled() {
     assert!(Arc::ptr_eq(&slope, &slope_again));
     assert_ne!(shadow.rgba(), slope.rgba());
     tank.layer = engine_render_proto::Layer::Air;
+    let scaling = VisualConfig::compile(
+        "v",
+        &(ini.to_owned() + "ShadowByHeight=0.5,0.1,512\n"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    tank.z = 2_i64 << 32;
     let air = assets
-        .resolve_frame(&config, &tank, pose)
+        .resolve_frame(&scaling, &tank, pose)
         .unwrap()
         .shadow
         .unwrap();
     assert!(air.width < shadow.width && air.height < shadow.height);
+    for (altitude, expected) in [(0, &shadow), (512, &air)] {
+        let result = assets
+            .resolve_frame_with_voxel(
+                &scaling,
+                &tank,
+                pose,
+                None,
+                false,
+                VoxelOverrides {
+                    height_above_ground: Some(altitude),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(&result.shadow.unwrap(), expected));
+    }
+    let mut floor = |z| {
+        assets
+            .resolve_frame_with_voxel(
+                &scaling,
+                &tank,
+                pose,
+                None,
+                false,
+                VoxelOverrides {
+                    height_above_ground: Some(z),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .shadow
+            .unwrap()
+    };
+    let minimum = floor(512 * 5);
+    assert!(Arc::ptr_eq(&minimum, &floor(512 * 8)));
+    assert!(!Arc::ptr_eq(&minimum, &air));
+    for invalid in [
+        "0.7,0.1",
+        "0,0.1,256",
+        "1.2,0.1,256",
+        "0.7,0.8,256",
+        "NaN,0.1,256",
+        "0.7,0,1",
+        "0.7,0.1,0",
+        "0.7,0.1,256,1",
+    ] {
+        assert!(
+            VisualConfig::compile(
+                "v",
+                &format!("{ini}ShadowByHeight={invalid}"),
+                &compiled.rules,
+                &compiled.symbols
+            )
+            .is_err(),
+            "{invalid}"
+        );
+    }
     let disabled = VisualConfig::compile(
         "v",
         &(ini.to_owned() + "NoShadow=yes\n"),

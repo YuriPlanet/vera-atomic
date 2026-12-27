@@ -27,7 +27,7 @@ fn spawn(host: &mut SessionHost, template: &str, house: u32, x: i32, y: i32) -> 
         .unwrap_or_else(|| panic!("spawn failed: {template}"))
 }
 
-fn place(host: &mut SessionHost, template: &str, x: i32, y: i32) -> EntityId {
+pub(super) fn place(host: &mut SessionHost, template: &str, x: i32, y: i32) -> EntityId {
     let entity = spawn(host, template, 0, x, y);
     let mut cast = CanvasCast::default();
     let request = cast
@@ -47,7 +47,11 @@ fn place(host: &mut SessionHost, template: &str, x: i32, y: i32) -> EntityId {
         .expect("placement request must await cell");
     host.step(&[target.choose(AbilityTarget::Cell(CellCoord { x, y }))])
         .unwrap();
-    assert_eq!(host.sim().is_blueprint_pending(entity), Some(false));
+    assert_eq!(
+        host.sim().is_blueprint_pending(entity),
+        Some(false),
+        "{template} at {x},{y}"
+    );
     entity
 }
 
@@ -568,4 +572,50 @@ fn pack_production_requires_technology_but_keeps_cash_stalled_orders_visible() {
             "fresh checks include ready blueprints"
         );
     }
+}
+
+#[test]
+fn industrial_price_tracks_real_sites_without_touching_the_bill_or_world() {
+    use crate::sidebar::SidebarDraw;
+    let (mut host, mut sidebar, _) = super::rail::session(5);
+    spawn(&mut host, "NACNST", 0, 11, 11);
+    spawn(&mut host, "AMCV", 1, 33, 33);
+    host.step(&[Command::AddCounter {
+        target: ScopeTarget::House(LOCAL_HOUSE),
+        counter: host.symbols().counter("PowerSupply").unwrap(),
+        delta: 1800,
+    }])
+    .unwrap();
+    place(&mut host, "NAWEAP", 15, 10);
+    place(&mut host, "NAREFN", 10, 15);
+    place(&mut host, "NAHAND", 8, 11);
+    let mut check = |host: &SessionHost, price| {
+        let hash = host.sim().state_hash();
+        let buttons = grid(host, &mut sidebar, TacticalTab::Unit);
+        let item = buttons
+            .iter()
+            .find(|item| has(host, std::slice::from_ref(*item), "TrainHTNK"))
+            .unwrap();
+        let id = *sidebar.canvas_grids.keys().next().unwrap();
+        let point = [item.rect[0] + 10., item.rect[1] + 10.];
+        let draws =
+            sidebar.canvas_grid_tooltip(id, point, host.snapshot().frame, &BTreeSet::new(), None);
+        let shown: Vec<_> = draws
+            .iter()
+            .filter_map(|draw| match draw {
+                SidebarDraw::Text { text, .. } | SidebarDraw::ClippedText { text, .. } => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown[0], format!("Rhino ${price}"), "{shown:?}");
+        assert!(!shown.contains(&"TrainHTNK"));
+        assert_eq!(host.sim().state_hash(), hash);
+    };
+    check(&host, 900);
+    let plant = place(&mut host, "NAINDP", 10, 7);
+    check(&host, 675);
+    host.step(&[Command::Despawn { entity: plant }]).unwrap();
+    check(&host, 900);
 }

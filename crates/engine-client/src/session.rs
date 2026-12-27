@@ -224,7 +224,7 @@ impl SessionHost {
             .map(|_| ())
     }
 
-    /// Advance normally and return only the admissions of the supplied commands.
+    /// Return admissions and rejections for the supplied commands, excluding AI input.
     pub fn step_with_ability_receipts(
         &mut self,
         commands: &[Command],
@@ -319,7 +319,7 @@ impl SessionHost {
         Ok(())
     }
 
-    /// Preserve the active recording policy when a sandbox is restarted.
+    /// Preserve the active recording policy when a scenario is restarted.
     #[cfg(feature = "window")]
     pub(crate) fn recording_is_persistent(&self) -> bool {
         self.capture.is_some() && self.persistent_capture
@@ -390,7 +390,9 @@ fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
                 .referenced_event
                 .map_or(detail.subject, RuntimeUnsupported::Event);
             let (kind, id) = match subject {
-                RuntimeUnsupported::Pathfinding | RuntimeUnsupported::FogOfWar => {
+                RuntimeUnsupported::Pathfinding
+                | RuntimeUnsupported::FogOfWar
+                | RuntimeUnsupported::Diplomacy => {
                     return message.to_owned();
                 }
                 RuntimeUnsupported::Event(id) => (RuleKind::Event, id.0),

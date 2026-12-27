@@ -69,7 +69,8 @@ pub(super) fn check(
     assert_eq!(parked.len(), 4, "each airframe casts a single mask");
     // Climbing and descending above the same pad must leave its receiver fixed.
     let mut airborne = packet.clone();
-    let mut first = None;
+    let mut samples: [Option<Vec<u8>>; 3] = Default::default();
+    let mut coverage = [0; 3];
     for altitude in [0, 1, 2, 1, 0] {
         for aircraft in &mut airborne.entities[1..] {
             aircraft.z = deck.z + (altitude << 31);
@@ -98,12 +99,25 @@ pub(super) fn check(
             assert_eq!(moving.instances[i].position[2], coord(deck.z));
         }
         let pixels = render(&moving);
-        assert!(pixels != empty, "no visible pad shadow");
-        assert!(
-            first.get_or_insert_with(|| pixels.clone()) == &pixels,
-            "shadow flicker during climb"
-        );
+        // The authored projection scales with altitude. Revisit each height
+        // on descent to distinguish intentional shrinkage from flicker.
+        let n = altitude as usize;
+        coverage[n] = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(empty.as_chunks::<4>().0.iter())
+            .filter(|(now, before)| now != before)
+            .count();
+        assert!(coverage[n] > 0, "no visible pad shadow");
+        if let Some(old) = &samples[n] {
+            assert!(old == &pixels, "inconsistent shadow at height {n}/2");
+        } else {
+            samples[n] = Some(pixels);
+        }
     }
+    eprintln!("pad shadow pixel coverage by height = {coverage:?}");
+    assert!(coverage.windows(2).all(|p| p[0] > p[1]));
     check_coverage(&packet, scene, index, terrain, &camera);
     // Reverse the aircraft types on the damaged alternate deck. Heading
     // 28/32 has the smallest vertical separation above the northern pad.
@@ -155,12 +169,13 @@ fn check_coverage(
     camera: &Camera,
 ) {
     let combined = draw(packet, scene, index, terrain, camera);
-    // Preserve aircraft-to-aircraft occlusion and terrain. Only remove the
-    // host, so a different wing overlap on another pad cannot skew the test.
+    // Preserve aircraft-to-aircraft occlusion and terrain. A roof receiver
+    // cannot exist without its host. Keep shadows on the tested scene only:
+    // the reference must match the original hull pixels including wing tips.
     let mut planes = scene.clone();
     planes
         .instances
-        .retain(|s| s.entity != packet.entities[0].handle);
+        .retain(|s| s.entity != packet.entities[0].handle && !s.frame.darken());
     let reference = draw(packet, &planes, index, terrain, camera);
     let mut coverage = Vec::new();
     for e in &packet.entities[1..] {

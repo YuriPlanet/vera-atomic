@@ -10,6 +10,7 @@ mod compile;
 mod decode;
 pub(crate) use decode::decode_tables;
 mod cycles;
+mod diplomacy;
 mod elevation;
 mod encode;
 mod fog;
@@ -19,10 +20,12 @@ pub(crate) mod parse;
 mod passage;
 mod pathfinding;
 pub(crate) mod preset;
+pub(crate) mod public_bindings;
 mod schema;
 mod terrain;
 mod tile_resource;
 mod typed;
+mod watch;
 pub use cell_placement::{
     CellOccupancy, CellPlacementDef, CellPlacementOrder, LandVariant, PlacementHouse, SpanRule,
     WeightedChoice, WeightedChoiceDef,
@@ -39,6 +42,7 @@ pub use pathfinding::{
     UnreachableGoal,
 };
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
+pub use watch::*;
 mod value_expr;
 use crate::{Compilation, Diagnostic, SourceLocation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +111,7 @@ pub enum Kind {
     SurfaceSpan,
     SurfaceLink,
     FogOfWar,
+    Diplomacy,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
@@ -119,25 +124,14 @@ pub(crate) fn threat_sources_fingerprint(t: &TypedTables) -> u64 {
 }
 type SectionKey = (String, String);
 type Sections = BTreeMap<SectionKey, Section>;
-pub(crate) fn valid_rule_kind(kind: &str) -> bool {
-    schema::kind(kind).is_some() || kind == "EntityDefaults"
-}
-pub(crate) fn externally_bindable_kind(kind: Kind) -> bool {
+pub(crate) fn singleton(kind: &str) -> bool {
     matches!(
         kind,
-        Kind::Tag
-            | Kind::Counter
-            | Kind::Entity
-            | Kind::Condition
-            | Kind::Ability
-            | Kind::UiButton
-            | Kind::UiBinding
-            | Kind::UiSlot
-            | Kind::Warhead
-            | Kind::Status
-            | Kind::CellField
-            | Kind::TileResource
+        "Pathfinding" | "EntityDefaults" | "ElevationModel" | "FogOfWar" | "Diplomacy"
     )
+}
+pub(crate) fn valid_rule_kind(kind: &str) -> bool {
+    schema::kind(kind).is_some() || kind == "EntityDefaults"
 }
 pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnostic>) {
     let mut errors = Vec::new();
@@ -158,31 +152,16 @@ pub(crate) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     errors.push(error(layer.name, "", line, "invalid section header"));
                     continue;
                 };
-                let Some((kind, name)) = inner.split_once(':').or_else(|| {
-                    matches!(
-                        inner,
-                        "ElevationModel" | "EntityDefaults" | "Pathfinding" | "FogOfWar"
-                    )
-                    .then_some((inner, "Global"))
-                }) else {
+                let Some((kind, name)) = inner
+                    .split_once(':')
+                    .or_else(|| singleton(inner).then_some((inner, "Global")))
+                else {
                     errors.push(error(layer.name, inner, line, "expected Kind:Name"));
                     continue;
                 };
                 let (kind, name) = (kind.trim(), name.trim());
-                if kind == "ElevationModel" && inner != "ElevationModel" {
-                    errors.push(error(layer.name, inner, line, "expected [ElevationModel]"));
-                    continue;
-                }
-                if kind == "EntityDefaults" && inner != "EntityDefaults" {
-                    errors.push(error(layer.name, inner, line, "expected [EntityDefaults]"));
-                    continue;
-                }
-                if kind == "Pathfinding" && inner != "Pathfinding" {
-                    errors.push(error(layer.name, inner, line, "expected [Pathfinding]"));
-                    continue;
-                }
-                if kind == "FogOfWar" && inner != "FogOfWar" {
-                    errors.push(error(layer.name, inner, line, "expected [FogOfWar]"));
+                if singleton(kind) && inner != kind {
+                    errors.push(error(layer.name, inner, line, format!("expected [{kind}]")));
                     continue;
                 }
                 if !is_rule_section_kind(kind) || !crate::named(name) {
@@ -297,7 +276,10 @@ pub(crate) fn compile_layers_with_private_templates(
         let Some(field) = section.fields.remove("@PublicBinding") else {
             continue;
         };
-        if !schema::kind(&section.kind).is_some_and(externally_bindable_kind) {
+        if schema::kind(&section.kind)
+            .and_then(public_bindings::code)
+            .is_none()
+        {
             errors.push(error(
                 &field.location.source,
                 &field.location.section,

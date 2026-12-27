@@ -4,8 +4,10 @@
 //! Strict, bounded parsing for presentation-only INI layouts.
 mod geometry;
 mod images;
+mod rail;
 #[cfg(test)]
 mod tests;
+mod text;
 mod validate;
 mod values;
 mod variants;
@@ -113,10 +115,51 @@ impl CanvasConfig {
         let mut node_locations = Vec::with_capacity(count);
         let mut after_grid_lines = Vec::with_capacity(count);
         let mut selection = None;
+        let mut comms = LocalComms::default();
         let mut edges = 0usize;
         for section in sections {
             let mut fields = section.fields.clone();
             if section.name == "UiLayouts" {
+                let at = section.line;
+                let key = section.name.as_str();
+                comms = LocalComms {
+                    chat: boolean(&mut fields, source, key, "LocalChat", false)?,
+                    beacon_limit: integer(&mut fields, source, key, "BeaconLimit", 0u8)?,
+                    replace_oldest: boolean(
+                        &mut fields,
+                        source,
+                        key,
+                        "ReplaceOldestBeacon",
+                        false,
+                    )?,
+                    beacon: images::image_ref(
+                        &mut fields,
+                        "BeaconImage",
+                        &images_map,
+                        source,
+                        key,
+                    )?,
+                    radar_beacon: images::image_ref(
+                        &mut fields,
+                        "RadarBeaconImage",
+                        &images_map,
+                        source,
+                        key,
+                    )?,
+                };
+                if comms.beacon_limit > 16
+                    || (comms.beacon_limit == 0
+                        && (comms.replace_oldest
+                            || comms.beacon.is_some()
+                            || comms.radar_beacon.is_some()))
+                {
+                    return Err(fail(
+                        source,
+                        key,
+                        at,
+                        "BeaconLimit must be in 1..=16 when beacon options are configured",
+                    ));
+                }
                 let scale_mode = match value(&mut fields, "ScaleMode", "Fit").as_str() {
                     "Integer" => ScaleMode::Integer,
                     "Fit" => ScaleMode::Fit,
@@ -448,6 +491,7 @@ impl CanvasConfig {
             .collect();
         let default_layout = default_layout.map(|(_, name)| name);
         let result = CanvasConfig {
+            comms,
             source: source.to_owned(),
             node_locations,
             nodes,

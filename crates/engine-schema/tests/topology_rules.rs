@@ -32,7 +32,7 @@ fn typed_topology_fields_and_effects_are_preserved() {
             E::EnterContainer(A::Self_, A::Target),
             E::ExitContainer(A::Self_, false),
             E::AttachEntity(A::Child, A::Source),
-            E::DetachEntity(A::Child),
+            E::DetachEntity(A::Child, false),
             E::PlaceBlueprint(A::Self_),
             E::TransformEntity(
                 A::Self_,
@@ -158,5 +158,22 @@ fn transform_offset_is_order_independent_and_survives_rules_pack() {
         let decoded = engine_schema::vrules::read_runtime_rules(&bytes).unwrap();
         assert_eq!(decoded.rules.events[0].effects[0], expected);
         assert_eq!(decoded.rules.events[0].effects[1], E::RecordOwner(A::Self_));
+    }
+}
+
+#[test]
+fn both_exits_accept_only_an_explicit_blocked_stay_policy() {
+    let body = "[Entity:Host]\n[Event:Drop]\nEvent=OnSpawn\nEffect=";
+    for (name, effect) in [
+        ("Eff_DetachEntity", E::DetachEntity(A::Self_, true)),
+        ("Eff_ExitContainer", E::ExitContainer(A::Self_, true)),
+    ] {
+        let rules = compile(&format!("{body}{name}(Self,Blocked=Stay)"))
+            .unwrap()
+            .rules;
+        assert_eq!(rules.events[0].effects, [effect]);
+        for suffix in ["Stay", "Blocked=Ignore", "Blocked=Stay,Blocked=Stay"] {
+            assert!(compile(&format!("{body}{name}(Self,{suffix})")).is_err());
+        }
     }
 }

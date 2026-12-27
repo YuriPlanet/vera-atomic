@@ -23,11 +23,13 @@ use std::{
     path::Path,
 };
 
+mod alamo;
 mod canvas_capture;
 mod canvas_capture_ink;
 mod canvas_world;
 mod classic_canvas_capture;
 mod pack_world;
+mod rail_capture;
 
 fn write_ppm(path: &Path, rgba: &[u8]) {
     let [width, height] = SCREEN;
@@ -56,7 +58,11 @@ fn assert_building_front(
         .frame
         .entities
         .iter()
-        .find(|entity| entity.house == OPPONENT.0 && entity.x >> 32 == 120 && entity.y >> 32 == 91)
+        .find(|entity| {
+            entity.identity.known_house() == Some(OPPONENT.0)
+                && entity.x >> 32 == 120
+                && entity.y >> 32 == 91
+        })
         .unwrap();
     let item = scene
         .instances
@@ -90,7 +96,7 @@ fn assert_retail_aprons(
             .entities
             .iter()
             .find(|entity| {
-                entity.house == PLAYER.0
+                entity.identity.known_house() == Some(PLAYER.0)
                     && entity.template_id == template.0
                     && !entity.blueprint_pending
             })
@@ -590,7 +596,7 @@ fn retail_classic_skirmish_effect_image() {
             .entities
             .iter()
             .find(|building| {
-                building.house == PLAYER.0
+                building.identity.known_house() == Some(PLAYER.0)
                     && building.template_id == template.0
                     && !building.blueprint_pending
             })

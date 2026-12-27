@@ -34,6 +34,7 @@ fn capture(sim: &mut Sim, s: &Symbols, h: HouseId, host: EntityId, x: i32) {
         target: AbilityTarget::Entity(host),
     }])
     .unwrap();
+    wait_for_entry(sim, id);
     assert_eq!(sim.owner(host), Some(h));
 }
 
@@ -46,6 +47,10 @@ fn tech_airport_changes_hands_and_only_last_loss_resets_charge() {
         sim.step(&[spawn(&s, neutral, "NeutralMarker", 2, 2)])
             .unwrap();
         sim.step(&[
+            // Otherwise consuming the last engineer defeats the acquiring
+            // player and immediately returns the passive facility.
+            spawn(&s, PLAYER, "PCV", 35, 30),
+            spawn(&s, enemy, "AMCV", 40, 30),
             spawn(&s, neutral, "CAAIRP", 10, 10),
             spawn(&s, neutral, "CAAIRP", 20, 10),
         ])
@@ -58,8 +63,12 @@ fn tech_airport_changes_hands_and_only_last_loss_resets_charge() {
         assert_eq!(sim.is_blueprint_pending(a), Some(false));
         let stock = "ParaDropStock";
         capture(&mut sim, &s, PLAYER, a, 10);
-        tick(&mut sim, 3596);
+        let start = sim.frame();
         capture(&mut sim, &s, PLAYER, b, 20);
+        // A second facility must neither restart nor accelerate the clock.
+        let elapsed = sim.frame() - start;
+        assert!((4..64).contains(&elapsed));
+        tick(&mut sim, 3599 - elapsed);
         assert_eq!(charge(&sim, &s, PLAYER, stock), 0);
         tick(&mut sim, 1);
         assert_eq!(charge(&sim, &s, PLAYER, stock), 1);
@@ -128,8 +137,11 @@ fn air_support_only_charges_from_placed_facilities_even_without_power() {
         assert_eq!(charge(&sim, &s, PLAYER, stock), 0);
         if side == 0 {
             assert_eq!(sim.container_templates(plane).count(), 8);
+            airdrop::observe_run(&mut sim, plane, 8);
+            tick(&mut sim, 3299);
+        } else {
+            tick(&mut sim, 3599);
         }
-        tick(&mut sim, 3599);
         assert_eq!(charge(&sim, &s, PLAYER, stock), 0);
         assert!(sim.owner(plane).is_none());
         tick(&mut sim, 1);
@@ -167,64 +179,8 @@ fn dispatch_at(sim: &mut Sim, s: &Symbols, caster: EntityId, ability: &str, cell
     .unwrap();
 }
 
-#[test]
-fn tech_flight_uses_the_captor_roster() {
-    for (side, id, member, count) in [
-        (0, "ParaDropSpecial", "GI", 6),
-        (5, "ParaDropSoviet", "E2", 9),
-        (9, "ParaDropYuri", "INIT", 6),
-    ] {
-        for input in inputs() {
-            let (mut sim, s) = match_with_houses(input, side, 0, &[], true);
-            sim.step(&[spawn(&s, HouseId(2), "CAAIRP", 10, 10)])
-                .unwrap();
-            let airport = sim
-                .entities()
-                .find(|&h| sim.template(h) == s.template("CAAIRP"))
-                .unwrap();
-            capture(&mut sim, &s, PLAYER, airport, 10);
-            tick(&mut sim, 3600);
-            assert_eq!(
-                charge(&sim, &s, PLAYER, "ParaDropStock"),
-                1,
-                "side={side} stock"
-            );
-            dispatch(&mut sim, &s, airport, id);
-            assert_eq!(
-                charge(&sim, &s, PLAYER, "ParaDropStock"),
-                0,
-                "{:?}",
-                sim.diagnostics()
-            );
-            let aircraft = unit(&sim, &s, "PDPLANE");
-            assert_eq!(sim.container_templates(aircraft).count(), count);
-            let ids: Vec<_> = sim
-                .entities()
-                .filter(|&h| sim.template(h) == s.template(member))
-                .collect();
-            assert_eq!(ids.len(), count);
-            assert!(ids.iter().all(|&h| sim.spatial_pose(h).is_none()));
-            tick(&mut sim, 300);
-            assert!(
-                ids.iter()
-                    .all(|&h| sim.spatial_pose(h).is_some_and(|pose| pose.z.to_bits() > 0)),
-                "side={side} {:?} {:?}",
-                ids.iter().map(|&e| sim.spatial_pose(e)).collect::<Vec<_>>(),
-                sim.diagnostics()
-            );
-            tick(&mut sim, 600);
-            assert!(sim.owner(aircraft).is_none());
-            assert!(
-                ids.iter().all(|&h| sim
-                    .spatial_pose(h)
-                    .is_some_and(|pose| pose.z.to_bits() == 0)),
-                "side={side} {:?} {:?}",
-                ids.iter().map(|&e| sim.spatial_pose(e)).collect::<Vec<_>>(),
-                sim.diagnostics()
-            );
-        }
-    }
-}
+#[path = "support/airdrop.rs"]
+mod airdrop;
 
 #[test]
 fn installed_source_keeps_its_own_grid_charge_and_pauses_while_offline() {
@@ -566,12 +522,17 @@ fn chrono_preserves_offsets_and_only_moves_available_members_at_confirmation() {
         assert!(sim.cast_sessions(subject).is_empty());
         request(&mut sim, &s, device, "TogglePower");
         assert!(sim.has_tag(ScopeTarget::Entity(device), s.tag("GACSPHOnline").unwrap()));
+        sim.set_presentation_enabled(true);
         dispatch(&mut sim, &s, device, "ChronoSphereSpecial");
         assert_eq!(stock(&sim), 2);
+        assert!(sim.broadcast_activations(HouseId(1)).next().is_none());
         sim.step(&[
             spawn(&s, PLAYER, "GTNK", 28, 22),
             spawn(&s, PLAYER, "HTNK", 29, 22),
             spawn(&s, PLAYER, "E2", 27, 23),
+            spawn(&s, PLAYER, "CLEG", 27, 21),
+            spawn(&s, PLAYER, "CCOMAND", 28, 21),
+            spawn(&s, PLAYER, "CIVAN", 29, 21),
             spawn(&s, PLAYER, "FV", 23, 22),
         ])
         .unwrap();
@@ -596,6 +557,18 @@ fn chrono_preserves_offsets_and_only_moves_available_members_at_confirmation() {
             CellCoord { x: 29, y: 22 }
         );
         assert!(find(&sim, &s, "E2").is_empty());
+        assert!(
+            sim.broadcast_activations(HouseId(1))
+                .eq([s.ability("ChronoSphereSpecial").unwrap()])
+        );
+        for (name, x) in [("CLEG", 21), ("CCOMAND", 22), ("CIVAN", 23)] {
+            let member = unit(&sim, &s, name);
+            assert_eq!(
+                sim.position(member).unwrap().cell_floor(),
+                CellCoord { x, y: 21 },
+                "{name}"
+            );
+        }
     }
 }
 
@@ -741,6 +714,8 @@ fn laboratory_force_shield_observes_centers_relations_and_independent_house_time
     }
 }
 
+#[path = "support/clocks.rs"]
+mod clocks;
 #[path = "support/intelligence.rs"]
 mod intelligence;
 #[path = "support/strategic.rs"]
@@ -754,6 +729,7 @@ fn outpost_needs_capture_and_engages_a_real_enemy() {
         sim.step(&[spawn(&s, neutral, "NeutralMarker", 2, 2)])
             .unwrap();
         sim.step(&[
+            spawn(&s, PLAYER, "AMCV", 36, 30),
             spawn(&s, neutral, "CAOUTP", 10, 10),
             spawn(&s, HouseId(1), "AMCV", 14, 10),
         ])
@@ -764,7 +740,7 @@ fn outpost_needs_capture_and_engages_a_real_enemy() {
             .unwrap();
         let truck = sim
             .entities()
-            .find(|&id| sim.template(id) == s.template("AMCV"))
+            .find(|&id| sim.template(id) == s.template("AMCV") && sim.owner(id) == Some(HouseId(1)))
             .unwrap();
         let hp = sim.health(truck).unwrap().0;
         tick(&mut sim, 80);

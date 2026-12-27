@@ -59,7 +59,10 @@ impl TypedTables {
                     && from.is_none_or(|v| {
                         matches!(
                             v,
-                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                            ActorSelector::Self_
+                                | ActorSelector::Source
+                                | ActorSelector::Target
+                                | ActorSelector::FootprintCenter
                         )
                     })
                     && r <= 64

@@ -86,6 +86,29 @@ impl Sidebar {
         )
     }
 
+    /// The active order nearest completion, independent of carousel scroll and
+    /// the active tab. Multiple panels may observe one manager.
+    #[cfg(feature = "window")]
+    pub(crate) fn panel_progress(&self, panel: UiPanelId, packet: &UiBindingPacket) -> Option<f32> {
+        let index = self.panel_index(panel)?;
+        packet
+            .queues
+            .iter()
+            .flat_map(|queue| &queue.orders)
+            .filter(|order| order.phase != ProductionPhase::Queued)
+            .filter_map(|order| {
+                let ratio = order.progress.and_then(progress)?;
+                self.config
+                    .buttons
+                    .iter()
+                    .any(|btn| {
+                        btn.panel == index && btn.ability().is_some_and(|id| id.0 == order.ability)
+                    })
+                    .then_some(ratio)
+            })
+            .max_by(f32::total_cmp)
+    }
+
     #[cfg(feature = "window")]
     pub(crate) fn panel_has_visible_entries(
         &self,
@@ -131,6 +154,17 @@ impl Sidebar {
     pub fn layout_grid(
         &self,
         packet: &UiBindingPacket,
+        view: &mut GridView<'_>,
+    ) -> Option<SidebarLayout> {
+        self.layout_grid_buttons(packet, None, view)
+    }
+
+    /// Reuse all ordinary eligibility and targeting for a projected ordering
+    /// without copying the packet's selected entities and production queues.
+    pub(crate) fn layout_grid_buttons(
+        &self,
+        packet: &UiBindingPacket,
+        ordered: Option<&[engine_render_proto::ui::Button]>,
         view: &mut GridView<'_>,
     ) -> Option<SidebarLayout> {
         let panel = self.panel_index(view.panel)?;
@@ -199,6 +233,7 @@ impl Sidebar {
         self.draw_grid(
             &mut out,
             packet,
+            ordered,
             panel,
             view.focus.map(|id| Handle(id.to_wire())),
             &slots,
@@ -218,6 +253,7 @@ impl Sidebar {
         &self,
         out: &mut SidebarLayout,
         packet: &UiBindingPacket,
+        ordered: Option<&[engine_render_proto::ui::Button]>,
         panel_index: usize,
         focus: Option<Handle>,
         slots: &[PlacedSlot],
@@ -234,7 +270,7 @@ impl Sidebar {
             focus.and_then(|focus| packet.selected.iter().find(|entity| entity.entity == focus));
         let foreground = [0.92, 0.92, 0.88, 1.0];
         let mut buttons = Vec::new();
-        for observed in &packet.buttons {
+        for observed in ordered.unwrap_or(&packet.buttons) {
             let Some(def) =
                 self.config.buttons.iter().find(|button| {
                     button.panel == panel_index && button.rule_button.0 == observed.id
@@ -246,7 +282,16 @@ impl Sidebar {
             if !self.button_visible(def, observed.value, queue, &self.ready) {
                 continue;
             }
-            buttons.push((def, observed.value, queue));
+            buttons.push((def, observed.value, queue, observed.sort_weight));
+        }
+        if ordered.is_none() && self.config.cameos.by_name {
+            buttons.sort_unstable_by(|a, b| {
+                a.3.cmp(&b.3).then_with(|| {
+                    self.config
+                        .cameos
+                        .compare(a.0, b.0, self.order_side, self.config.price_counter)
+                })
+            });
         }
         let rows = buttons.len().div_ceil(cols);
         out.scroll_max = if visible_rows == 0 {
@@ -259,7 +304,7 @@ impl Sidebar {
             let index = scroll_rows
                 .saturating_mul(cols)
                 .saturating_add(usize::from(slot.index));
-            let Some((def, value, queue)) = buttons.get(index).copied() else {
+            let Some((def, value, queue, _)) = buttons.get(index).copied() else {
                 continue;
             };
             let button_rect = slot.rect;
@@ -511,7 +556,7 @@ impl Sidebar {
                         .then(|| self.cameos.get(file))
                         .flatten()
                 })
-                .or_else(|| def.cameo.as_ref().and_then(|name| self.cameos.get(name)));
+                .or_else(|| def.cameo.as_ref().and_then(|name| self.button_cameo(name)));
             let full_cameo = !background && cameo.is_some();
             if let Some(visible) = if !full_cameo {
                 rect(&mut out.draws, body_bounds, button_rect, color)
@@ -589,11 +634,28 @@ impl Sidebar {
                     } else {
                         status.clone()
                     };
-                let mut details = if full_cameo && let [(_, amount)] = def.costs.as_slice() {
+                let mut details = if self.config.extended_tips {
+                    // Inventory tokens and other internal counters do not have a
+                    // cash price. Only the HUD's declared resources are quoted.
+                    let mut lines = vec![def.label.clone()];
+                    for (counter, _, amount) in &def.costs {
+                        if let Some(resource) =
+                            self.config.resources.iter().find(|r| r.counter == *counter)
+                        {
+                            if self.config.price_counter == Some(*counter) {
+                                lines[0].push_str(&format!(" ${amount}"));
+                            } else {
+                                lines.push(format!("{}: {amount}", resource.label));
+                            }
+                        }
+                    }
+                    lines.extend(def.production_stats.iter().cloned());
+                    lines
+                } else if full_cameo && let [(_, _, amount)] = def.costs.as_slice() {
                     vec![format!("{} ${amount}", def.label)]
                 } else {
                     let mut lines = vec![def.label.clone()];
-                    for (name, amount) in &def.costs {
+                    for (_, name, amount) in &def.costs {
                         lines.push(format!("{name}: {amount}"));
                     }
                     if !full_cameo {
@@ -667,6 +729,16 @@ impl Sidebar {
                     );
                 }
             }
+        }
+    }
+}
+
+impl SidebarLayout {
+    /// Add the same live status that the grid printed on the icon to its tooltip.
+    #[cfg(feature = "window")]
+    pub(crate) fn grid_hint(&mut self, index: usize, hint: String) {
+        if let Some((_, details, _)) = self.details.get_mut(index) {
+            details.push(hint);
         }
     }
 }

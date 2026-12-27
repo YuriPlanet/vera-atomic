@@ -138,7 +138,13 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
             },
             1,
         ),
-        (TopologyOp::Detach { entity: child }, 2),
+        (
+            TopologyOp::Detach {
+                entity: child,
+                stay: false,
+            },
+            2,
+        ),
         (
             TopologyOp::Enter {
                 entity: child,
@@ -176,10 +182,12 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
         sim.commit_relocation(&plan);
     }
     assert_eq!(observed.teleport_seq(ids[1]), Some(4));
+    assert!(observed.teleport_snapshot(child).1);
     assert_eq!(observed.state_hash(), plain.state_hash());
     observed.step(&[]).unwrap();
     plain.step(&[]).unwrap();
     assert_eq!(observed.teleport_seq(ids[1]), Some(4));
+    assert!(!observed.teleport_snapshot(child).1);
     assert_eq!(observed.state_hash(), plain.state_hash());
     let commands = [
         Command::Despawn { entity: ids[1] },
@@ -214,6 +222,7 @@ fn outbox_retains_first_events_and_resets_drop_count_at_frame_boundary() {
         surface_id: 0,
     };
     let event = PresentationEvent::ProjectileArrived {
+        contact_land: None,
         projectile: id,
         template: engine_schema::TemplateId(0),
         pose,

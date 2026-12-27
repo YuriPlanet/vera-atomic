@@ -47,7 +47,7 @@ impl ScenarioPaths {
             p.is_file().then_some(p)
         };
         Ok(Self {
-            map: Some(dir.join("yrsandbox.map")),
+            map: Some(dir.join("scenario.map")),
             scene: Some(dir.join("scene.ini")),
             rules: Some(dir.join("rules.ini")),
             sidebar: optional("sidebar.ini"),

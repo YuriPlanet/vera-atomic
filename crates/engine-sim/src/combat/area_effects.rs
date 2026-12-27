@@ -23,7 +23,9 @@ pub(crate) fn supported(rules: &Rules, area: SearchAreaDef) -> bool {
             engine_schema::AreaShape::Cone { cos_half_angle } => {
                 (0..=1_i64 << 32).contains(&cos_half_angle)
             }
-            engine_schema::AreaShape::Line { half_width } => (0..=MAX_RADIUS).contains(&half_width),
+            engine_schema::AreaShape::Line { half_width, .. } => {
+                (0..=MAX_RADIUS).contains(&half_width)
+            }
             _ => true,
         }
         && (1..=MAX_TARGETS).contains(&area.max_targets)
@@ -33,7 +35,7 @@ pub(crate) fn supported(rules: &Rules, area: SearchAreaDef) -> bool {
         && area
             .target_filter
             .is_none_or(|filter| target_filter::supported(rules, filter))
-        && (area.surface_source != AreaSurfaceSource::Contact
+        && (area.surface_source == AreaSurfaceSource::Fixed
             || (area.surface_id.is_none()
                 && area.layer.is_none_or(|value| value == AreaLayer::Ground)))
         && match (area.sort_mode, area.priority_profile) {
@@ -121,26 +123,31 @@ impl Sim {
         let (origin, pose) = origin_pose;
         let origin = origin.into();
         let geometry = self.area_geometry(origin, pose, event, area)?;
-        let contact_source = area.surface_source == AreaSurfaceSource::Contact;
+        let contact_source = area.surface_source != AreaSurfaceSource::Fixed;
         let contact_domain = if contact_source {
-            let anchor = self.map.as_deref().and_then(|map| {
-                let start = event
-                    .target_surface
-                    .filter(|target| {
-                        pose.layer != Layer::Ground
-                            || (target.node.cell == pose.position.cell_floor()
-                                && target.node.surface.0 == pose.surface_id)
-                    })
-                    .map(|target| target.node)
-                    .or_else(|| {
-                        (pose.layer == Layer::Ground).then(|| SurfaceNode {
-                            surface: SurfaceId(pose.surface_id),
-                            cell: pose.position.cell_floor(),
+            let anchor = if area.surface_source == AreaSurfaceSource::Support {
+                self.support_below(pose, budget)?
+                    .and_then(|(node, _)| Some((self.map.as_deref()?, node)))
+            } else {
+                self.map.as_deref().and_then(|map| {
+                    let start = event
+                        .target_surface
+                        .filter(|target| {
+                            pose.layer != Layer::Ground
+                                || (target.node.cell == pose.position.cell_floor()
+                                    && target.node.surface.0 == pose.surface_id)
                         })
-                    })?;
-                map.surface_cell(start)?;
-                Some((map, start))
-            });
+                        .map(|target| target.node)
+                        .or_else(|| {
+                            (pose.layer == Layer::Ground).then(|| SurfaceNode {
+                                surface: SurfaceId(pose.surface_id),
+                                cell: pose.position.cell_floor(),
+                            })
+                        })?;
+                    map.surface_cell(start)?;
+                    Some((map, start))
+                })
+            };
             match anchor {
                 Some((map, start)) => Some(spatial::local_domain(
                     map,

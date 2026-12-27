@@ -25,6 +25,9 @@ const RING: [(i64, i64); 8] = [
     (-1, 0),
 ];
 
+mod fragments;
+mod rotational;
+
 fn setup() -> (SessionHost, SceneVisuals) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let sources = RuleSources::read(&path.join("rules.ini")).unwrap();
@@ -385,17 +388,10 @@ fn retail_plant_status_sale_and_debris() {
             Some(&host),
         )
         .unwrap();
+        // A notification must not synthesize a second cloud of damaging fragments.
+        assert_eq!(view.debris.count(), 0);
         if age == 0 {
-            assert_eq!(view.debris.count(), 4);
-        }
-        if age == 17 {
-            for a in [0.25, 0.5, 0.75, 1.] {
-                assert!(view.sprites.instances.iter().any(|s| s.opacity == a));
-            }
-        }
-        if age == 63 {
-            assert_eq!(view.debris.count(), 1);
-            assert!(view.sprites.instances.iter().all(|s| s.opacity <= 0.5));
+            assert!(!view.sprites.instances.is_empty());
         }
         if age >= 85 {
             assert_eq!(view.debris.count(), 0);
@@ -403,7 +399,7 @@ fn retail_plant_status_sale_and_debris() {
         }
         if [0, 17, 47, 63].contains(&age) {
             render(
-                &format!("debris-{age}"),
+                &format!("blast-{age}"),
                 &Geometry::empty(&view.sprites),
                 project(15., 15., 0.),
                 384,
@@ -437,12 +433,9 @@ fn flat_map() -> StaticMap {
 #[test]
 #[ignore = "requires local retail assets and GPU"]
 fn retail_voxel_debris_tumbles_then_settles_without_fading_in_air() {
-    let raw = include_str!("../../../scenarios/yr-sandbox/visuals.ini");
-    let text =
-        &raw[raw.find("[Visual:TargetVehicle]").unwrap()..raw.find("[Visual:Infantry]").unwrap()];
-    let compiled = engine_schema::compile_ini("fixture", "[Entity:TargetVehicle]\n").unwrap();
-    let template = compiled.symbols.template("TargetVehicle").unwrap().0;
-    let cfg = VisualConfig::compile("fixture", text, &compiled.rules, &compiled.symbols).unwrap();
+    let session = crate::app::skirmish::pack::feedback_session();
+    let template = session.host.symbols().template("TestArmor").unwrap().0;
+    let cfg = crate::app::skirmish::pack::feedback_visuals(&session.host);
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let source = crate::app::retail::open_visual_sources(&root).unwrap();
     let mut view = SceneVisuals::load(cfg, &source, flat_map().bounds()).unwrap();

@@ -441,8 +441,8 @@ fn schp_elite_air_shot_and_ground_shell_apply_expected_damage() {
     assert!(
         air_damage
             .iter()
-            .any(|(previous, current)| *previous == 125 && *current == 72),
-        "40 SSA with EliteRank x1.35 should deal 53 to GI: {air_damage:?}"
+            .any(|(previous, current)| *previous == 125 && *current == 81),
+        "40 SSA with firepower x1.1 should deal 44 to GI: {air_damage:?}"
     );
 
     sim.step(&[Command::Despawn { entity: near_gi }]).unwrap();
@@ -559,12 +559,30 @@ fn schp_deployed_shell_deals_90_and_repeats_every_100_frames() {
         sim.step(&[]).unwrap();
     }
     let mut damage = damage_events_in_frame(&sim);
-    let mut muzzle_offsets = weapon_muzzle_z_offsets(&sim);
+    let mut shots = Vec::new();
     for _ in 0..220 {
         sim.step(&[]).unwrap();
         launched.extend(launch_frames_in_frame(&sim));
         damage.extend(damage_events_in_frame(&sim));
-        muzzle_offsets.extend(weapon_muzzle_z_offsets(&sim));
+        shots.extend(sim.presentation_events().iter().filter_map(|event| {
+            let PresentationEvent::ProjectileLaunched {
+                template,
+                source,
+                pose,
+                ..
+            } = event
+            else {
+                return None;
+            };
+            if *template != round {
+                return None;
+            }
+            let base = sim.spatial_pose(*source).unwrap();
+            let dx = i128::from(pose.position.x.to_bits() - base.position.x.to_bits());
+            let dy = i128::from(pose.position.y.to_bits() - base.position.y.to_bits());
+            let dz = pose.z.to_bits() - base.z.to_bits();
+            Some((dx, dy, dz))
+        }));
         if launched
             .iter()
             .filter(|(_, template)| *template == round)
@@ -598,10 +616,17 @@ fn schp_deployed_shell_deals_90_and_repeats_every_100_frames() {
         "90 damage SCHOPWH should hit GI for 90: {damage:?}"
     );
     assert_eq!(sim.health(gi), Some((35, 125)));
-    assert!(
-        muzzle_offsets.contains(&(250_i64 << 24)),
-        "deployed 160mm uses Muzzle.FireFLH height 250: {muzzle_offsets:?}"
-    );
+    // Test the spawned shell. The GI's sub-cell offsets the axis slightly.
+    assert_eq!(shots.len(), 2);
+    for (dx, dy, dz) in shots {
+        assert!(dx > 0 && dy.abs() < (10 << 24));
+        let length = (dx * dx + dy * dy).isqrt();
+        assert!(
+            (length - (210 << 24)).abs() < (1 << 24),
+            "muzzle distance {length}"
+        );
+        assert_eq!(dz, 290 << 24);
+    }
 }
 
 #[test]

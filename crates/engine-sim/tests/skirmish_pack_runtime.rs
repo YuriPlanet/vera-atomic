@@ -340,25 +340,44 @@ fn both_sides_deploy_and_produce_from_their_actual_factories() {
             }])
             .unwrap();
         let oil = s.spawn("CAOILD", 1, cell(engineer_cell.x + 2, engineer_cell.y));
-        let before_capture = s.money(0);
+        s.sim.set_presentation_enabled(true);
         s.request(engineer, "CaptureBuilding");
         s.target(engineer, AbilityTarget::Entity(oil));
-        for _ in 0..90 {
-            if !s.sim.is_alive(engineer) {
-                break;
-            }
-            s.sim.step(&[]).unwrap();
-        }
+        assert_eq!(s.sim.owner(oil), Some(HouseId(1)));
+        let before_capture = s.money(0);
+        // The miner continues working while the engineer walks into the building.
+        // Attribute both commits rather than treating all income as a capture.
+        let mut deliveries = 0;
+        let mut payments = Vec::new();
+        let mut advance =
+            |s: &mut Scenario, frames: usize, wait_for_entry: bool, expected: &[i64]| {
+                for _ in 0..frames {
+                    s.sim.step(&[]).unwrap();
+                    for receipt in s.sim.counter_receipts() {
+                        if receipt.house == HouseId(0) && receipt.counter == money {
+                            if receipt.source == worker {
+                                deliveries += receipt.delta;
+                            } else {
+                                assert_eq!(receipt.source, oil);
+                                payments.push(receipt.delta);
+                            }
+                        }
+                    }
+                    assert_eq!(
+                        s.money(0),
+                        before_capture + deliveries + payments.iter().sum::<i64>()
+                    );
+                    if wait_for_entry && !s.sim.is_alive(engineer) {
+                        break;
+                    }
+                }
+                assert_eq!(payments, expected);
+            };
+        advance(&mut s, 90, true, &[1000]);
         assert!(!s.sim.is_alive(engineer));
         assert_eq!(s.sim.owner(oil), Some(HouseId(0)));
-        assert_eq!(s.money(0), before_capture + 1000);
-        for _ in 0..110 {
-            s.sim.step(&[]).unwrap();
-        }
-        assert!(
-            s.money(0) >= before_capture + 1020,
-            "captured oil did not pay periodic income"
-        );
+        advance(&mut s, 110, false, &[1000, 20]);
+        s.sim.set_presentation_enabled(false);
         assert_eq!(s.money(1), 0);
         let factory = s.build(yard, factory, cell(25, 2));
         s.request(factory, &format!("Train{tank}"));

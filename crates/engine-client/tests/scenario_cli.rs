@@ -21,14 +21,15 @@ fn headless_compiles_visual_lighting_and_ignores_map_lighting_text() {
     let map = root.join("test.map");
     let visuals = root.join("visuals.ini");
     let original = fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox/yrsandbox.map"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("scenarios/skirmish-pack/scenario.map"),
     )
     .unwrap();
     assert!(original.contains("Ambient=1.000000"));
     fs::write(&visuals, "[Lighting]\nAmbient=.4\nRed=.8\n").unwrap();
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_vera-headless"))
-            .args(["run", "--scenario", "yr-sandbox", "--map"])
+            .args(["run", "--scenario", "skirmish-pack", "--map"])
             .arg(&map)
             .arg("--visuals")
             .arg(&visuals)
@@ -99,7 +100,7 @@ fn headless_rejects_invalid_presentation_overrides_without_assets() {
     fs::write(&path, "[Invalid]\nBad=Value\n").unwrap();
     for flag in ["--sidebar", "--strings", "--ui-layout"] {
         let output = Command::new(env!("CARGO_BIN_EXE_vera-headless"))
-            .args(["run", "--scenario", "yr-sandbox", "0", flag])
+            .args(["run", "--scenario", "skirmish-pack", "0", flag])
             .arg(&path)
             .output()
             .unwrap();
@@ -116,7 +117,7 @@ fn headless_rejects_invalid_presentation_overrides_without_assets() {
     }
     let replay = path.with_extension("vareplay");
     let recorded = Command::new(env!("CARGO_BIN_EXE_vera-headless"))
-        .args(["record", "--scenario", "yr-sandbox"])
+        .args(["record", "--scenario", "skirmish-pack"])
         .arg(&replay)
         .arg("1")
         .output()
@@ -127,7 +128,7 @@ fn headless_rejects_invalid_presentation_overrides_without_assets() {
         String::from_utf8_lossy(&recorded.stderr)
     );
     let verified = Command::new(env!("CARGO_BIN_EXE_vera-headless"))
-        .args(["verify", "--scenario", "yr-sandbox"])
+        .args(["verify", "--scenario", "skirmish-pack"])
         .arg(&replay)
         .args(["--sidebar"])
         .arg(&path)

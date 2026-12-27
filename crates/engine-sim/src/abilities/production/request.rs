@@ -54,6 +54,9 @@ impl Sim {
         order: AdmissionOrder,
     ) -> Result<(), ProductionDiagnosticKind> {
         use ProductionDiagnosticKind as Denied;
+        if self.orders_blocked(factory) {
+            return Err(Denied::InvalidFactory);
+        }
         let template = self.template_slot(factory).ok_or(Denied::InvalidFactory)?;
         if !self.rules.templates()[template.0 as usize]
             .abilities

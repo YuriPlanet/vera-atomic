@@ -120,8 +120,39 @@ impl Sim {
         }
         body.age = body.age.saturating_add(1);
         let mut vector = VectorState::from_pose(old, body.motion);
-        let destination =
+        let mut destination =
             (waypoints.head < waypoints.len).then(|| waypoints.points[waypoints.head as usize]);
+        if let Some(contact) = waypoints.contact {
+            // The original waypoint stays at the head. Only change this tick's
+            // steering objective, and never consume a waypoint on pursuit.
+            let pursuit = self.pursues_contact(entity);
+            let valid = self.is_alive_slot(contact)
+                && self.force_attack_target(entity).is_none()
+                && match self.combat_move_target_valid(entity, contact, work.0, !pursuit) {
+                    Ok(valid) => valid,
+                    Err(()) => {
+                        *work.1 = true;
+                        return None;
+                    }
+                };
+            if !valid {
+                waypoints.contact = None;
+            } else if pursuit {
+                destination = match self.weapon_contact_pose(old, contact, work.0) {
+                    Ok(Some((_, cell))) => Some(cell),
+                    Ok(None) => {
+                        waypoints.contact = None;
+                        destination
+                    }
+                    Err(()) => {
+                        *work.1 = true;
+                        return None;
+                    }
+                };
+            } else {
+                destination = None;
+            }
+        }
         let goal =
             destination.or_else(|| (motion.circling_radius > 0).then_some(waypoints.holding));
         let mut target = if let Some(pose) = goal.and_then(|cell| self.ground_pose_at_cell(cell)) {
@@ -234,8 +265,8 @@ impl Sim {
             && (profile.response.lookahead.is_some()
                 || profile.response.departure_fraction.is_some())
         {
-            let floor = if let Some(count) = profile.response.lookahead {
-                match self.course_clearance(entity, old, target, count, work.0) {
+            let floor = if let Some(probe) = profile.response.lookahead {
+                match self.course_clearance(entity, old, target, probe, work.0) {
                     Ok(z) => z.max(ground),
                     Err(()) => {
                         *work.1 = true;
@@ -251,10 +282,16 @@ impl Sim {
                 aim.z = vector.position.z;
                 vector.velocity.z = 0;
                 vector.facing.z = 0;
-                if profile.response.departure_fraction.is_some_and(|ratio| {
-                    let clearance = (i128::from(motion.preferred_height) * i128::from(ratio)) >> 32;
-                    i128::from(vector.position.z) - i128::from(floor) < clearance
-                }) {
+                // Only gate takeoff from this support. A ridge or roof in the
+                // preview raises the target altitude without braking a cruise.
+                if vector.velocity.x == 0
+                    && vector.velocity.y == 0
+                    && profile.response.departure_fraction.is_some_and(|ratio| {
+                        let clearance =
+                            (i128::from(motion.preferred_height) * i128::from(ratio)) >> 32;
+                        i128::from(vector.position.z) - i128::from(ground) < clearance
+                    })
+                {
                     target = None;
                     vector.velocity = Vector3::default();
                     params.thrust = 0;
@@ -276,8 +313,8 @@ impl Sim {
             sweep: true,
             spawn: false,
         };
-        if let Some(lease) = body.service {
-            let task = match self.service_task(entity, lease, work.0) {
+        if let Some(binding) = body.service {
+            let task = match self.service_task(entity, binding, work.0) {
                 Ok(task) => task?,
                 Err(()) => {
                     *work.1 = true;
@@ -287,7 +324,7 @@ impl Sim {
             service_guide(
                 &motion.flight,
                 task,
-                lease.host,
+                body.service_lease().map(|l| l.host),
                 body.ground_facing,
                 old.position,
                 control,

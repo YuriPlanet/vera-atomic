@@ -175,6 +175,19 @@ impl Sim {
             });
             return Ok(());
         }
+        if let Effect::SetAppearance(actor, source) = effect {
+            if let Some((target, face)) = self.sample_appearance(event, actor, source, bound_target)
+            {
+                writes.push(PendingWrite {
+                    target: SlotTarget::Entity(target),
+                    op: Write::Appearance(face),
+                    rule,
+                    event,
+                    damage_origin: None,
+                });
+            }
+            return Ok(());
+        }
         if let Effect::LinkEntities(source_actor, child_actor, link) = effect {
             if let (Some(SlotTarget::Entity(source)), Some(SlotTarget::Entity(child))) = (
                 self.actor_target(event, source_actor),

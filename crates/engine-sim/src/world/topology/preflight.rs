@@ -361,7 +361,7 @@ impl Sim {
                     }
                     (Some(pose), Vec::new(), None)
                 }
-                TopologyOp::Exit { .. } | TopologyOp::Detach { .. } => {
+                TopologyOp::Exit { stay, .. } | TopologyOp::Detach { stay, .. } => {
                     let host = match (op, state.parent) {
                         (TopologyOp::Exit { .. }, Some(Parent::Container(host)))
                         | (TopologyOp::Detach { .. }, Some(Parent::Attachment(host))) => host,
@@ -375,7 +375,7 @@ impl Sim {
                         surface_changes,
                     )?
                     else {
-                        if matches!(op, TopologyOp::Exit { stay: true, .. }) {
+                        if stay {
                             continue;
                         }
                         return Err(TopologyPreflightError::Invalid);
@@ -477,7 +477,7 @@ impl Sim {
         work: &mut Work<'_>,
     ) -> Result<bool> {
         let i = entity.slot as usize;
-        let Some((tag, range)) =
+        let Some((filter, range)) =
             self.rules.templates()[self.entities.templates[i].0 as usize].placement
         else {
             return Ok(true);
@@ -485,6 +485,7 @@ impl Sim {
         let Some(&start) = cells.first() else {
             return Ok(false);
         };
+        let filter = &self.rules.filters[filter.0 as usize];
         let (mut lo, mut hi) = (start, start);
         for c in cells {
             lo.x = lo.x.min(c.x);
@@ -501,12 +502,23 @@ impl Sim {
                 }
                 if let Some(host) = self.movement.occupant(CellCoord { x, y })
                     && self.is_alive_slot(host)
-                    && self.entities.owners[host.slot as usize] == self.entities.owners[i]
                     && !self.topology_state(host).blueprint
                     && self.entities.health.get(host.slot).is_none_or(|hp| *hp > 0)
-                    && self.has_tag_slot(SlotTarget::Entity(host), tag)
                 {
-                    return Ok(true);
+                    let available = (*work.remaining).min(MAX_TOPOLOGY_WORK - work.spent);
+                    let mut left = available;
+                    let accepted = self.target_filter(
+                        Some(filter),
+                        crate::Event::pair(entity, self.owner_slot(entity), host),
+                        entity,
+                        host,
+                        None,
+                        &mut left,
+                    );
+                    work.charge(available - left)?;
+                    if accepted.map_err(|_| TopologyPreflightError::Budget)? {
+                        return Ok(true);
+                    }
                 }
             }
         }

@@ -75,6 +75,8 @@ pub enum InputRelation {
     Owned,
     Ally,
     Enemy,
+    /// A visible appearance which does not, by itself, grant an attack cursor.
+    Apparent,
 }
 
 /// Allocation-free capability and hover summary for a single input frame.
@@ -110,6 +112,7 @@ impl InputSummary {
 /// preserve the stable selected-handle order; no rule traversal occurs per entity.
 pub struct InputFrame<'a> {
     frame: &'a RenderFramePacket,
+    sim: &'a engine_sim::Sim,
     observer: HouseId,
     allied: u32,
     house_count: u32,
@@ -202,7 +205,14 @@ impl SessionHost {
         frame: &'a RenderFramePacket,
         observer: HouseId,
     ) -> Option<InputFrame<'a>> {
-        if frame.frame != self.sim.frame() || observer.0 as usize >= self.houses.len() {
+        if frame.observer != Some(observer.0)
+            || frame
+                .fog
+                .as_ref()
+                .is_some_and(|view| view.observer != observer.0)
+            || frame.frame != self.sim.frame()
+            || observer.0 as usize >= self.houses.len()
+        {
             return None;
         }
         let mut allied = 0_u32;
@@ -216,6 +226,7 @@ impl SessionHost {
         }
         Some(InputFrame {
             frame,
+            sim: &self.sim,
             observer,
             allied,
             house_count: self.houses.len() as u32,
@@ -239,7 +250,7 @@ impl InputFrame<'_> {
         entity: &Entity,
         selection: &BTreeSet<Handle>,
     ) -> Option<TemplateCapabilities> {
-        if entity.house != self.observer.0
+        if !entity.identity.controlled_by(self.observer.0)
             || !selection.contains(&entity.handle)
             || EntityId::from_wire(entity.handle.0).is_none()
         {
@@ -278,19 +289,68 @@ impl InputFrame<'_> {
             }
         }
         result.factories_only = result.selected && !non_factory;
+        if result.hovered == Some(InputRelation::Apparent) {
+            result.force_fire = result.armed
+                && hovered
+                    .and_then(|id| EntityId::from_wire(id.0))
+                    .is_some_and(|target| self.local_detectors(selection, target).next().is_some());
+            if result.force_fire {
+                result.hovered = Some(InputRelation::Enemy);
+            }
+        }
         result
     }
 
     fn relation_of(&self, entity: &Entity) -> Option<InputRelation> {
-        if entity.house >= self.house_count {
-            return None;
+        if entity.identity.controlled_by(self.observer.0) {
+            return Some(InputRelation::Owned);
         }
-        if entity.house == self.observer.0 {
-            Some(InputRelation::Owned)
-        } else if self.allied & (1_u32 << entity.house) != 0 {
-            Some(InputRelation::Ally)
+        if let Some(house) = entity.identity.known_house() {
+            if house >= self.house_count {
+                return None;
+            }
+            if self.allied & (1_u32 << house) != 0 {
+                return Some(InputRelation::Ally);
+            }
+        }
+        Some(if entity.identity.manual_attack() {
+            InputRelation::Enemy
         } else {
-            Some(InputRelation::Enemy)
+            InputRelation::Apparent
+        })
+    }
+
+    // A detector carried by a single shooter must never grant the rest of
+    // the selection a firing solution. Use the same bounded order for the
+    // hover preview and the actual command.
+    fn local_detectors<'a>(
+        &'a self,
+        selection: &'a BTreeSet<Handle>,
+        target: EntityId,
+    ) -> impl Iterator<Item = EntityId> + 'a {
+        let mut budget = 65_536;
+        self.frame.entities.iter().filter_map(move |entity| {
+            let shooter = EntityId::from_wire(entity.handle.0)?;
+            (shooter != target
+                && self.selected_template(entity, selection)?.armed
+                && self
+                    .sim
+                    .manual_attack_permitted(self.observer, shooter, target, &mut budget)
+                    == Ok(true))
+            .then_some(shooter)
+        })
+    }
+
+    pub fn attackers(&self, selection: &BTreeSet<Handle>, target: EntityId) -> Vec<EntityId> {
+        match self.relation(Handle(target.to_wire())) {
+            None => Vec::new(),
+            Some(InputRelation::Apparent) => {
+                let mut detected: Vec<_> = self.local_detectors(selection, target).collect();
+                detected.sort_unstable_by_key(|id| id.to_wire());
+                detected.dedup();
+                detected
+            }
+            Some(_) => self.selected(selection, InputCapability::Armed),
         }
     }
 

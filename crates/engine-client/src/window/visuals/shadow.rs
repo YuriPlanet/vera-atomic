@@ -69,6 +69,7 @@ pub(super) fn append(
         pick_through: true,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
     });
     Some(index)
@@ -98,7 +99,7 @@ mod tests {
             layer: Layer::Air,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,
@@ -249,7 +250,7 @@ mod tests {
             layer: Layer::Air,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id,
             blueprint_pending: false,
             health: None,
@@ -274,6 +275,7 @@ mod tests {
                     pick_through: true,
                     band: Default::default(),
                     depth_offset: 0.0,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 }],
             };

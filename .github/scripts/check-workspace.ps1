@@ -92,15 +92,20 @@ foreach ($package in $members) {
 Write-Host 'Workspace members, licenses, and dependency boundaries verified.'
 
 $workspaceRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$rustSources = git -C $workspaceRoot ls-files -- '*.rs'
+$rustSources = git -C $workspaceRoot -c core.quotepath=false ls-files --cached --others --exclude-standard -- '*.rs'
 if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed' }
+# A local rename leaves the old path in the index until the change is staged.
+$removed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+git -C $workspaceRoot -c core.quotepath=false ls-files --deleted -- '*.rs' | ForEach-Object { $null = $removed.Add($_) }
+if ($LASTEXITCODE -ne 0) { throw 'git ls-files --deleted failed' }
 foreach ($path in $rustSources) {
+    if ($removed.Contains($path)) { continue }
     $header = [IO.File]::ReadLines((Join-Path $workspaceRoot $path)) | Select-Object -First 12
     if ($header -cnotcontains '// SPDX-License-Identifier: GPL-3.0-only') {
         throw "Rust source needs a GPL-3.0-only SPDX header: $path"
     }
 }
-Write-Host 'Tracked Rust SPDX headers verified.'
+Write-Host 'Workspace Rust SPDX headers verified.'
 
 $forbiddenSimNames = '\b(String|BTreeMap|BTreeSet|HashMap|HashSet|f32|f64|unsafe|rand|rand_core)\b'
 $forbiddenSimTime = '\bstd\s*::\s*time\b|\buse\s+std\s*::\s*\{[^;]*\btime\b[^;]*\}'

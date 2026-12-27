@@ -50,7 +50,10 @@ mod batch;
 mod canvas;
 mod casters;
 mod production_visibility;
+mod rail;
+mod resource_readouts;
 mod secret_lab_visibility;
+mod selection;
 mod targeting;
 
 #[test]
@@ -141,6 +144,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         cache: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
+        rail: Default::default(),
         presented_panels: None,
     };
     let entity = host

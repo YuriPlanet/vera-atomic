@@ -159,7 +159,7 @@ pub(super) fn approach(
 pub(super) fn service_guide(
     policy: &engine_schema::FlightPolicy,
     task: super::service::ServiceTask,
-    host: SlotHandle,
+    host: Option<SlotHandle>,
     ground_facing: u16,
     current: Position,
     mut control: VectorControl,
@@ -171,7 +171,12 @@ pub(super) fn service_guide(
         vector_motion::facing_vector(ground_facing)
     };
     control.vector.facing = heading;
-    control.ignore = Some(host);
+    // An unassigned flyer with no strike order keeps its ordinary flight
+    // controller, including player waypoints, orbit and edge avoidance.
+    if host.is_none() && matches!(task, ServiceTask::Active { aim: None }) {
+        return Some(control);
+    }
+    control.ignore = host;
     let mut aim = None;
     let mut landing = None;
     let destination = match task {

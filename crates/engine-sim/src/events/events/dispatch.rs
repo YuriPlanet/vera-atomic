@@ -360,6 +360,9 @@ impl Sim {
             })();
             self.save_write_budget(budget);
             let result = collected.and_then(|()| {
+                if event.bucket == Some(Bucket::Damage(Phase::Death)) && self.has_owner_links() {
+                    self.expire_owner_source(event, &mut writes.pending);
+                }
                 self.commit_bucket::<TRACE>(
                     self.event_context(event),
                     &mut writes,

@@ -122,27 +122,4 @@ impl Sim {
             }),
         }
     }
-
-    fn force_target_valid(
-        &self,
-        entity: SlotHandle,
-        target: crate::weapons::ForceTarget,
-        budget: &mut usize,
-        require_range: bool,
-    ) -> Result<bool, ()> {
-        match target {
-            crate::weapons::ForceTarget::Entity(target) => {
-                self.force_attack_entity_valid(entity, target, budget, require_range)
-            }
-            crate::weapons::ForceTarget::HostileEntity(target) => {
-                self.combat_move_target_valid(entity, target, budget, require_range)
-            }
-            crate::weapons::ForceTarget::Cell(cell) => {
-                self.force_attack_cell_valid(entity, cell, budget, require_range)
-            }
-            crate::weapons::ForceTarget::Surface(target) => {
-                self.force_attack_surface_valid(entity, target, budget, require_range)
-            }
-        }
-    }
 }

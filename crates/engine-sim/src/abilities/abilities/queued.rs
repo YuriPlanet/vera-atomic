@@ -49,6 +49,13 @@ impl Sim {
         if queue.factory.is_some() {
             queue.factory = Some(caster);
         }
+        if matches!(
+            record.trigger,
+            crate::operation_store::TriggerContext::Enqueue
+        ) && let Some(watches) = &mut self.watches
+        {
+            watches.receipts.executor(operation, caster);
+        }
         use crate::operation_store::QueuePhase;
         // Charge and billing have finished. The same cast owns the exit,
         // including any later retries if every legal cell remains occupied.
@@ -110,6 +117,9 @@ impl Sim {
         let queued = self.operation_store.record(operation).queue;
         if success && let Some(observations) = &mut self.presentation {
             observations.transition(operation, crate::OperationPhase::Completed);
+        }
+        if success && let Some(actor) = caster.entity() {
+            self.settle_visit(actor, operation, true);
         }
         self.remove_cast(operation, refund && !success);
         if let Some(queued) = queued {

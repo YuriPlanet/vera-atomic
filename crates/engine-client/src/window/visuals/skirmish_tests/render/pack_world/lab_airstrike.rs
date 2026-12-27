@@ -4,6 +4,8 @@
 //! J39 real-retail-map offscreen frame sequences for secret lab authorization and
 //! BORIS airstrike. Saved only when VERA_TEST_ARTIFACT_DIR points to a local folder.
 
+mod markers;
+
 use super::beams::{place, spawn};
 use super::*;
 
@@ -199,6 +201,18 @@ fn retail_boris_airstrike_sortie_frames() {
         w.host.step(&[]).unwrap();
     }
     let boris = spawn(&mut w, "BORIS", OPPONENT, [10, 5]);
+    let aim = AbilityTarget::Entity(target);
+    let (preview, _) = w
+        .host
+        .sim()
+        .preview_order_weapon(OPPONENT, boris, aim, true)
+        .unwrap();
+    assert_eq!(Some(preview), w.host.symbols().ability("MarkSite"));
+    let cfg = w.visuals.config().unwrap();
+    assert_eq!(
+        cfg.cursors.clips[&cfg.ability_cursor(preview).unwrap()].start,
+        480
+    );
     focus(&mut w, target);
     // Include the approach above the target as well as the ground impact.
     w.camera.size = [720., 480.];

@@ -86,7 +86,7 @@ pub(super) fn status(
         },
     )
 }
-fn counter(
+pub(super) fn counter(
     name: &str,
     optional: bool,
     symbols: &Symbols,
@@ -244,7 +244,22 @@ pub(super) fn parse(
                     }
                 }),
             };
+            let progress_image =
+                images::image_ref(fields, "ProgressImageRef", images_map, source, section)?
+                    .map(Box::new);
+            if progress_image.is_some()
+                && !matches!(action, Action::CommandAction(_) | Action::SwitchPanel(_))
+            {
+                return Err(fail(
+                    source,
+                    section,
+                    at,
+                    "ProgressImageRef requires a panel selector",
+                ));
+            }
             Widget::Button(Button {
+                progress_image,
+                multiplayer_only: boolean(fields, source, section, "MultiplayerOnly", false)?,
                 dispatch_count,
                 action,
                 image,
@@ -290,7 +305,7 @@ pub(super) fn parse(
                     "invalid SlotGrid geometry or capacity",
                 ));
             }
-            Widget::SlotGrid(Box::new(SlotGrid {
+            let mut grid = SlotGrid {
                 panel,
                 origin,
                 cell_size,
@@ -317,80 +332,12 @@ pub(super) fn parse(
                 )?,
                 hold_badge: images::image_ref(fields, "HoldBadge", images_map, source, section)?,
                 row_chrome: images::image_ref(fields, "RowChrome", images_map, source, section)?,
-            }))
+                rail: None,
+            };
+            grid.rail = super::rail::parse(fields, images_map, symbols, location, &grid)?;
+            Widget::SlotGrid(Box::new(grid))
         }
-        "CounterText" => {
-            let (line, raw) = needed(fields, source, section, at, "Value")?;
-            let text_value = if raw == "MatchTime" {
-                TextValue::MatchTime
-            } else {
-                let name = raw
-                    .strip_prefix("Counter(")
-                    .and_then(|s| s.strip_suffix(')'))
-                    .unwrap_or(&raw);
-                TextValue::Counter(counter(name, optional, symbols, source, section, line)?)
-            };
-            let align = match value(fields, "Align", "Left").as_str() {
-                "Left" => TextAlign::Left,
-                "Center" => TextAlign::Center,
-                "Right" => TextAlign::Right,
-                _ => return Err(fail(source, section, at, "invalid Align")),
-            };
-            let format = value(fields, "Format", "{value}");
-            if format.len() > 256 || !format.contains("{value}") {
-                return Err(fail(source, section, at, "Format must contain {value}"));
-            }
-            let compare = field(fields, "Compare")
-                .map(|(line, raw)| {
-                    let name = raw
-                        .strip_prefix("Counter(")
-                        .and_then(|s| s.strip_suffix(')'))
-                        .unwrap_or(&raw);
-                    counter(name, optional, symbols, source, section, line)
-                })
-                .transpose()?;
-            if format.contains("{other}") && compare.is_none() {
-                return Err(fail(source, section, at, "Format {other} requires Compare"));
-            }
-            let color = field(fields, "Color")
-                .map(|(line, raw)| tuple(&raw, source, section, line, "Color"))
-                .transpose()?;
-            let below_color = field(fields, "BelowColor")
-                .map(|(line, raw)| tuple(&raw, source, section, line, "BelowColor"))
-                .transpose()?;
-            if below_color.is_some()
-                && (compare.is_none() || !matches!(text_value, TextValue::Counter(_)))
-            {
-                return Err(fail(
-                    source,
-                    section,
-                    at,
-                    "BelowColor requires two counters",
-                ));
-            }
-            let scale_percent = integer(fields, source, section, "TextScale", 100u16)?;
-            if !(25..=400).contains(&scale_percent) {
-                return Err(fail(source, section, at, "TextScale must be 25..=400"));
-            }
-            let valign = match value(fields, "VAlign", "Top").as_str() {
-                "Top" => TextVAlign::Top,
-                "Center" => TextVAlign::Center,
-                "Bottom" => TextVAlign::Bottom,
-                _ => return Err(fail(source, section, at, "invalid VAlign")),
-            };
-            Widget::CounterText(CounterText {
-                ticker: matches!(text_value, TextValue::Counter(_))
-                    && boolean(fields, source, section, "CreditTicker", false)?,
-                value: text_value,
-                compare,
-                align,
-                format,
-                color,
-                below_color,
-                scale_percent,
-                valign,
-            })
-        }
+        "CounterText" => super::text::parse(fields, symbols, optional, location)?,
         "CounterBar" => {
             let supply = field(fields, "Supply");
             let demand = field(fields, "Demand");

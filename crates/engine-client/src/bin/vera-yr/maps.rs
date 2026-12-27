@@ -274,7 +274,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     }
     let mut assets = retail::open_visual_sources(&root)?;
     if let Some(dir) = &pack {
-        assets.mount_pack(dir)?;
+        assets.mount_map_assets(dir)?;
     }
     let registry = Default::default();
     let converter = Converter {

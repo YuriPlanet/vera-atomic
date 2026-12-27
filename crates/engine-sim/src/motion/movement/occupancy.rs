@@ -215,6 +215,9 @@ pub(super) struct Occupancy {
     map: Option<std::sync::Arc<StaticMap>>,
     owners: Vec<Option<SlotHandle>>,
     shared: DenseSparseSet<SharedCell>,
+    // Only walkable foundation cells need a separate owner. A mobile lease
+    // can come and go there without erasing the static footprint index.
+    passages: DenseSparseSet<SlotHandle>,
     footprint_words: Vec<u64>,
     footprint_count: usize,
     /// Stationary ground occupants used by the rebuildable zone index.
@@ -232,6 +235,7 @@ impl Occupancy {
             shared: DenseSparseSet::default(),
             footprint_words: vec![0; bounds.map_or(0, |b| b.len().div_ceil(64))],
             footprint_count: 0,
+            passages: DenseSparseSet::default(),
             structural_words: vec![0; bounds.map_or(0, |b| b.len().div_ceil(64))],
             structural_count: 0,
         }
@@ -240,6 +244,10 @@ impl Occupancy {
         self.bounds
             .and_then(|b| b.index(cell))
             .and_then(|i| self.owners[i.as_usize()])
+    }
+    pub(super) fn passage(&self, cell: CellCoord) -> Option<SlotHandle> {
+        let index = self.bounds?.index(cell)?.as_usize();
+        self.passages.get(index as u32).copied()
     }
     pub(super) fn snapshot(&self, cell: CellCoord) -> CellSnapshot {
         self.snapshot_node(engine_map::SurfaceNode {
@@ -449,7 +457,7 @@ impl Occupancy {
 
     #[inline]
     pub(super) fn is_footprint_node(&self, node: SurfaceNode) -> bool {
-        node.surface.0 == 0 && self.is_footprint(node.cell)
+        node.surface.0 == 0 && self.is_footprint(node.cell) && self.passage(node.cell).is_none()
     }
     pub(super) fn is_structural(&self, cell: CellCoord) -> bool {
         self.bounds
@@ -500,9 +508,13 @@ impl Occupancy {
         );
         self.owners[index] = Some(entity);
     }
-    pub(super) fn mark_footprint(&mut self, cell: CellCoord, entity: SlotHandle) {
+    pub(super) fn mark_footprint(&mut self, cell: CellCoord, entity: SlotHandle, passable: bool) {
         let index = self.index(cell);
-        assert_eq!(self.owners[index], Some(entity), "footprint owner mismatch");
+        if passable {
+            self.passages.insert(index as u32, entity);
+        } else {
+            assert_eq!(self.owners[index], Some(entity), "footprint owner mismatch");
+        }
         let bit = 1_u64 << (index % 64);
         assert_eq!(
             self.footprint_words[index / 64] & bit,
@@ -521,6 +533,22 @@ impl Occupancy {
             self.structural_words[index / 64] &= !bit;
             self.structural_count -= 1;
         }
+        if self.footprint_words[index / 64] & bit != 0 && self.passages.get(index as u32).is_none()
+        {
+            self.clear_footprint(index);
+        }
+    }
+    pub(super) fn release_passage(&mut self, cell: CellCoord, entity: SlotHandle) -> bool {
+        let index = self.index(cell);
+        if self.passages.get(index as u32) != Some(&entity) {
+            return false;
+        }
+        self.passages.remove(index as u32);
+        self.clear_footprint(index);
+        true
+    }
+    fn clear_footprint(&mut self, index: usize) {
+        let bit = 1_u64 << (index % 64);
         if self.footprint_words[index / 64] & bit != 0 {
             self.footprint_words[index / 64] &= !bit;
             self.footprint_count -= 1;
@@ -562,8 +590,12 @@ impl Occupancy {
                     let index = word * 64 + bits.trailing_zeros() as usize;
                     bits &= bits - 1;
                     let x = i64::from(bounds.min().x) + (index % bounds.width()) as i64;
-                    let entity =
-                        self.owners[index].expect("occupancy bit and owner stay synchronized");
+                    let entity = self
+                        .passages
+                        .get(index as u32)
+                        .copied()
+                        .or(self.owners[index])
+                        .expect("occupancy bit and owner stay synchronized");
                     visit(CellCoord { x: x as i32, y }, entity, budget)?;
                 }
             }

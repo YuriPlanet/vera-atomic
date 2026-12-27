@@ -139,14 +139,12 @@ impl Sim {
                 Relation::Enemy
             }
         };
-        let default_relation = if relation == Relation::Ally
+        let default_relation = if relation != Relation::Self_
             && default_relation == Some(Relation::Enemy)
             && filter.is_some_and(|f| f.allow_relation.is_empty())
-            && source
-                .entity()
-                .is_some_and(|actor| self.acquires_allies(actor))
+            && let Some(actor) = source.entity()
         {
-            None
+            self.automatic_relation(actor)
         } else {
             default_relation
         };
@@ -165,15 +163,39 @@ impl Sim {
         let Some(filter) = filter else {
             return Ok(true);
         };
+        if !Self::eligibility(
+            filter,
+            Some(relation),
+            default_relation,
+            budget,
+            |tag, _| Ok(self.has_tag_slot(SlotTarget::Entity(target), tag)),
+        )? {
+            return Ok(false);
+        }
+        for &condition in &filter.conditions {
+            if !self.target_condition(event, condition, budget)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn eligibility(
+        filter: &FilterDef,
+        relation: Option<Relation>,
+        default_relation: Option<Relation>,
+        budget: &mut usize,
+        has_tag: impl Fn(TagId, &mut usize) -> Result<bool, ()>,
+    ) -> Result<bool, ()> {
         if filter.allow_relation.is_empty() {
-            if default_relation.is_some_and(|expected| relation != expected) {
+            if default_relation.is_some_and(|expected| relation != Some(expected)) {
                 return Ok(false);
             }
         } else {
             let mut found = false;
             for &allowed in &filter.allow_relation {
                 spend(budget)?;
-                if allowed == relation {
+                if Some(allowed) == relation {
                     found = true;
                     break;
                 }
@@ -184,21 +206,48 @@ impl Sim {
         }
         for &tag in &filter.require_tags {
             spend(budget)?;
-            if !self.has_tag_slot(SlotTarget::Entity(target), tag) {
+            if !has_tag(tag, budget)? {
                 return Ok(false);
             }
         }
         for &tag in &filter.forbid_tags {
             spend(budget)?;
-            if self.has_tag_slot(SlotTarget::Entity(target), tag) {
-                return Ok(false);
-            }
-        }
-        for &condition in &filter.conditions {
-            if !self.target_condition(event, condition, budget)? {
+            if has_tag(tag, budget)? {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// A context action must never turn a hidden tag, owner or conditional
+    /// modifier into a probe. Only the uniform's static traits are public.
+    pub(crate) fn apparent_filter_matches(
+        &self,
+        observer: HouseId,
+        face: ObservedIdentity,
+        filter: &FilterDef,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        if !filter.conditions.is_empty() {
+            return Ok(false);
+        }
+        let relation = face.owner.map(|owner| {
+            if self.house_setup[observer.0 as usize].alliance
+                == self.house_setup[owner.0 as usize].alliance
+            {
+                Relation::Ally
+            } else {
+                Relation::Enemy
+            }
+        });
+        Self::eligibility(filter, relation, None, budget, |tag, budget| {
+            for &candidate in &self.rules.templates()[face.template.0 as usize].tags {
+                spend(budget)?;
+                if candidate == tag {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
     }
 }

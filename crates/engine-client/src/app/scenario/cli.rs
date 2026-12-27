@@ -55,6 +55,11 @@ pub(crate) fn run(
     }
     let name = name.ok_or_else(|| io::Error::other("missing --scenario"))?;
     let mut paths = ScenarioPaths::resolve(std::path::Path::new(&name))?;
+    let scenario_root = paths
+        .scene
+        .as_deref()
+        .and_then(|p| p.parent())
+        .map(PathBuf::from);
     for (key, path) in overrides {
         let target = match key.as_str() {
             "--map" => &mut paths.map,
@@ -100,7 +105,7 @@ pub(crate) fn run(
     }
     let map_path = paths.map.as_deref().ok_or("missing map")?;
     if operation == RunMode::Verify {
-        use crate::app::session::compile_demo_rules;
+        use crate::app::session::compile_scenario_rules;
         let replay = Replay::read_file(output.expect("verify path"))?;
         let map = scenario_map::load_scenario_map_for_replay(
             map_path,
@@ -109,7 +114,7 @@ pub(crate) fn run(
             rules.as_ref(),
             replay.map_fingerprint(),
         )?;
-        let compiled = compile_demo_rules(rules.as_ref())?;
+        let compiled = compile_scenario_rules(rules.as_ref())?;
         let hashes = replay
             .verify_on_map(compiled.rules, std::sync::Arc::new(map.map))
             .map_err(|e| io::Error::other(format!("{e:?}")))?;
@@ -121,12 +126,15 @@ pub(crate) fn run(
         return Ok(());
     }
     let (map, art) = if let Some(root) = assets.as_deref() {
-        let (map, art) = scenario_map::load_scenario_map_with_art_for_rules(
+        let (map, mut art) = scenario_map::load_scenario_map_with_art_for_rules(
             map_path,
             root,
             &scene,
             rules.as_ref(),
         )?;
+        if let Some(root) = scenario_root.as_deref() {
+            art.mount_pack(root)?;
+        }
         (map, Some(art))
     } else {
         (
@@ -167,17 +175,12 @@ pub(crate) fn run(
     if let Some(path) = paths.audio.as_deref() {
         use crate::presentation::audio::AudioConfig;
         let text = crate::ini::read_bundle(path, AudioConfig::MAX_BYTES)?;
-        let config = AudioConfig::compile(&path.to_string_lossy(), &text, session.host.symbols())?;
-        for counter in [config.power_counter(), config.power_demand_counter()]
-            .into_iter()
-            .flatten()
-        {
-            if session.host.rules().counters()[counter as usize].scope
-                != engine_schema::Scope::House
-            {
-                return Err(io::Error::other("audio power counters require House scope").into());
-            }
-        }
+        AudioConfig::compile_bound(
+            &path.to_string_lossy(),
+            &text,
+            session.host.symbols(),
+            session.host.rules(),
+        )?;
     }
     validate_presentation(&paths, &session, art.as_ref())?;
     if let Some(path) = output {
@@ -262,8 +265,7 @@ fn validate_presentation(
             &text,
             session.host.symbols(),
         )?;
-        let panels = sidebar.as_ref().map(|sidebar| sidebar.panel_info());
-        canvas.validate_context(session.host.rules(), panels.as_deref())?;
+        canvas.validate_sidebar(session.host.rules(), sidebar.as_ref())?;
     }
     Ok(())
 }

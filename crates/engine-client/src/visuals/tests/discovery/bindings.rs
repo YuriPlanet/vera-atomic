@@ -11,6 +11,7 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
     for part in config.animations.fragments.choices.iter().flatten() {
         if let FragmentImage::Voxel {
             voxel: voxel @ FragmentVoxel::Asset(id),
+            spin_scale,
             ..
         } = part.image
         {
@@ -28,15 +29,21 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
                 "{theater} invisible fragment"
             );
             match config.resource_art[id].image.as_str() {
-                "tire.vxl" => tires += 1,
-                image => hulls.push(image),
+                "tire.vxl" => {
+                    assert_eq!(spin_scale, 1.0);
+                    tires += 1;
+                }
+                image => {
+                    assert_eq!(spin_scale, if image == "spyp.vxl" { 0.3 } else { 0.2 });
+                    hulls.push(image);
+                }
             }
         }
     }
     hulls.sort_unstable();
     assert_eq!(hulls, ["pdplane.vxl", "spyp.vxl"]);
     assert_eq!(
-        tires, 4,
+        tires, 6,
         "{theater} must load each independent wheel binding"
     );
 }
@@ -59,15 +66,31 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     .unwrap();
     let id = |name: &str| c.symbols.template(name).unwrap().0;
     for i in 0..c.rules.entities.len() as u32 {
+        assert_ne!(
+            cfg.definition(i).is_some(),
+            cfg.hidden_body[i as usize],
+            "template {i}"
+        );
         assert_eq!(
             cfg.definition(i).is_some(),
             ![
                 "SupplySeed",
+                "SporeSeed",
+                "ASWBombLoss",
+                "HornetBombLoss",
+                "MaverickLoss",
+                "Maverick2Loss",
+                "ParaDropLoss",
+                "AirshipLoss",
+                "PlaneLoss",
+                "RotorLoss",
+                "DiscLoss",
                 "NeutralMarker",
                 "SectionAnchor",
                 "StormOrigin",
                 "NukeBurst",
                 "NuclearFlash",
+                "SurveySnapshot",
                 "NukeTargetSiren"
             ]
             .map(id)
@@ -109,7 +132,20 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
                 "{name}"
             );
         }
-        for name in ["MaverickRound", "Maverick2Round", "MigRound"] {
+        for name in [
+            "MaverickRound",
+            "Maverick2Round",
+            "MigRound",
+            "ASWBombLoss",
+            "HornetBombLoss",
+            "MaverickLoss",
+            "Maverick2Loss",
+            "ParaDropLoss",
+            "AirshipLoss",
+            "PlaneLoss",
+            "RotorLoss",
+            "DiscLoss",
+        ] {
             let key = (Trigger::ProjectileArrived, id(name));
             assert_eq!(cfg.animations.by_key[&key].len(), 1);
         }

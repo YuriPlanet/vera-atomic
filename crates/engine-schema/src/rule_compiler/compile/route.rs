@@ -6,7 +6,7 @@
 use super::super::error;
 use super::super::parse::Reader;
 use super::super::typed::{
-    DepotSelector, DockDef, RouteCycleDef, RouteCycleSource, TileResourceId,
+    DepotSelector, DockDef, RouteCycleDef, RouteCycleSource, RouteStarts, TileResourceId,
 };
 use crate::CounterId;
 
@@ -22,12 +22,11 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
     let depot = DepotSelector {
         filter: reader.required("RouteCycle.DepotFilter")?,
         link: reader.optional("RouteCycle.DepotLink"),
-        sortie_radius: reader.optional("RouteCycle.SortieRadius"),
+        return_empty: reader.optional("RouteCycle.ReturnEmpty").unwrap_or(false),
         recall_tag: reader.optional("RouteCycle.RecallTag"),
     };
     let signal = reader.required("RouteCycle.Signal");
     let period = reader.required("RouteCycle.Period").unwrap_or(0u64);
-    let auto_start = reader.optional("RouteCycle.AutoStart").unwrap_or(false);
     let source = match (resources, source_filter, source_signal) {
         (Some(resources), None, None)
             if !resources.is_empty() && resources.len() == counters.len() =>
@@ -59,7 +58,16 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
         depot,
         signal,
         period,
-        auto_start,
+        starts: RouteStarts {
+            on_spawn: reader.optional("RouteCycle.AutoStart").unwrap_or(false),
+            rescan_after_unload: reader
+                .optional("RouteCycle.RescanAfterUnload")
+                .unwrap_or(false),
+            search_radius: reader.optional("RouteCycle.SearchRadius"),
+            on_idle_guard: reader
+                .optional("RouteCycle.ResumeOnIdleGuard")
+                .unwrap_or(false),
+        },
         dock: offset.map(|offset| DockDef { offset, reverse }),
         load_ticks: reader.optional("RouteCycle.LoadTicks").unwrap_or(0),
         unload_ticks: reader.optional("RouteCycle.UnloadTicks").unwrap_or(0),
@@ -69,10 +77,12 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> Option<RouteCycleDef> {
         transfer_range: reader.optional("RouteCycle.TransferRange").unwrap_or(0),
         mix_resources: reader.optional("RouteCycle.MixResources").unwrap_or(false),
     };
-    if !cycle.valid_service() {
+    if let Err(message) = cycle.validate_service() {
         reader.errors.push(error(
-            &s.location.source, &s.location.section, s.location.line,
-            "RouteCycle service requires Resources, DockOffset axes in -64..=64, ReverseApproach a nonzero neighbor offset, a positive SharedCapacity if specified, and RecallTag requires a positive SortieRadius with DepotLink",
+            &s.location.source,
+            &s.location.section,
+            s.location.line,
+            message,
         ));
     }
     Some(cycle)

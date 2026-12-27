@@ -30,7 +30,7 @@ pub(crate) use retail_scene::RetailPlan;
 mod scenario;
 pub use commands::Order;
 use map::{center_coordinate, layout};
-pub use scenario::{RuleLayerFile, compile_demo_rules};
+pub use scenario::{RuleLayerFile, compile_scenario_rules};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DemoProgress {
@@ -55,14 +55,6 @@ impl ScenarioSession {
     pub fn step(&mut self, order: Option<Order>) -> Result<(), Box<dyn Error>> {
         self.host
             .step(order.map(Order::command).transpose()?.as_slice())
-    }
-
-    pub fn order_rejected(&self) -> bool {
-        self.host
-            .sim()
-            .movement_diagnostics()
-            .iter()
-            .any(|item| item.kind.is_order_rejection())
     }
 
     pub fn waypoints(&self) -> [(i32, i32); 3] {

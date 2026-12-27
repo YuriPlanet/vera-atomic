@@ -17,11 +17,23 @@ enum Role {
 fn role(name: &str, position: usize) -> Role {
     use Role::{DamageOption as D, Expression as E, Literal as L, Reference as R, ValueInput as V};
     match (name, position) {
-        ("Cond_HitBy", 0) | ("PublicTimer", 0 | 1) => R,
+        ("Cond_HitBy" | "Cond_OwnerHasEntityWithTag" | "OwnedCount", 0)
+        | ("PublicTimer", 0 | 2 | 3) => R,
+        ("PublicTimer", 1) => L,
+        ("Cond_ValueLT" | "Cond_ValueGT" | "Cond_ValueGTE", 0 | 1)
+        | ("Eff_AddCounter" | "Eff_SetCounter", 2) => V,
         ("Cond_OnLand", _) => L,
         ("Cond_ContentTag", 0 | 1) => L,
         ("Cond_ContentTag", 2) => R,
-        ("OnCustomSignal" | "EntityCounter", 0) => R,
+        (
+            "OnCustomSignal" | "OnCounterChanged" | "OnHouseTagChanged" | "OnStatusExpired"
+            | "OnReceipt" | "OnSustain" | "EntityCounter",
+            0,
+        ) => R,
+        ("OnReceipt" | "OnHouseTagChanged", 1) => L,
+        ("Eff_VisitOwned", 1 | 2) => R,
+        ("Eff_EnqueueAbility" | "Cond_TriggeredTimesGTE", 1) => R,
+        ("Eff_VisitOwned" | "Eff_EnqueueAbility" | "Cond_TriggeredTimesGTE", 0) => L,
         (
             "Counter"
             | "Eff_AddCounter"
@@ -61,6 +73,7 @@ fn role(name: &str, position: usize) -> Role {
 }
 
 pub(super) fn expression(
+    key: &str,
     value: &str,
     names: &[(String, u32, Vec<String>)],
 ) -> Result<Vec<Part>, &'static str> {
@@ -70,7 +83,18 @@ pub(super) fn expression(
         if index != 0 {
             output.push(Part::Text(",".into()));
         }
-        output.extend(item_parts(item, names, Role::Expression, 0)?);
+        // A bare Condition/Effect item names a definition. An Event item
+        // names an operation, whose arguments may in turn carry private IDs.
+        let role = match key {
+            "Event" => Role::Literal,
+            "Condition" | "Effect" | "Effects" | "Op"
+                if !matches!(*item, "Cond_Always" | "Eff_PreventDeath") =>
+            {
+                Role::Reference
+            }
+            _ => Role::Expression,
+        };
+        output.extend(item_parts(item, names, role, 0)?);
     }
     Ok(output)
 }

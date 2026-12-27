@@ -87,7 +87,8 @@ pub(super) fn load(
         if bytes > assets.limits.max_cached_bytes - used_bytes {
             continue;
         }
-        let Some(frame) = canvas(shape, &assets.palettes[palette], index, pixels) else {
+        let Some(frame) = canvas(shape, &assets.palettes[palette], index, pixels, art.opacity)
+        else {
             continue;
         };
         used_bytes += bytes;
@@ -115,7 +116,13 @@ fn canvas_size(shape: &ShpFile, max_pixels: usize) -> Option<(usize, usize)> {
     Some((pixels, pixels.checked_mul(8)?))
 }
 
-fn canvas(shape: &ShpFile, palette: &Palette, index: u16, pixels: usize) -> Option<SpriteFrame> {
+fn canvas(
+    shape: &ShpFile,
+    palette: &Palette,
+    index: u16,
+    pixels: usize,
+    opacity: u8,
+) -> Option<SpriteFrame> {
     let frame = shape.frames.get(usize::from(index))?;
     let (fw, fh) = (
         usize::from(frame.frame_width),
@@ -135,7 +142,7 @@ fn canvas(shape: &ShpFile, palette: &Palette, index: u16, pixels: usize) -> Opti
             }
             let color = palette.color(color_index);
             let target = ((fy + y) * width + fx + x) * 4;
-            rgba[target..target + 4].copy_from_slice(&[color.r, color.g, color.b, 255]);
+            rgba[target..target + 4].copy_from_slice(&[color.r, color.g, color.b, opacity]);
         }
     }
     if !rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {

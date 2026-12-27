@@ -183,6 +183,7 @@ fn gpu_world_sprites_are_clipped_with_the_same_boundary() {
             pick_through: false,
             band: Default::default(),
             depth_offset: 0.0,
+            color_mask: [0; 3],
             ignore_fog: false,
         }],
     };

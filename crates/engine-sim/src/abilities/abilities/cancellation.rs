@@ -10,6 +10,9 @@ impl Sim {
             if session.executing {
                 session.invalidated = true;
             } else {
+                if let Some(watches) = &mut self.watches {
+                    watches.receipts.cancelled(handle);
+                }
                 self.finish_session_cast(handle, false, false);
             }
         }
@@ -100,6 +103,9 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
+        if let Some(watches) = &mut self.watches {
+            watches.receipts.cancelled(handle);
+        }
         self.finish_session_cast(handle, false, true);
     }
     pub(super) fn remove_cast(&mut self, operation: OperationHandle, refund: bool) {
@@ -123,6 +129,9 @@ impl Sim {
             .casts
             .remove(operation, record.ability)
             .expect("live cast");
+        if let Some(actor) = session.caster.entity() {
+            self.settle_visit(actor, operation, false);
+        }
         self.observe_charge_transition(session.caster, operation, crate::ChargePhase::Interrupted);
         if session.approach.is_some()
             && let Some(actor) = session.caster.entity()

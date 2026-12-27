@@ -8,12 +8,14 @@ use engine_schema::{Compilation, RuleSources, compile_layers};
 use engine_sim::{Command, HouseId, HouseSetup, Position, PresentationEvent, Sim};
 use std::{path::PathBuf, sync::Arc};
 
+// artmd.ini: GTNK and HTNK use the same 170,0,100 origin.
+const TANK_FORWARD: i64 = 170;
 const LEPTON: i64 = 1 << 24;
 
-fn pack(name: &str) -> (PathBuf, Compilation) {
+fn pack() -> (PathBuf, Compilation) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("scenarios")
-        .join(name);
+        .join("skirmish-pack");
     let sources = RuleSources::read(&root.join("rules.ini")).unwrap();
     let compiled = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap();
     (root, compiled)
@@ -21,52 +23,42 @@ fn pack(name: &str) -> (PathBuf, Compilation) {
 
 #[test]
 fn retail_projectile_presets_use_their_muzzles_and_stock_shadow_policy() {
-    for (name, rows) in [
-        (
-            "skirmish-pack",
-            &[
-                ("GrizzlyShell", [150, 0, 100], true, true),
-                ("RhinoShell", [150, 0, 100], true, true),
-                ("IFVMissile", [64, 48, 180], false, false),
-                ("FlakGroundShell", [65, 0, 220], true, false),
-                ("FlakAirShell", [65, 0, 220], false, false),
-            ][..],
-        ),
-        (
-            "yr-sandbox",
-            &[("Retail120mmShell", [150, 0, 100], true, true)][..],
-        ),
-    ] {
-        let (root, compiled) = pack(name);
-        let ini = VisualConfig::read(root.join("visuals.ini")).unwrap();
-        let visuals =
-            VisualConfig::compile("visuals.ini", &ini, &compiled.rules, &compiled.symbols).unwrap();
-        for &(name, [forward, left, up], arc, shadow) in rows {
-            let id = compiled.symbols.template(name).unwrap();
-            let template = &compiled.rules.templates()[id.0 as usize];
-            let profile = &compiled.rules.locomotors[template.locomotor.unwrap().0 as usize];
-            let motion = profile.vector_motion.as_ref().unwrap();
-            assert_eq!(
-                motion.launch_offset,
-                (forward * LEPTON, left * LEPTON, up * LEPTON),
-                "{name}"
-            );
-            assert_eq!(
-                motion.initial_aim == engine_schema::InitialAim::Ballistic,
-                arc,
-                "{name}"
-            );
-            if arc {
-                assert_eq!(motion.flight_time, 0, "{name}");
-                assert_eq!(motion.gravity, 6 * LEPTON, "{name}");
-                assert!(motion.blocked_by_terrain, "{name}");
-            }
-            let visual = visuals.definition(id.0).unwrap();
-            assert_eq!(
-                visual.shadow_image.as_deref(),
-                shadow.then_some("120mm.shp")
-            );
+    let rows = &[
+        ("GrizzlyShell", [TANK_FORWARD, 0, 100], true, true),
+        ("RhinoShell", [TANK_FORWARD, 0, 100], true, true),
+        ("IFVMissile", [64, 48, 180], false, false),
+        ("FlakGroundShell", [65, 0, 220], true, false),
+        ("FlakAirShell", [65, 0, 220], false, false),
+    ];
+    let (root, compiled) = pack();
+    let ini = VisualConfig::read(root.join("visuals.ini")).unwrap();
+    let visuals =
+        VisualConfig::compile("visuals.ini", &ini, &compiled.rules, &compiled.symbols).unwrap();
+    for &(name, [forward, left, up], arc, shadow) in rows {
+        let id = compiled.symbols.template(name).unwrap();
+        let template = &compiled.rules.templates()[id.0 as usize];
+        let profile = &compiled.rules.locomotors[template.locomotor.unwrap().0 as usize];
+        let motion = profile.vector_motion.as_ref().unwrap();
+        assert_eq!(
+            motion.launch_offset,
+            (forward * LEPTON, left * LEPTON, up * LEPTON),
+            "{name}"
+        );
+        assert_eq!(
+            motion.initial_aim == engine_schema::InitialAim::Ballistic,
+            arc,
+            "{name}"
+        );
+        if arc {
+            assert_eq!(motion.flight_time, 0, "{name}");
+            assert_eq!(motion.gravity, 6 * LEPTON, "{name}");
+            assert!(motion.blocked_by_terrain, "{name}");
         }
+        let visual = visuals.definition(id.0).unwrap();
+        assert_eq!(
+            visual.shadow_image.as_deref(),
+            shadow.then_some("120mm.shp")
+        );
     }
 }
 
@@ -77,7 +69,7 @@ fn duel(
     ridge: i16,
     moving: bool,
 ) -> (Sim, engine_sim::EntityId) {
-    let (_, compiled) = pack("skirmish-pack");
+    let (_, compiled) = pack();
     let tank = compiled.symbols.template(attacker).unwrap();
     let target_template = compiled.symbols.template("AMCV").unwrap();
     let map = StaticMap::from_cells(
@@ -262,21 +254,21 @@ fn ground_shot(
 #[test]
 fn ground_cannons_clear_a_low_ridge_and_still_collide_with_a_high_cliff() {
     for (attacker, forward, pivot, up) in [
-        ("GTNK", 150, 0, 100),
-        ("HTNK", 150, 0, 100),
+        ("GTNK", TANK_FORWARD, 0, 100),
+        ("HTNK", TANK_FORWARD, 0, 100),
         ("HTK", 65, -80, 220),
     ] {
         let far = ground_shot(attacker, forward, pivot, up, 2, 0, 1);
         let near = ground_shot(attacker, forward, pivot, up, 4, 0, 0);
         assert!(near < far, "{attacker} flight time must follow distance");
     }
-    ground_shot("HTNK", 150, 0, 100, 2, 3, 0);
-    ground_shot("HTNK", 150, 0, 100, 2, 0, 2);
-    ground_shot("HTNK", 150, 0, 100, 2, 0, 3);
-    ground_shot("HTNK", 150, 0, 100, 2, 0, 4);
-    ground_shot("HTNK", 150, 0, 100, 2, 0, 8);
+    ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 3, 0);
+    ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 0, 2);
+    ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 0, 3);
+    ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 0, 4);
+    ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 0, 8);
     for name in ["GTNK", "HTNK"] {
-        assert_eq!(ground_shot(name, 150, 0, 100, 1, 0, 0), 14);
+        assert_eq!(ground_shot(name, TANK_FORWARD, 0, 100, 1, 0, 0), 14);
     }
 }
 

@@ -472,7 +472,7 @@ Idle.CycleByRate=4,4,5,7,9,28
         }
     }
     let mut p = packet(7, &[e]);
-    p.observer = Some(e.house + 1);
+    p.observer = Some(e.identity.known_house().unwrap() + 1);
     slots.observe_cues(Some(&cfg), &p, &[]);
     assert!(slots.select(layers, &e, None, 7, None, None).poses[icon].is_none());
 }

@@ -10,6 +10,7 @@ pub(crate) mod movement;
 pub(crate) mod nonexclusive;
 pub(crate) mod path_queue;
 pub(crate) mod search;
+pub(crate) mod service;
 pub(crate) mod vector_body;
 pub(crate) mod vector_collision;
 pub(crate) mod vector_motion;

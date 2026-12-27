@@ -33,6 +33,7 @@ fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8]
 fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<CostScope>(2, |_, _| {});
     check_variants::<InitialAim>(4, |_, _| {});
+    check_variants::<crate::Clearance>(2 * 16, |_, _| {});
     check_variants::<CornerArc>(3, |tag, b| {
         if tag == 2 {
             b[1] = 1;
@@ -41,14 +42,26 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<super::super::Heuristic>(2, |_, _| {});
     check_variants::<super::super::PathSmoothing>(2, |_, _| {});
     check_variants::<super::super::GroupFormation>(2, |_, _| {});
-    check_variants::<AreaShape>(5, |_, _| {});
+    check_variants::<AreaShape>(7, |_, _| {});
     check_variants::<AreaSample>(4, |_, _| {});
-    check_variants::<AreaSurfaceSource>(2, |_, _| {});
+    check_variants::<AreaSurfaceSource>(3, |_, _| {});
     check_variants::<RouteCycleSource>(2, |_, _| {});
+    check_variants::<DepotSelector>(3, |_, _| {});
+    check_variants::<RouteStarts>(16, |_, bytes| bytes[1] = 48);
     check_variants::<ActorSelector>(16, |_, _| {});
-    check_variants::<EventOp>(27, |v, bytes| {
+    check_variants::<WatchScope>(5, |_, _| {});
+    check_variants::<WatchEdge>(5, |_, _| {});
+    check_variants::<WatchInitial>(2, |_, _| {});
+    check_variants::<WatchDisable>(2, |_, _| {});
+    check_variants::<WatchQuota>(3, |_, _| {});
+    check_variants::<WatchUntil>(3, |_, _| {});
+    check_variants::<ReceiptStage>(6, |_, _| {});
+    check_variants::<crate::HouseTagEdge>(2, |_, _| {});
+    check_variants::<EventOp>(31, |v, bytes| {
         if v == 5 {
             bytes[1] = 1;
+        } else if v == 52 {
+            bytes[7] = 1; // Watch.Hold
         }
     });
     check_variants::<ProductPlacement>(4, |v, bytes| {
@@ -62,7 +75,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<super::super::GroundContactPolicy>(3, |_, _| {});
-    check_variants::<EffectOp>(73, |v, bytes| {
+    check_variants::<EffectOp>(75, |v, bytes| {
         if v == 87 {
             bytes[3] = 1;
         }
@@ -77,16 +90,66 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<ValueInput>(3, |_, _| {});
-    check_variants::<ValueOp>(30, |_, _| {});
+    check_variants::<ValueOp>(35, |_, _| {});
     check_variants::<SourceOp>(2, |_, _| {});
     check_variants::<CellResourceFilter>(5, |_, _| {});
 }
 
 #[test]
+fn public_sight_and_announcement_use_independent_checked_grants() {
+    let ini = "[Entity:Beacon]\nVision.Radius=6\nVision.Public=yes\n[Ability:Signal]\nTriggerMode=Active\nPublicActivation=yes\n";
+    let base = crate::compile_ini("notice", ini).unwrap();
+    let encode = super::super::encode::encode;
+    let tables = decode_tables(&encode(&base.rules)).unwrap();
+    assert!(tables.entities[0].public_sight);
+    assert_eq!(tables.entities[0].vision_radius, 6);
+    assert!(tables.abilities[0].activation.public_activation);
+    for line in ["Vision.Radius=6\n", "TriggerMode=Active\n"] {
+        assert!(crate::compile_ini("notice", &ini.replace(line, "")).is_err());
+    }
+    let mut forged = (*base.rules).clone();
+    forged.entities[0].vision_radius = 0;
+    assert!(decode_tables(&encode(&forged)).is_err());
+    let mut forged = (*base.rules).clone();
+    forged.abilities[0].activation.triggers = None;
+    assert!(decode_tables(&encode(&forged)).is_err());
+}
+
+#[test]
+fn muzzle_uses_one_checked_coordinate_frame_in_source_and_binary() {
+    let ini = "[Entity:Mount]\nMuzzle.WorldOffset=Offset3(-0.5,0.25,1)\n";
+    let base = crate::compile_ini("mount", ini).unwrap();
+    assert_eq!(
+        base.rules.entities[0].muzzle,
+        crate::MuzzleOffset::World((-(1 << 31), 1 << 30, 1 << 32))
+    );
+    for invalid in [
+        "Muzzle.FireFLH=1,2,3\nMuzzle.WorldOffset=Offset3(0,0,1)",
+        "Muzzle.FireFLH=9223372036854775807,0,0",
+        "Muzzle.WorldOffset=Offset3(65,0,0)",
+        "Muzzle.WorldOffset=Vector3(0,1,0)",
+        "AlternateFLH0=1,2,3,4",
+    ] {
+        assert!(
+            crate::compile_ini("mount", &format!("[Entity:Mount]\n{invalid}\n")).is_err(),
+            "{invalid}"
+        );
+    }
+    let mut bytes = Vec::new();
+    crate::MuzzleOffset::World((0, 0, i64::MAX)).encode(&mut bytes);
+    assert!(crate::MuzzleOffset::decode(&mut Decoder::new(&bytes)).is_err());
+}
+
+#[test]
 fn capacity_less_muzzle_and_sling_records_roundtrip() {
+    assert!(crate::MuzzleOffset::decode(&mut Decoder::new(&[3; 25])).is_err());
     for def in [
         crate::EntityDef {
-            muzzle_flh: Some((0, 0, 50 << 24)),
+            muzzle: crate::MuzzleOffset::Body((0, 0, 50 << 24)),
+            ..Default::default()
+        },
+        crate::EntityDef {
+            muzzle: crate::MuzzleOffset::World((123, -58, 2 << 24)),
             ..Default::default()
         },
         crate::EntityDef {
@@ -178,6 +241,26 @@ fn locomotor_speed_bounds_are_the_same_for_all_modes() {
     let mut rules = (*flight.rules).clone();
     assert!(decode_tables(&super::super::encode::encode(&rules)).is_ok());
     rules.locomotors[0].speed_per_tick = Some((25_i64 << 28) + 1);
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
+}
+
+#[test]
+fn forged_tile_search_controls_are_not_accepted_by_the_runtime_pack_decoder() {
+    let ini = "[Counter:Stock]\nScope=Entity\nMin=0\nMax=4\nInitial=0\n\
+               [TileResource:Deposit]\nCapacity=4\nInterval=1\n\
+               [Filter:Depot]\n[Event:Deliver]\nEvent=OnCustomSignal(Deliver)\n\
+               [Entity:Worker]\nCounters=Stock\nEvents=Deliver\nRouteCycle.Resources=Deposit\n\
+               RouteCycle.Counters=Stock\nRouteCycle.DepotFilter=Depot\nRouteCycle.Period=1\n\
+               RouteCycle.Signal=Deliver\nRouteCycle.SearchRadius=48\nRouteCycle.RescanAfterUnload=yes\n";
+    let compiled = crate::compile_ini("search.ini", ini).unwrap();
+    let mut rules = (*compiled.rules).clone();
+    assert!(decode_tables(&super::super::encode::encode(&rules)).is_ok());
+    rules.entities[0]
+        .route_cycle
+        .as_mut()
+        .unwrap()
+        .starts
+        .search_radius = Some(0);
     assert!(decode_tables(&super::super::encode::encode(&rules)).is_err());
 }
 
@@ -276,7 +359,7 @@ fn forged_clock_and_retained_launch_are_rejected() {
             1 => policy.hold = Some((DataLinkId(1), 1)),
             2 => policy.hold = Some((DataLinkId(0), 10)),
             3 => policy.ascent.as_mut().unwrap().wait = 5,
-            4 => policy.ascent.as_mut().unwrap().descent = 0,
+            4 => policy.ascent.as_mut().unwrap().descent = crate::Descent::Dive(0),
             _ => t.data_links[0].retain_queue = None,
         }
         assert!(
@@ -296,6 +379,10 @@ fn ground_response_and_transfer_policy_are_checked_at_both_boundaries() {
         (
             "Flight",
             "SpeedPerTick=1\nPreferredHeight=2\nLiftRate=1\nClearanceAhead=2\nDepartureFraction=0.5",
+        ),
+        (
+            "Flight",
+            "SpeedPerTick=1\nPreferredHeight=2\nLiftRate=1\nClearanceAhead=16\nClearanceSource=Surface",
         ),
         (
             "Teleport",
@@ -318,6 +405,9 @@ fn ground_response_and_transfer_policy_are_checked_at_both_boundaries() {
         "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nClearanceAhead=1",
         "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nLiftRate=1\nClearanceAhead=17",
         "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nLiftRate=1\nDepartureFraction=2",
+        "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nLiftRate=1\nClearanceAhead=129",
+        "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nLiftRate=1\nClearanceSource=Occupied",
+        "Mode=Flight\nPreferredHeight=1\nSpeedPerTick=1\nLiftRate=1\nClearanceAhead=5\nClearanceSource=All",
         "Mode=Teleport\nMinimumRecovery=8",
         "Mode=Ground\nRecoveryDistancePerTick=1",
         "Mode=Teleport\nRecoveryDistancePerTick=0",
@@ -339,6 +429,7 @@ fn landing_policy_and_cost_scope_have_the_same_domain_after_decoding() {
     for (from, to) in [
         ("OverrideLocomotor=G", ""),
         ("LandingFacing=7", "LandingFacing=8"),
+        ("LandingFacing=7", "LandingFacing=7\nFollowTransform=yes"),
         (
             "TriggerMode=Active",
             "TriggerMode=Active\nCostScope=Operation",
@@ -346,6 +437,16 @@ fn landing_policy_and_cost_scope_have_the_same_domain_after_decoding() {
     ] {
         assert!(crate::compile_ini("bad", &ini.replace(from, to)).is_err());
     }
+    let mut forged = tables.clone();
+    forged.statuses[0].policy.follow_transform = true;
+    assert!(decode_tables(&encode(&forged)).is_err());
+    let valid = crate::compile_ini(
+        "transfer",
+        "[Status:Timed]\nDuration=50\nFollowTransform=yes\n",
+    )
+    .unwrap();
+    let round_trip = decode_tables(&encode(&valid.rules)).unwrap();
+    assert!(round_trip.statuses[0].policy.follow_transform);
     let mut forged = tables.clone();
     forged.abilities[0].cost_scope = CostScope::Operation;
     assert!(decode_tables(&encode(&forged)).is_err());
@@ -396,4 +497,244 @@ fn attachment_policy_roundtrips_in_record_tag() {
     let tag = forged.iter().position(|&b| b == 7).expect("policy tag");
     forged[tag] = 8;
     assert!(crate::EntityDef::decode(&mut Decoder::new(&forged)).is_err());
+}
+
+#[test]
+fn ordinary_event_layout_has_no_watch_or_receipt_payload() {
+    let definition =
+        crate::compile_ini("event", "[Event:Ordinary]\nGlobal=yes\nEvent=OnSpawn\n").unwrap();
+    let mut bytes = Vec::new();
+    definition.rules.events[0].encode(&mut bytes);
+    // Spawn, no priority, three empty lists and the global subscription bit.
+    assert_eq!(bytes, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+}
+
+#[test]
+fn forged_watch_shapes_actor_bindings_and_receipt_origins_are_rejected() {
+    let compilation = crate::compile_ini(
+        "valid",
+        "[Event:Ask]\nEvent=OnWatch\nGlobal=yes\nWatch.Scope=Visible\nWatch.Filter=Enemy\n\
+         Watch.Until=Committed\nEffect=Eff_EnqueueAbility(OwnerHouse,Get)\n\
+         [Filter:Enemy]\nAllowRelation=Enemy\n\
+         [Ability:Get]\nTriggerMode=Active\nSubject=House\n\
+         [Event:Report]\nGlobal=yes\nEvent=OnReceipt(Ask,Committed)\n",
+    )
+    .unwrap();
+    let base = (*compilation.rules).clone();
+    let EventOp::Watch(w) = base.events[0].event else {
+        panic!()
+    };
+    let bad = |forged: &TypedTables| {
+        assert!(decode_tables(&super::super::encode::encode(forged)).is_err())
+    };
+    for invalid in [
+        WatchDef {
+            house: Some(32),
+            ..w
+        },
+        WatchDef { hold: 0, ..w },
+        WatchDef {
+            scope: WatchScope::Entity,
+            ..w
+        },
+        WatchDef {
+            rect: Some([4, 1, 3, 1]),
+            ..w
+        },
+        WatchDef {
+            initial: WatchInitial::Baseline,
+            edge: WatchEdge::Death,
+            ..w
+        },
+        WatchDef {
+            filter: Some(FilterId(u32::MAX)),
+            ..w
+        },
+        WatchDef {
+            enabled: Some(ConditionId(u32::MAX)),
+            ..w
+        },
+        WatchDef {
+            until: WatchUntil::Dispatch,
+            ..w
+        },
+        WatchDef {
+            until: WatchUntil::Released,
+            ..w
+        },
+        WatchDef {
+            edge: WatchEdge::Death,
+            retry_delay: 1,
+            retries: 1,
+            ..w
+        },
+        WatchDef { retries: 1, ..w },
+    ] {
+        let mut t = base.clone();
+        t.events[0].event = EventOp::Watch(invalid);
+        bad(&t);
+    }
+    for invalid in [
+        EventOp::Receipt(EventId(0), ReceiptStage::Released),
+        EventOp::Receipt(EventId(1), ReceiptStage::Accepted),
+        EventOp::Receipt(EventId(u32::MAX), ReceiptStage::Cancelled),
+    ] {
+        let mut t = base.clone();
+        t.events[1].event = invalid;
+        bad(&t);
+    }
+    let mut t = base.clone();
+    t.events[1]
+        .conditions
+        .push(ConditionOp::OwnerBound(ActorSelector::Target));
+    bad(&t);
+    let mut t = base.clone();
+    t.filters[0].conditions.push(ConditionOp::Always);
+    bad(&t);
+    let mut t = base.clone();
+    t.events[0]
+        .effects
+        .push(EffectOp::DestroyEntity(ActorSelector::Target));
+    bad(&t);
+}
+
+#[test]
+fn service_retry_requires_a_positive_interval_and_independent_client() {
+    let ini = "[QueueManager:Slot]\nExitOffsets=Offset(0,0)\nService.Offset=Offset3(0,0,0)\n\
+               Service.ClientTag=Worker\nService.Resource=Fuel\nService.Pulse=Fill\n\
+               Service.Period=3\nService.RetryDelay=4\n[Tag:Worker]\n[Counter:Fuel]\n\
+               Scope=Entity\nMin=0\nMax=1\nInitial=1\n[Event:Fill]\nEvent=OnCustomSignal(Fill)\n\
+               Effect=Eff_AddCounter(Self,Fuel,1)\n";
+    let compiled = crate::compile_ini("service.ini", ini).unwrap();
+    let mut forged = (*compiled.rules).clone();
+    let read = |tables: &TypedTables| decode_tables(&super::super::encode::encode(tables));
+    assert_eq!(
+        read(&forged).unwrap().queue_managers[0]
+            .service
+            .unwrap()
+            .retry_delay,
+        Some(4)
+    );
+    for bad in [
+        "0",
+        "-1",
+        "4294967296",
+        "1.5",
+        "4\nService.Dependent=yes",
+        "4\nService.Dispatch=1\nService.Release=1",
+        "4\nService.VacancyDelay=2",
+    ] {
+        let invalid = ini.replace("RetryDelay=4", &format!("RetryDelay={bad}"));
+        assert!(
+            crate::compile_ini("service.ini", &invalid).is_err(),
+            "{bad}"
+        );
+    }
+    forged.queue_managers[0]
+        .service
+        .as_mut()
+        .unwrap()
+        .retry_delay = Some(0);
+    assert!(read(&forged).is_err());
+    let service = forged.queue_managers[0].service.as_mut().unwrap();
+    service.retry_delay = Some(4);
+    service.dependent = true;
+    assert!(read(&forged).is_err());
+}
+
+#[test]
+fn followup_offsets_are_absolute_and_leave_only_unlisted_shots_to_the_fallback() {
+    let ini = "[Locomotor:M]\nMode=Ballistic\nSpeedPerTick=0.25\nMirrorBurst=yes\n\
+               LaunchOffset=Vector3(1,2,3)\nFollowupOffsets=Vector3(-4,5,-6),Vector3(-4,5,-6)\n";
+    let base = crate::compile_ini("offsets", ini).unwrap();
+    let read = |tables: &TypedTables| decode_tables(&super::super::encode::encode(tables));
+    let decoded = read(&base.rules).unwrap();
+    let v = decoded.locomotors[0].vector_motion.as_ref().unwrap();
+    let unit = 1_i64 << 32;
+    assert_eq!(v.muzzle_offset(0), (unit, 2 * unit, 3 * unit));
+    assert_eq!(v.muzzle_offset(1), (-4 * unit, 5 * unit, -6 * unit));
+    assert_eq!(v.muzzle_offset(2), v.muzzle_offset(1));
+    assert_eq!(v.muzzle_offset(3), (unit, -2 * unit, 3 * unit));
+    assert_eq!(v.muzzle_offset(4), v.muzzle_offset(0));
+    for bad in ["", "Vector3(1,2)", "Vector3(65,0,1)", "Vector3(0,0,-129)"] {
+        assert!(
+            crate::compile_ini(
+                "offsets",
+                &ini.replace("Vector3(-4,5,-6),Vector3(-4,5,-6)", bad)
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+    assert!(
+        crate::compile_ini(
+            "offsets",
+            "[Locomotor:M]\nMode=Ground\nFollowupOffsets=Vector3(0,0,0)\n"
+        )
+        .is_err()
+    );
+    let maximum = vec!["Vector3(0,0,0)"; 255].join(",");
+    let many = ini.replace("Vector3(-4,5,-6),Vector3(-4,5,-6)", &maximum);
+    assert!(crate::compile_ini("offsets", &many).is_ok());
+    assert!(
+        crate::compile_ini(
+            "offsets",
+            &many.replace(&maximum, &format!("{maximum},Vector3(0,0,0)"))
+        )
+        .is_err()
+    );
+    for invalid in [
+        vec![(0, 0, 0); 256],
+        vec![(0, i64::MIN, 0)],
+        vec![(0, 0, 129 * unit)],
+    ] {
+        let mut forged = decoded.clone();
+        forged.locomotors[0]
+            .vector_motion
+            .as_mut()
+            .unwrap()
+            .launch
+            .followup_offsets = invalid;
+        assert!(read(&forged).is_err());
+    }
+}
+
+#[test]
+fn staged_descent_curve_and_contact_probe_require_observable_inputs() {
+    check_variants::<crate::Descent>(2, |_, _| {});
+    let base = "[Locomotor:M]\nMode=Ballistic\nSpeedPerTick=0.15625\nInitialAim=None\nThrust=0.02\n\
+        ClimbHeight=3\nClimbPitch=0.5\n";
+    for invalid in [
+        "BlendDescent=yes\nDescentRatio=1",
+        "BlendDescent=invalid",
+        "DescentRatio=0",
+        "DescentProbe=0.5",
+        "DescentProbe=-1\nBlockedByTerrain=yes",
+        "DescentProbe=16.01\nBlockedByTerrain=yes",
+    ] {
+        assert!(
+            crate::compile_ini("descent", &format!("{base}{invalid}")).is_err(),
+            "{invalid}"
+        );
+    }
+    let source = format!("{base}BlendDescent=yes\nDescentProbe=1\nBlockedByTerrain=yes");
+    let compiled = crate::compile_ini("descent", &source).unwrap();
+    let rules = decode_tables(&compiled.rules.to_bytes()).unwrap();
+    let motion = rules.locomotors[0].vector_motion.as_ref().unwrap();
+    let ascent = motion.launch.ascent.unwrap();
+    assert_eq!(ascent.descent, crate::Descent::Blend);
+    assert_eq!(ascent.probe, 1_i64 << 32);
+    for probe in [-1, (16_i64 << 32) + 1] {
+        let mut forged = (*compiled.rules).clone();
+        forged.locomotors[0]
+            .vector_motion
+            .as_mut()
+            .unwrap()
+            .launch
+            .ascent
+            .as_mut()
+            .unwrap()
+            .probe = probe;
+        assert!(decode_tables(&super::super::encode::encode(&forged)).is_err());
+    }
 }

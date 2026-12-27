@@ -17,6 +17,7 @@ use crate::{
         layout::{CanvasLayout, intersect},
     },
 };
+mod readout_values;
 use engine_render_proto::RenderFramePacket;
 use engine_sim::ScopeTarget;
 use std::collections::{BTreeMap, BTreeSet};
@@ -281,35 +282,18 @@ pub(super) fn canvas_draws(
                 }
             }
             Widget::CounterText(value) => {
-                let raw_value = match &value.value {
-                    TextValue::Counter(id) => counter(context.host, id.id),
-                    TextValue::MatchTime => None,
-                };
-                let displayed = raw_value.map(|n| {
-                    if !value.ticker {
-                        n
-                    } else {
-                        context.motion.ticker(node.id, n)
-                    }
-                });
-                let value_text = match &value.value {
-                    TextValue::Counter(_) => {
-                        displayed.map_or_else(|| "?".into(), |value| value.to_string())
-                    }
-                    TextValue::MatchTime => {
-                        let seconds = context.frame.frame / 15;
-                        format!("{:02}:{:02}", seconds / 60, seconds % 60)
-                    }
-                };
-                let other = value
-                    .compare
-                    .as_ref()
-                    .and_then(|id| counter(context.host, id.id));
-                let content = value.format.replace("{value}", &value_text).replace(
-                    "{other}",
-                    &other.map_or_else(|| "?".to_owned(), |n| n.to_string()),
+                let (content, color) = readout_values::resolve(
+                    value,
+                    node.id,
+                    context.host,
+                    context.frame.frame,
+                    context.motion,
                 );
-                let font_scale = scale * f32::from(value.scale_percent) / 100.0;
+                let mut font_scale = scale * f32::from(value.scale_percent) / 100.0;
+                if value.fit_width {
+                    let width = crate::sidebar_render::measure_scaled_text(&content, 1.0);
+                    font_scale = font_scale.min((placed.rect[2] - placed.rect[0]) / width.max(1.0));
+                }
                 let height = if content.is_ascii() { 8.0 } else { 11.0 } * font_scale;
                 let free = (placed.rect[3] - placed.rect[1] - height).max(0.0);
                 let mut rect = placed.rect;
@@ -325,12 +309,7 @@ pub(super) fn canvas_draws(
                     content,
                     value.align,
                     font_scale,
-                    if raw_value.zip(other).is_some_and(|(a, b)| a < b) {
-                        value.below_color.or(value.color)
-                    } else {
-                        value.color
-                    }
-                    .map_or([0.95, 0.95, 0.86, 1.0], |c| {
+                    color.map_or([0.95, 0.95, 0.86, 1.0], |c| {
                         c.map(|channel| f32::from(channel) / 255.0)
                     }),
                     budget,

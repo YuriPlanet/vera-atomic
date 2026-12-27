@@ -12,6 +12,15 @@ pub(super) struct PresentedPanels {
 }
 
 impl WindowSidebar {
+    pub(crate) fn panel_progress(&self, panel: UiPanelId) -> Option<f32> {
+        let obs = self
+            .canvas_snapshot
+            .as_ref()?
+            .observations
+            .get(&panel)?
+            .as_ref()?;
+        self.sidebar.panel_progress(panel, &obs.packet)
+    }
     pub(crate) fn panel_ready(&self, panel: UiPanelId) -> bool {
         self.sidebar.panel_ready(panel)
     }

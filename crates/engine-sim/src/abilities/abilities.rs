@@ -116,19 +116,27 @@ struct Selection {
 #[derive(Clone, Copy)]
 struct StepInfo {
     allow_empty: bool,
-    approach_adjacent: bool,
+    admission: engine_schema::StepAdmission,
     input: Option<CastInput>,
     target_filter: Option<engine_schema::FilterId>,
     capture: engine_schema::CapturePlan,
     auto_search_area: Option<engine_schema::SearchAreaId>,
     auto_search_origin: Option<engine_schema::AutoSearchOrigin>,
 }
+#[derive(Clone, Copy)]
+struct Approach {
+    goal: CellCoord,
+    owner: HouseId,
+    /// Last leg into the selected footprint. The origin lease stays put.
+    entering: bool,
+}
+
 pub(crate) struct Session {
     pub(crate) id: CastId,
     pub(crate) caster: CastActor,
     pub(crate) operation: OperationHandle,
     pub(crate) caster_index: usize,
-    approach: Option<(CellCoord, HouseId)>,
+    approach: Option<Approach>,
     stage: u16,
     attempt: u16,
     selection: Option<Selection>,
@@ -390,7 +398,7 @@ impl Sim {
         };
         if caster
             .entity()
-            .is_some_and(|e| !self.is_spatial(e) || self.is_attachment(e))
+            .is_some_and(|e| !self.is_spatial(e) || self.is_attachment(e) || self.orders_blocked(e))
         {
             return Err(Denied::InvalidCaster);
         }
@@ -404,7 +412,10 @@ impl Sim {
         {
             return Err(Denied::Unsupported);
         }
-        if !def.select_conditions.is_empty() && self.weapons.first_input_step(ability).is_none() {
+        if def.activation.sustain.is_some()
+            || (!def.select_conditions.is_empty()
+                && self.weapons.first_input_step(ability).is_none())
+        {
             return Err(Denied::InvalidTarget);
         }
         if self.targeted_ability_disabled(caster, ability)
@@ -566,7 +577,7 @@ impl Sim {
         };
         if caster
             .entity()
-            .is_some_and(|e| !self.is_spatial(e) || self.is_attachment(e))
+            .is_some_and(|e| !self.is_spatial(e) || self.is_attachment(e) || self.orders_blocked(e))
         {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;

@@ -18,7 +18,7 @@ pub mod timing;
 /// Both entities must come from the same active observation stream; discard
 /// previous frames when starting a session or reenabling observation.
 pub fn can_interpolate(previous: &Entity, current: &Entity) -> bool {
-    previous.handle == current.handle
+    previous.observed_key() == current.observed_key()
         && previous.teleport_seq.is_some()
         && previous.teleport_seq == current.teleport_seq
 }
@@ -247,7 +247,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,
@@ -277,6 +277,7 @@ mod tests {
             frame,
             sequence,
             kind: CueKind::ProjectileArrived {
+                contact_land: None,
                 projectile: Handle(9),
                 template: 5,
                 pose,

@@ -61,6 +61,7 @@ impl Sim {
             navigation: Some(navigation),
             ..InitError::default()
         })?;
+        let watches = crate::watch::WatchState::new(&rules, map.as_deref(), house_count)?;
         let surface_passability =
             super::passability::SurfacePassability::new(&rules, map.as_deref());
         let ui_button_validation = ui_view::UiButtonValidationCache::new(&rules);
@@ -121,7 +122,6 @@ impl Sim {
                     .is_ok()
             })
             .collect();
-        let visibility_detector_radius = visibility::max_detector_radius(&rules);
         let fog = if rules.fog_of_war().enabled {
             let Some(bounds) = map.as_deref().and_then(|map| map.bounds()) else {
                 unsupported.reject(
@@ -142,6 +142,9 @@ impl Sim {
                 return Err(unsupported);
             };
             let mut fog = fog;
+            if watches.as_ref().is_some_and(|w| w.observes()) {
+                fog.watch_changes();
+            }
             fog.refresh_alliances(&setups);
             Some(fog)
         } else {
@@ -149,6 +152,7 @@ impl Sim {
         };
         let mut spatial = spatial::SpatialIndex::new(map.as_deref());
         spatial.configure_centers(rules.templates());
+        let detection_bounds = visibility::detection_bounds(&rules, &spatial);
         spatial.configure_tags(
             rules.tag_count(),
             rules
@@ -159,7 +163,17 @@ impl Sim {
                     rules
                         .templates()
                         .iter()
-                        .filter_map(|entity| entity.visibility_detector_tag),
+                        .flat_map(|entity| {
+                            [
+                                entity.visibility_detector_tag,
+                                entity.identity.detector_tag,
+                                entity
+                                    .identity
+                                    .intent
+                                    .map(engine_schema::IntentSignal::detector),
+                            ]
+                        })
+                        .flatten(),
                 ),
         );
         let production = production::Production::new(&rules, house_count as usize);
@@ -196,6 +210,7 @@ impl Sim {
             chain: Vec::new(),
             diagnostics: Vec::new(),
             event_rules,
+            watches,
             event_writes: events::BucketWrites::default(),
             sequences: events::Sequences::default(),
             timers,
@@ -217,7 +232,7 @@ impl Sim {
             weapons,
             spatial,
             fog,
-            visibility_detector_radius,
+            detection_bounds,
             production,
             queue_automatic_inputs,
             abilities: abilities::Abilities::default(),
@@ -260,6 +275,7 @@ impl Sim {
         destroyed: bool,
         ability: Option<engine_schema::AbilityId>,
     ) {
+        self.watch_retire(entity, destroyed);
         self.drop_owner_links(entity);
         self.forget_producer(entity, false);
         let owns_retirement = self.retiring_accounts.is_empty();
@@ -290,6 +306,9 @@ impl Sim {
         self.auto_production.unmount(house, entity);
         for &tag in &self.entities.entity_components[slot as usize].tags {
             self.house_tags.change(house, TagId(tag), false);
+            if let Some(w) = &mut self.watches {
+                w.owned(house, TagId(tag));
+            }
             self.auto_production.wake_tag(house, TagId(tag));
         }
         self.clear_map_sources(entity);
@@ -382,6 +401,9 @@ impl Sim {
         value: i64,
         prior: Option<i64>,
     ) {
+        if let Some(w) = &mut self.watches {
+            w.counter(target, id);
+        }
         let nondefault = value != self.rules.counters()[id.0 as usize].initial;
         match target {
             SlotTarget::Entity(e) => {

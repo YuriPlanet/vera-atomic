@@ -6,19 +6,19 @@ use super::*;
 #[test]
 fn projected_shadow_uses_frame_zero_selected_section_and_ground_pose() {
     let (vxl, mut hva, _) = sample();
-    let flat = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap();
+    let flat = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 1.0).unwrap();
     assert!(flat.rgba.as_chunks::<4>().0.contains(&[0, 0, 0, 255]));
     hva.transforms[1][3] = 100.0;
     assert_eq!(
         flat,
-        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap()
+        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 1.0).unwrap()
     );
-    let air = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), true).unwrap();
+    let air = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 0.5).unwrap();
     assert!(air.width < flat.width && air.height < flat.height);
-    let slope = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope { x: 0.5, y: 0.0 }, false).unwrap();
+    let slope = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope { x: 0.5, y: 0.0 }, 1.0).unwrap();
     assert_ne!(flat, slope);
     assert_eq!(
-        rasterize_shadow(&vxl, &hva, 1, 0, ShadowSlope::default(), false),
+        rasterize_shadow(&vxl, &hva, 1, 0, ShadowSlope::default(), 1.0),
         Err(VoxelError::SectionMismatch)
     );
     assert_eq!(
@@ -31,7 +31,7 @@ fn projected_shadow_uses_frame_zero_selected_section_and_ground_pose() {
                 x: f32::NAN,
                 y: 0.0
             },
-            false
+            1.0
         ),
         Err(VoxelError::InvalidGeometry)
     );
@@ -41,7 +41,7 @@ fn projected_shadow_uses_frame_zero_selected_section_and_ground_pose() {
 fn projected_ground_shadow_depth_lifts_flat_and_ramped_masks_above_ground() {
     let (vxl, hva, _) = sample();
     for slope in [ShadowSlope::default(), ShadowSlope::from_ramp(Some(1))] {
-        let shadow = rasterize_shadow(&vxl, &hva, 0, 0, slope, false).unwrap();
+        let shadow = rasterize_shadow(&vxl, &hva, 0, 0, slope, 1.0).unwrap();
         let mut visible = 0;
         for (index, (&depth, pixel)) in shadow
             .depth
@@ -96,10 +96,11 @@ fn gpu_ground_shadow_darken_survives_terrain_depth_and_respects_hull_depth() {
         pick_through: true,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
     };
     for slope in [ShadowSlope::default(), ShadowSlope::from_ramp(Some(1))] {
-        let shadow = rasterize_shadow(&vxl, &hva, 0, 0, slope, false).unwrap();
+        let shadow = rasterize_shadow(&vxl, &hva, 0, 0, slope, 1.0).unwrap();
         let mut hull_pixels = vec![0; shadow.rgba.len()];
         let mut hull_depth = vec![f32::NEG_INFINITY; shadow.depth.len()];
         for (i, pixel) in shadow.rgba.as_chunks::<4>().0.iter().enumerate() {
@@ -185,8 +186,8 @@ fn map_y_ramps_project_in_the_opposite_model_y_direction() {
     assert_eq!(rising.x, 0.0);
     assert_eq!(rising.y, -13.0 / 32.0);
     assert_eq!(falling.y, 13.0 / 32.0);
-    let up = rasterize_shadow(&vxl, &hva, 0, 0, rising, false).unwrap();
-    let down = rasterize_shadow(&vxl, &hva, 0, 0, falling, false).unwrap();
+    let up = rasterize_shadow(&vxl, &hva, 0, 0, rising, 1.0).unwrap();
+    let down = rasterize_shadow(&vxl, &hva, 0, 0, falling, 1.0).unwrap();
     assert_ne!(up, down);
 }
 
@@ -195,9 +196,9 @@ fn tilted_hva_projects_upper_voxels_at_their_actual_height() {
     let (mut vxl, mut hva, _) = sample();
     vxl.limbs[0].voxels.truncate(1);
     vxl.limbs[0].voxels[0].z = 1;
-    let flat = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap();
+    let flat = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 1.0).unwrap();
     hva.transforms[0][2] = 1.0;
-    let tilted = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap();
+    let tilted = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 1.0).unwrap();
     assert_ne!(flat.rgba, tilted.rgba);
     assert!(tilted.width > flat.width);
 }
@@ -235,15 +236,16 @@ fn gpu_projected_voxel_ground_slope_and_air_masks_darken_offscreen() {
         pick_through: true,
         band: Default::default(),
         depth_offset: 0.0,
+        color_mask: [0; 3],
         ignore_fog: false,
     };
     let mut outputs = Vec::new();
-    for (slope, airborne) in [
-        (ShadowSlope::default(), false),
-        (ShadowSlope::from_ramp(Some(1)), false),
-        (ShadowSlope::default(), true),
+    for (slope, scale) in [
+        (ShadowSlope::default(), 1.),
+        (ShadowSlope::from_ramp(Some(1)), 1.),
+        (ShadowSlope::default(), 0.5),
     ] {
-        let shadow = rasterize_shadow(&vxl, &hva, 0, 0, slope, airborne).unwrap();
+        let shadow = rasterize_shadow(&vxl, &hva, 0, 0, slope, scale).unwrap();
         let background = SpriteFrame::new(
             40,
             40,

@@ -17,7 +17,7 @@ pub(super) enum CacheKey {
         shape: u32,
         heading: u16,
         section: u32,
-        airborne: bool,
+        shadow_scale: u16,
         gradient: [i16; 2],
         voxel_pose: Option<crate::visuals::voxel::pose::VoxelPose>,
         offset: [i32; 2],

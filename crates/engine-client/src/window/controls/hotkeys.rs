@@ -15,6 +15,9 @@ pub(crate) enum Action {
     Guard,
     Deploy,
     Tool(ToolName),
+    Select(ToolName),
+    Rail(Option<u8>),
+    Beacon,
     Route,
     Structure,
     Defense,
@@ -35,12 +38,50 @@ pub(crate) enum Action {
 }
 
 impl Action {
+    fn optional(self) -> bool {
+        matches!(self, Self::Rail(_) | Self::Beacon | Self::Select(_))
+    }
     /// Persistent pointer tools share the same binding for keys and canvas buttons.
     pub(crate) fn tool(self) -> Option<TacticalAbility> {
         match self {
             Self::Tool(name) => Some(TacticalAbility::PickSelf(name)),
             _ => None,
         }
+    }
+}
+
+/// Optional positional bindings are never implicitly assigned. Numpad digits
+/// are distinct from the physical digit row reserved for control groups.
+fn optional_action(name: &str) -> Option<Action> {
+    if let Some(id) = name.strip_prefix("Select.") {
+        return ToolName::new(id).map(Action::Select);
+    }
+    if name == "Beacon" {
+        return Some(Action::Beacon);
+    }
+    if name == "ToggleRail" {
+        return Some(Action::Rail(None));
+    }
+    let n = name.strip_prefix("Rail")?.parse::<u8>().ok()?;
+    (1..=10).contains(&n).then(|| Action::Rail(Some(n - 1)))
+}
+
+fn pad_digit(code: KeyCode) -> Option<char> {
+    use KeyCode::*;
+    let codes = [
+        Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9,
+    ];
+    codes
+        .iter()
+        .position(|c| *c == code)
+        .map(|i| char::from(b'0' + i as u8))
+}
+
+pub(crate) fn shortcut(key: char) -> String {
+    match key {
+        ' ' => "Space".into(),
+        '0'..='9' => format!("Num{key}"),
+        _ => key.to_string(),
     }
 }
 
@@ -71,6 +112,9 @@ const ACTIONS: [(Action, &str, char); 22] = [
 
 /// Resolve a presentation command; held-only bindings are not click actions.
 pub(crate) fn action_named(name: &str) -> Option<Action> {
+    if let Some(action @ (Action::Select(_) | Action::Beacon)) = optional_action(name) {
+        return Some(action);
+    }
     if let Some(name) = name.strip_prefix("Tool.") {
         return ToolName::new(name).map(Action::Tool);
     }
@@ -177,13 +221,32 @@ impl Hotkeys {
                 continue;
             }
             let name = name.trim();
-            let index = if let Some(raw) = name.strip_prefix("Tool.") {
+            let optional = optional_action(name);
+            let index = if let Some(action) = optional {
+                if matches!(action, Action::Select(_))
+                    && result.selectors().count() >= crate::sidebar::MAX_SELECTORS
+                {
+                    return Err(invalid(line.number, "too many screen selectors"));
+                }
+                if result.actions.iter().any(|(a, _)| *a == action) {
+                    return Err(invalid(line.number, &format!("duplicate action {name}")));
+                }
+                result.actions.push((action, name.to_owned()));
+                result.bindings.push(None);
+                binding_lines.push(0);
+                if value.trim().eq_ignore_ascii_case("Unbound") {
+                    continue;
+                }
+                result.bindings.len() - 1
+            } else if let Some(raw) = name.strip_prefix("Tool.") {
                 let key =
                     ToolName::new(raw).ok_or_else(|| invalid(line.number, "invalid tool name"))?;
                 if result.actions.iter().any(|(a, _)| *a == Action::Tool(key)) {
                     return Err(invalid(line.number, &format!("duplicate action {name}")));
                 }
-                if result.actions.len() > (b'A'..=b'Z').len() {
+                if result.actions.iter().filter(|(a, _)| !a.optional()).count()
+                    > (b'A'..=b'Z').len()
+                {
                     return Err(invalid(line.number, "no more available hotkeys"));
                 }
                 result.actions.push((Action::Tool(key), name.to_owned()));
@@ -203,7 +266,13 @@ impl Hotkeys {
                 ));
             }
             let value = value.trim().as_bytes();
-            let key = if value.eq_ignore_ascii_case(b"Space") {
+            let key = if optional.is_some()
+                && value.len() == 4
+                && value[..3].eq_ignore_ascii_case(b"Num")
+                && value[3].is_ascii_digit()
+            {
+                char::from(value[3])
+            } else if value.eq_ignore_ascii_case(b"Space") {
                 ' '
             } else if value.len() == 1 && value[0].is_ascii_alphabetic() {
                 char::from(value[0].to_ascii_uppercase())
@@ -245,6 +314,13 @@ impl Hotkeys {
 
     pub(super) fn letter(&self, action: Action) -> char {
         self.binding(action).expect("displayed shortcut is bound")
+    }
+
+    pub(crate) fn selectors(&self) -> impl Iterator<Item = ToolName> + '_ {
+        self.actions.iter().filter_map(|(a, _)| match a {
+            Action::Select(name) => Some(*name),
+            _ => None,
+        })
     }
 
     pub(crate) fn tools(&self) -> impl Iterator<Item = (ToolName, char)> + '_ {
@@ -295,6 +371,13 @@ impl Hotkeys {
                     .map(|i| WindowKey::Action(self.actions[i].0));
             }
             _ => {}
+        }
+        if let Some(c) = pad_digit(physical) {
+            return self
+                .bindings
+                .iter()
+                .position(|&key| key == Some(c))
+                .map(|i| WindowKey::Action(self.actions[i].0));
         }
         let Key::Character(text) = logical else {
             return None;
@@ -464,5 +547,20 @@ mod tests {
         assert!(
             Hotkeys::parse("keys.ini", "[Hotkeys]\nEdgeScroll=true\nEdgeScroll=false").is_err()
         );
+    }
+
+    #[test]
+    fn named_screen_shortcuts_can_be_unbound_and_share_the_command_bar() {
+        let key = "Select.Controlled";
+        let selector = ToolName::new("Controlled").unwrap();
+        let action = Action::Select(selector);
+        let ini = "[Hotkeys]\nSelect.Controlled=Unbound";
+        let keys = Hotkeys::parse("keys", ini).unwrap();
+        assert_eq!(keys.selectors().collect::<Vec<_>>(), [selector]);
+        assert_eq!(keys.binding(action), None);
+        let bound = Hotkeys::parse("keys", &ini.replace("Unbound", "Num9")).unwrap();
+        assert_eq!(bound.binding(action), Some('9'));
+        assert_eq!(command_named(key), Some(WindowKey::Action(action)));
+        assert!(Hotkeys::parse("keys", &format!("{ini}\n{key}=Num9")).is_err());
     }
 }

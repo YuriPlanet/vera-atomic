@@ -45,7 +45,7 @@ fn headless_exports_mounts_and_replays_runtime_rules() {
     let compiled = root.join("runtime.vrules");
     let stripped = root.join("stripped.vrules");
     let replay = root.join("sample.vareplay");
-    let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox/yrsandbox.map");
+    let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/scenario.map");
     fs::write(&first, &library[..split]).unwrap();
     fs::write(&second, &library[split..]).unwrap();
     fs::copy(fixture.join("rules.ini"), &rules).unwrap();
@@ -174,7 +174,7 @@ fn published_fixture_binds_scene_visual_audio_and_ai_from_runtime_rules() {
     ));
     fs::create_dir(&root).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vrules-cli-demo");
-    let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox/yrsandbox.map");
+    let map = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/scenario.map");
     let packed = root.join("rules.vrules");
     let rules = fixture.join("rules.ini");
     let export = |input: &Path, output: &Path| {

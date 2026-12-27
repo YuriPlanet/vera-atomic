@@ -16,7 +16,8 @@ fn area_shapes_have_typed_parameters_and_reject_misplaced_fields() {
     assert_eq!(
         rules.search_areas[1].shape,
         AreaShape::Line {
-            half_width: 1_i64 << 30
+            half_width: 1_i64 << 30,
+            stop_at_target: false
         }
     );
     assert_eq!(rules.search_areas[2].shape, AreaShape::Sphere);
@@ -24,6 +25,8 @@ fn area_shapes_have_typed_parameters_and_reject_misplaced_fields() {
         "[Locomotor:L]\nMode=Teleport\nSurfaces=Air\n",
         "Shape=Cone",
         "Shape=Line",
+        "Shape=Sphere\nStopAtTarget=no",
+        "Shape=Line\nHalfWidth=1\nStopAtTarget=garbage",
         "Shape=Cone\nCosHalfAngle=-0.1",
         "Shape=Cone\nCosHalfAngle=1.1",
         "Shape=Line\nHalfWidth=65",
@@ -121,4 +124,14 @@ fn route_entity_source_is_exclusive_and_requires_mounted_signal() {
     let mixed =
         format!("{ROUTE}RouteCycle.Resources=Ore\n[TileResource:Ore]\nCapacity=1\nInterval=1\n");
     assert!(compile_ini("route.ini", &mixed).is_err());
+    for (key, value) in [("SearchRadius", "4"), ("RescanAfterUnload", "yes")] {
+        let ini = format!("{ROUTE}RouteCycle.{key}={value}\n");
+        let diagnostics = compile_ini("route.ini", &ini).unwrap_err();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains(key) && d.message.contains("Resources")),
+            "{key}: {diagnostics:?}"
+        );
+    }
 }

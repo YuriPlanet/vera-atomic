@@ -17,6 +17,33 @@ pub(crate) struct FireMount {
 }
 
 impl super::VisualConfig {
+    #[cfg(feature = "window")]
+    pub(crate) fn fire_style(&self, template: u32, ability: u32) -> Option<BeamStyle> {
+        let key = self
+            .beam_bindings
+            .get(template as usize)?
+            .get(&(ability, Binding::Fire))?;
+        self.beam_styles.get(key).copied()
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn linked_styles(
+        &self,
+        template: u32,
+    ) -> impl Iterator<Item = (u32, engine_schema::DataLinkId, [Option<u8>; 2], BeamStyle)> + '_
+    {
+        self.beam_bindings
+            .get(template as usize)
+            .into_iter()
+            .flatten()
+            .filter_map(|(&(ability, binding), name)| {
+                let Binding::Linked(link, actions) = binding else {
+                    return None;
+                };
+                Some((ability, link, actions, *self.beam_styles.get(name)?))
+            })
+    }
+
     pub(crate) fn firing_point(
         &self,
         template: u32,
@@ -26,13 +53,57 @@ impl super::VisualConfig {
         facing_override: Option<u16>,
     ) -> Option<Point> {
         let def = self.definition(template)?;
-        let &FireMount {
-            flh: [forward, left, height],
-            origin: [x, y],
-            ..
-        } = def.fire_flh.get(&ability)?;
+        Some(
+            def.fire_flh
+                .get(&ability)?
+                .point(def.fire_pivot, position, facing, facing_override),
+        )
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn link_point(
+        &self,
+        entity: &engine_render_proto::Entity,
+        index: usize,
+    ) -> [f32; 2] {
+        let Some(def) = self
+            .definition(entity.template_id)
+            .filter(|d| !d.link_ports.is_empty())
+        else {
+            return crate::project_entity(entity);
+        };
+        let mount = FireMount {
+            flh: def.link_ports[index % def.link_ports.len()],
+            origin: [0, 0],
+            aim: false,
+        };
+        let p = mount.point(
+            def.fire_pivot,
+            Point {
+                x: entity.x,
+                y: entity.y,
+                z: entity.z,
+            },
+            entity.facing,
+            entity.turret_facing,
+        );
+        let [x, y, z] = [p.x, p.y, p.z].map(|n| (n as f64 / crate::Q32) as f32);
+        crate::project(x, y, z)
+    }
+}
+
+impl FireMount {
+    fn point(
+        self,
+        pivot: i32,
+        position: Point,
+        facing: u16,
+        facing_override: Option<u16>,
+    ) -> Point {
+        let [x, y] = self.origin;
+        let [forward, left, height] = self.flh;
         let body = f64::from(facing) * std::f64::consts::TAU / 65536.0;
-        let pivot = f64::from(def.fire_pivot);
+        let pivot = f64::from(pivot);
         let angle = f64::from(facing_override.unwrap_or(facing)) * std::f64::consts::TAU / 65_536.0;
         let (sin, cos) = angle.sin_cos();
         let scale = (1_u64 << 24) as f64;
@@ -45,11 +116,11 @@ impl super::VisualConfig {
             * scale)
             .round() as i64;
         let dz = i64::from(height) * (1_i64 << 24);
-        Some(Point {
+        Point {
             x: position.x.saturating_add(dx),
             y: position.y.saturating_add(dy),
             z: position.z.saturating_add(dz),
-        })
+        }
     }
 }
 
@@ -64,6 +135,13 @@ pub(crate) enum BeamKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct BeamStyle {
     pub kind: BeamKind,
+    pub solid: bool,
+    pub end_opacity: u8,
+    pub edge_opacity: u8,
+    pub marker: u8,
+    pub target_tint: Option<std::num::NonZeroU16>,
+    pub drift: u16,
+    pub lift: i16,
     pub follow: bool,
     pub house_color: bool,
     pub tapered: bool,
@@ -106,6 +184,7 @@ pub(super) fn compile(
     source: &str,
     entries: Vec<Section>,
     symbols: &Symbols,
+    tints: &mut Vec<super::state_tint::TargetTint>,
 ) -> Result<BTreeMap<String, BeamStyle>, IniError> {
     let mut styles = BTreeMap::new();
     for mut entry in entries {
@@ -257,6 +336,23 @@ pub(super) fn compile(
             })
             .transpose()?;
 
+        let solid = effects::flag(fields, source, section, "Solid")?;
+        if solid && (fields.contains_key("OuterColor") || fields.contains_key("OuterSpread")) {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "Solid uses only InnerColor",
+            ));
+        }
+        if !solid && (fields.contains_key("EndOpacity") || fields.contains_key("EdgeOpacity")) {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "EndOpacity and EdgeOpacity require Solid=yes",
+            ));
+        }
         let (color, core, spread) = if kind == BeamKind::Laser {
             (
                 effects::color(fields, source, section, "OuterColor", [255, 48, 24])?,
@@ -321,7 +417,38 @@ pub(super) fn compile(
                 "Light.Curve exceeds beam lifetime",
             ));
         }
+        if (solid
+            || fields.contains_key("MarkerSize")
+            || fields.contains_key("TargetDrift")
+            || fields.contains_key("DepthOffset"))
+            && kind != BeamKind::Laser
+        {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "Solid, DepthOffset, MarkerSize and TargetDrift require Laser",
+            ));
+        }
+        if solid && house_color {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "Solid uses InnerColor",
+            ));
+        }
         let style = BeamStyle {
+            target_tint: super::state_tint::TargetTint::compile(
+                fields, source, section, entry.line, tints,
+            )?,
+            solid,
+            end_opacity: effects::bounded(fields, source, section, "EndOpacity", 100, 0..=100)?,
+            edge_opacity: effects::bounded(fields, source, section, "EdgeOpacity", 0, 0..=100)?,
+            marker: effects::bounded(fields, source, section, "MarkerSize", 0, 0..=64)?,
+            drift: effects::bounded(fields, source, section, "TargetDrift", 0, 0..=256)?,
+            lift: effects::bounded(fields, source, section, "DepthOffset", 0, -512..=512)?,
+
             target_muzzle,
             supported_width,
             target_height: effects::bounded(fields, source, section, "TargetHeight", 0, 0..=4096)?,
@@ -414,8 +541,75 @@ pub(super) fn compile(
 pub(crate) enum Binding {
     Fire,
     Assist,
+    Linked(engine_schema::DataLinkId, [Option<u8>; 2]),
 }
 
+/// Two fronts advance around the muzzle, bound to the skill work clock.
+/// Half-turns are split into an integral number of equal time steps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ChargeArc {
+    pub ability: engine_schema::AbilityId,
+    pub radius: u16,
+    pub steps: u16,
+    pub interval: u64,
+}
+pub(super) fn charge_arcs(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    rules: &Rules,
+    symbols: &Symbols,
+    bindings: &BTreeMap<(u32, Binding), String>,
+    styles: &BTreeMap<String, BeamStyle>,
+) -> Result<Vec<ChargeArc>, IniError> {
+    let mut arcs = Vec::new();
+    for (key, (line, value)) in fields.extract_if(.., |key, _| key.starts_with("ChargeArc.")) {
+        let invalid = || {
+            diagnostic(
+                source,
+                section,
+                line,
+                format!(
+                    "{key} requires a charged laser FireEffect and radius,steps per half (1..4096,2..32) dividing ChargeTime"
+                ),
+            )
+        };
+        let id = symbols
+            .ability(&key["ChargeArc.".len()..])
+            .ok_or_else(invalid)?;
+        let style = bindings
+            .get(&(id.0, Binding::Fire))
+            .and_then(|style| styles.get(style))
+            .ok_or_else(invalid)?;
+        let (radius, steps) = value.split_once(',').ok_or_else(invalid)?;
+        let radius = radius.trim().parse::<u16>().map_err(|_| invalid())?;
+        let steps = steps.trim().parse::<u16>().map_err(|_| invalid())?;
+        let ticks = rules.abilities[id.0 as usize]
+            .charge_time
+            .and_then(|n| u64::try_from(n).ok())
+            .unwrap_or(0);
+        if style.kind != BeamKind::Laser
+            || style.follow
+            || style.delay != 0
+            || style.target_muzzle.is_some()
+            || !(1..=4096).contains(&radius)
+            || !(2..=32).contains(&steps)
+            || ticks == 0
+            || !ticks.is_multiple_of(u64::from(steps))
+        {
+            return Err(invalid());
+        }
+        arcs.push(ChargeArc {
+            ability: id,
+            radius,
+            steps,
+            interval: ticks / u64::from(steps),
+        });
+    }
+    Ok(arcs)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bindings(
     fields: &mut Fields,
     source: &str,
@@ -424,11 +618,16 @@ pub(super) fn bindings(
     symbols: &Symbols,
     template: usize,
     layer: bool,
+    sequence: Option<&super::InfantrySequence>,
 ) -> Result<BTreeMap<(u32, Binding), String>, IniError> {
     let mut output = BTreeMap::new();
     let keys: Vec<_> = fields
         .keys()
-        .filter(|key| key.starts_with("FireEffect.") || key.starts_with("AssistEffect."))
+        .filter(|key| {
+            key.starts_with("FireEffect.")
+                || key.starts_with("AssistEffect.")
+                || key.starts_with("LinkedEffect.")
+        })
         .cloned()
         .collect();
     for key in keys {
@@ -442,10 +641,41 @@ pub(super) fn bindings(
             ));
         }
         let (prefix, ability) = key.split_once('.').unwrap();
-        let trigger = if prefix == "AssistEffect" {
-            Binding::Assist
-        } else {
-            Binding::Fire
+        let (trigger, style) = match prefix {
+            "AssistEffect" => (Binding::Assist, name.as_str()),
+            "LinkedEffect" => {
+                let fail = || {
+                    diagnostic(
+                        source,
+                        section,
+                        line,
+                        "LinkedEffect requires DataLink,BeamVisual[,action[,alternate prone action]]",
+                    )
+                };
+                let mut args = name.split(',').map(str::trim);
+                let key = args.next().ok_or_else(fail)?;
+                let link = symbols
+                    .iter()
+                    .find(|s| s.kind == RuleKind::DataLink && s.name == key)
+                    .ok_or_else(|| {
+                        diagnostic(source, section, line, "unknown LinkedEffect DataLink")
+                    })?;
+                let style = args.next().filter(|s| !s.is_empty()).ok_or_else(fail)?;
+                let mut actions = [None; 2];
+                for (index, name) in args.enumerate() {
+                    let seq = sequence.ok_or_else(fail)?;
+                    *actions.get_mut(index).ok_or_else(fail)? = Some(
+                        seq.action(name)
+                            .filter(|&action| seq.layout(action).is_some())
+                            .ok_or_else(fail)?,
+                    );
+                }
+                (
+                    Binding::Linked(engine_schema::DataLinkId(link.id), actions),
+                    style,
+                )
+            }
+            _ => (Binding::Fire, name.as_str()),
         };
         let symbol = symbols
             .iter()
@@ -465,7 +695,7 @@ pub(super) fn bindings(
                 format!("ability {ability} is not mounted"),
             ));
         }
-        output.insert((symbol.id, trigger), name.to_ascii_lowercase());
+        output.insert((symbol.id, trigger), style.to_ascii_lowercase());
     }
     Ok(output)
 }

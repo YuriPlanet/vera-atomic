@@ -131,8 +131,10 @@ pub(crate) fn interpolate_for_display(
                 coordinate(prior.z, entity.z, alpha),
             ];
             if let Some(fog) = &current.fog {
-                let allied = 1_u32
-                    .checked_shl(entity.house)
+                let allied = entity
+                    .identity
+                    .known_house()
+                    .and_then(|house| 1_u32.checked_shl(house))
                     .is_some_and(|bit| fog.allied_houses & bit != 0);
                 let cell = [(candidate[0] >> 32) as i32, (candidate[1] >> 32) as i32];
                 let old_cell = [(prior.x >> 32) as i32, (prior.y >> 32) as i32];
@@ -190,7 +192,7 @@ mod tests {
             layer: Layer::Air,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,
@@ -204,7 +206,7 @@ mod tests {
         use engine_render_proto::fog::{FogMode, FogView};
         let unit = 1_i64 << 32;
         let mut prior = entity(1, -unit / 2, Some(0));
-        prior.house = 1;
+        prior.identity = engine_render_proto::Identity::trusted(1);
         prior.y = 0;
         prior.facing = 0;
         let mut next = prior;
@@ -245,6 +247,7 @@ mod tests {
                 pick_through: false,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             }],
         };
@@ -277,8 +280,8 @@ mod tests {
         );
         assert!(snapped.contains(&next.handle));
 
-        previous.entities[0].house = 0;
-        current.entities[0].house = 0;
+        previous.entities[0].identity = engine_render_proto::Identity::trusted(0);
+        current.entities[0].identity = engine_render_proto::Identity::trusted(0);
         let (shown, _, snapped) = interpolate_for_display(&previous, &current, &sprites, 0.5);
         assert_eq!(
             shown.entities[0].x,
@@ -366,6 +369,7 @@ mod tests {
                     pick_through: false,
                     band: Default::default(),
                     depth_offset: 0.0,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 })
                 .collect(),
@@ -404,6 +408,7 @@ mod tests {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             }],
         };
@@ -446,6 +451,7 @@ mod tests {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             }],
         };

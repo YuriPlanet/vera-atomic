@@ -260,6 +260,8 @@ pub struct SpriteInstance {
     pub opacity: f32,
     /// Presentation-only RGB multiplier; picking and depth are unchanged.
     pub tint: [f32; 3],
+    /// Bits set in the lit sRGB channels, before shroud and fog. No palette mutation.
+    pub color_mask: [u8; 3],
     /// Map RGB multipliers and scalar intensity, kept independent on the GPU.
     pub lighting: [f32; 4],
     /// Primary artwork anchors entity selection and health bars exactly once.
@@ -445,6 +447,7 @@ mod tests {
             pick_through: false,
             band: Default::default(),
             depth_offset: 0.0,
+            color_mask: [0; 3],
             ignore_fog: false,
         }
     }

@@ -12,10 +12,12 @@ impl Decode for AreaShape {
             2 => Ok(Self::Cone {
                 cos_half_angle: Decode::decode(r)?,
             }),
-            3 => Ok(Self::Line {
+            tag @ (3 | 6) => Ok(Self::Line {
                 half_width: Decode::decode(r)?,
+                stop_at_target: tag == 6,
             }),
             4 => Ok(Self::Square),
+            5 => Ok(Self::GridSquare),
             _ => Err("invalid AreaShape discriminant"),
         }
     }
@@ -62,6 +64,8 @@ impl Decode for EventOp {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let value = match u8::decode(r)? {
             0 => Ok(Self::Spawn),
+            52 => Ok(Self::Watch(Decode::decode(r)?)),
+            53 => Ok(Self::Receipt(Decode::decode(r)?, Decode::decode(r)?)),
             1 => Ok(Self::ProducedFromFactory),
             2 => Ok(Self::ReachTarget),
             44 => Ok(Self::Landed),
@@ -73,6 +77,7 @@ impl Decode for EventOp {
             48 => Ok(Self::CellContact),
             49 => Ok(Self::OwnerChanged),
             41 => Ok(Self::Fire),
+            54 => Ok(Self::Sustain(Decode::decode(r)?)),
             42 => Ok(Self::StatusExpired(Decode::decode(r)?)),
             37 => Ok(Self::EnterContainer),
             38 => Ok(Self::ExitContainer),
@@ -81,7 +86,14 @@ impl Decode for EventOp {
             6 => Ok(Self::CustomSignal(Decode::decode(r)?)),
             7 => Ok(Self::CounterChanged(Decode::decode(r)?)),
             39 => Ok(Self::HouseDefeated),
-            40 => Ok(Self::HouseTagLost(Decode::decode(r)?)),
+            40 => Ok(Self::HouseTagChanged(
+                Decode::decode(r)?,
+                crate::HouseTagEdge::Lost,
+            )),
+            55 => Ok(Self::HouseTagChanged(
+                Decode::decode(r)?,
+                crate::HouseTagEdge::Any,
+            )),
             32 => Ok(Self::PreFatalDamage),
             50 => Ok(Self::PostHeal),
             33 => Ok(Self::PostTakeDamage),
@@ -119,7 +131,7 @@ impl Decode for ConditionOp {
                 Decode::decode(r)?,
             )),
             23 => {
-                let actor = ActorSelector::decode(r)?.entity_subject()?;
+                let actor = ActorSelector::decode(r)?.terrain_subject()?;
                 let lands = super::super::LandTypeMask::decode(r)?;
                 if lands.0 == 0 {
                     return Err("empty terrain selection");
@@ -237,6 +249,7 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
             )),
+            96 => Ok(Self::SetAppearance(Decode::decode(r)?, Decode::decode(r)?)),
             95 => Ok(Self::LinkEntities(
                 Decode::decode(r)?,
                 Decode::decode(r)?,
@@ -426,7 +439,8 @@ impl Decode for EffectOp {
             50 => Ok(Self::ExitContainer(Decode::decode(r)?, false)),
             77 => Ok(Self::ExitContainer(Decode::decode(r)?, true)),
             51 => Ok(Self::AttachEntity(Decode::decode(r)?, Decode::decode(r)?)),
-            52 => Ok(Self::DetachEntity(Decode::decode(r)?)),
+            52 => Ok(Self::DetachEntity(Decode::decode(r)?, false)),
+            97 => Ok(Self::DetachEntity(Decode::decode(r)?, true)),
             53 => Ok(Self::PlaceBlueprint(Decode::decode(r)?)),
             58 => Ok(Self::PlaceBlueprintAt(
                 Decode::decode(r)?,
@@ -515,8 +529,13 @@ impl Decode for ValueOp {
             18 => Ok(Self::Integer(Decode::decode(r)?)),
             26 => Ok(Self::Draw(Decode::decode(r)?, Decode::decode(r)?)),
             27 => Ok(Self::OwnedCount(Decode::decode(r)?)),
+            34 => Ok(Self::AllianceCount(Decode::decode(r)?)),
+            30 => Ok(Self::ActiveCount(crate::HouseGroup::House)),
+            31 => Ok(Self::ActiveCount(crate::HouseGroup::Alliance)),
+            32 => Ok(Self::ActiveCount(crate::HouseGroup::Side)),
             28 => Ok(Self::PowInt),
             20 => Ok(Self::HealAmount),
+            33 => Ok(Self::TagDelta),
             21 => Ok(Self::Side(Decode::decode(r)?)),
             23 => Ok(Self::FieldLevel(
                 ActorSelector::decode(r)?.entity_subject()?,
@@ -545,7 +564,12 @@ impl Decode for SourceOp {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         match u8::decode(r)? {
             0 => Ok(Self::EntityCounter(Decode::decode(r)?)),
-            1 => Ok(Self::PublicTimer(Decode::decode(r)?, Decode::decode(r)?)),
+            1 => Ok(Self::PublicTimer(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             _ => Err("invalid SourceOp discriminant"),
         }
     }

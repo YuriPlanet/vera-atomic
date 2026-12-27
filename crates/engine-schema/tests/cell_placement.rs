@@ -34,6 +34,21 @@ fn compiles_contact_placement_and_ordered_weighted_choices() {
     );
     let choice = &c.rules.weighted_choices[0];
     assert_eq!(choice.seed, 42);
+    assert_eq!((choice.min_draws, choice.max_draws), (1, 1));
+    let multi = compile_ini(
+        "draws.ini",
+        &BASE.replace("42,Choice", "42,Draws(0,256),Choice"),
+    )
+    .unwrap();
+    let range = &multi.rules.weighted_choices[0];
+    assert_eq!((range.min_draws, range.max_draws), (0, 256));
+    assert_ne!(multi.rules.to_bytes(), c.rules.to_bytes());
+    use engine_schema::vrules;
+    let bytes = vrules::export_runtime_rules(&multi, vrules::StripMode::All).unwrap();
+    assert_eq!(
+        vrules::read_runtime_rules(&bytes).unwrap().rules,
+        multi.rules
+    );
     assert_eq!(
         choice.choices,
         [
@@ -112,6 +127,12 @@ fn placement_rejects_missing_invalid_or_inconsistent_fields() {
 fn weighted_choice_rejects_bad_weights_and_references() {
     for op in [
         "Eff_ChooseWeighted()",
+        "Eff_ChooseWeighted(33,Draws(0,0),Choice(2,Cash))",
+        "Eff_ChooseWeighted(33,Draws(2,1),Choice(2,Cash))",
+        "Eff_ChooseWeighted(33,Draws(1,257),Choice(2,Cash))",
+        "Eff_ChooseWeighted(33,Draws(-1,4),Choice(2,Cash))",
+        "Eff_ChooseWeighted(33,Draws(1,1))",
+        "Eff_ChooseWeighted(33,Choice(1,Cash),Draws(1,2))",
         "Eff_ChooseWeighted(1)",
         "Eff_ChooseWeighted(1,Choice(0,Cash))",
         "Eff_ChooseWeighted(1,Choice(-1,Cash))",

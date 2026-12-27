@@ -32,9 +32,12 @@ impl Broadcasts {
         now: u64,
         host: Option<&SessionHost>,
     ) -> Option<VisualPose> {
-        let (start, ticks) = (*self.last.get(entity.house as usize)?)?;
+        let (start, ticks) = (*self.last.get(entity.identity.known_house()? as usize)?)?;
         let age = now.checked_sub(start)?;
-        if age != 0 && !previous.is_some_and(|old| old.cheering && old.entity.house == entity.house)
+        if age != 0
+            && !previous.is_some_and(|old| {
+                old.cheering && old.entity.observed_key() == entity.observed_key()
+            })
         {
             return None;
         }

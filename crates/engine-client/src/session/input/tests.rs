@@ -45,7 +45,7 @@ fn frame_pose_and_mixed_selection_control_movement_inputs() {
         layer,
         surface_id: 0,
         facing: 0,
-        house,
+        identity: engine_render_proto::Identity::trusted(house),
         template_id: compiled.symbols.template(name).unwrap().0,
         blueprint_pending,
         health: None,
@@ -68,8 +68,15 @@ fn frame_pose_and_mixed_selection_control_movement_inputs() {
         ],
         ..RenderFramePacket::default()
     };
+    // The actors above exercise the packet only. Leave the backing world
+    // empty so a movement query cannot accidentally depend on a live actor.
+    let sim = engine_sim::Sim::new(
+        engine_schema::compile_ini("empty.ini", "").unwrap().rules,
+        2,
+    );
     let input = InputFrame {
         frame: &frame,
+        sim: &sim,
         observer: HouseId(0),
         allied: 1,
         house_count: 2,
@@ -184,7 +191,7 @@ fn movement_targets_preserve_surface_policy_and_fall_back_to_ground() {
     .unwrap();
     let ids: Vec<_> = host.sim().entities().collect();
     let selected = ids.iter().map(|id| Handle(id.to_wire())).collect();
-    let frame = host.snapshot();
+    let frame = host.snapshot_for(HouseId(0), None);
     let before = host.sim().state_hash();
     let deck = engine_map::SurfaceNode {
         cell: CellCoord { x: 1, y: 0 },
@@ -267,7 +274,7 @@ fn movement_targets_preserve_surface_policy_and_fall_back_to_ground() {
         )
         .is_none()
     );
-    let current = host.snapshot();
+    let current = host.snapshot_for(HouseId(0), None);
     // A disabled but present surface keeps ordinary target-policy handling.
     assert_eq!(
         host.move_commands_for_selection(
@@ -370,7 +377,7 @@ fn input_frame_tracks_capabilities_alliance_ownership_and_generations() {
     .unwrap();
     let ids: Vec<_> = host.sim().entities().collect();
     let selection: BTreeSet<_> = ids.iter().map(|id| Handle(id.to_wire())).collect();
-    let original = host.snapshot();
+    let original = host.snapshot_for(HouseId(0), None);
     let hash = host.sim().state_hash();
     let observation = host.input_frame(&original, HouseId(0)).unwrap();
     assert_eq!(
@@ -435,13 +442,15 @@ fn input_frame_tracks_capabilities_alliance_ownership_and_generations() {
     );
     assert_eq!(host.sim().state_hash(), hash);
     assert!(host.input_frame(&original, HouseId(2)).is_none());
+    assert!(host.input_frame(&original, HouseId(1)).is_none());
+    assert!(host.input_frame(&host.snapshot(), HouseId(0)).is_none());
     host.step(&[Command::SetAlliance {
         house: HouseId(1),
         alliance: 0,
     }])
     .unwrap();
     assert!(host.input_frame(&original, HouseId(0)).is_none());
-    let allied_frame = host.snapshot();
+    let allied_frame = host.snapshot_for(HouseId(0), None);
     assert_eq!(
         host.input_frame(&allied_frame, HouseId(0))
             .unwrap()
@@ -456,7 +465,7 @@ fn input_frame_tracks_capabilities_alliance_ownership_and_generations() {
         spawn(captor, 1, 2),
     ])
     .unwrap();
-    let captured = host.snapshot();
+    let captured = host.snapshot_for(HouseId(0), None);
     let observation = host.input_frame(&captured, HouseId(0)).unwrap();
     assert_eq!(
         observation.relation(Handle(ids[0].to_wire())),
@@ -469,7 +478,7 @@ fn input_frame_tracks_capabilities_alliance_ownership_and_generations() {
     );
     host.step(&[Command::Despawn { entity: ids[0] }, spawn(scout, 0, 1)])
         .unwrap();
-    let fresh = host.snapshot();
+    let fresh = host.snapshot_for(HouseId(0), None);
     let replacement = host
         .sim()
         .entities()

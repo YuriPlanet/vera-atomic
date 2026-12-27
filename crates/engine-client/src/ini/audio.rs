@@ -89,6 +89,24 @@ impl Reader<'_> {
 impl AudioConfig {
     /// Compile named audio bindings against the current scenario's rule symbols.
     pub fn compile(source: &str, text: &str, symbols: &Symbols) -> Result<Self, IniError> {
+        Self::compile_inner(source, text, symbols, None)
+    }
+
+    /// Runtime loading must also check that bindings read their declared scope.
+    pub fn compile_bound(
+        source: &str,
+        text: &str,
+        symbols: &Symbols,
+        rules: &engine_schema::Rules,
+    ) -> Result<Self, IniError> {
+        Self::compile_inner(source, text, symbols, Some(rules))
+    }
+    fn compile_inner(
+        source: &str,
+        text: &str,
+        symbols: &Symbols,
+        rules: Option<&engine_schema::Rules>,
+    ) -> Result<Self, IniError> {
         if text.len() > Self::MAX_BYTES {
             return Err(diagnostic(source, "", 0, "audio INI exceeds size limit"));
         }
@@ -116,24 +134,23 @@ impl AudioConfig {
                     reader.number("SpatialRange", Some(config.spatial_range), 1..=1024)?;
                 config.pan_limit = reader.number("PanLimit", Some(config.pan_limit), 0..=99)?;
                 config.effect_limit = reader.number("Limit", Some(config.effect_limit), 1..=256)?;
+                config.alert_use_attack =
+                    reader.choice("AlertUseAttack", false, &[("yes", true), ("no", false)])?;
+                config.move_hold_frames = reader.number(
+                    "MoveHoldFrames",
+                    Some(config.move_hold_frames),
+                    0..=u16::MAX,
+                )?;
                 config.sample_cache_mib =
                     reader.number("SampleCacheMiB", Some(config.sample_cache_mib), 1..=128)?;
                 config.eva_queue = reader.number("EVAQueue", Some(config.eva_queue), 0..=64)?;
-                if let Some((line, name)) = reader.section.fields.remove("PowerCounter") {
-                    config.power_counter = Some(
-                        symbols
-                            .counter(&name)
-                            .ok_or_else(|| reader.error(line, "unknown power counter"))?
-                            .0,
-                    );
-                }
-                if let Some((line, name)) = reader.section.fields.remove("PowerDemandCounter") {
-                    config.power_demand_counter = Some(
-                        symbols
-                            .counter(&name)
-                            .ok_or_else(|| reader.error(line, "unknown power demand counter"))?
-                            .0,
-                    );
+                for (field, target) in [
+                    ("PowerCounter", &mut config.power_counter),
+                    ("PowerDemandCounter", &mut config.power_demand_counter),
+                ] {
+                    if let Some((line, name)) = reader.section.fields.remove(field) {
+                        *target = Some(reader.house_counter(line, field, &name, symbols, rules)?);
+                    }
                 }
             } else if name == "MusicPlaylist" {
                 playlist = Some(reader);
@@ -180,129 +197,8 @@ impl AudioConfig {
             }
             reader.finish()?;
         }
-        for mut reader in events {
-            let name = &reader.section.name["Event:".len()..];
-            let (kind, mut subject) = name
-                .split_once(':')
-                .map_or((name, None), |(a, b)| (a, Some(b)));
-            let event = match kind {
-                "Select" => AudioEvent::Select,
-                "Move" => AudioEvent::Move,
-                "MoveLoop" => AudioEvent::MoveLoop,
-                "Ambient" => AudioEvent::Ambient,
-                "MoveStart" => AudioEvent::MoveStart,
-                "Attack" => AudioEvent::Attack,
-                "Building" => AudioEvent::Building,
-                "Ready" => AudioEvent::Ready,
-                "Funds" => AudioEvent::Funds,
-                "LowPower" => AudioEvent::LowPower,
-                "HarvesterUnderAttack" => AudioEvent::HarvesterUnderAttack,
-                "Cheer" => AudioEvent::Cheer,
-                "CreditUp" => AudioEvent::CreditUp,
-                "CreditDown" => AudioEvent::CreditDown,
-                "UnitLost" => AudioEvent::UnitLost,
-                "BaseUnderAttack" => AudioEvent::BaseUnderAttack,
-                "Cloak" => AudioEvent::Cloak,
-                "Decloak" => AudioEvent::Decloak,
-                "Victory" => AudioEvent::Victory,
-                "Defeat" => AudioEvent::Defeat,
-                "Detected" => AudioEvent::Detected,
-                "RemovedBy" => {
-                    let id = subject
-                        .take()
-                        .and_then(|s| symbols.ability(s))
-                        .ok_or_else(|| {
-                            reader.error(reader.section.line, "RemovedBy requires an ability")
-                        })?;
-                    AudioEvent::RemovedBy(id.0)
-                }
-                "TagEntered" => {
-                    let id = subject.take().and_then(|s| symbols.tag(s)).ok_or_else(|| {
-                        reader.error(reader.section.line, "TagEntered requires a tag")
-                    })?;
-                    if config.watched_tags.len() >= u64::BITS as usize {
-                        return Err(reader
-                            .error(reader.section.line, "at most 64 owner tags can be watched"));
-                    }
-                    config.watched_tags.push(id.0);
-                    AudioEvent::TagEntered(id.0)
-                }
-                _ => return Err(reader.error(reader.section.line, "unknown audio event")),
-            };
-            let template = match subject {
-                Some(name) => Some(
-                    symbols
-                        .template(name)
-                        .ok_or_else(|| reader.error(reader.section.line, "unknown event template"))?
-                        .0,
-                ),
-                None => None,
-            };
-            if matches!(
-                event,
-                AudioEvent::MoveStart | AudioEvent::MoveLoop | AudioEvent::Ambient
-            ) && template.is_none()
-            {
-                return Err(
-                    reader.error(reader.section.line, "MoveStart requires an entity template")
-                );
-            }
-            if matches!(
-                event,
-                AudioEvent::Cheer | AudioEvent::Victory | AudioEvent::Defeat
-            ) && template.is_some()
-            {
-                return Err(reader.error(reader.section.line, "this is a house-wide event"));
-            }
-            if matches!(event, AudioEvent::Cloak | AudioEvent::Decloak) {
-                let template = template.ok_or_else(|| {
-                    reader.error(reader.section.line, "tag edge requires an entity template")
-                })?;
-                let (line, name) = reader.text("Tag")?;
-                let tag = symbols
-                    .tag(&name)
-                    .ok_or_else(|| reader.error(line, "unknown event tag"))?;
-                config.tag_edges.insert((template, event), tag.0);
-            }
-            let (line, sound) = reader.text("Sound")?;
-            let id = definitions
-                .get(&sound)
-                .copied()
-                .ok_or_else(|| reader.error(line, format!("unknown sound {sound}")))?;
-            let sound = &config.sounds[id as usize];
-            if matches!(
-                event,
-                AudioEvent::Victory
-                    | AudioEvent::Defeat
-                    | AudioEvent::RemovedBy(_)
-                    | AudioEvent::TagEntered(_)
-                    | AudioEvent::Detected
-            ) && sound.channel != AudioChannel::Eva
-            {
-                return Err(reader.error(line, "observer announcements require Channel=EVA"));
-            }
-            if matches!(event, AudioEvent::Ambient | AudioEvent::MoveLoop)
-                && (!matches!(sound.control, AudioControl::Loop(..))
-                    || sound.channel != AudioChannel::Effect)
-            {
-                return Err(reader.error(
-                    line,
-                    "continuous events require Control=loop and Channel=Effect",
-                ));
-            }
-            if event == AudioEvent::MoveStart
-                && config.sounds[id as usize].channel != AudioChannel::Effect
-            {
-                return Err(reader.error(line, "MoveStart requires an Effect sound"));
-            }
-            let voices = bindings::side_voices(&mut reader, &definitions, &config, id, event)?;
-            if !voices.is_empty() {
-                config.side_voices.insert((event, template), voices);
-            }
-            if config.events.insert((event, template), id).is_some() {
-                return Err(reader.error(reader.section.line, "duplicate audio event binding"));
-            }
-            reader.finish()?;
+        for reader in events {
+            bindings::event(reader, symbols, rules, &definitions, &mut config)?;
         }
         for mut reader in animations {
             let name = reader.section.name["AnimationSound:".len()..].to_owned();
@@ -501,6 +397,25 @@ mod tests {
     const RULES: &str = include_str!("../../tests/fixtures/skirmish-regression/rules.ini");
 
     #[test]
+    fn movement_hold_frames_bind_to_the_named_source_and_validate_bounds() {
+        let symbols = compile_ini("rules.ini", "[Entity:Walker]").unwrap().symbols;
+        let ini = "[Audio]\nMoveHoldFrames=3\n[Sound:Start]\nAsset=tone\nDuration=1\n[Event:MoveStart:Walker]\nSound=Start";
+        let config = AudioConfig::compile("audio.ini", ini, &symbols).unwrap();
+        assert!(config.has_move_start_for(0));
+        assert_eq!(config.movement_until(5), 8);
+        for bad in ["-1", "65536"] {
+            assert!(
+                AudioConfig::compile(
+                    "audio.ini",
+                    &ini.replace("Frames=3", &format!("Frames={bad}")),
+                    &symbols
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn startup_music_resolves_and_requires_a_music_channel() {
         let symbols = compile_ini("rules.ini", "").unwrap().symbols;
         let config = AudioConfig::compile("audio.ini", "[Audio]\nStartupMusic=Theme\n[Sound:Theme]\nAsset=theme.aud\nChannel=Music\nDuration=1\n", &symbols).unwrap();
@@ -540,7 +455,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: symbols.template("Unit").unwrap().0,
             blueprint_pending: false,
             health: None,
@@ -552,10 +467,17 @@ mod tests {
         let mut tracker = TagEdges::default();
         assert!(
             tracker
-                .observe(0, &frame, &config, |_| false, |_, _| false)
+                .observe(0, &frame, &config, |_| false, |_, _| false, |_| None)
                 .is_empty()
         );
-        let edges = tracker.observe(0, &frame, &config, |_| false, |_, tag| tag == entering);
+        let edges = tracker.observe(
+            0,
+            &frame,
+            &config,
+            |_| false,
+            |_, tag| tag == entering,
+            |_| None,
+        );
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].event, AudioEvent::Cloak);
         let mut scheduler = AudioScheduler::new(config.clone());
@@ -566,15 +488,29 @@ mod tests {
         assert_eq!(starts[0].trigger.position, Point { x: 1, y: 2, z: 3 });
         assert!(
             tracker
-                .observe(0, &frame, &config, |_| false, |_, tag| tag == entering)
+                .observe(
+                    0,
+                    &frame,
+                    &config,
+                    |_| false,
+                    |_, tag| tag == entering,
+                    |_| None
+                )
                 .is_empty()
         );
-        let edges = tracker.observe(0, &frame, &config, |_| false, |_, tag| tag == leaving);
+        let edges = tracker.observe(
+            0,
+            &frame,
+            &config,
+            |_| false,
+            |_, tag| tag == leaving,
+            |_| None,
+        );
         assert_eq!(edges[0].event, AudioEvent::Decloak);
         frame.entities.clear();
         assert!(
             tracker
-                .observe(0, &frame, &config, |_| false, |_, _| true)
+                .observe(0, &frame, &config, |_| false, |_, _| true, |_| None)
                 .is_empty()
         );
         frame.entities.push(Entity {
@@ -585,7 +521,7 @@ mod tests {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: symbols.template("Unit").unwrap().0,
             blueprint_pending: false,
             health: None,
@@ -594,12 +530,12 @@ mod tests {
         });
         assert!(
             tracker
-                .observe(0, &frame, &config, |_| false, |_, _| true)
+                .observe(0, &frame, &config, |_| false, |_, _| true, |_| None)
                 .is_empty()
         );
         assert!(
             tracker
-                .observe(1, &frame, &config, |_| false, |_, _| true)
+                .observe(1, &frame, &config, |_| false, |_, _| true, |_| None)
                 .is_empty()
         );
     }

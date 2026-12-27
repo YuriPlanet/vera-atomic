@@ -409,7 +409,7 @@ impl Sim {
         }
         let record = self.operation_store.record(operation);
         let def = &self.rules.abilities[record.ability.0 as usize];
-        let atomic_instant_shot = record.trigger.weapon().is_some() && def.instant_burst();
+        let atomic_instant_shot = record.trigger.weapon().is_some() && def.instant_operation();
         if !atomic_instant_shot
             && let InstallmentResult::InsufficientFunds =
                 self.settle_operation_installment(operation)

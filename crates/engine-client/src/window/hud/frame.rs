@@ -51,7 +51,6 @@ pub(crate) fn draw_for_frame(
     let mut budget = HudBudget::default();
     budget.take(layout.slot_work);
     let mut active = BTreeSet::new();
-    let hover = state.hit(ctx.cursor);
     let mut hovered_item = None;
     let mut tooltip = Vec::new();
     if let Some(sidebar) = ctx.sidebar.as_deref_mut() {
@@ -66,6 +65,13 @@ pub(crate) fn draw_for_frame(
                 &mut budget,
             )
             .map_err(|error| format!("canvas grid observation failed: {error:?}"))?;
+        if let Some(layout) = state.layout.as_mut() {
+            sidebar.sync_rail_slots(layout);
+        }
+    }
+    let layout = state.layout.as_ref().ok_or("canvas layout unavailable")?;
+    let hover = state.hit(ctx.cursor);
+    if let Some(sidebar) = ctx.sidebar.as_deref_mut() {
         let panels = sidebar.panel_info();
         for placed in &layout.nodes {
             let Some(node) = state.config.node(placed.id) else {
@@ -80,6 +86,45 @@ pub(crate) fn draw_for_frame(
                 && ctx.tactical == Some(role)
             {
                 active.insert(node.id);
+            }
+            if let Some(image) = &button.progress_image
+                && let Some(value) = panels
+                    .iter()
+                    .filter(|p| panel_action_active(&button.action, p))
+                    .filter_map(|p| sidebar.panel_progress(p.id))
+                    .max_by(f32::total_cmp)
+            {
+                budget.enter(node.id);
+                let count = state
+                    .assets
+                    .frame_count(image)
+                    .saturating_sub(image.frame as usize);
+                let ratio = value.clamp(0., 1.);
+                let draws = if count > 0 {
+                    let index = image.frame + ((count - 1) as f32 * ratio).round() as u32;
+                    state.assets.draw_budgeted(
+                        image,
+                        Some(index),
+                        placed.rect,
+                        placed.clip,
+                        layout.scale,
+                        &mut budget,
+                    )
+                } else if let Some(color) = image.fallback_color
+                    && budget.take(1) == 1
+                {
+                    let [x, _, right, bottom] = placed.rect;
+                    let start = x + 2. * layout.scale;
+                    let top = bottom - 4. * layout.scale;
+                    let end = start + ((right - start - 2. * layout.scale) * ratio).max(1.);
+                    vec![SidebarDraw::Rect {
+                        rect: [start, top, end.min(right), bottom - 2. * layout.scale],
+                        color: color.map(|c| f32::from(c) / 255.),
+                    }]
+                } else {
+                    Vec::new()
+                };
+                extras.insert(node.id, draws);
             }
             if super::motion::pulse(ctx.frame.frame, node.pulse_ticks)
                 && panels.iter().any(|panel| {
@@ -115,7 +160,20 @@ pub(crate) fn draw_for_frame(
             budget.enter(node.id);
             match &node.widget {
                 Widget::SlotGrid(grid) => {
-                    let mut draws = Vec::new();
+                    let mut draws = super::rail::chrome(
+                        grid,
+                        placed,
+                        &mut state.assets,
+                        &mut budget,
+                        ctx.side,
+                        layout.scale,
+                    );
+                    let clock = grid
+                        .rail
+                        .as_ref()
+                        .and_then(|rail| rail.skin(ctx.side))
+                        .map(|skin| &skin.clock)
+                        .or(grid.clock_overlay.as_ref());
                     if let Some(chrome) = &grid.row_chrome
                         && let Some(geometry) = placed.grid
                     {
@@ -158,8 +216,7 @@ pub(crate) fn draw_for_frame(
                                     });
                                 }
                             }
-                            if let (Some(spec), Some(progress)) =
-                                (&grid.clock_overlay, visual.progress)
+                            if let (Some(spec), Some(progress)) = (clock, visual.progress)
                                 && let Some(frame) = super::cameo::clock_frame(
                                     progress,
                                     state.assets.frame_count(spec),
@@ -236,6 +293,9 @@ pub(crate) fn draw_for_frame(
                             ctx.cursor,
                             ctx.frame.frame,
                             ctx.selection,
+                            ctx.visuals
+                                .and_then(|v| v.config()?.tactical.as_ref())
+                                .map(|style| (style, viewport)),
                         );
                     }
                     extras.insert(node.id, draws);

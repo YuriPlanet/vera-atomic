@@ -7,6 +7,29 @@ use super::*;
 use crate::world::owner::Ownership;
 
 impl Sim {
+    /// Lethal damage retires its target *after* the death bucket. Route
+    /// returning dependents through the same preflight as an explicit release
+    /// so refunds, ownership observers and slot cleanup see one transaction.
+    pub(in crate::events_domain::events) fn expire_owner_source(
+        &self,
+        event: Event,
+        writes: &mut Vec<PendingWrite>,
+    ) {
+        let Some(source) = event.entity() else { return };
+        if !self.dependents(source).is_empty()
+            || !self.container_children(source).is_empty()
+            || !self.attachment_children(source).is_empty()
+        {
+            writes.push(PendingWrite {
+                target: SlotTarget::Entity(source),
+                op: Write::ReleaseOwners,
+                rule: EffectOrigin::Retirement,
+                event,
+                damage_origin: None,
+            });
+        }
+    }
+
     pub(super) fn prepare_bindings(
         &self,
         writes: &mut Vec<PendingWrite>,

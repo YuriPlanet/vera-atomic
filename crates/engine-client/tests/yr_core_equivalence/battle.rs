@@ -290,6 +290,13 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
         cast: m.sims[0].cast_sessions(engineer)[0].id,
         target: AbilityTarget::Entity(factory),
     }]);
+    assert!(m.sims[0].is_alive(engineer));
+    while m.sims[0].is_alive(engineer) && m.sims[0].frame() < finish + 39 {
+        assert_eq!(m.sims[0].releasing_product(factory), product);
+        m.step(&[]);
+    }
+    assert!(!m.sims[0].is_alive(engineer));
+    assert!(m.sims[0].frame() < finish + 39);
     assert_eq!(m.sims[0].owner(factory), Some(rival));
     while m.sims[0].frame() < finish + 39 {
         assert_eq!(balances(&m), [before - 700, other]);

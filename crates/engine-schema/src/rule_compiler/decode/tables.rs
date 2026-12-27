@@ -42,6 +42,7 @@ pub(crate) fn decode_tables(bytes: &[u8]) -> Result<TypedTables, &'static str> {
         surface_spans: Decode::decode(&mut r)?,
         surface_links: Decode::decode(&mut r)?,
         fog_of_war: Decode::decode(&mut r)?,
+        diplomacy: None,
     };
     if bytes[r.offset..].starts_with(b"NAVIGATION\0") {
         r.take(11)?;
@@ -75,6 +76,20 @@ pub(crate) fn decode_tables(bytes: &[u8]) -> Result<TypedTables, &'static str> {
         if tables.cell_fields.is_empty() {
             return Err("empty fields extension");
         }
+    }
+    if bytes[r.offset..].starts_with(b"DIPLOMACY\0") {
+        r.take(b"DIPLOMACY\0".len())?;
+        let policy = crate::DiplomacyDef {
+            auto_target_lease_delay: u32::decode(&mut r)?,
+            initial_scan_spread: u8::decode(&mut r)?,
+            change_condition: Decode::decode(&mut r)?,
+            minimum_alliances: u8::decode(&mut r)?,
+            auto_target_exempt_tag: Decode::decode(&mut r)?,
+        };
+        if !(1..=32).contains(&policy.minimum_alliances) {
+            return Err("invalid minimum alliances");
+        }
+        tables.diplomacy = Some(policy);
     }
     if r.offset != bytes.len() {
         return Err("trailing rules bytes");

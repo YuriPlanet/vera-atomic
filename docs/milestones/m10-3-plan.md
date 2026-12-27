@@ -1,51 +1,41 @@
-# M10-3 执行计划 · 空中、悬浮、跨层战斗与载荷
+# M10-3 · 运动、载荷与跨层战斗设计判据
 
-[路线图](../roadmap.md#m10) · [A/B 实测](../reference/skirmish-pack-yr-parity.md#m10-3-ab) · [C 实测](../reference/skirmish-pack-yr-parity.md#m10-3-c1) · [D 实测](../reference/skirmish-pack-yr-parity.md#m10-3-d)
+[文档目录](../README.md) · [路线图](../roadmap.md#m10) · [实战参数对照](../reference/skirmish-pack-yr-parity.md#m10-3-ab) · [技能与空援验收](m10-ability-acceptance.md) · [组合验收](#acceptance)
 
-本文记录从 `d7d5a5e8` 起的设计与验收条件。A 至 D 批的实际行为见上方核对记录。[E 空中支援](#support)与 [F 整批验收](#acceptance)仍待执行。逐步使用最小原生 INI 用例复现，再修改负责该语义的模块，最后跑相关回归、审查差异并记录证据。
+本页保留从 `d7d5a5e8` 起的设计判据与边界样本。A–D 的实施证据分别见下表。[E 空中支援](#support)已由后续泛技能化专题承接，F 的综合检查分散在各次记录中。下文的测试预期不能直接当成实测结果。
 
-| 批次 | 步骤与依赖 | 退出条件 |
+| 批次 | 判据 | 实现证据 |
 |---|---|---|
-| A 基线与接口 | A1 → A2 → A3 → A4 | 四模式字段只有一种含义。等价迁移与实际调速分别有轨迹证据 |
-| B 表面与战斗 | B1 → B2 → B3 → B4 | 点中哪一层、瞄准哪一层、弹体撞哪一层、谁受伤分别可验 |
-| C 起降与双载 | C1 → C2 → C3 → C4 | SCHP、HIND 实战可操作。双载、嵌套射击、损失与晋升一致 |
-| D 舰载与潜艇 | D1 → D2 → D3 → D4 | 飞行、武器、机位、探测各自有唯一权威来源 |
-| E 侦察与伞降 | E1 → E2 → E3 → E4 | 三项支援从获得资格到撤离或被击落全部可玩 |
-| F 交付 | F1 → F2 → F3 → F4 | 专项回归、三路等价、本地门禁与五维自审均有记录，外部验收另列 |
+| A 运动器 | A1–A4 接口等价迁移和参数校准独立比较 | [轨迹与换算](../reference/skirmish-pack-yr-parity.md#m10-3-ab) · [字段](m10-native-fields.md#locomotor) |
+| B 表面 | B1–B4 拾取、瞄准、阻挡和伤害各自有层面身份 | [接触与命中](../reference/skirmish-pack-yr-parity.md#m10-3-ab) · [后续碰撞](m10-foundations-plan.md#evidence) |
+| C 起降与载荷 | C1–C4 原句柄变形、双载、嵌套射击、损失与晋升 | [部署](../reference/skirmish-pack-yr-parity.md#m10-3-c1) · [吊运](../reference/skirmish-pack-yr-parity.md#m10-3-c2) · [借射](../reference/skirmish-pack-yr-parity.md#m10-3-c3) · [归因](../reference/skirmish-pack-yr-parity.md#m10-3-c4) |
+| D 舰载与潜艇 | D1–D4 飞行、武器、机位、探测各自有唯一来源 | [舰机与潜艇](../reference/skirmish-pack-yr-parity.md#m10-3-d) · [缺位补机](m10-ability-acceptance.md#机位补充与空位仲裁) |
+| E 侦察与伞降 | E1–E4 从获得资格到撤离或被击落 | [三项空援](m10-ability-acceptance.md#air-support) |
+| F 联合复验 | F1–F4 以真实包和独立夹具分验 | [C/D 复核](../reference/skirmish-pack-yr-parity.md#m10-3-cd-check) · [技能专题联验](m10-ability-plan.md#regression) |
 
-按 A1 至 F4 串行执行。产品决策已确认。雷鸣双槽各从本枚导弹实际离架的提交帧开始计算 80 逻辑帧补弹，见 D4。不得另设齐射共用时钟或旧版兼容开关。
+雷鸣双槽从各自导弹**实际离架**的提交帧起算 80 逻辑帧。舰载机损失才触发空位补充。两者都与返航维护区分，分别见 D4、D2。
 
-### 权限与范围
+### 参考与范围
 
-- 只在本地 `main` 工作。禁止新分支、工作树、子代理、强制切换或清理用户改动。只在获得提交授权时按步骤提交涉及的文件。禁止推送、开 PR、合并、启动远端任务、覆盖 CnCNet 安装。出现他人正在修改同处的情况，先保存差异描述并停在该依赖前。
-- 以 [ra2-decomp 固定源码](https://github.com/gibbo101/ra2-decomp/tree/f5139fafbe6f56c69b475d41bef7ea81e6b7652d) 为原版行为唯一源码依据。下文 C++ 路径相对其根目录。直接读调用链，不校验该项目、重编第三方源码或复核 EXE。原版 INI、词典、只读资产用于配值、注册名与美术。禁止复制第三方实现、素材、地图、用户路径或个人信息到仓库。若本地缺相关资料，标明缺失项，不编造结果。
-- 区分三件事。已确定的 Atomic 操作与安全规则优先。原版数据用于确定未覆盖的正常行为。本文提出的字段名、拆分方式和测试名需要对照代码验证，不能当作已支持的 API。现有工程合同中的画面取证要求若仍指向旧来源，按本次用户指定的行为来源记录冲突和依据，不擅改合同。
-- 默认包为 `crates/engine-client/scenarios/skirmish-pack/`，下文简称包。保留 `yr-sandbox` 回归，`vera-yr` 不扩功能。现有工具因原生接口迁移必须同步编译和验证。不要扩展到新超武体系、AI、大厅、其他高级海军、M10-4 弹头重写或 M10-5 心控。只前置本文写明的双向碰撞、表面隔离和隐形探测。
-- Atomic 自有格式不编码开发版号。发布前就地更新布局和严格校验，不做双读。任何受影响的基准先解释首差与影响范围，禁止以重录代替修复。纯显示、缓存和内部等价重构必须逐帧不变。
+原版行为依据 [ra2-decomp 固定提交](https://github.com/gibbo101/ra2-decomp/tree/f5139fafbe6f56c69b475d41bef7ea81e6b7652d)，C++ 路径相对其根目录。原版 INI、词典与只读素材核对数值、注册名和美术。局内画面另按表现合同核对。`engine-sim` 路径相对 [src](../../crates/engine-sim/src/)，测试相对 crate 根目录。下文的包指[统一战区遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/README.md)。
 
-### 每步都适用的硬性规则
-
-1. 先建立失败证据或证明已有能力。优先检查状态、条件、周期与事件链，再检查预设别名。若仍无法表达，写出阻塞的最小 INI、三个不同玩法的复用实例、唯一状态所有者及新增接口的必要性。四步检视未通过，不新增内核字段。已有实现通过真实对照时补测试即可，不为完成清单重复造轮子。
-2. 维持八 crate 单向依赖。Schema 负责类型、引用、互斥、数值范围、环、编码及读取校验。Sim 负责运行时能力诊断与权威状态。Net 只携带规范命令和回放。Client 只用授权快照、提交事件及真实拾取。地图和资产继续用现有边界。严禁 Rust 以兵种、模板、国家、素材名、地图名、桥面 ID 或 YR 魔数派发玩法。
-3. 所有玩法均可用纯 Atomic INI 构造。通用能力可裸调，常见组合进 `yr-core` 的预设与受检映射。严禁运行时读原版规则。新 UI、音频、视觉符号需公开绑定并验证剥离包。不能仅在测试内修改编译后结构冒充 INI 可用。
-4. 只用 Q32.32、固定顺序和代际句柄。15 TPS，1 格 256 leptons。所有影响后续帧的可选状态进入规范哈希及复用清理。无指针快照，观察缓存不入哈希。按现有桶前态求值、预检预算、确定性提交。禁止在热路径逐帧全图或全实体两两扫描，禁止另设物理积分器、技能账本、补机注册表或可写的 UI 真相。
-5. 每个新字段同时交付合法缺省、边界、非法组合、越界、二进制非法值、明文与打包等价用例。新状态补出生、暂停、取消、易主、销毁、同槽新代际及哈希测试。操作必须区分意图、预约、提交和清理，预算不足不得冒充丢失目标、无落点、已支付或已完成。
-6. 保留 `forbid(unsafe_code)` 与 GPL 头。修改的 Rust 文件控制在 800 行内，超过先按职责拆，禁止靠压行绕过。新源码首两行为 `// Copyright (c) 2026 VERA Atomic Contributors` 与 `// SPDX-License-Identifier: GPL-3.0-only`。不新增未批准依赖。按步骤记录所有改动路径与理由。
-7. 每步最少交付一个成功、一个拒绝、一个中断或竞态用例。先确认测试实际命中并且失败原因正确。通过后保留永久回归。不得删掉旧行为断言、放宽阈值、改为忽略、用一次快照代替逐帧断言。明确授权的行为调整要留相反边界对照。
+- [工程合同](../../AGENTS.md)规定四步原语检视、八 crate 职责与五维自审。玩法由原生 INI 表达，共用组合进入 YR-Core。界面、音频与视觉通过公开绑定验证剥离包。
+- 15 TPS，1 格 256 leptons。仿真使用 Q32.32 和代际句柄。影响后续帧的状态包括预约、待提交意图及清理顺序，观察缓存不入哈希。按事件桶前态求值和预检预算。
+- 纯显示及内部等价调整须逐帧不变。开发期就地维护不含版本号的当前布局，变更编码或语义时保留原场景及首差。成功、拒绝、中断与竞态分别复核。
 
 ## A · M10-3a 先收口运动器
 
 ### A1　锁定基线和复现
 
-读 `docs/roadmap.md`、`docs/manual/03-movement-and-map.md`、`docs/milestones/m10-2-acceptance.md`。下文 Sim 路径相对 `crates/engine-sim/src/`，测试路径相对该 crate 根目录。先运行文末 G0 与相关 G1，记录当前提交、已有差异和失败。若 HEAD 已移动，比较与审查基线的差异，按函数名重新定位。禁止重置回旧提交。
+[运动手册](../manual/03-movement-and-map.md)与[原生字段清单](m10-native-fields.md#locomotor)说明当前接口。对照起点见 [M10-2](m10-2-acceptance.md)。本节的轨迹 A/B/C 指旧参数、仅换接口、再校速三组输入，与本文件的依赖批次分开。
 
-为运动器做一张逐字段清单。逐行记录模式、原生字段、单位、缺省、合法组合、读取者、预设别名、资产包调用处及回归。覆盖包内和沙盒的所有定义、状态覆盖、导弹阶段和 INI 测试原稿。至少保留 HTNK 直行与转弯、CMIN 传送、固定翼进场、直射与追踪、定时弧线、V3 和无畏离架的同命令流轨迹。
+校准样本包括 HTNK 直行与转弯、CMIN 传送、固定翼进场、直射与追踪、定时弧线、V3 和无畏离架。运动器、状态覆写、导弹阶段和纯 INI 夹具分别核对原始输入与有效数值。
 
 保存 A 组原轨迹。每帧至少记录帧号、句柄与代际、所有者、位置、表面、速度、朝向、控制来源、占格与预约、技能进度、发射/命中/到达时点。对同一命令流重复运行并比较。额外复现 D2、E2、C4 的三个已知缺口。**通过条件**为基线可重复、可定位首差，不要求旧实现已符合新行为。
 
 ### A2　强类型接口与等价迁移
 
-入口为 `crates/engine-schema/src/rule_compiler/compile/locomotor.rs`、对应定义和编解码、`motion/vector_motion.rs`、包内 `yr-core/motion.ini`。先查每个字段的真实消费点，再修改原生类型和对应消费者，仓内使用者在同一可编译步骤迁完。以下为目标语义，命名若需变动必须在迁移表写明唯一对应。
+字段声明以 [Schema 运动器编译](../../crates/engine-schema/src/rule_compiler/compile/locomotor.rs)为准。步进见 [vector_motion](../../crates/engine-sim/src/motion/vector_motion.rs)，原版单位换算见 [YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)。
 
 | 输入 | 新语义与负例 |
 |---|---|
@@ -55,7 +45,7 @@
 | 转向 | `TurnSpeed` 为圈/帧，`SteeringGain` 为向量转向增益。互斥，地面拒绝增益。运动器旧 `TurnRate`、`AngularTurns` 退役。其他组件如 `Aim.TurnRate` 不动 |
 | 通行与刹车 | `SpeedByLand`、`Surfaces`、`NavClearance` 按实际使用模式限制。制动距离用格、最低速率用比例。纯落点资格不能暗改瞬移距离 |
 
-保留作者侧 `Drive.TurnRate=5` 与 `Hover.TurnRate=5` 对应 5/256 圈，角步长 1280。检查原 `rules/air.ini` 的 3/256、`rules/passengers.ini` 的 60/256 和沙盒 `Guided.TurnRate=0.125` 的增益，后者绝不能变成 45 度。分段导弹按原弧度换算顺序处理。保留高层简写时保证每个入口只有一种单位。
+保留作者侧 `Drive.TurnRate=5` 与 `Hover.TurnRate=5` 对应 5/256 圈，角步长 1280。检查原 `rules/air.ini` 的 3/256、`rules/passengers.ini` 的 60/256 和 `Guided.TurnRate=0.125` 的增益，后者绝不能变成 45 度。分段导弹按原弧度换算顺序处理。保留高层简写时保证每个入口只有一种单位。
 
 **通过条件**为 B 组只换接口。HTNK 的 `Drive.Speed=6` 此时仍为 0.09375 格/帧，原 `StrikeFlight` 的 14 和 1.4 对应 0.21875 与 0.021875。与 A 逐帧比较，除已解释编码与指纹外不得有轨迹漂移。旧原生键明确报错。禁止用临时兼容开关制造等价。
 
@@ -72,7 +62,7 @@
 
 ### A4　全包校速与悬浮
 
-按实际调用链建立 C 组。列全现有和后续新增对象，新增对象在对应步骤补行，F1 核销。禁止一键把所有 64 改为 100。
+校准组 C 按实际移动路径换算。基础速度、巡航参数、弹道初速使用不同量纲或控制律。
 
 | 来源 | ra2-decomp 定位 | 可验事实 |
 |---|---|---|
@@ -172,6 +162,8 @@
 
 **入口。** `world/owner.rs`、`motion/vector_body.rs`、`motion/air_flight/service.rs`、`abilities/production/birth.rs`、`abilities/auto_production.rs`。参考 `src/techno.cpp:3194–3200,3757–3769,4754–4817`、`src/spawnmanager.cpp:139–165,171–252,281–343,347–405`、`src/kamikaze.cpp:59–97`。
 
+[后续服务槽重构](m10-ability-acceptance.md#机位补充与空位仲裁)将战损等待拆为 `Service.VacancyDelay` 和 `TriggerMode=Vacancy` 技能，付费与工位按配置独立控制。这里的 600/400 帧仍指战损等待。
+
 - 服务槽是可回收机体归属的唯一依据。沿原槽在库、出动、攻击、返航、维护。回舰目标随舰位姿连续变换，按同一时点相对位移判定，提交时复验槽号、代际、所有权。入库后离图，不留碰撞、视野、索敌或拾取。隐藏精灵不能替代入库。若卸载运动体会丢租约，只允许迁移唯一租约，反查表必须可重建。
 - CARRIER 三架 HORNET、DEST 一架 ASW。原版管理器以 10 帧调度，放行间隔的 9/20 判断查平台的 MissileSpawn，所查普通平台为 20。用明确节奏配置，实现可出动成员分次放行，已出动或重建后成组攻击。缺一槽重建不阻塞其他槽。满弹受损召回也需维护。正常入库后 150 帧原机回满弹药与生命，保留军衔。战损替补为新代际，航母 600、驱逐舰 400 帧。
 - 成功换主时立即撤销旧租约，不能只在次帧比较最终所有者。库内或维护中随原平台失效，普通在外机坠毁，已独立的导弹走自身路径。固定机场按原策略改降。死亡、主动撤销、转交与重建只释放一次。保留 `RetainQueue` 与 Service 互斥，一次性弹体沿用现有保留订单。
@@ -213,6 +205,8 @@
 
 ## E · 三种空中支援
 
+本节为选点与投放判据。[实际授权和出动结果](m10-ability-acceptance.md#air-support)在后续技能专题核对。测试组使用真实 [support.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/support.ini)。
+
 ### E1　授权、计时与目标合法性
 
 | 原版来源 | 授权与任务 | 必测 |
@@ -223,7 +217,7 @@
 
 **入口。** `abilities/cooldowns.rs`、`abilities/abilities/cancellation.rs`、`abilities/abilities/capture.rs`、`world/fog.rs`。对照 `src/house.cpp:427–428,7395–7525`、`src/super.cpp:170–217,249–297`、`src/suprtype.cpp:220,252–254`、`rulesmd.ini:241–251,30952–30980,30999–31013`。确认包内原生模板名再做映射，`E1` 对应 GI。所有支援 4 分钟即 3600 逻辑帧，低电不暂停，不显示原版禁用的全局倒计时。
 
-**实施与通过条件。** 同一玩家每项一份充能，同类提供者不叠次数。House 队列或同名共享冷却键不能直接证明跨实体共用时钟。先试现有玩家计数器、定时事件与统一技能消费，缺能力才扩展时钟作用域。验证首次授权时已低电、途中断电、第二座加入、撤掉一座、失去最后一座、同帧易主与双击。最后来源失效撤销待选和就绪权，重获不得继承已撤销的旧就绪。检查到期前一帧、到期帧和下一帧，UI 不自行计费。
+**权限与时钟**。同一玩家每项一份充能，同类提供者不叠次数。[YRFacilityGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/support.ini) 按所属方合并来源。首座加入时低电、途中断电、增减来源、同帧易主与双击需分别验证。最后来源失效撤销待选和就绪权，重获不得继承旧就绪。检查到期前一帧、到期帧和下一帧，UI 不自行计费。
 
 **选点。** 原版 `src/super.cpp:782–787,834–839` 遇水尝试找附近落点。Atomic 对已知深水且范围内所有候选均可确定不合法时拒单，保留充能和重选，提示“附近没有可供伞兵降落的地形”。只查该方已知地形与公开通行资格。未知候选不当作已知无解，预算不足只延期。合法岸边和桥面要通过。做两局同探索记录，改变隐藏占格、未知桥况与未探索地形，下令前的光标、提示和消费结果须一致。真实投放另做复验。
 
@@ -235,13 +229,13 @@
 
 ### E3　边缘航路、侦察与离场
 
-**入口。** `motion/air_flight/step.rs:191–208,238–274` 现有边缘回退会阻止飞离。按可玩区边界给已有航路提供受检入场点和抵达动作，不向地图外无限追加航点。参考 `src/aircraft.cpp:648–693`、`src/techno.cpp:7762–7792`、`src/map.cpp:888–922`。
+**入口。** `motion/air_flight/step.rs:191–208,238–274` 调查时的边缘回退会阻止飞离。按可玩区边界给已有航路提供受检入场点和抵达动作，不向地图外无限追加航点。参考 `src/aircraft.cpp:648–693`、`src/techno.cpp:7762–7792`、`src/map.cpp:888–922`。
 
 **通过条件。** SPYP 普通视野 0，靠实际机位在距目标 20 格的规定范围触发半径 6 的揭雾。以独立视野参数配置，不能把武器伤害解释成揭雾半径。核对接近调度 16、近至 3 格进入直飞、飞越调度 3，边界刷新额外 3 格不能混入揭雾范围。测点击、入场、飞越、拦截、盟友共享、离场后的探索记忆。地图存储边界与可玩区不同、小图和角落均能退出。自然离场清除索引、视野、在机成员和操作，不触发击杀、经验或撞击。
 
 ### E4　逐人投放、落地及坠毁
 
-**入口。** `world/topology/preflight.rs:532–546`、`world/topology/commit.rs:378–390` 现有离舱直接落地。复用一次离舱事务，选择地面租约或空中姿态加下降运动。原乘员句柄不变，一次解除父链并建立空中索引。禁止地面出生再瞬移上天。下降中限制地面命令，落地成功才进入地面操作。与货物空投、紧急跳伞共用底层能力。
+**入口。** `world/topology/preflight.rs:532–546`、`world/topology/commit.rs:378–390` 调查时的地面离舱路径直接落地。复用一次离舱事务，选择地面租约或空中姿态加下降运动。原乘员句柄不变，一次解除父链并建立空中索引。禁止地面出生再瞬移上天。下降中限制地面命令，落地成功才进入地面操作。与货物空投、紧急跳伞共用底层能力。
 
 - `src/aircraft.cpp:148,698–740,785–822`、`src/cargo.cpp:45–94`、`src/object.cpp:194–212`。按 1024 leptons 即 4 格投放区，接近和飞越调度间隔分别核对 3、5，左右按余量奇偶错开半格。五次限制按进区航次，成功放一人重置为五次。失败保留队首、数量和关系，无残留表面。核对有伞/无伞下降参数 -3/-100 的单位与方向。
 - `src/foot.cpp:3883–3919` 区分开始坠毁、清理机内成员和随后撞击。先验证死亡效果派生受控残骸能否保留姿态、速度、归因和预算。实体池满时仍完成原机死亡与载荷清理。需要撞击伤害时必须由仿真保证，不能依赖生成视觉碎片或音效。
@@ -253,7 +247,7 @@
 
 ### F1　清点默认包和预设
 
-每个玩法步骤同步修改所需的规则、视觉、音频、侧栏和自动化场景。本步只核销漏项，不能到最后才第一次装配。核对 `rules/air.ini`、`rules/passengers.ini`、`rules/naval/`、`rules/soviet/roster.ini`、`yr-core/`、`sidebar/naval.ini`、`visuals/naval/` 和 `audio/naval.ini`。以下为原始输入，须经 A4 的对应换算。逐项补齐图标、热键反馈、武器、声音、受损与死亡表现及资产缺失退化。
+原始配置入口有 `rules/air.ini`、`rules/passengers.ini`、`rules/naval/`、`rules/soviet/roster.ini`、`yr-core/`、`sidebar/naval.ini`、`visuals/naval/` 和 `audio/naval.ini`。下列为换算前的输入。HIND 为扩展准入，实际速度应核对 A4，现行生产状态见[名录](../reference/skirmish-pack-roster.md#playable-roster)。
 
 | 对象 | 准入 | 造价 / 生命 / 护甲 | 视野 / Speed / ROT | 不可退化项 |
 |---|---|---|---|---|
@@ -286,9 +280,9 @@ ASW、HORNET、CMISL、SPYP、PDPLANE 只走相应任务或平台。检查 CMISL
 - 小型受限预算夹具先测集中改降、三机齐射、嵌套乘员、断桥抢占、伞降、混合弹幕、每帧唤醒和玩家内公平性。逐帧记录候选数、实际工作量、延期次数、最大连续延期、到期任务数、槽位和分配峰值。既定预算内不能永久饥饿。超限必须有诊断且可重试或明确安全终止，不能半步提交。
 - 32 玩家、20,000 实体规模流放到后续授权的远端 Windows/Linux standard 和 full。补专项满编停放、集中失主、扫射、双载和桥区弹幕。比较同机同配置相同画面或命令流三轮 P95 中位数与工作量，记录批次、峰值和丢弃。性能结论必须来自实测。禁止靠减少对象、关闭正确性检查或增大预算过关。
 
-### F4　文档与五维自审
+### F4　证据存放与自审
 
-更新 README.md、docs/README.md、docs/roadmap.md、docs/atomic-engine-spec.md、涉及的 Mod 手册、预设说明、参数表与实战准入表。同步普通伞兵、美国伞兵、侦察和新增海军排期，删除不再适用的禁用提示和重复待办，保留确实未完成的能力。建立 `docs/milestones/m10-3-acceptance.md`，填入实际结果、场景与证据，不能复制计划当成绩。
+A–D 的行为、基准和源码依据记录在[参数对照表](../reference/skirmish-pack-yr-parity.md#m10-3-ab)。E 和补机改造在[技能验收](m10-ability-acceptance.md#air-support)单列。沿用这两处记录，避免重复维护能力状态。
 
 1. **结构与确定性。** 逐一查重复积分、第二账本、双重占位、无界遍历、同帧争用、代际失效与执行预算。指出唯一状态来源及对应测试。
 2. **项目初心。** 玩法由原生 INI 与三大支柱表达。检查 Rust 注册名分支、业务魔数、外围直读、客户端改写仿真和隐藏信息读取。
@@ -296,90 +290,15 @@ ASW、HORNET、CMISL、SPYP、PDPLANE 只走相应任务或平台。检查 CMISL
 4. **历史包袱。** 清除替代字段、兼容读取、旧预设展开、旧控制分支、过时测试和失效说明。搜索结果逐条解释，不误删其他组件同名键。
 5. **UX 与封装。** 验证国家和科技限制、受阻反馈、强攻拾取、先放车后卸兵、未授权零提示、动画与逻辑一致。常用组合只填差异参数，底层能力仍可单独调用。
 
-每一维记录检查路径、发现、修复、复验和剩余风险。只有“通过”两个字不算自审。
+## G · 回归索引
 
-## G · 执行命令与签收方式
+| 步骤 | 可直接打开的用例 | 组合边界 |
+|---|---|---|
+| A | [原生字段校验](../../crates/engine-schema/tests/m10_3_a2_motion_semantics.rs)、[控制权](../../crates/engine-sim/tests/m10_3_a3_control.rs)、[调速](../../crates/engine-sim/tests/m10_3_a4_calibration.rs) | 原键负例、三组轨迹、状态覆写与落地 |
+| B | [分层目标](../../crates/engine-sim/tests/b2_surface_targets.rs)、[弹体接触](../../crates/engine-sim/tests/b3_projectile_collision.rs)、[范围与接缝](../../crates/engine-sim/tests/b4_contact_area.rs) | 配合客户端拾取、命令编解码与回放 |
+| C | [SCHP](../../crates/engine-client/tests/m10_3_c1_pack.rs)、[HIND](../../crates/engine-client/tests/m10_3_c2_pack.rs)、[借射权限](../../crates/engine-sim/tests/m10_3_c3_permissions.rs)、[归因](../../crates/engine-sim/tests/m10_3_c4_attribution.rs) | 跨形态迁移、双载、击落和晋升 |
+| D | [扫射](../../crates/engine-client/tests/m10_3_d1_pack.rs)、[回收](../../crates/engine-client/tests/m10_3_d2_pack.rs)、[潜艇](../../crates/engine-client/tests/m10_3_d3_pack.rs)、[分段导弹](../../crates/engine-client/tests/m10_3_d4_pack.rs) | 失探、平台失效、V3 与无畏对照 |
+| E | [科技机场与支援](../../crates/engine-client/tests/yr_core_equivalence/support.rs) | 持有资格、地图入场、侦察和着陆 |
+| F | [三路装配](../../crates/engine-client/tests/yr_core_equivalence.rs) · [统一门禁](../reference/cncnet-and-testing.md#test-flow) | 逐帧等价、局部压力、素材与授权视图 |
 
-所有命令在仓库根目录以 PowerShell 执行。每条命令单独检查退出码。测试过滤器命中 0 项、依赖缺失、素材缺失、设备跳过、权限拒绝均不能记通过。下列是交付给执行者的命令，不是本计划编写时的实测记录。
-
-### G0　每次接手先读
-
-```powershell
-git branch --show-current
-git rev-parse HEAD
-git status --short --branch
-git diff --stat
-git diff --cached --stat
-Get-Content -LiteralPath AGENTS.md
-Get-Content -LiteralPath docs/milestones/m10-3-plan.md
-```
-
-核对当前为 main。日志、轨迹和截图放 `target/m10-3/<步骤>/`，只使用一个构建缓存。把执行进度记在 `target/m10-3/progress.md`，该文件只供本机续做，不作仓库验收的唯一证据。若已存在日志，先读再追加，禁止覆盖旧证据。交接没有日志时从测试、实际代码和 Git 差异重建进度。不要同时让两个执行者写同一工作区。
-
-### G1　每步和每批
-
-每步先跑最小相关测试，再跑对应完整测试目标。新增测试按仓库约定登记到现有测试入口。下列为已有命令，按触及模块选择。每批结束至少跑涉及的目标、三路等价、格式和差异检查，未通过不能进入依赖批次。
-
-```powershell
-cargo test --locked -p engine-schema
-cargo test --locked -p engine-sim --lib
-cargo test --locked -p engine-sim --test movement
-cargo test --locked -p engine-sim --test vector_flight
-cargo test --locked -p engine-sim --test vector_override_transitions
-cargo test --locked -p engine-sim --test topology_and_objects
-cargo test --locked -p engine-sim --test production
-cargo test --locked -p engine-net
-cargo test --locked -p engine-client --test yr_core_equivalence -- --nocapture --test-threads=1
-cargo fmt --all -- --check
-git diff --check
-git diff --cached --check
-```
-
-| 步骤 | 最低必跑集合，另加本步新用例 |
-|---|---|
-| A | Schema、Sim 库、movement、vector_flight、vector_override_transitions、旧运动器键负例和三组轨迹 |
-| B | Sim 库、movement、vector_flight、topology_and_objects、Net、客户端强攻拾取与回放 |
-| C | Sim 库、vector_override_transitions、topology_and_objects、vector_flight、授权与晋升 |
-| D | Sim 库、production、vector_flight、武器操作、失探、机位、V3/无畏对照 |
-| E | Sim 库、production、topology_and_objects、vector_flight、观察隔离、地图导入与 CAAIRP |
-| F | G2 全部、专项证据、差异与自审。若前面修改了 Schema/Net，对应步骤也必须先跑该 crate |
-
-### G2　最终本地门禁
-
-```powershell
-pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont
-cargo build --release --locked -p engine-client --bin vera-client
-cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
-cargo tree --locked -p engine-client --no-default-features --features app --edges normal --prefix none
-pwsh -File ./.github/scripts/check-docs.ps1
-pwsh -File ./.github/scripts/check-workspace.ps1
-git status --short --branch
-```
-
-- 组合脚本要求有效的 VERA_ASSET_ROOT。缺素材时先单跑 ci 与可用的 gpu，明确列出未验项。确认 ci 日志有文档、基准元数据、依赖许可、仿真禁用项、格式、严格 Clippy、锁定全仓测试、无头构建和 yr-sandbox / movement-lifecycle / combat 录制复验。无头依赖不能出现 wgpu、winit、cpal、alsa、rodio、symphonia。
-- 检查所有修改和未跟踪的新增 Rust 文件行数与头部。检查全部差异和新增文件，确认无本机绝对路径、个人信息、原版素材或日志。文档检查器按 Git 文件清单工作，新增文件须另行核对。重新验证最终代码，不把旧提交或分批重试算作完整全绿。
-- 远端双平台规模、真人 CnCNet 手测与发布单列待授权。后续使用正版自选图，至少覆盖有桥水域、三阵营伞兵、苏军双载、移动母舰和潜艇，每个重点场景至少两分钟。记录地图、战区、构建哈希、结果与 F9 复验。未经授权不运行同步脚本。未完成这些验收时只能写“本地自动化通过，外部验收待办”。
-
-### G3　停止条件与交接模板
-
-出现下列情况先限定失败范围、保留复现并修复。若确实需要产品决策或外部依赖，只停相关步骤，继续不依赖它的已授权工作。严禁自行放宽任务。
-
-- 找不到负责状态的唯一模块、无法解释新增原语、需要硬编码对象或维护第二套状态。
-- 需要变更已确定玩法、引入兼容路径、扩大到其他里程碑或修改用户未授权的目录。
-- 发现哈希首差不明、隐形坐标泄露、抢位穿层、重复收费/结算、代际复用串线或持续饥饿。
-- 需要覆盖他人工作、依赖缺失，或测试没有实际运行。报告具体命令、退出码、失败测试、最小输入与剩余范围。
-
-每步都按下面格式追加，恢复工作时重新执行上一通过步骤最小回归。只有已完成项可写“通过”。“已找到字段”“能编译”“能解码”“有运行时断言”“已真人确认”是不同等级的证据。
-
-```text
-步骤及状态：编号 / 未开始、进行中、阻塞、通过
-基线与当前状态：提交、既有工作区差异、本步文件列表
-依据：原版相对路径与函数、配置节、Atomic 明确选择
-最小反例：输入、前态、命令帧、修复前实际值、预期值
-四步检视：复用的原语、预设、通用缺口、唯一状态与清理责任
-修复证据：测试名、命令、退出码、命中数、具体数值、首差及原因
-失败与未验：依赖、诊断、剩余风险、本地证据位置
-下一步：唯一编号、允许修改的入口、必须先跑的测试
-```
-
-**最终签收**要求 A1–F4 全部具备证据，D4 的双槽错峰、延迟离架和平台失效回归通过，G2 对最终代码通过，所有实际阻断项清零。真人和远端门禁按合同另行签收。未达成时逐项列出未完成编号，不以百分比代替。
+测试需命中目标断言，静态编译、零匹配、忽略、素材缺失或设备跳过须单列。远端 Windows/Linux 规模、[CnCNet 真人复测](../reference/cncnet-and-testing.md#playtest)与发布各自记录。真人重点为有桥水域、三阵营伞兵、苏军双载、移动母舰及潜艇，每个重点场景至少两分钟，记录地图、战区、构建哈希与 F9 复验状态。

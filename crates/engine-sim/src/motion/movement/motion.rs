@@ -219,20 +219,25 @@ impl Sim {
                     let unit = self.movement.units.get(entity.slot).expect("active unit");
                     let locomotor = &self.rules.locomotors[locomotor_id.0 as usize];
                     let map = self.map.as_ref().expect("moving entity has map");
-                    if unit.straight() && placement.surface.0 != 0 && step.node == placement.node()
-                    {
-                        if !self.ground_node_compatible(entity, placement.node()) {
+                    if unit.straight() && step.node == placement.node() {
+                        let entry = self.cast_entry_cell(entity);
+                        if entry.is_some()
+                            || placement.surface.0 != 0
+                            || self.entities.positions[i].cell_floor() != placement.cell
+                        {
+                            if self.ground_node_compatible(entity, placement.node()) {
+                                let home = slot_center(placement, access.slots)
+                                    .expect("valid current slot");
+                                let dest = entry.map_or(home, straight::center);
+                                let facing = self.movement.anchors[i].as_ref().unwrap().facing;
+                                let current = self.entities.positions[i];
+                                let action = kinematics::anchored_step(
+                                    locomotor, facing, current, dest, speed,
+                                );
+                                self.movement.deltas.push(MotionDelta { entity, action });
+                            }
                             continue;
                         }
-                        let target =
-                            slot_center(placement, access.slots).expect("valid current slot");
-                        let (position, arrived) =
-                            straight::step(self.entities.positions[i], target, speed);
-                        self.movement.deltas.push(MotionDelta {
-                            entity,
-                            action: MotionAction::Recenter { position, arrived },
-                        });
-                        continue;
                     }
                     let allows = |cell| {
                         crate::search::clearance_ok(map, cell, locomotor.nav_clearance)

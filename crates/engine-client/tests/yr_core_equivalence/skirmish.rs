@@ -7,28 +7,51 @@ use super::*;
 mod battle;
 #[path = "field.rs"]
 mod field;
+#[path = "launches.rs"]
+mod launches;
 #[path = "links.rs"]
 mod links;
 #[path = "naval.rs"]
 mod naval;
 #[path = "networks.rs"]
 mod networks;
+#[path = "pace.rs"]
+mod pace;
 
+#[path = "armament.rs"]
+mod armament;
+#[path = "authority.rs"]
+mod authority;
 #[path = "control.rs"]
 mod control;
 #[path = "handoff.rs"]
 mod handoff;
+#[path = "ordnance.rs"]
+mod ordnance;
 #[path = "ports.rs"]
 mod ports;
+#[path = "repairs.rs"]
+mod repairs;
 #[path = "room.rs"]
 mod room;
 #[path = "service_limits.rs"]
 mod service_limits;
+#[path = "standard.rs"]
+mod standard;
 #[path = "storage.rs"]
 mod storage;
 #[path = "support.rs"]
 mod support;
 const PLAYER: HouseId = HouseId(0);
+fn switchable_factories() -> Compilation {
+    let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
+    let mut layers = source.layers().collect::<Vec<_>>();
+    layers.push(IniLayer {
+        name: "switchable-factories.ini",
+        text: include_str!("../../scenarios/skirmish-pack/testing/switchable-factories.ini"),
+    });
+    compile_layers(&layers).unwrap()
+}
 fn economy(side: u32, cash: i64, ore: &[(i32, i32, &str)]) -> (Sim, Symbols) {
     let source = RuleSources::read(&pack().join("rules.ini")).unwrap();
     let input = compile_layers(&source.layers().collect::<Vec<_>>()).unwrap();
@@ -129,6 +152,22 @@ fn request(sim: &mut Sim, s: &Symbols, caster: EntityId, name: &str) {
 fn funds(sim: &Sim, s: &Symbols) -> i64 {
     sim.counter(ScopeTarget::House(PLAYER), s.counter("Money").unwrap())
         .unwrap()
+}
+/// The command only starts travel. Even an adjacent visitor must spend a
+/// movement leg entering the footprint before the effect can commit.
+fn wait_for_entry(sim: &mut Sim, member: EntityId) {
+    assert!(sim.is_alive(member));
+    for _ in 0..64 {
+        tick(sim, 1);
+        if !sim.is_alive(member) {
+            return;
+        }
+    }
+    panic!(
+        "entry stalled at {:?}: {:?}",
+        sim.position(member),
+        sim.ability_diagnostics()
+    );
 }
 fn tick(sim: &mut Sim, n: u64) {
     for _ in 0..n {

@@ -11,6 +11,79 @@ pub enum ProductPlacement {
 }
 
 impl AbilityDef {
+    /// A UI binding may reference a reset by declaration order without
+    /// exporting internal event IDs. Ignore effects on unrelated actors.
+    pub fn observable_reset(
+        &self,
+        steps: &[CastStepDef],
+        ordinal: std::num::NonZeroU8,
+    ) -> Option<(ActorSelector, EventId, u64)> {
+        let mut index = ordinal.get();
+        let candidates = std::iter::once(Some(&self.effects)).chain(
+            self.cast_steps
+                .iter()
+                .map(|step| steps.get(step.0 as usize).map(|def| &def.effects)),
+        );
+        for effects in candidates {
+            for &effect in effects? {
+                if let EffectOp::ResetTimer(
+                    actor @ (ActorSelector::Self_ | ActorSelector::OwnerHouse),
+                    signal,
+                    total,
+                ) = effect
+                {
+                    index -= 1;
+                    if index == 0 {
+                        return Some((actor, signal, u64::try_from(total).ok()?));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// A tracked event has neither a manual selection nor a reserved service
+    /// slot. Queue steps may resolve their own inputs, unlike direct casts.
+    /// Grants, mounted abilities, funds and actual targets stay runtime gates.
+    pub(crate) fn validate_enqueue_inputs(
+        &self,
+        steps: &[CastStepDef],
+    ) -> Result<(), &'static str> {
+        if self.activation.triggers == Some(TriggerMode::VACANCY) {
+            return Err("an event cannot synthesize a service vacancy");
+        }
+        let queued = self.queue_manager.is_some();
+        if !queued
+            && (!self
+                .activation
+                .triggers
+                .is_some_and(TriggerMode::allows_active)
+                || self.search_area.is_some()
+                || self.produce_entity.is_some()
+                || !self.select_conditions.is_empty()
+                || self.target_filter.is_some())
+        {
+            return Err("direct enqueue requires an active ability without a target or product");
+        }
+        let mut has_input = false;
+        for step in &self.cast_steps {
+            let step = steps
+                .get(step.0 as usize)
+                .ok_or("invalid enqueued CastStep")?;
+            if step.input.is_some() {
+                if !queued || step.auto_search_area.is_none() {
+                    return Err(
+                        "enqueue cannot supply CastStep.Input without a queued automatic search",
+                    );
+                }
+                has_input = true;
+            }
+        }
+        if !has_input && self.search_area.is_some() {
+            return Err("queued weapon enqueue requires an automatically resolved target");
+        }
+        Ok(())
+    }
     pub fn uses_exits(&self) -> bool {
         matches!(self.product_placement, ProductPlacement::Exit { .. })
     }
@@ -189,11 +262,56 @@ impl Tracking {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LaunchPolicy {
     pub mirror: bool,
+    /// Absolute aim-relative offsets for shots two onward. Missing entries
+    /// use the ordinary muzzle and its optional lateral mirror.
+    pub followup_offsets: Vec<(i64, i64, i64)>,
+    pub velocity_spread: Option<(i64, i64, i64)>,
     pub ascent: Option<Ascent>,
     pub hold: Option<(super::DataLinkId, u16)>,
+}
+
+impl VectorMotionDef {
+    pub fn muzzle_offset(&self, burst_index: u16) -> (i64, i64, i64) {
+        if let Some(index) = burst_index.checked_sub(1)
+            && let Some(&position) = self.launch.followup_offsets.get(usize::from(index))
+        {
+            return position;
+        }
+        let (forward, left, up) = self.launch_offset;
+        let mirror = self.launch.mirror && burst_index % 2 == 1;
+        (forward, if mirror { -left } else { left }, up)
+    }
+
+    pub fn valid_launch_offset(&self, mode: Option<LocomotorMode>) -> bool {
+        const LIMIT: i64 = 64 << 32;
+        let valid = |&(forward, left, up): &(i64, i64, i64)| {
+            (-LIMIT..=LIMIT).contains(&forward)
+                && (-LIMIT..=LIMIT).contains(&left)
+                && (-2 * LIMIT..=2 * LIMIT).contains(&up)
+        };
+        if mode == Some(LocomotorMode::Ballistic) {
+            valid(&self.launch_offset)
+                && (-LIMIT..=LIMIT).contains(&self.launch_pivot)
+                && self.launch.followup_offsets.len() <= 255
+                && self.launch.followup_offsets.iter().all(valid)
+        } else {
+            self.launch_offset == (0, 0, 0)
+                && self.launch_pivot == 0
+                && !self.launch.mirror
+                && self.launch.followup_offsets.is_empty()
+        }
+    }
+}
+
+/// Aim straight at the target inside a distance/height ratio or blend the
+/// climb angle into the direct line of sight as horizontal range falls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Descent {
+    Dive(i64),
+    Blend,
 }
 
 /// Pitch is a fraction of a quarter turn, height is relative to the receiver.
@@ -204,7 +322,9 @@ pub struct Ascent {
     pub rest: i64,
     pub pitch: i64,
     pub wait: u16,
-    pub descent: i64,
+    pub descent: Descent,
+    /// Additional forward distance swept while descending, in Q32.32 cells.
+    pub probe: i64,
     pub raise_rate: i64,
 }
 
@@ -231,7 +351,9 @@ impl super::LocomotorDef {
                 || !(1..=64 * ONE).contains(&a.height)
                 || !(1..=ONE).contains(&a.pitch)
                 || !(0..=ONE).contains(&a.rest)
-                || !(1..=8 * ONE).contains(&a.descent)
+                || matches!(a.descent, Descent::Dive(ratio) if !(1..=8 * ONE).contains(&ratio))
+                || !(0..=16 * ONE).contains(&a.probe)
+                || (a.probe > 0 && !v.blocked_by_terrain && v.blocked_by_tags.is_empty())
                 || !(0..=16 * ONE).contains(&a.raise_rate)
                 || (hold == 0 && (a.wait != 0 || a.rest != a.pitch || a.raise_rate != 0))
                 || (hold != 0 && a.wait >= hold)
@@ -249,5 +371,69 @@ impl super::LocomotorDef {
                 link.on_source_lost == Some(super::SourceLost::Detach)
                     && link.retain_queue.is_some()
             })
+    }
+}
+
+/// Optional bounded horizontal acceleration for free trajectories. The
+/// velocity limit is the profile's existing SpeedPerTick, per component.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Drift {
+    pub interval: u16,
+    pub chance: i64,
+    pub step: i64,
+}
+
+impl Drift {
+    pub fn valid(self, speed: Option<i64>) -> bool {
+        self.interval > 0
+            && (1..=1_i64 << 32).contains(&self.chance)
+            && speed.is_some_and(|v| (1..=v).contains(&self.step))
+    }
+}
+
+impl VectorMotionDef {
+    pub(crate) fn variation_error(
+        &self,
+        mode: Option<LocomotorMode>,
+        speed: Option<i64>,
+    ) -> Option<&'static str> {
+        if self.drift.is_none()
+            && self.lifetime_max.is_none()
+            && self.launch.velocity_spread.is_none()
+        {
+            return None;
+        }
+        if mode != Some(LocomotorMode::Ballistic) {
+            return Some("Drift, VelocitySpread and LifetimeMax require Mode=Ballistic");
+        }
+        let staged = self.launch.ascent.is_some() || self.launch.hold.is_some();
+        if let Some(axes) = self.launch.velocity_spread
+            && (staged
+                || axes == (0, 0, 0)
+                || [axes.0, axes.1, axes.2]
+                    .into_iter()
+                    .any(|axis| !(0..=64_i64 << 32).contains(&axis)))
+        {
+            return Some(
+                "VelocitySpread requires an unstaged launch and at least one positive bound, all in [0,64]",
+            );
+        }
+        if let Some(max) = self.lifetime_max
+            && self.lifetime.is_none_or(|n| u32::from(max) <= n)
+        {
+            return Some("LifetimeMax must exceed Lifetime");
+        }
+        if let Some(d) = self.drift
+            && (!d.valid(speed)
+                || self.initial_aim != InitialAim::None
+                || self.tracking.enabled()
+                || self.thrust != 0
+                || staged)
+        {
+            return Some(
+                "Drift requires InitialAim=None without homing, thrust or staged launch, positive Interval, Chance in (0,1] and Step in (0,SpeedPerTick]",
+            );
+        }
+        None
     }
 }

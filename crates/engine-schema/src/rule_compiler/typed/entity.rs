@@ -17,8 +17,8 @@ pub enum RouteCycleSource {
 pub struct DepotSelector {
     pub filter: FilterId,
     pub link: Option<DataLinkId>,
-    /// A short outbound search ends at home even without a payload.
-    pub sortie_radius: Option<u16>,
+    /// End an empty search by returning to the bound depot.
+    pub return_empty: bool,
     pub recall_tag: Option<TagId>,
 }
 
@@ -27,6 +27,17 @@ pub struct DockDef {
     pub offset: (i32, i32),
     pub reverse: Option<(i32, i32)>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RouteStarts {
+    pub on_spawn: bool,
+    pub on_idle_guard: bool,
+    /// Reacquire a source at the handoff rather than preserving the last one.
+    pub rescan_after_unload: bool,
+    /// Empty outbound search only. Explicit orders identify their own cell.
+    pub search_radius: Option<u16>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteCycleDef {
     pub source: RouteCycleSource,
@@ -34,7 +45,7 @@ pub struct RouteCycleDef {
     pub depot: DepotSelector,
     pub signal: Option<EventId>,
     pub period: u64,
-    pub auto_start: bool,
+    pub starts: RouteStarts,
     pub dock: Option<DockDef>,
     pub load_ticks: u64,
     pub unload_ticks: u64,
@@ -46,33 +57,56 @@ pub struct RouteCycleDef {
 }
 
 impl RouteCycleDef {
-    pub fn valid_service(&self) -> bool {
-        if self.dock.as_ref().is_some_and(|dock| {
+    /// Shared by the INI compiler, packed rules decoder and simulation setup.
+    pub fn validate_service(&self) -> Result<(), &'static str> {
+        if let Some(dock) = &self.dock {
             let (x, y) = dock.offset;
-            x.unsigned_abs() > 64
-                || y.unsigned_abs() > 64
-                || dock
-                    .reverse
-                    .is_some_and(|(a, b)| a.unsigned_abs().max(b.unsigned_abs()) != 1)
-        }) || self.shared_capacity == Some(0)
-            || self
-                .depot
-                .sortie_radius
-                .is_some_and(|r| r == 0 || self.depot.link.is_none())
-            || self.depot.recall_tag.is_some() && self.depot.sortie_radius.is_none()
-            || self.return_motion.is_some() != (self.transfer_range > 0)
+            if x.unsigned_abs() > 64 || y.unsigned_abs() > 64 {
+                return Err("RouteCycle.DockOffset axes must be in -64..=64");
+            }
+            if dock
+                .reverse
+                .is_some_and(|(a, b)| a.unsigned_abs().max(b.unsigned_abs()) != 1)
+            {
+                return Err("RouteCycle.ReverseApproach must point to a nonzero neighboring cell");
+            }
+        }
+        if self.shared_capacity == Some(0) {
+            return Err("RouteCycle.SharedCapacity must be positive");
+        }
+        if self.starts.search_radius == Some(0) {
+            return Err("RouteCycle.SearchRadius must be positive");
+        }
+        if self.depot.return_empty {
+            if self.starts.search_radius.is_none() || self.depot.link.is_none() {
+                return Err("RouteCycle.ReturnEmpty requires DepotLink and SearchRadius");
+            }
+            if self.starts.rescan_after_unload {
+                return Err("RouteCycle.ReturnEmpty conflicts with RescanAfterUnload");
+            }
+        } else if self.depot.recall_tag.is_some() {
+            return Err("RouteCycle.RecallTag requires ReturnEmpty");
+        }
+        if self.return_motion.is_some() != (self.transfer_range > 0)
             || self.return_motion.is_some() && self.dock.is_none()
         {
-            return false;
+            return Err("RouteCycle.ReturnMotion requires DockOffset and a positive TransferRange");
         }
-        matches!(self.source, RouteCycleSource::TileResources(_))
-            || (self.load_ticks == 0
-                && self.unload_ticks == 0
-                && self.depot.sortie_radius.is_none()
-                && self.continue_radius == 0
-                && !self.mix_resources
-                && self.shared_capacity.is_none()
-                && self.dock.is_none())
+        if matches!(self.source, RouteCycleSource::EntityFilter { .. }) {
+            if self.starts.search_radius.is_some() || self.starts.rescan_after_unload {
+                return Err("RouteCycle.SearchRadius and RescanAfterUnload require Resources");
+            }
+            if self.load_ticks != 0
+                || self.unload_ticks != 0
+                || self.continue_radius != 0
+                || self.mix_resources
+                || self.shared_capacity.is_some()
+                || self.dock.is_some()
+            {
+                return Err("RouteCycle tile service options require Resources");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -80,6 +114,8 @@ impl RouteCycleDef {
 /// target acquisitions. A zero return rate holds the last direction indefinitely.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AimAxis {
+    /// Initial independent heading, in 256ths of a turn from the positive X axis.
+    pub initial_facing: u8,
     pub turn_rate: u8,
     pub tolerance: u8,
     pub hold_frames: u16,
@@ -98,12 +134,36 @@ pub struct Assistance {
     pub interval: Option<u16>,
 }
 
+/// When an uncommanded weapon may start a new search. Direct orders
+/// and already committed salvos do not depend on passive acquisition.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Acquisition {
+    #[default]
+    Always,
+    Stationary,
+    CombatOrder,
+}
+
+/// One offset before a projectile's own launch transform, in Q32.32 cells.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MuzzleOffset {
+    #[default]
+    Center,
+    /// Forward, left and height in the carrier frame.
+    Body((i64, i64, i64)),
+    /// Displacement along the map's fixed X, Y and Z axes.
+    World((i64, i64, i64)),
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityDef {
     /// Circular sight radius in cells; zero disables this entity's sight.
     pub vision_radius: u16,
+    /// The sight contribution belongs to every house, including non-allies.
+    pub public_sight: bool,
     /// Strict circular sensor radius in cells; zero disables sensor detection.
     pub vision_sensors: u16,
+    pub identity: IdentityDef,
     /// Threat contributed to each affected 4x4 region.
     pub threat_strength: u32,
     /// Square radius in map cells (Chebyshev distance).
@@ -130,8 +190,7 @@ pub struct EntityDef {
     pub nested_fire: bool,
     /// Explicit external sling capacity, eligibility, proximity and mount offset.
     pub sling: Option<SlingDef>,
-    /// Optional own weapon muzzle offset (FLH in Q32.32 cells).
-    pub muzzle_flh: Option<(i64, i64, i64)>,
+    pub muzzle: MuzzleOffset,
     /// Up to five open-topped firing-port offsets in host-local FLH space.
     pub alternate_flh: Vec<(i64, i64, i64)>,
     pub cargo_size: u16,
@@ -144,18 +203,26 @@ pub struct EntityDef {
     /// Host accepts at most one attachment child.
     pub attachment_exclusive: bool,
     pub footprint: Vec<(i32, i32)>,
+    /// Build-reserved foundation cells through which a surface actor may move.
+    pub footprint_passable: Vec<(i32, i32)>,
+    pub surface_service: Option<SurfaceServiceDef>,
     /// Optional terrain restriction for stationary footprints.
     pub footprint_surfaces: Option<SurfaceMask>,
     /// Optional surface types required in the ring adjacent to the footprint.
     pub footprint_adjacent: Option<SurfaceMask>,
     pub blueprint: bool,
     pub aim: Option<AimAxis>,
+    /// Keep following a valid contact that leaves weapon range during attack-move.
+    pub pursue_contact: bool,
+    pub acquire: Acquisition,
+    /// Stationary chassis may face the committed target during reload.
+    pub track_body: Vec<AbilityId>,
     pub assistance: Option<Assistance>,
     /// Per house, including reservations. Positive counts live instances,
     /// negative counts all successful operation births.
     pub production_limit: Option<i16>,
     pub production_requires_placement: bool,
-    pub placement: Option<(TagId, u16)>,
+    pub placement: Option<(FilterId, u16)>,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
     pub armor: Option<ArmorId>,
@@ -277,6 +344,53 @@ impl EntityDef {
                 return Some("standing links allow a positive Assist.Interval and no cooldown");
             }
         }
+        if self.pursue_contact || !self.track_body.is_empty() || self.acquire != Acquisition::Always
+        {
+            let Some(motion) = self.locomotor.and_then(|id| controllers.get(id.0 as usize)) else {
+                return Some("mobile targeting requires a Locomotor");
+            };
+            if (self.pursue_contact || self.acquire != Acquisition::Always)
+                && !self.abilities.iter().any(|id| {
+                    abilities.get(id.0 as usize).is_some_and(|a| {
+                        a.search_area.is_some()
+                            && a.activation
+                                .triggers
+                                .is_some_and(crate::TriggerMode::allows_auto)
+                    })
+                })
+            {
+                return Some(
+                    "AttackMove.Pursue and Targeting.Acquire require a mounted automatic weapon",
+                );
+            }
+            for (n, id) in self.track_body.iter().enumerate() {
+                if self.track_body[..n].contains(id)
+                    || !self.abilities.contains(id)
+                    || !abilities
+                        .get(id.0 as usize)
+                        .is_some_and(|a| a.search_area.is_some())
+                {
+                    return Some("Targeting.TrackBody requires distinct mounted weapons");
+                }
+            }
+            if !self.track_body.is_empty()
+                && (self.aim.is_some()
+                    || motion.mode != Some(LocomotorMode::Ground)
+                    || motion.turn_speed == 0)
+            {
+                return Some(
+                    "Targeting.TrackBody requires ground steering without an independent Aim",
+                );
+            }
+            if self.pursue_contact
+                && !matches!(
+                    motion.mode,
+                    Some(LocomotorMode::Ground | LocomotorMode::Flight)
+                )
+            {
+                return Some("AttackMove.Pursue requires ground or flight movement");
+            }
+        }
         if let Some(axis) = self.aim {
             if !(1..=128).contains(&axis.turn_rate)
                 || axis.return_rate > 128
@@ -375,6 +489,59 @@ impl ResourceBatch {
     }
 }
 
+/// A finite set of real walk-in slots on the host's foundation. Effects and
+/// payment remain rules on the visitor; the site owns only admission geometry,
+/// cadence and the condition that terminates the visit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SurfaceServiceDef {
+    pub slots: Vec<(i32, i32)>,
+    pub start_delay: u32,
+    pub period: u64,
+    pub pulse: EventId,
+    pub complete: ConditionId,
+}
+
+impl EntityDef {
+    pub(crate) fn validate_passages(&self, t: &TypedTables) -> Result<(), &'static str> {
+        let valid_subset = |cells: &[(i32, i32)], base: &[(i32, i32)]| {
+            !cells.is_empty()
+                && cells.len() <= base.len()
+                && cells
+                    .iter()
+                    .enumerate()
+                    .all(|(i, offset)| base.contains(offset) && !cells[..i].contains(offset))
+        };
+        let passable = &self.footprint_passable;
+        if !passable.is_empty()
+            && (self.occupancy != CellOccupancy::Exclusive
+                || passable.contains(&(0, 0))
+                || !valid_subset(passable, &self.footprint))
+        {
+            return Err(
+                "Footprint.Passable requires unique non-anchor cells in an exclusive Footprint",
+            );
+        }
+        if let Some(site) = &self.surface_service {
+            if !valid_subset(&site.slots, passable) {
+                return Err("Service.Slots requires distinct cells within Footprint.Passable");
+            }
+            if !(1..u64::MAX).contains(&site.period)
+                || site.complete.0 as usize >= t.conditions.len()
+                || !t.events.get(site.pulse.0 as usize).is_some_and(|event| {
+                    event.event == EventOp::CustomSignal(site.pulse)
+                        && (event.global
+                            || t.entities.iter().any(|e| e.events.contains(&site.pulse)))
+                })
+            {
+                return Err(
+                    "surface Service requires a positive Period, subscribed custom Pulse and CompleteCondition",
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A production exit which remains assigned to its occupant during excursions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ServiceDef {
@@ -389,6 +556,8 @@ pub struct ServiceDef {
     pub off_map: bool,
     pub maintain_full: bool,
     pub dependent: bool,
+    /// A live client without a compatible exit may retry after this many frames.
+    pub retry_delay: Option<u32>,
     pub vacancy_delay: Option<u64>,
     pub queue_vacancies: bool,
     pub target_filter: Option<FilterId>,
@@ -412,6 +581,8 @@ impl QueueManagerDef {
                 && (!s.controlled() || self.scope == crate::Scope::Entity)
                 && (s.dispatch > 0) == (s.release > 0)
                 && (s.dispatch > 0 || (s.target_filter.is_none() && !s.off_map))
+                && s.retry_delay
+                    .is_none_or(|delay| delay > 0 && !s.dependent && !s.controlled())
                 && (!s.queue_vacancies || s.vacancy_delay.is_some())
                 && s.vacancy_delay
                     .is_none_or(|delay| delay != 0 && delay < u64::MAX)
@@ -434,4 +605,101 @@ pub struct SlingDef {
     pub range: u16,
     pub require_tags: Vec<TagId>,
     pub offset: (i64, i64, i64),
+}
+
+/// The template and optional allegiance sampled at bucket evaluation.
+/// No live link to another object is retained.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AppearanceSource {
+    Clear,
+    Copy(ActorSelector),
+    Template(TemplateId, Option<ActorSelector>),
+}
+
+impl AppearanceSource {
+    pub fn selector(self) -> Option<ActorSelector> {
+        match self {
+            Self::Copy(a) => Some(a),
+            Self::Template(_, owner) => owner,
+            Self::Clear => None,
+        }
+    }
+
+    pub(crate) fn validate(self, target: ActorSelector) -> Result<(), &'static str> {
+        target.entity_subject()?;
+        match self {
+            Self::Copy(source) => {
+                source.entity_subject()?;
+            }
+            Self::Template(_, Some(owner)) if !owner.resolves_owner() => {
+                return Err("appearance requires an entity, House selector or None");
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Only the selected geometry may be disclosed to a matching sensor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IntentSignal {
+    Orders(TagId),
+    Impact(TagId),
+}
+
+impl IntentSignal {
+    pub fn detector(self) -> TagId {
+        match self {
+            Self::Orders(tag) | Self::Impact(tag) => tag,
+        }
+    }
+}
+
+/// Recipient policy and optional area-sensor gate. Own vision is independent.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IdentityDef {
+    pub detector_tag: Option<TagId>,
+    pub exposed_tag: Option<TagId>,
+    pub blink_tag: Option<TagId>,
+    pub stationary_only: bool,
+    pub manual_attack: bool,
+    pub radius: u16,
+    pub intent_radius: u16,
+    pub intent: Option<IntentSignal>,
+    pub active_condition: Option<ConditionId>,
+}
+
+impl IdentityDef {
+    /// Presence bit on the bounded sensor radius record.
+    pub(crate) const PRESENT: u16 = 1 << 15;
+
+    pub fn invalid_for_sensors(self, sensors: u16) -> bool {
+        self.invalid(sensors).is_some()
+    }
+
+    pub(crate) fn invalid(self, sensors: u16) -> Option<(&'static str, &'static str)> {
+        if self.radius > 64 {
+            return Some(("Vision.IdentityRadius", "must be between 0 and 64"));
+        }
+        if self.intent_radius > 64 {
+            return Some(("Vision.IntentRadius", "must be between 0 and 64"));
+        }
+        if self.active_condition.is_some()
+            && sensors == 0
+            && self.radius == 0
+            && self.intent_radius == 0
+        {
+            return Some((
+                "Vision.ActiveCondition",
+                "requires a positive sensor, identity or intent radius",
+            ));
+        }
+        if self.exposed_tag.is_some() && self.exposed_tag == self.blink_tag {
+            return Some((
+                "Visibility.BlinkTag",
+                "must differ from Visibility.ExposedTag",
+            ));
+        }
+        None
+    }
 }

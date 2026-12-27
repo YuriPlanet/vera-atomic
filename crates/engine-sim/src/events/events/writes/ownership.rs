@@ -163,6 +163,9 @@ impl Sim {
                         3 * def.footprint.len().max(1) + 1 + self.container_children(entity).len(),
                         write.rule,
                     )?;
+                    if !inherit.contains(engine_schema::TransformInherit::IN_PLACE) {
+                        budget.spend_topology(self.entities.statuses.count(entity), write.rule)?;
+                    }
                     let old = self.entities.templates[entity.slot as usize];
                     let old_footprint = self.rules.templates()[old.0 as usize].footprint.len();
                     if old_footprint > 1 && self.movement.entity_leases(entity)[0].is_some() {

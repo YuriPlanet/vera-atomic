@@ -1,9 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::parse::Parse as _;
+use super::AttachmentOffset;
 use super::Reader;
-use crate::TagId;
+use crate::{MuzzleOffset, TagId};
 
 pub(super) struct CargoSpec {
     pub capacity: Option<u16>,
@@ -12,46 +12,45 @@ pub(super) struct CargoSpec {
     pub fire: Option<super::FirePorts>,
     pub nested_fire: bool,
     pub sling: Option<super::SlingDef>,
-    pub muzzle_flh: Option<(i64, i64, i64)>,
+    pub muzzle: MuzzleOffset,
     pub alternate_flh: Vec<(i64, i64, i64)>,
 }
 
 const OPEN_TOP_DAMAGE_MULTIPLIER: i64 = (6_i64 << 32) / 5;
 
 fn parse_lepton_flh(r: &mut Reader<'_>, key: &'static str) -> Option<(i64, i64, i64)> {
-    r.mark_seen(key);
     let field = r.section.fields.get(key)?;
-    let value = field.value.trim();
-    let parts: Vec<&str> = if value.starts_with("Offset3(") && value.ends_with(')') {
-        value["Offset3(".len()..value.len() - 1]
-            .split(',')
-            .map(str::trim)
-            .collect()
-    } else {
-        value.split(',').map(str::trim).collect()
-    };
-    if parts.len() != 3 {
+    if field.value.starts_with("Offset3(") {
+        return r.optional::<AttachmentOffset>(key).map(|v| v.0);
+    }
+    r.mark_seen(key);
+    let mut parts = field.value.split(',');
+    let mut out = [0_i64; 3];
+    for coord in &mut out {
+        let Some(v) = parts
+            .next()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .and_then(|v| v.checked_mul(1 << 24))
+        else {
+            r.report(
+                field,
+                format!("{key} expects three integer leptons or Offset3(x,y,z)"),
+            );
+            return None;
+        };
+        *coord = v;
+    }
+    if parts.next().is_some() {
         r.report(field, format!("{key} expects x,y,z"));
         return None;
     }
-    let mut out = [0_i64; 3];
-    for (i, part) in parts.iter().enumerate() {
-        let parsed = if value.starts_with("Offset3(") {
-            super::Fixed::parse(part, r.index).map(|f| f.0)
-        } else {
-            part.parse::<i64>()
-                .map(|v| v << 24)
-                .map_err(|_| "integer expected".to_string())
-        };
-        match parsed {
-            Ok(v) => out[i] = v,
-            Err(err) => {
-                r.report(field, format!("{key} invalid coordinate: {err}"));
-                return None;
-            }
+    match AttachmentOffset::checked((out[0], out[1], out[2])) {
+        Ok(v) => Some(v.0),
+        Err(err) => {
+            r.report(field, format!("{key}: {err}"));
+            None
         }
     }
-    Some((out[0], out[1], out[2]))
 }
 
 pub(super) fn parse(r: &mut Reader<'_>) -> CargoSpec {
@@ -151,7 +150,22 @@ pub(super) fn parse(r: &mut Reader<'_>) -> CargoSpec {
     } else {
         None
     };
-    let muzzle_flh = parse_lepton_flh(r, "Muzzle.FireFLH");
+    let body = parse_lepton_flh(r, "Muzzle.FireFLH");
+    let world = r
+        .optional::<AttachmentOffset>("Muzzle.WorldOffset")
+        .map(|v| v.0);
+    let muzzle = match (body, world) {
+        (Some(_), Some(_)) => {
+            r.report(
+                &s.fields["Muzzle.WorldOffset"],
+                "Muzzle.WorldOffset conflicts with Muzzle.FireFLH",
+            );
+            MuzzleOffset::Center
+        }
+        (Some(v), None) => MuzzleOffset::Body(v),
+        (None, Some(v)) => MuzzleOffset::World(v),
+        (None, None) => MuzzleOffset::Center,
+    };
     let mut alternate_flh = Vec::new();
     for key in [
         "AlternateFLH0",
@@ -184,7 +198,7 @@ pub(super) fn parse(r: &mut Reader<'_>) -> CargoSpec {
         }),
         nested_fire: nested,
         sling,
-        muzzle_flh,
+        muzzle,
         alternate_flh,
     }
 }

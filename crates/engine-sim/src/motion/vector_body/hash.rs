@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::air_flight::ServiceBinding;
 
 impl VectorBody {
     pub(crate) fn hash(&self, h: &mut crate::hash::Fnv) {
@@ -15,24 +16,36 @@ impl VectorBody {
         h.u32(self.age);
         h.u32(u32::from(self.ground_facing));
         h.u8(self.phase as u8);
-        if let Some(lease) = self.service {
-            h.u8(1);
-            hash_handle(h, Some(lease.host));
-            h.u32(lease.queue.0);
-            h.u32(u32::from(lease.index));
-            h.u8(lease.phase as u8);
-            h.u64(lease.due);
-        } else {
-            h.u8(0);
+        match self.service {
+            None => h.u8(0),
+            Some(ServiceBinding::Leased(lease)) => {
+                h.u8(1);
+                hash_handle(h, Some(lease.host));
+                h.u32(lease.assignment.0);
+                h.u32(u32::from(lease.index));
+                h.u8(lease.phase as u8);
+                h.u64(lease.due);
+            }
+            Some(ServiceBinding::Waiting { assignment, due }) => {
+                h.u8(2);
+                h.u32(assignment.0);
+                h.u64(due);
+            }
         }
         match self.guidance {
             VectorGuidance::Inertial => h.u8(0),
             VectorGuidance::Point(point) | VectorGuidance::TrackEntity(point) => {
-                h.u8(if matches!(self.guidance, VectorGuidance::Point(_)) {
+                let code = if matches!(self.guidance, VectorGuidance::Point(_)) {
                     1
                 } else {
                     2
-                });
+                };
+                if point.blend_span != 0 {
+                    h.u8(code | 0x80);
+                    h.i64(point.blend_span);
+                } else {
+                    h.u8(code);
+                }
                 h.i64(point.aim.x.to_bits());
                 h.i64(point.aim.y.to_bits());
                 h.i64(point.aim_z.to_bits());
@@ -62,7 +75,14 @@ impl VectorBody {
                 h.u8(route.len);
                 for index in 0..usize::from(route.len) {
                     hash_cell(h, Some(route.points[index]));
-                    h.u8(route.patrol[index]);
+                    h.u8(match route.legs[index] {
+                        Leg::Move => u8::MAX,
+                        Leg::Patrol(first) => first,
+                        Leg::Engage => u8::MAX - 1,
+                    });
+                }
+                if route.engaging() {
+                    hash_handle(h, route.contact);
                 }
                 h.u64(route.arrivals);
                 h.u64(route.cycles);
@@ -76,7 +96,13 @@ impl VectorBody {
             GroundContactPolicy::Impact => 1,
             GroundContactPolicy::HoverClamp => 2,
         });
-        h.u8(u8::from(self.explicit) | (u8::from(self.resume_on_landing) << 1));
+        h.u8(u8::from(self.explicit)
+            | (u8::from(self.resume_on_landing) << 1)
+            | (u8::from(self.order_source.is_some()) << 2));
+        if let Some(source) = self.order_source {
+            h.u32(source.slot);
+            h.u32(source.generation);
+        }
         h.u8(u8::from(self.blocked));
         h.u8(u8::from(self.halted));
         h.u8(u8::from(self.timed_out));
@@ -88,7 +114,12 @@ impl VectorBody {
         debug_assert!(self.bounces_left <= 16);
         h.u8(u8::from(self.spawned) | (self.bounces_left << 1));
         if let Some(launcher) = self.launcher {
-            h.u8(if launcher.mirrored { 2 } else { 1 });
+            if launcher.burst_index == 0 {
+                h.u8(1);
+            } else {
+                h.u8(2);
+                h.u32(u32::from(launcher.burst_index));
+            }
             hash_handle(h, launcher.source);
             h.u32(launcher.caster_house.0);
             h.i64(launcher.origin_z.to_bits());

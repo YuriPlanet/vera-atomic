@@ -1,16 +1,23 @@
-# M9 · 统一战区（Theater）、地图生态、桥隧、寻路与基础海军
+# M9 · 统一战区、地图生态、桥隧、寻路与海军验收
 
-[路线图](../roadmap.md#m9-map) · [架构规格](../atomic-engine-spec.md) · [差异清单](../reference/vera-base-differences.md#sim-map-physics) · [验收流程](../reference/cncnet-and-testing.md#test-flow)
+[文档目录](../README.md) · [路线图](../roadmap.md#m9-map) · [架构规格](../atomic-engine-spec.md) · [差异清单](../reference/vera-base-differences.md#sim-map-physics) · [验收流程](../reference/cncnet-and-testing.md#test-flow)
 
-**M9-1、M9-1b 和 M9-2 已接入转换、装配与本地回归，M9-3 已接入本地样图与转换回归，M9-4 已接入本地寻路与驾驶回归，M9-5 已接入三阵营基础海军与两栖运输并完成本地仿真/表现回归。** 本文分列实测与目标，作者入口见[说明书](../manual/README.md)。
+M9 从 `7442ec5a` 开始。旧图由独立工具转换，原生图直接装配。**运行时使用统一战区**，地图可以混排多个地块集合，地图来源和素材变体只决定外观与已声明的地格属性。本文保留 M9 当时的行为、样图与基准，现行包按[作者手册](../manual/README.md)装配。
 
-玩家从 CnCNet 选图，进入一张能同时容纳雪山、温带河谷、沙漠和城市的地图。车队通过桥隧，断桥后提前改道，工程师修复后恢复通行。玩家在岸边建造船厂，用运输船将部队送往另一片陆地。Mod 作者用纯 INI 组合这些能力，也能只取其中一项。
+## 从报告定位问题
 
-## 交付顺序
+| 查什么 | 证据 | 读数口径 |
+|---|---|---|
+| 旧图能否开局 | [逐图审计](../reference/m9-map-audit.csv) · [拒绝记录](#map-rejections) | M9-1 为 265/270。M9-2 修复水岸树后为 266/270。CSV 记录 3 项占地冲突和 1 项起点缺失 |
+| 有多少桥梁和隧道 | [地图内容](#m9-1) · [拓扑与样图](#m9-3) | 154 份含桥梁标识，149 份成功图报告桥梁拓扑。档案没有显式 `[Tubes]`，隧道另用样图和参考图 |
+| 哪些地形可以绘制 | [登记与解码](../reference/m9-map-art.csv) · [生态结果](#m9-2) | 78 种登记、63 种绑定实物、62 种出现于普查。按实物解码与按图装配分开计数 |
+| 共有多少海军单位 | [M9-5 基础船厂与载具](#m9-5) · [实战名录](../reference/skirmish-pack-roster.md) | M9-5 只列当时接入项。潜艇、舰载机和特殊海战见[后续接入](#followup) |
 
-沿用一个里程碑、一个完整 PR。按下表顺序独立提交和回归。[M6-5h 现场复测](m6-acceptance.md#field)随真人批次补做，本批基线为 `7442ec5a`。M8 的[本地自动化结果](m8-acceptance.md#m8-f)与待做的真人、远端复验分列。
+## 验收索引
 
-| 阶段 | 可独立验证的结果 |
+前一阶段的[M6-5h 现场](m6-acceptance.md#field)和 [M8 本地结果](m8-acceptance.md#m8-f)单列。M9 还包含[目标与订单交叉回归](#shared-admission)、[本地与外部验收边界](#acceptance)。历史回放摘要的后续变化见 [J38](m10-foundations-plan.md#verification)。
+
+| 阶段 | 验收重点 |
 | --- | --- |
 | [M9-1 地图转换](#m9-1) | 自选旧图自动转换，改图后重转，能追溯每个预置对象 |
 | [M9-1b 统一战区（Theater）](#m9-1b) | 零售和自定义地块集同图混排，地块外观与通行独立 |
@@ -37,9 +44,13 @@
 - 首个定位用例是 [M8 的 XMP20T6](m8-acceptance.md) 第 201 号索引、坐标 (99,139)。结果见下表。
 - 验收首次转换、缓存命中、同名改图、换包、素材变动、损坏缓存、工具缺失及转换中断。相同输入的冷启动与缓存命中须得到相同逻辑地图、初始实体和逐帧哈希。
 
+<a id="map-rejections"></a>
+
 ### M9-1 本地转换验收
 
 [命令与缓存](../reference/cncnet-and-testing.md#map-conversion) · [逐图统计](../reference/m9-map-audit.csv) · [素材可用性](../reference/m9-map-art.csv)
+
+此处保留首次普查结果。归档 CSV 已更新到 M9-2 的 266 个成功条目。首轮拒绝中的 `XAMAZON01` 已转为通过，见[M9-2 后续统计](#m9-2)。
 
 `multi.mix` 97 条、`multimd.mix` 173 条，共 270 个不同内容指纹。按档案条目计数，含不同版本和未列在选图菜单的条目。21 条无法从本机登记表恢复文件名，按 MIX ID 记录。温带 139、雪地 77、城市 27、沙漠 14、新城区 13，未发现月球实图。统计原始记录，包含可玩边界外对象，桥梁是覆盖物的子集。
 
@@ -155,14 +166,14 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 - **地形物**。对照 `src/rules/terrain_object_type.rs`、`src/sim/terrain_object.rs`。36 种树和 24 种街景、路牌等单格对象按 `TreeStrength=200` 和木甲处理，原版未开可燃，不自动起火。允许静态地形物在水岸使用原有基底，岩石与桥位的阻挡不随上层对象消失。未映射旧图地形在有地形映射表的包中跳过并报告。原生图引用不存在的映射直接报错。
 - **矿柱**。对照 `src/sim/terrain_spawn.rs`、`src/sim/tiberium/mod.rs`。三种 `TIBTRE` 均为免疫实体。空闲时每逻辑帧按 0.3% 尝试，22 帧 SHP 的前 11 帧每帧 3 拍。第 33 拍在八邻格重新筛选，最多向一个空闲的平地或粗糙地写入 4 份普通矿，对应原始密度 3。已有矿格即使未满也不叠加。失败后重新等待，不累积欠产。复用确定性乱序查格，与 VERA 随机选起点再顺查的具体格序有差异。矿格自然生长、扩散、采集各用原时钟。
 - **墙与静态覆盖物**。对照 `src/rules/overlay_types.rs`、`src/sim/overlay_grid.rs`、`src/render/overlay_atlas.rs` 和 `src/app/presentation/instances/overlays.rs`。三类阵营墙为 300 生命、混凝土甲、三段图。沙袋及三种围栏为 100 生命，`CAKRMW` 为 300，均为木甲两段。以 ART 的 `DamageLevels` 为准，不按文件帧数猜测。地图高四位还原初始血量，低四位按实际可见邻接重算。参照 `src/sim/combat/greatest_threat_wall_tests.rs` 与默认 `DestroyWalls=no`，普通警戒忽略被动障碍，仍可强攻。墙分组与表面分隔，增删只改四邻位，受伤不重建连接。默认以观察方着色。有明确归属的墙可选所有者色。岩石和残骸由地图绘制，非实体无拾取。
-- **预置箱**。对照 `src/sim/crates/pickup.rs`、`src/sim/crates/effects.rs` 和 `CrateRules`、`Powerups`。本阶段只开基础资金 2000，余额空间不足时保留箱子。单位实际进入地格后结算，同帧争抢仅消费一次。水箱图像不强制改写地表，`MP25MW`、`XMP25MW` 的水箱实为陆地格。水面通行由移动器控制，实战海军留 M9-5。随机刷箱和完整奖励池留 M10。
+- **预置箱**。对照 `src/sim/crates/pickup.rs`、`src/sim/crates/effects.rs` 和 `CrateRules`、`Powerups`。本阶段只开基础资金 2000，余额空间不足时保留箱子。单位实际进入地格后结算，同帧争抢仅消费一次。水箱图像不强制改写地表，`MP25MW`、`XMP25MW` 的水箱实为陆地格。水面通行由移动器控制，实战海军见 [M9-5](#m9-5)。房间开关、随机投放和八种奖励见 [M10-2](m10-2-acceptance.md#pickups)，预置箱与原生拾取物的处理路径分开。
 
 ### 本地证据与未验项
 
 - Release 转换器重扫 270 条档案记录，**266 条通过单人开局预检，4 条明确拒绝**，批处理按设计返回非零。两份 `MP32MW` 的油井与矿柱占格冲突，`ARENA33FOREVER` 的油井与树占格冲突，`RETURNTOFORESTFIRES` 缺开局点。保留原图坐标，不自动删移。原 `XAMAZON01` 水边树已通过。
-- 素材索引保留可读标记，新增 `decoded` 列表示成功解码且至少一帧含非透明像素的扩展名。78 种地形登记中 63 种绑定实物，共 349 个零售素材文件。54 种覆盖六套零售素材预设，`TREE29..36` 仅有新城区、沙漠及月球，`SPKR01` 仅有城区且官方图未用。其余 `BOXES01..09`、`ICE01..05`、`VEINTREE` 未找到原版图像，保留登记，不捏造外观或阻挡。通过预检的图覆盖 62 种地形及 236 个类型与素材预设组合，均有对应图像。
+- 素材索引保留可读标记，新增 `decoded` 列表示成功解码且至少一帧含非透明像素的扩展名。78 种地形登记中 63 种绑定实物，共 349 个零售素材文件。其中 54 种在六个零售素材来源中都有对应图像，`TREE29..36` 仅有新城区、沙漠及月球，`SPKR01` 仅有城区且官方图未用。其余 `BOXES01..09`、`ICE01..05`、`VEINTREE` 未找到原版图像，保留登记，不捏造外观或阻挡。通过预检的图覆盖 62 种地形及 236 个类型与素材来源组合，均有对应图像。
 - 实际出现的 106 种覆盖物包含 48 种资源、8 种墙、2 种预置箱、10 种岩石和 1 种残骸。另 37 种桥梁标识按 M9-3 分类，包含未解码的 `LOBRDG27/28`。不将档案命中当作桥面可通行或完整美术验收。
-- [实战包回归](../../crates/engine-client/src/app/skirmish/yr_sandbox_behavior/skirmish_pack_tests/ecology.rs)验证矿车采空后复产、矿柱等待、不覆盖宝石、不可用邻格、毁障后进入原格、满额拒领和同帧竞争。[三路规则验证](../../crates/engine-client/tests/yr_core_equivalence.rs)以相同指令逐帧比较明文、挂载库、运行包，包括预置箱、围栏及矿柱。另验 The Alamo、Anytown 的墙帧和原生样图离屏渲染。
+- [实战包回归](../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/ecology.rs)验证矿车采空后复产、矿柱等待、不覆盖宝石、不可用邻格、毁障后进入原格、满额拒领和同帧竞争。[三路规则验证](../../crates/engine-client/tests/yr_core_equivalence.rs)以相同指令逐帧比较明文、挂载库、运行包，包括预置箱、围栏及矿柱。另验 The Alamo、Anytown 的墙帧和原生样图离屏渲染。
 - 使用 Release 命令行转换样图，并逐个注入六种非法输入。超出素材段数、超过四位、未映射对象、给箱子指定损伤段、陆箱落水、与资源重叠均被拒绝。
 - 本地通过工作区 CI、60 项 GPU、67 项正版素材和 1 项字体测试。Release 客户端、无头端和地图转换器构建通过。遭遇战包的规则指纹随模板变化，当时的格式保持不变。两套 500 帧黄金录像逐帧验证通过，末帧仍为 `32265c7d0eba294e`、`a63fdb791edbee4e`，未重录。
 - 真人 CnCNet、异常现场、远端双平台和规模回放随 M9 统一安排。自编样例入库，零售地图、截图与本机缓存不入库。
@@ -182,14 +193,14 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 **本地验证范围**。用官方遭遇战图转换 270 张，266 张通过场景装配。既有四项拒绝仍是两张 MP32MW 的矿柱、ARENA33FOREVER 的树木占位冲突和 RETURNTOFORESTFIRES 起点不足。成功图中 149 张报告桥梁拓扑，含 6,862 个分段（329 段初始关闭）、7,368 条有向连接和 1,165 处控制位置。另有 8 处控制点未在邻近桥端匹配，报告警告。统计仅代表转换与装配，不证明每座桥均可从道路驶入。该批地图无显式 `[Tubes]`。
 
 - [实战包样图](../../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)使用原版温带两端桥头、跨层交会、双向隧道、两端洞顶和侧件。`retail_skirmish_crossings` 检查桥上逐帧位移、桥下独立占位、受影差异、进出洞明暗和通道隐藏总帧数。两次隐藏各 30 逻辑帧，前洞口内侧仍沿普通路径步进。车辆穿过洞口时由地形和洞顶逐像素遮挡。
-- `timed_crossing_reserves_exit_hides_and_obeys_new_order` 检查堵口、改令、在途空间隔离和销毁释放。[断修用例](../../crates/engine-client/src/app/skirmish/yr_sandbox_behavior/skirmish_pack_tests/crossings.rs)用实战包复验两轮断桥及修复。仅在地图提供关联时，`Cond_LinkedSurface` 和 `Eff_SetLinkedSurface` 才能按位置解析到受控分段，复用表面开闭事务。关闭 `BridgeDestroy` 后不再放置可受损的桥段控制实体。
+- `timed_crossing_reserves_exit_hides_and_obeys_new_order` 检查堵口、改令、在途空间隔离和销毁释放。[断修用例](../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/crossings.rs)用实战包复验两轮断桥及修复。仅在地图提供关联时，`Cond_LinkedSurface` 和 `Eff_SetLinkedSurface` 才能按位置解析到受控分段，复用表面开闭事务。关闭 `BridgeDestroy` 后不再放置可受损的桥段控制实体。
 - 另用本地新城市参考图 `sov06lmd.map`（SHA-256 前缀 `0304575995fe`，与档案同名图分开）和实战包执行双向入洞、高低桥通行与岸波离屏检查，未运行任务脚本。启用桥梁破坏时 37 段均有非排他受击实体，含初始关闭的 6 段。底层不可通行的 8 处也能建立关联，不放宽单位通行。桥身按覆盖物中心定位，高桥相对地面抬升四级并保留一像素接缝余量。新城市洞顶只用跨战区轮廓写深度，保留原 TMP 色彩。洞顶绑定与入口方向来自实战包 `RetailPortal`。背向洞口的地块只保留一列，通道端点到山壁之间有两格可见路面。转换时先沿连续路面找到山壁，车辆走到遮蔽段后才隐藏。这段双向通道各隐藏 40 逻辑帧。M9 的历史采样在第 40–49 帧入洞、第 111–119 帧出洞。M10-3 A 批校速后按车辆通过洞口的位置取样。以同一空路面为基准，检查车身像素逐帧减少至零、出洞逐帧增加及正面外墙不受车影污染。
 - 核对 `src/sim/world/object_turn.rs`、`src/map/resolved_terrain.rs` 与 `src/app/presentation/instances/units.rs` 的格坡度与姿态。这段低桥及其两端采样为高度 2、坡度 0，桥头画面起伏不派生额外车身倾角。
 - 实战包 `[CastShadows]` 的 `UnitDarkening` 控制地面单位受阴影影响的强度，`EntranceDarkening` 控制出入口暗化，按百分比取最强贡献。静态 SHP 共用世界像素采样基准，VXL 投影保留滤波。直连洞口只在入口格内渐暗，带内侧通行格的洞口在遮蔽段保持暗色，车辆投影随遮蔽减弱。遮光来自可展示的掩码，不影响视野与仿真。
 
 **只读核对**。VERA `2b49b6823` 的 `src/map/bridge_facts.rs`、`src/sim/map/bridge_topology.rs`、`src/sim/bridge_state/ordinary.rs`、`ordinary_damage.rs`、`ordinary_repair.rs` 和 `occupants.rs` 对应高桥方向、四级高度、断修与乘员处理。对照 `src/app/presentation/instances/bridges.rs`、`overlays.rs` 与 `src/render/bridge_atlas.rs` 核对方向帧及成对影帧。原版 `rulesmd.ini` 的 `BridgeStrength=1500`、`CABHUT` 的维修与免疫资格、`artmd.ini` 的单格地基及词典中的桥梁开关用于实战包。隧道参考 `src/map/tubes.rs`、`src/map/resolved_terrain/tubes.rs`、`src/sim/movement/tube_movement.rs` 以及 `temperatmd.ini` 的 Tunnel Floor 和 Tunnel Side。旧图路径校验方向与终点，按正交 256、斜行 362 的长度和每帧 32 的步幅向上取整，属于离线时间近似。原生作者直接声明时长，详见[运动手册](../manual/03-movement-and-map.md)。
 
-**剩余验收边界**。完整桥坡变体、桥头关联逐图复核、双向拥挤和车辆混战仍需专项验证。车船交会随海军接入，真人复验与双平台规模验收单列。以下为完整验收目标。
+**剩余验收边界**。完整桥坡变体、桥头关联逐图复核、双向拥挤和车辆混战仍需专项验证。基础舰船桥下航行见 [M9-5](#m9-5)，后续[表面身份与命中](../reference/skirmish-pack-yr-parity.md#m10-3-ab)另列。以下是完整目标，真人和规模复验独立登记。
 
 - **桥面**。将高低桥、桥坡、桥头及初始断口投影为 `SurfaceSpan` 和有向 `SurfaceLink`。分离桥体占用与底层水陆通行，清除已投影桥段的永久阻挡。移动、编队、接触、弹体、阴影和拾取保留表面身份，验证车船同格上下通过及跨战区桥头。
 - **断修**。地图显式关联桥段、表面和维修小屋。把已解析的 `BridgeDestroy` 传给玩法准入，工程师通过通用技能与 `CABHUT` 交互。复用 `Eff_SetSurfaceSpan` 的拒绝或销毁事务。关闭时清理受影响表面的占位、预约和路径，保留桥下实体。验证开关、重复断修、并发维修、代际复用和失败不消耗工程师。
@@ -260,11 +271,11 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 
 ## M9-5 · 三阵营基础海军与两栖运输
 
-| 实战包 | 船厂 | 水面作战 | 两栖运输 |
+| M9-5 阶段 | 船厂 | 水面作战 | 两栖运输 |
 | --- | --- | --- | --- |
 | 盟军 | GAYARD | DEST 驱逐舰、AEGIS 神盾巡洋舰 | LCRF |
 | 苏军 | NAYARD | HYD 海蝎、DRED 无畏舰 | SAPC |
-| 尤里 | YAYARD | 暂无 | YHVR |
+| 尤里 | YAYARD | 本阶段仅运输 | YHVR |
 
 - **选址与生产**。复用 `Footprint.Surfaces`、邻岸条件和水域出口检查。预览、侧栏、直接命令与落位共用准入。沿用 `Ability`、`QueueManager` 和既有订单账本，验证堵塞等待、放行、取消退款、易主和厂毁。
 - **通行与装卸**。水面与两栖单位沿用通用运动器，接通 GHOST、TANY 游泳和 ROBO 涉水；游泳按原版 `SpeedType=Amphibious` 表取 Clear/Rough 80%、Road/Water 100%、Beach 60%、Ice 50%，Hover 按原版表取 Clear/Rough 50%、Road 75%、Water 100%、Beach 75%、Ice 100%。沿用 `Container`、`Eff_EnterContainer`、`Eff_VisitContents`、`Eff_ExitContainer` 和租约事务。验证登乘资格、容量、靠岸登陆、部分卸载、无空位保留乘员、再次卸载和宿主损毁清理。
@@ -274,7 +285,7 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 
 - **建造和交付**。对照 VERA `2b49b6823` 的 `src/sim/production/production_placement.rs` 和 YR 1.001 的三座船厂。陆地建造厂可以完成待放蓝图。预览和正式落位再检查 4×4 水域、实际占格八邻域临岸以及基地邻接 12。船厂不扩展基地范围。`ExitSurfaces=Water` 还会约束能上岸的运输船。实战包测试从盟苏基地车展开验证至造船，海蝎分支另置雷达作为前置。
 - **载运**。对照 `src/sim/passenger.rs`。运输船总容量 12，单体上限 6。装载、同桶竞争、变形继承和 Pip 都按实际尺寸。载具使用独立的乘员预设，不再为登船获得步兵标签或伏地行为。10 项 `engine-sim` 海军测试覆盖基础生产、阻塞、撤单、易主、乘员、登陆、宿主清理、桥下航行及游泳等路径。
-- **战斗**。核对 `rulesmd.ini`、`artmd.ini`、`soundmd.ini`。驱逐舰接 155mm 和 ARTYHE，海蝎分别接 FlakTrackGun 与 FlakWeapon，炮口、弹体、弹头、命中及声音由实战包配置。[参数表](../reference/skirmish-pack-roster.md)列出数值。实战包交火测试断言驱逐舰对海、海蝎对海及对空各自发射正确弹体并造成伤害。舰载反潜机和高级海军仍未开放。
+- **战斗**。核对 `rulesmd.ini`、`artmd.ini`、`soundmd.ini`。驱逐舰接 155mm 和 ARTYHE，海蝎分别接 FlakTrackGun 与 FlakWeapon，炮口、弹体、弹头、命中及声音由实战包配置。[参数表](../reference/skirmish-pack-roster.md)列出数值。实战包交火测试断言驱逐舰对海、海蝎对海及对空各自发射正确弹体并造成伤害。本项只验证基础火炮与防空弹。后续舰载反潜机和潜艇见 [M10-3 D](../reference/skirmish-pack-yr-parity.md#m10-3-d)。
 - **画面**。对照 `src/sim/world/mod.rs`、`src/sim/world/sim_frame_upkeep.rs`、`src/render/sprite_atlas.rs` 和 `src/render/sinking.rs`。使用 WAKE1 原始掩码，舰船每 8 帧（`DestroyerHull`/`SeaScorpionHull`）、气垫每 10 帧（`HoverHull`/`HoverWheels`）在水面移动时发射，参考实现按对象位置发射。`artmd.ini` 的 `Rate=120` 按词典公式换算为 `floor(900/120)=7` 个逻辑帧每图；按 `src/app/presentation/instances/anim_draw.rs` 与 `artmd.ini` 采用贴地动画和 `YSortAdjust=-288`，用 `ZAdjust=-1` 表达平铺动画额外的深度调整，避免水面切掉下半区。泡沫色阶为实战包视觉调整。原版 `ShipSinkingWeight=3.0` 下驱逐舰（重量 3）、神盾巡洋舰和无畏舰（均为 4）在 `Visual` 上启用 `SinkFrames=18`；HYD、LCRF、SAPC、YHVR 的重量不足，不裁剪沉没水线。离屏夹具改为以 DEST 验证水线裁剪、DEST 与 LCRF 验证航迹；已复跑零售离屏水线和航迹上下半区像素测试。
 - **验收边界**。离屏受控轨迹不证明实战寻路或海战手感。真人海战与登陆、远端双平台规模回放待验。
 
@@ -318,7 +329,7 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 
 ## 验收与交付边界
 
-**实施前只读对照。** 以下为 `vera-mod-base`（参考提交 `2b49b6823`）的核对入口。每批沿实际调用路径记录相对路径、可观察行为、素材范围和验收证据。跨集合混排属于 Atomic 扩展，单一素材预设对照只证明对应基线。
+**参考与验收口径**。下列入口相对 `vera-mod-base` 的 `2b49b6823`。跨集合混排属于 Atomic 扩展，单一素材来源对照只证明相应基线。各次实测值见对应小节。下方的跨平台、性能和真人标准须另有运行记录。
 
 | 关注点 | 参考入口 |
 | --- | --- |
@@ -327,17 +338,24 @@ Debug，Intel Arc 140T，Vulkan，1200×650，600 格、7 个实体，镜头与�
 | 桥面、船体与水线 | `src/app/presentation/instances/bridges.rs`、`src/render/bridge_atlas.rs`、`src/app/presentation/instances/shp.rs`、`src/render/sinking.rs` |
 | 连通层级与变化 | `src/sim/pathfinding/zone_hierarchy.rs`、`src/sim/pathfinding/zone_incremental.rs` |
 
-- **每阶段**。新底层能力先做[元逻辑检视](../../AGENTS.md)，提供纯 INI 直接入口、常用预设及可观察回归。以专题夹具或 `yr-sandbox` 验机制，实战包验真实组合。记录静态编译、运行结果、性能实测和未验证项。纯表现变更保持逐帧哈希一致。逻辑或编码变更按原场景说明差异并复验受影响基准，开发期格式就地更新。
+- **每阶段**。新底层能力先做[元逻辑检视](../../AGENTS.md)，提供纯 INI 直接入口、常用预设及可观察回归。使用实战包的专题场景验证单项机制和真实组合。记录静态编译、运行结果、性能实测和未验证项。纯表现变更保持逐帧哈希一致。逻辑或编码变更按原场景说明差异并复验受影响基准，开发期格式就地更新。
 - **自动化**。统一通过 `test.ps1` 执行本地 `ci`、`gpu`、`retail`。验证三路规则、黄金录像、F9 无头复验及连续帧像素。远端 Windows/Linux 执行 `scale` 的 `standard` 与 `full`，保留固定指纹、串并行及双平台逐帧对照。
 - **规模阻断条件**。同机同配置，32 玩家、20,000 实体、500 帧，基线与候选各三轮。比较每轮步进 P95 的中位数，退化超过 5% 阻断。另验桥隧密集、反复断修、大型水域和远途集群。新场景用同输入对照组验证，单列导航工作量、内存及 20,000 实体同屏渲染耗时。
 - **真人手测**。按[两分钟清单](../reference/cncnet-and-testing.md#playtest)在 CnCNet 选择正版地图，分别覆盖桥梁、矿柱、海战、装卸登陆，再回《The Alamo》复查陆战、机场和采矿。按普查结果补实图隧道，缺样本时单列自制隧道图。另验原生混排图及修改后自动重转的旧图。记录地图、素材集合、构建、结果及异常 F9 包验证状态。
-- **收口**。同步说明书、单位开放清单、差异表、路线图和架构规格，按阶段归档证据。完整 diff 进行五维自审，双平台 CI 和专项门禁通过后合并。
+<a id="followup"></a>
 
-**留待后续**。M10 负责随机箱与奖励池、驻军开火和乘员特技，M11-3 负责完整旧规则、战区扩展、触发器与编组迁移，M13 负责作者工具。区域天气、季节变化、动态地貌、潜艇、舰载反潜、尤里及高级舰种另排。VERA `Ferry` 圈线与自动往返不作为基础运输前提。
+### 后续接入
+
+| M9 当时留下的事项 | 后续可核查内容 |
+|---|---|
+| 房间随机箱、驻军开火与乘员 | [M10-2](m10-2-acceptance.md#pickups)分别测试八种奖励、预置箱与明文扩展，另有[驻军座位](m10-2-acceptance.md#garrison) |
+| 海军、吊运及分段飞行 | [M10-1 发射与拦截](m10-1-acceptance.md#launch) · [M10-3 舰载、反潜与潜艇](../reference/skirmish-pack-yr-parity.md#m10-3-d) |
+| 乌贼解缠、舰船特殊状态和工程师拆弹 | [实战与夹具差异](m10-foundations-plan.md#evidence)分列，缺少声波沿途及跨机制联验 |
+| 旧图完整迁移与工具 | 后续[路线图](../roadmap.md#pending)保留原版内联规则、触发器、编组和作者工具。区域天气、季节变化、动态地貌与自动渡运不在 M9 验收内 |
 
 ### 船厂与远程武器复核
 
-- 在 VERA `src/sim/production/factory_lifecycle_tests.rs` 中，每次单位交付触发一次船厂生产动画并恢复待机。Atomic 使用 `When.Event=UnitProduced` 和共享 `Slot`，与蓝图落位分开。素材依据为 `artmd.ini` 的 `IdleAnim`、`ActiveAnimThree`、`ProductionAnim` 及受损区间。岸边船厂的 `YSort=543` 换算为 `YSortAdjust=17`。`check-yr-roster.py` 沿清单核对 54 个建筑定义，覆盖 111 个动画、15 个地板、12 个门和 7 个体素挂载层。
-- 对照 `src/sim/movement/rocket_movement.rs`、`src/sim/spawn_manager.rs` 与 `rulesmd.ini`。无畏舰命中取 `DMislDamage=300`，V3 取 200。`Medusa` 与 `DredLauncher` 不绑定机炮火光，`SAMWH`、`DMISLWH`、`V3WH` 取各自命中动画表。当前为普通弹体和范围伤害近似，未实现子机式挂载、完整火箭分段飞行和拦截。
-- 对照 `src/sim/bomb.rs` 和 `src/render/selection_overlay.rs`。定时状态配合 `BOMBCURS` 与 `MOUSEPAL` 静态徽章标记可见目标。倒计时动画、拆弹及死亡爆炸未接入。
+- 在 VERA `src/sim/production/factory_lifecycle_tests.rs` 中，每次单位交付触发一次船厂生产动画并恢复待机。Atomic 使用 `When.Event=UnitProduced` 和共享 `Slot`，与蓝图落位分开。素材依据为 `artmd.ini` 的 `IdleAnim`、`ActiveAnimThree`、`ProductionAnim` 及受损区间。岸边船厂的 `YSort=543` 换算为 `YSortAdjust=17`。M9 的 `check-yr-roster.py` 沿清单核对 54 个建筑定义，覆盖 111 个动画、15 个地板、12 个门和 7 个体素挂载层。 后续扩大到 219 个定义，统计见 [J39](m10-foundations-plan.md#captures)。
+- 对照 `src/sim/movement/rocket_movement.rs`、`src/sim/spawn_manager.rs` 与 `rulesmd.ini`。无畏舰命中取 `DMislDamage=300`，V3 取 200。`Medusa` 与 `DredLauncher` 不绑定机炮火光，`SAMWH`、`DMISLWH`、`V3WH` 取各自命中动画表。M9 仅用普通弹体和范围伤害近似。M10-1 接通[真实挂载、分段运动与拦截](m10-1-acceptance.md#launch)。
+- 对照 `src/sim/bomb.rs` 和 `src/render/selection_overlay.rs`。定时状态配合 [BOMBCURS 与 MOUSEPAL](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini) 的首帧静态徽章。M10 的[拆弹用例](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)验证工程师技能、目标生还和维修入口恢复，徽章本身没有倒计时动画。
 - 自动化证据分为 `pack_layout` 的目录与注册闭合检查、`yr_core_equivalence` 中的实际下单及伤害断言、客户端的事件时钟和零售素材检查。演示动图不能替代下单或伤害验证。真人手测另记。

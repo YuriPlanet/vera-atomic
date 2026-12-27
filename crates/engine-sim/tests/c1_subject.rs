@@ -326,7 +326,7 @@ Condition=Cond_HasTag(OwnerHouse,Unlocked)
 Effect=Eff_SetCounter(OwnerHouse,Grant,1)
 [Event:Close]
 Global=yes
-Event=OnHouseTagLost(Node)
+Event=OnHouseTagChanged(Node,Lost)
 Effect=Eff_SetTag(OwnerHouse,Unlocked,false),Eff_CancelTimer(OwnerHouse,Ready),Eff_SetCounter(OwnerHouse,Grant,0)
 "#;
 fn access() -> String {
@@ -402,7 +402,7 @@ Events=Open
 Event=OnSpawn
 Effect=Eff_SetTag(OwnerHouse,Unlocked,true)
 [Event:Withdraw]
-Event=OnHouseTagLost(Node)
+Event=OnHouseTagChanged(Node,Lost)
 Global=yes
 Effect=Eff_SetTag(OwnerHouse,Unlocked,false),Eff_AddCounter(OwnerHouse,Wallet,-9)
 "#;
@@ -465,7 +465,7 @@ Event=OnSpawn
 Effect=Eff_SetTag(OwnerHouse,Unlocked,true)
 [Event:Close]
 Global=yes
-Event=OnHouseTagLost(Node)
+Event=OnHouseTagChanged(Node,Lost)
 Effect=Eff_SetTag(OwnerHouse,Unlocked,false)
 "#;
     let (mut sim, ids) = setup_raw(&rules);

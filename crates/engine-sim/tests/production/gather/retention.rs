@@ -317,7 +317,7 @@ fn linked_sorties_return_empty_when_local_search_is_exhausted_or_recalled() {
         .replace("[Entity:Depot]", "[Entity:Depot]\nContainer.Capacity=5")
         .replace(
             "RouteCycle.DockOffset=Offset(-1,0)",
-            "RouteCycle.SortieRadius=1\nRouteCycle.RecallTag=Recall\nRouteCycle.LoadTicks=2",
+            "RouteCycle.SearchRadius=1\nRouteCycle.ReturnEmpty=yes\nRouteCycle.RecallTag=Recall\nRouteCycle.LoadTicks=2",
         )
         .replace(
             "OwnerHouse,Crystal,5)",
@@ -327,15 +327,21 @@ fn linked_sorties_return_empty_when_local_search_is_exhausted_or_recalled() {
     for invalid in [
         base.replace("DepotLink=Home", "DepotLink=Gone"),
         base.replace("RouteCycle.DepotLink=Home", ""),
-        base.replace("SortieRadius=1", "SortieRadius=0"),
-        base.replace("RouteCycle.SortieRadius=1", ""),
+        base.replace("SearchRadius=1", "SearchRadius=0"),
+        base.replace("RouteCycle.SearchRadius=1", ""),
+        base.replace("RouteCycle.ReturnEmpty=yes", ""),
+        base.replace(
+            "RouteCycle.ReturnEmpty=yes",
+            "RouteCycle.ReturnEmpty=yes\nRouteCycle.RescanAfterUnload=yes",
+        ),
+        base.replace("RouteCycle.SearchRadius=1", "RouteCycle.SortieRadius=1"),
         base.replace("RecallTag=Recall", "RecallTag=Unknown"),
     ] {
         assert!(compile_ini("bad.ini", &invalid).is_err());
     }
     for ini in [
         base.clone(),
-        base.replace("SortieRadius=1", "SortieRadius=14")
+        base.replace("SearchRadius=1", "SearchRadius=14")
             .replace("Tags=DepotReady", "Tags=DepotReady,Recall"),
     ] {
         let c = compile_ini("sorties.ini", &ini).unwrap();

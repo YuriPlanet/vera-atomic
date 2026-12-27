@@ -81,7 +81,11 @@ impl Sim {
                     cost,
                 )
         });
-        def.search_area.is_some() && def.burst == 1 && def.immediate_effect() && affordable
+        def.search_area.is_some()
+            && def.burst == 1
+            && def.activation.sustain.is_none()
+            && def.immediate_effect()
+            && affordable
     }
 
     pub(super) fn weapon_start_allowed(

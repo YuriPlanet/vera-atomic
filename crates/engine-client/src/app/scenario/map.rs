@@ -11,8 +11,8 @@ use engine_map::{
 };
 use std::{collections::BTreeMap, error::Error, io, path::Path, sync::Arc};
 
-const THEATER: &str = include_str!("../../../scenarios/yr-sandbox/theater.ini");
-const HEADERS: &str = include_str!("../../../scenarios/yr-sandbox/theater-headers.txt");
+const THEATER: &str = include_str!("../../../scenarios/skirmish-pack/testing/theater.ini");
+const HEADERS: &str = include_str!("../../../scenarios/skirmish-pack/testing/theater-headers.txt");
 const RULES: &str = "[Clear]\n[Ice]\n[Tunnel]\n[Railroad]\n[Rock]\n[Water]\n[Beach]\nTrack=0\n[Road]\n[Rough]\n[Tiberium]\n[Wall]\n";
 
 fn read_map(path: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -48,12 +48,12 @@ fn outside_configuration_with_force(
     rules: Option<&crate::app::session::RuleLayerFile>,
     force: bool,
 ) -> Result<Option<Vec<engine_map::CellCoord>>, Box<dyn Error>> {
-    use crate::app::session::{RetailPlan, compile_demo_rules};
+    use crate::app::session::{RetailPlan, compile_scenario_rules};
     let plan = scene
         .filter(|scene| scene.retail().is_some())
         .map(|scene| RetailPlan::new(map, scene))
         .transpose()?;
-    let compiled = compile_demo_rules(rules)?;
+    let compiled = compile_scenario_rules(rules)?;
     if !force && compiled.rules.pathfinding.outside_playable_tag.is_none() {
         return Ok(None);
     }
@@ -342,9 +342,9 @@ mod tests {
     use engine_map::CellCoord;
 
     fn paths() -> (std::path::PathBuf, SceneFile) {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
         let scene = SceneFile::read(&dir.join("scene.ini")).unwrap();
-        (dir.join("yrsandbox.map"), scene)
+        (dir.join("scenario.map"), scene)
     }
     #[test]
     fn bundled_scenario_materializes_sparse_ground_and_retains_authored_cells() {
@@ -521,7 +521,7 @@ mod outside_tests {
                 "footprint.ini".into(),
                 format!("[Entity:Building]\nFootprint=Rect({width},1)\n"),
             );
-            let compiled = crate::app::session::compile_demo_rules(Some(&input)).unwrap();
+            let compiled = crate::app::session::compile_scenario_rules(Some(&input)).unwrap();
             plan.outside_structure_cells(&compiled.rules, &compiled.symbols, Some(&marked))
                 .unwrap()
         };

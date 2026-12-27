@@ -4,18 +4,20 @@
 //! Persistent, map-bounded point flight for controllable entities.
 use super::*;
 mod course;
+mod reassignment;
+pub(crate) use reassignment::ServiceBinding;
 mod service;
 mod service_host;
-pub(crate) use service::{ServiceLease, ServicePhase};
+pub(crate) use super::service::{ServiceLease, ServicePhase};
 pub(crate) use service_host::ServiceHostState;
 mod step;
 #[cfg(test)]
 mod tests;
 
+use crate::vector_body::Leg;
 use course::{course_target, service_guide};
 use vector_body::{MotionPhase, VectorBody, VectorGuidance, WaypointGuidance};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
-const NO_PATROL: u8 = u8::MAX;
 const ONE: i64 = 1_i64 << 32;
 
 pub(crate) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) -> bool {
@@ -38,13 +40,27 @@ impl VectorBody {
     }
 }
 impl WaypointGuidance {
-    pub(crate) fn remaining(&self) -> usize {
-        if self.head >= self.len {
-            return 0;
+    fn begin(&self) -> u8 {
+        if self.head < self.len
+            && let Leg::Patrol(first) = self.legs[usize::from(self.head)]
+        {
+            first
+        } else {
+            self.head
         }
-        let first = self.patrol[self.head as usize];
-        let begin = if first == NO_PATROL { self.head } else { first };
-        usize::from(self.len - begin)
+    }
+    pub(crate) fn engaging(&self) -> bool {
+        self.head < self.len && self.legs[usize::from(self.head)] == Leg::Engage
+    }
+    pub(crate) fn remaining(&self) -> usize {
+        usize::from(self.len - self.begin())
+    }
+    pub(crate) fn clear_orders(&mut self) {
+        self.head = 0;
+        self.len = 0;
+        self.contact = None;
+        self.approach_retry = false;
+        self.route = false;
     }
     pub(crate) fn set_order(
         &mut self,
@@ -56,69 +72,63 @@ impl WaypointGuidance {
     ) {
         if !append || self.head >= self.len {
             self.holding = position.cell_floor();
-            self.head = 0;
-            self.len = 0;
-            self.approach_retry = false;
+            self.clear_orders();
         } else {
-            let kind = self.patrol[self.head as usize];
-            let begin = if kind == NO_PATROL { self.head } else { kind };
+            let begin = self.begin();
             for index in begin..self.len {
-                let to = (index - begin) as usize;
-                self.points[to] = self.points[index as usize];
-                self.patrol[to] = if self.patrol[index as usize] == NO_PATROL {
-                    NO_PATROL
-                } else {
-                    self.patrol[index as usize] - begin
-                };
+                let to = usize::from(index - begin);
+                self.points[to] = self.points[usize::from(index)];
+                self.legs[to] = self.legs[usize::from(index)].shifted(begin);
             }
             self.head -= begin;
             self.len -= begin;
         }
-        let start = self.len;
+        let leg = if patrol {
+            Leg::Patrol(self.len)
+        } else {
+            Leg::Move
+        };
         for &point in points {
-            self.points[self.len as usize] = point;
-            self.patrol[self.len as usize] = if patrol { start } else { NO_PATROL };
+            self.points[usize::from(self.len)] = point;
+            self.legs[usize::from(self.len)] = leg;
             self.len += 1;
         }
         self.route = route;
     }
     pub(crate) fn arrived(&mut self) {
         self.approach_retry = false;
+        self.contact = None;
         self.arrivals = self.arrivals.saturating_add(1);
         let index = self.head as usize;
-        let patrol = self.patrol[index];
         let next = self.head + 1;
-        if patrol != NO_PATROL && (next == self.len || self.patrol[next as usize] != patrol) {
+        if let Leg::Patrol(patrol) = self.legs[index]
+            && (next == self.len || self.legs[usize::from(next)] != self.legs[index])
+        {
             self.cycles = self.cycles.saturating_add(1);
             if next == self.len {
                 self.head = patrol;
             } else {
-                // A patrol that has completed one cycle yields to appended
-                // orders and then returns to the tail without growing storage.
+                // Complete this patrol before executing appended legs. Preserve
+                // the action of every following point while rotating the loop.
                 let old_points = self.points;
-                let old_patrol = self.patrol;
                 let following = self.len - next;
-                let cycle_len = next - patrol;
                 for index in next..self.len {
                     let dest = usize::from(index - next);
-                    self.points[dest] = old_points[index as usize];
-                    self.patrol[dest] = if old_patrol[index as usize] == NO_PATROL {
-                        NO_PATROL
-                    } else {
-                        old_patrol[index as usize] - next
-                    };
+                    self.points[dest] = old_points[usize::from(index)];
+                    self.legs[dest] = self.legs[usize::from(index)].shifted(next);
                 }
-                for index in 0..cycle_len {
+                for index in 0..next - patrol {
                     let dest = usize::from(following + index);
                     self.points[dest] = old_points[usize::from(patrol + index)];
-                    self.patrol[dest] = following;
+                    self.legs[dest] = Leg::Patrol(following);
                 }
                 self.head = 0;
-                self.len = following + cycle_len;
+                self.len = following + next - patrol;
             }
         } else {
             self.head = next;
             if self.head == self.len {
+                // A resource route still owns this controller between legs.
                 self.head = 0;
                 self.len = 0;
             }

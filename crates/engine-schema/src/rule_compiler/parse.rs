@@ -186,7 +186,7 @@ impl Parse for (i32, i32) {
         }
         let offset = (i32::parse(x, index)?, i32::parse(y, index)?);
         if !(-64..=64).contains(&offset.0) || !(-64..=64).contains(&offset.1) {
-            return Err("ExitOffsets coordinates must be between -64 and 64".into());
+            return Err("Offset coordinates must be between -64 and 64".into());
         }
         Ok(offset)
     }
@@ -260,7 +260,26 @@ impl Parse for Footprint {
 }
 #[derive(PartialEq)]
 pub struct AttachmentOffset(pub (i64, i64, i64));
+impl AttachmentOffset {
+    pub(crate) fn checked(offset: (i64, i64, i64)) -> Result<Self, &'static str> {
+        if [offset.0, offset.1, offset.2]
+            .iter()
+            .any(|v| !(-(64_i64 << 32)..=(64_i64 << 32)).contains(v))
+        {
+            return Err("Offset3 coordinates must be between -64 and 64 cells");
+        }
+        Ok(Self(offset))
+    }
+}
+
 impl Parse for AttachmentOffset {
+    fn calculated(value: Number) -> Result<Self, String> {
+        let Number::Offset([x, y, z]) = value else {
+            return Err("expected calculated Offset3".into());
+        };
+        Self::checked((x, y, z)).map_err(String::from)
+    }
+
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let [x, y, z] = args.as_slice() else {
@@ -274,13 +293,7 @@ impl Parse for AttachmentOffset {
             Fixed::parse(y, index)?.0,
             Fixed::parse(z, index)?.0,
         );
-        if [offset.0, offset.1, offset.2]
-            .iter()
-            .any(|v| !(-(64_i64 << 32)..=(64_i64 << 32)).contains(v))
-        {
-            return Err("Attachment.Offset coordinates must be between -64 and 64 cells".into());
-        }
-        Ok(Self(offset))
+        Self::checked(offset).map_err(String::from)
     }
 }
 
@@ -331,6 +344,8 @@ impl Parse for ReserveItem {
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
 enumeration!(CornerArc { "None" => None, "CellArc" => CellArc });
 enumeration!(SubCellSlots { "1" => One, "3" => Three, "5" => Five });
+enumeration!(Acquisition { "Always" => Always, "Stationary" => Stationary, "CombatOrder" => CombatOrder });
+enumeration!(AutoTargets { "Any" => Any, "Ally" => Ally });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
 enumeration!(Dispatch { "All"=>All, "Nearest"=>Nearest, "LeastBusy"=>LeastBusy });
 enumeration!(AbilitySubject { "Entity" => Entity, "House" => House });
@@ -388,6 +403,7 @@ impl Parse for TriggerMode {
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
 enumeration!(CostScope { "Shot" => Shot, "Operation" => Operation });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer, "FollowTransform" => FollowTransform });
+enumeration!(ClearanceSource { "Occupied" => Occupied, "Surface" => Surface });
 enumeration!(FlightGuidance { "Direct" => Direct, "Course" => Course });
 impl Parse for ProductPlacement {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
@@ -415,7 +431,7 @@ enumeration!(LocomotorMode { "Ground" => Ground, "Flight" => Flight, "Ballistic"
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom, "HighestPriority" => HighestPriority });
 enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });
 enumeration!(AreaSample { "Auto" => Auto, "Occupied" => Occupied, "Center" => Center, "Anchor" => Anchor });
-enumeration!(AreaSurfaceSource { "Fixed" => Fixed, "Contact" => Contact });
+enumeration!(AreaSurfaceSource { "Fixed" => Fixed, "Contact" => Contact, "Support" => Support });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target, "TargetCell" => TargetCell });
 enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });
 #[derive(PartialEq)]
@@ -423,6 +439,7 @@ pub(super) enum CaptureOrigin {
     Selected,
     Previous,
 }
+enumeration!(StepAdmission { "Adjacent" => Adjacent, "Enter" => Enter, "Service" => Service });
 enumeration!(CaptureOrigin { "Selected" => Selected, "Previous" => Previous });
 enumeration!(AutoSearchOrigin { "Self" => Self_, "Previous" => Previous });
 

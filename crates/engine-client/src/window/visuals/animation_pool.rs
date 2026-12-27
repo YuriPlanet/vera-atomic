@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded, observation-only independent and attached SHP animation instances.
+mod attachments;
 #[cfg(test)]
 mod tests;
 use super::*;
 use crate::visuals::{AnimationMode, AnimationTrigger};
+use engine_render_proto::ObservedKey;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_ANIMATIONS: usize = 2048;
@@ -17,12 +19,19 @@ struct Instance {
     clip: usize,
     start: u64,
     position: [f32; 3],
-    owner: Option<Handle>,
+    owner: Option<ObservedKey>,
     until_healed: u8,
     offset: [f32; 3],
-    attached: Option<usize>,
+    attached: Option<Attachment>,
     started: bool,
     sequence: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Attachment {
+    binding: usize,
+    facing: u16,
+    seat: Option<(usize, engine_sim::EntityId)>,
 }
 
 #[derive(Clone)]
@@ -36,16 +45,24 @@ pub(super) struct SoundEvent {
 
 pub(super) struct Input<'a> {
     pub frame: &'a RenderFramePacket,
+    pub sim: Option<&'a engine_sim::Sim>,
     pub cues: &'a [Cue],
     pub muzzles: &'a BTreeMap<(u64, u32), Point>,
     pub bounds: Option<CellBounds>,
+}
+
+#[derive(Clone, Copy)]
+struct TrailSample {
+    key: ObservedKey,
+    position: [i64; 3],
+    age: Option<u32>,
 }
 
 #[derive(Default)]
 pub(super) struct Pool {
     instances: Vec<Instance>,
     sounds: Vec<SoundEvent>,
-    previous: BTreeMap<Handle, (u32, [i64; 3])>,
+    previous: BTreeMap<Handle, TrailSample>,
     last_frame: Option<(Option<u32>, u64)>,
     replaced: BTreeSet<(u64, u32)>,
 }
@@ -74,6 +91,38 @@ impl Pool {
             sequence,
         });
         0
+    }
+    pub(super) fn enter_tags(
+        &mut self,
+        config: &VisualConfig,
+        mut entered: u64,
+        now: u64,
+        entity: &engine_render_proto::Entity,
+        position: [f32; 3],
+    ) -> (usize, u16) {
+        let mut dropped = 0;
+        let mut flash = 0;
+        let defs = &config.animations;
+        while entered != 0 {
+            let tag = defs.watched_tags[entered.trailing_zeros() as usize];
+            entered &= entered - 1;
+            for &i in &defs.by_key[&(AnimationTrigger::TagEntered, tag)] {
+                let b = &defs.bindings[i];
+                flash = flash.max(b.flash_ticks);
+                let seq = entity
+                    .handle
+                    .0
+                    .wrapping_add(now)
+                    .wrapping_add(u64::from(tag));
+                let clip = b.clips[(seq % b.clips.len() as u64) as usize];
+                let lost = self.emit(clip, now, position, seq as u32);
+                if lost == 0 && b.follow {
+                    self.instances.last_mut().unwrap().owner = Some(entity.observed_key());
+                }
+                dropped += lost;
+            }
+        }
+        (dropped, flash)
     }
     pub fn retime(&mut self, cfg: &VisualConfig, now: u64, rate: Option<usize>) {
         for item in &mut self.instances {
@@ -111,6 +160,7 @@ impl Pool {
     ) -> Result<usize, VisualError> {
         let Input {
             frame,
+            sim,
             cues,
             muzzles,
             bounds,
@@ -144,16 +194,31 @@ impl Pool {
         } else {
             BTreeMap::new()
         };
+        let active = |binding: usize, entity: &engine_render_proto::Entity| {
+            defs.bindings[binding].status.is_none_or(|status| {
+                entity.identity.identified()
+                    && !entity.blueprint_pending
+                    && sim
+                        .zip(engine_sim::EntityId::from_wire(entity.handle.0))
+                        .is_some_and(|(s, id)| s.active_statuses(id).any(|v| v == status))
+            })
+        };
         let sounds = &mut self.sounds;
         self.instances.retain_mut(|item| {
             let Some(clip) = defs.clips.get(item.clip) else {
                 return false;
             };
             if let Some(owner) = item.owner {
-                let Some(entity) = entities
-                    .get(&owner)
-                    .filter(|e| below(e.health, item.until_healed))
-                else {
+                let Some(entity) = entities.get(&owner.handle).filter(|e| {
+                    e.observed_key() == owner
+                        && below(e.health, item.until_healed)
+                        && item.attached.is_none_or(|a| {
+                            active(a.binding, e)
+                                && a.seat.is_none_or(|(seat, member)| {
+                                    attachments::member(frame, sim, e, seat) == Some(member)
+                                })
+                        })
+                }) else {
                     if item.started && sounds.len() < MAX_ANIMATIONS * 2 {
                         sounds.push(sound(
                             clip.name.clone(),
@@ -165,11 +230,16 @@ impl Pool {
                     }
                     return false;
                 };
+                if let Some(a) = &mut item.attached {
+                    a.facing = entity.facing;
+                }
                 let pos = [entity.x, entity.y, entity.z].map(|v| (v as f64 / CELL) as f32);
                 item.position = std::array::from_fn(|axis| pos[axis] + item.offset[axis]);
             }
             let duration = clip.duration();
-            if item.attached.is_none()
+            if item
+                .attached
+                .is_none_or(|a| defs.bindings[a.binding].pulse.is_some())
                 && now >= item.start
                 && item.phase.elapsed(now - item.start) >= duration
             {
@@ -187,110 +257,79 @@ impl Pool {
             true
         });
         let mut dropped = 0;
-        if self.last_frame != Some((frame.observer, now)) {
-            if defs
+        let advance = self.last_frame != Some((frame.observer, now));
+        if advance
+            && defs
                 .by_key
                 .range(
                     (AnimationTrigger::FlightTrail, 0)..=(AnimationTrigger::FlightTrail, u32::MAX),
                 )
                 .next()
                 .is_some()
-            {
-                if !self
-                    .last_frame
-                    .is_some_and(|(_, t)| t.checked_add(1) == Some(now))
-                {
-                    self.previous.clear();
-                }
-                let mut next = BTreeMap::new();
-                for e in &frame.entities {
-                    let Some(ids) = defs
-                        .by_key
-                        .get(&(AnimationTrigger::FlightTrail, e.template_id))
-                    else {
-                        continue;
-                    };
-                    let current = [e.x, e.y, e.z];
-                    next.insert(e.handle, (e.template_id, current));
-                    let Some(&(template, old)) = self.previous.get(&e.handle) else {
-                        continue;
-                    };
-                    if template != e.template_id
-                        || old == current
-                        || !in_bounds(
-                            bounds,
-                            Point {
-                                x: old[0],
-                                y: old[1],
-                                z: old[2],
-                            },
-                        )
-                    {
-                        continue;
-                    }
-                    for &i in ids {
-                        let b = &defs.bindings[i];
-                        let Some((every, offset)) = b.trail else {
-                            continue;
-                        };
-                        if now.is_multiple_of(u64::from(every)) {
-                            let position = std::array::from_fn(|j| {
-                                (old[j] as f64 / CELL) as f32 + f32::from(offset[j]) / 256.
-                            });
-                            // The clock of the binding advances once per emission slot.
-                            let slot = now / u64::from(every);
-                            let clip = b.clips
-                                [(e.handle.0.wrapping_add(slot) % b.clips.len() as u64) as usize];
-                            dropped += self.emit(clip, now, position, e.handle.0 as u32);
-                        }
-                    }
-                }
-                self.previous = next;
-            }
-            self.last_frame = Some((frame.observer, now));
-        }
-        let mut attached: BTreeSet<_> = self
-            .instances
-            .iter()
-            .filter_map(|item| Some((item.attached?, item.owner?)))
-            .collect();
-        if defs
-            .by_key
-            .range((AnimationTrigger::Attached, 0)..=(AnimationTrigger::Attached, u32::MAX))
-            .next()
-            .is_some()
         {
-            for entity in &frame.entities {
-                for &binding_id in defs
+            if !self
+                .last_frame
+                .is_some_and(|(_, t)| t.checked_add(1) == Some(now))
+            {
+                self.previous.clear();
+            }
+            let mut next = BTreeMap::new();
+            for e in &frame.entities {
+                let Some(ids) = defs
                     .by_key
-                    .get(&(AnimationTrigger::Attached, entity.template_id))
-                    .into_iter()
-                    .flatten()
-                {
-                    let binding = &defs.bindings[binding_id];
-                    if !attached.insert((binding_id, entity.handle)) {
+                    .get(&(AnimationTrigger::FlightTrail, e.template_id))
+                else {
+                    continue;
+                };
+                let current = [e.x, e.y, e.z];
+                let key = e.observed_key();
+                let previous = self
+                    .previous
+                    .get(&e.handle)
+                    .filter(|s| s.key == key)
+                    .map(|s| (s.position, s.age));
+                let clock = sim.filter(|_| e.identity.identified()).and_then(|sim| {
+                    let id = engine_sim::EntityId::from_wire(e.handle.0)?;
+                    (sim.template(id)?.0 == e.template_id).then(|| sim.staged_launch_clock(id))?
+                });
+                next.insert(
+                    e.handle,
+                    TrailSample {
+                        key,
+                        position: current,
+                        age: clock.map(|(a, _)| a),
+                    },
+                );
+                for &i in ids {
+                    let b = &defs.bindings[i];
+                    let Some(trail) = b.trail else {
+                        continue;
+                    };
+                    let Some((slot, point)) = trail.sample(now, previous, current, clock) else {
+                        continue;
+                    };
+                    if !in_bounds(
+                        bounds,
+                        Point {
+                            x: point[0],
+                            y: point[1],
+                            z: point[2],
+                        },
+                    ) {
                         continue;
                     }
-                    if self.instances.len() >= MAX_ANIMATIONS {
-                        dropped += 1;
-                        continue;
-                    }
-                    let clip = binding.clips[entity.handle.0 as usize % binding.clips.len()];
-                    self.instances.push(Instance {
-                        phase: Default::default(),
-                        clip,
-                        start: now,
-                        position: [entity.x, entity.y, entity.z].map(|v| (v as f64 / CELL) as f32),
-                        owner: Some(entity.handle),
-                        offset: [0.0; 3],
-                        attached: Some(binding_id),
-                        until_healed: 0,
-                        started: false,
-                        sequence: 0,
+                    let position = std::array::from_fn(|j| {
+                        (point[j] as f64 / CELL) as f32 + f32::from(trail.offset[j]) / 256.
                     });
+                    let clip =
+                        b.clips[(e.handle.0.wrapping_add(slot) % b.clips.len() as u64) as usize];
+                    dropped += self.emit(clip, now, position, e.handle.0 as u32);
                 }
             }
+            self.previous = next;
         }
+        dropped += self.attach(frame, sim, config, advance, active);
+        self.last_frame = Some((frame.observer, now));
         for cue in cues {
             let key = match cue.kind {
                 CueKind::WeaponFired { ability, .. } => (AnimationTrigger::WeaponFired, ability),
@@ -361,9 +400,14 @@ impl Pool {
                     {
                         (pose.position, None)
                     }
-                    CueKind::ProjectileArrived { pose, .. }
-                        if binding.trigger == AnimationTrigger::ProjectileArrived =>
-                    {
+                    CueKind::ProjectileArrived {
+                        pose, contact_land, ..
+                    } if binding.trigger == AnimationTrigger::ProjectileArrived => {
+                        if let Some(lands) = binding.contact_land
+                            && !contact_land.is_some_and(|code| lands.contains_code(code))
+                        {
+                            continue;
+                        }
                         (pose.position, None)
                     }
                     CueKind::DamageApplied {
@@ -476,15 +520,13 @@ impl Pool {
                     .map(|v| v as f32);
                     position[0] += jitter[0];
                     position[1] += jitter[1];
-                    let owner = if binding.follow { owner } else { None };
-                    let offset =
-                        owner
-                            .and_then(|id| entities.get(&id))
-                            .map_or([0.0; 3], |entity| {
-                                let p = [entity.x, entity.y, entity.z]
-                                    .map(|v| (v as f64 / CELL) as f32);
-                                std::array::from_fn(|axis| position[axis] - p[axis])
-                            });
+                    let owner = owner
+                        .filter(|_| binding.follow)
+                        .and_then(|id| entities.get(&id));
+                    let offset = owner.map_or([0.0; 3], |entity| {
+                        let p = [entity.x, entity.y, entity.z].map(|v| (v as f64 / CELL) as f32);
+                        std::array::from_fn(|axis| position[axis] - p[axis])
+                    });
                     let start = cue
                         .frame
                         .saturating_add(index as u64 * u64::from(binding.delay));
@@ -497,7 +539,7 @@ impl Pool {
                         clip,
                         start,
                         position,
-                        owner,
+                        owner: owner.map(|e| e.observed_key()),
                         offset,
                         attached: None,
                         until_healed: threshold,
@@ -544,12 +586,19 @@ impl Pool {
                 );
                 item.started = true;
             }
-            let (stage, point) = clip.sample(elapsed, item.sequence, item.position);
+            let (stage, point) = if let Some(a) = item.attached
+                && let Some(rows) = &config.animations.bindings[a.binding].rows
+            {
+                let seed = item.owner.map_or(0, |e| e.handle.0) ^ item.start.rotate_left(7);
+                (rows.stage(elapsed, a.facing, seed), item.position)
+            } else {
+                clip.sample(elapsed, item.sequence, item.position)
+            };
             let visual = assets.animation_frame(config, item.clip, stage)?;
             let opacity = visual.opacity;
             if let Some(shadow) = &visual.shadow {
                 scene.instances.push(SpriteInstance {
-                    entity: item.owner.unwrap_or(Handle(u64::MAX)),
+                    entity: item.owner.map_or(Handle(u64::MAX), |o| o.handle),
                     frame: shadow.clone(),
                     position: point,
                     opacity,
@@ -560,6 +609,7 @@ impl Pool {
                     pick_through: true,
                     band: Default::default(),
                     depth_offset: 0.0,
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 });
             }
@@ -584,7 +634,7 @@ impl Pool {
                 position[0] -= rise / 30.0;
                 position[1] -= rise / 30.0;
                 scene.instances.push(SpriteInstance {
-                    entity: item.owner.unwrap_or(Handle(u64::MAX)),
+                    entity: item.owner.map_or(Handle(u64::MAX), |o| o.handle),
                     frame: visual.frame.clone(),
                     position,
                     opacity,
@@ -600,7 +650,12 @@ impl Pool {
                             crate::sprite::DisplayBand::Air
                         },
                     ),
-                    depth_offset: 0.0,
+                    depth_offset: item
+                        .attached
+                        .filter(|a| a.seat.is_some())
+                        .and_then(|a| config.animations.bindings[a.binding].pulse)
+                        .map_or(0., |pulse| f32::from(pulse.port_lift)),
+                    color_mask: [0; 3],
                     ignore_fog: false,
                 });
             }

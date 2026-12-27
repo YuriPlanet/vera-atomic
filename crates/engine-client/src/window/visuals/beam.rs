@@ -90,7 +90,8 @@ pub(super) fn draw_in_view(
         } else {
             f32::from(style.amplitude) * 2. + f32::from(style.width) * 4.
         })
-        .max(f32::from(style.contact.iter().copied().max().unwrap_or(0)) * 2.),
+        .max(f32::from(style.contact.iter().copied().max().unwrap_or(0)) * 2.)
+        .max(f32::from(style.marker) + f32::from(style.drift) * 0.25),
     ) {
         draw_segment(geometry, ray, style, seed, age, opacity);
     }
@@ -280,7 +281,22 @@ fn draw_segment(
     age: u64,
     opacity: f32,
 ) {
-    let Segment { from, to, lift } = ray;
+    let Segment {
+        from,
+        mut to,
+        mut lift,
+    } = ray;
+    if style.drift > 0 {
+        // Use the same 15 TPS scene clock as live links. A phase step spans
+        // 128 ms; presentation pauses and replays cannot accumulate drift.
+        let phase = ((age as f64 * 1000.) / (128. * 15.)).floor() as f32;
+        let extent = f32::from(style.drift) / 256.;
+        to[0] += (phase * 0.37).cos() * extent;
+        to[2] += phase.sin() * extent;
+    }
+    for depth in &mut lift {
+        *depth += f32::from(style.lift);
+    }
     let sampled = |age, strand| {
         let mut points = polyline(from, to, style, seed, age, strand);
         for (i, p) in points.iter_mut().enumerate() {
@@ -308,6 +324,50 @@ fn draw_segment(
         BeamKind::Electric => electric::draw(geometry, ray, style, seed, age, opacity),
         BeamKind::Laser => {
             let points = sampled(0, 0);
+            let ink = |alpha: f32| {
+                let mut color = crate::geometry::linear_rgba(style.core);
+                color[3] = opacity * alpha;
+                color
+            };
+            if style.marker > 0
+                && let Some(endpoint) = points.last()
+                && endpoint.screen[1] < points[0].screen[1]
+                && geometry.world_effect_remaining() >= 12
+            {
+                // Rearward designations need a foreground reticle. Pin just the
+                // marker to the front of this depth band, preserving fog sampling
+                // and the same per-scene vertex budget as the occluded line.
+                let radius = f32::from(style.marker) * 0.5;
+                let mut cross = Vec::with_capacity(12);
+                for axis in 0..2 {
+                    let mut a = endpoint.screen;
+                    let mut b = endpoint.screen;
+                    a[axis] -= radius;
+                    b[axis] += radius;
+                    crate::geometry::line(&mut cross, a, b, radius, ink(1.));
+                }
+                let mut fog = [[0.; 2]; 12];
+                for (v, f) in cross.iter_mut().zip(&mut fog) {
+                    v.depth = geometry.depth_range[1];
+                    *f = fog_corner(endpoint.world, v.position);
+                }
+                geometry.append_world_effect(&cross, &fog);
+            }
+            if style.solid {
+                let end = f32::from(style.end_opacity) * 0.01;
+                for (part, pair) in points.windows(2).enumerate() {
+                    let t = part as f32 / points.len().saturating_sub(2).max(1) as f32;
+                    let alpha = 1. + (end - 1.) * t;
+                    line(geometry, pair, ink(alpha), width * 0.5, 0.);
+                    if style.edge_opacity > 0 {
+                        let edge = ink(alpha * f32::from(style.edge_opacity) * 0.01);
+                        for sign in [-1., 1.] {
+                            line(geometry, pair, edge, 0.5, sign * (width + 1.) * 0.5);
+                        }
+                    }
+                }
+                return;
+            }
             if style.house_color {
                 let boosted = style.supported_width.is_some();
                 let mut color = if boosted {

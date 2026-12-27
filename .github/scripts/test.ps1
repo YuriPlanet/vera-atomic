@@ -42,17 +42,17 @@ function Invoke-WorkspaceTests {
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('vera-test-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temp | Out-Null
     try {
-        $sandboxReplay = Join-Path $temp 'yr-sandbox.vareplay'
-        Invoke-Native $headless @('run', '--scenario', 'yr-sandbox', '10')
-        Invoke-Native $headless @('record', '--scenario', 'yr-sandbox', $sandboxReplay, '10')
-        Invoke-Native $headless @('verify', '--scenario', 'yr-sandbox', $sandboxReplay)
+        $packReplay = Join-Path $temp 'skirmish-pack.vareplay'
+        Invoke-Native $headless @('run', '--scenario', 'skirmish-pack', '10')
+        Invoke-Native $headless @('record', '--scenario', 'skirmish-pack', $packReplay, '10')
+        Invoke-Native $headless @('verify', '--scenario', 'skirmish-pack', $packReplay)
         foreach ($scenario in 'movement-lifecycle', 'combat') {
             $replay = Join-Path $temp "$scenario.vareplay"
             Invoke-Native $headless @('record', '--suite', $scenario, $replay)
             Invoke-Native $headless @('verify', '--suite', $scenario, $replay)
         }
     } finally {
-        foreach ($name in 'yr-sandbox.vareplay', 'movement-lifecycle.vareplay', 'combat.vareplay') {
+        foreach ($name in 'skirmish-pack.vareplay', 'movement-lifecycle.vareplay', 'combat.vareplay') {
             Remove-Item -LiteralPath (Join-Path $temp $name) -Force -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue

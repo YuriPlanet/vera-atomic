@@ -346,6 +346,11 @@ impl Sim {
         }
         if let Some(child) = born {
             let producer = request.caster.entity().expect("entity product");
+            // Capture the physical release before the lane is removed or
+            // OnSpawn can destroy the product. A blocked exit never gets here.
+            if let (Some(op), Some(watches)) = (cast_operation, &mut self.watches) {
+                watches.receipts.released(op, child);
+            }
             self.complete_queued_birth_before_notify(producer, request.id);
             self.notify_ability_birth::<TRACE>(
                 crate::production::ProducedNotice::new(

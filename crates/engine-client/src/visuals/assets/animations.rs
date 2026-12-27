@@ -71,7 +71,15 @@ impl VisualAssets {
             .material_by_animation
             .get(index)
             .and_then(Option::as_ref)
-            .filter(|binding| binding.matches(&clip.visual))
+            .filter(|binding| {
+                let material = &self.materials[binding.id as usize];
+                binding.matches(&clip.visual)
+                    && (material.primary_palette.is_none()
+                        || clip
+                            .palette_fallback
+                            .as_ref()
+                            .is_some_and(|name| name.eq_ignore_ascii_case(&material.palette)))
+            })
             .ok_or_else(|| error(&clip.visual.image, "animation material not loaded"))?
             .id;
         let mut resolved = self.resolve_def(

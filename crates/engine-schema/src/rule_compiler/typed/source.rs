@@ -6,22 +6,49 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceOp {
     EntityCounter(CounterId),
-    PublicTimer(EventId, CounterId),
+    /// One reset of a mounted or house-wide ability. The stock authorizes
+    /// visibility and reports readiness. Entity clocks use an indexed tag.
+    PublicTimer(AbilityId, u8, CounterId, Option<TagId>),
 }
+
 impl UiBindingDef {
     pub fn valid_clock(&self, tables: &TypedTables) -> bool {
-        let Some(SourceOp::PublicTimer(id, stock)) = self.source else {
+        let Some(SourceOp::PublicTimer(ability, ordinal, stock, tag)) = self.source else {
             return true;
         };
-        self.visual_slot.is_none()
-            && tables
-                .events
-                .get(id.0 as usize)
-                .is_some_and(|e| e.global && e.event == EventOp::CustomSignal(id))
-            && tables
-                .counters
-                .get(stock.0 as usize)
-                .is_some_and(|c| c.scope == crate::Scope::House && c.max > 0 && c.min == 0)
+        let Some(def) = tables.abilities.get(ability.0 as usize) else {
+            return false;
+        };
+        let Some((actor, signal, total)) = std::num::NonZeroU8::new(ordinal)
+            .and_then(|n| def.observable_reset(&tables.cast_steps, n))
+        else {
+            return false;
+        };
+        let Some(counter) = tables.counters.get(stock.0 as usize) else {
+            return false;
+        };
+        let Some(event) = tables.events.get(signal.0 as usize) else {
+            return false;
+        };
+        if self.visual_slot.is_some()
+            || total == 0
+            || counter.min != 0
+            || counter.max <= 0
+            || event.event != EventOp::CustomSignal(signal)
+            || !def.costs().iter().any(|c| c.counter == stock)
+        {
+            return false;
+        }
+        match (actor, counter.scope, tag) {
+            (ActorSelector::OwnerHouse, Scope::House, None) => event.global,
+            (ActorSelector::Self_, Scope::Entity, Some(tag)) => {
+                !event.global && (tag.0 as usize)<tables.tag_count
+                // Placement and events can grant or revoke the index tag at runtime.
+                && tables.entities.iter().any(|e|
+                    e.counters.contains(&stock)&&e.events.contains(&signal)&&e.abilities.contains(&ability))
+            }
+            _ => false,
+        }
     }
 }
 

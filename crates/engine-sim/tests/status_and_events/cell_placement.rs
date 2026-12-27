@@ -393,3 +393,49 @@ fn spans_require_a_bounded_axis_and_exclude_other_search_modes() {
         assert!(compile_ini("span.ini", &invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn only_proven_empty_placements_emit_one_signal_each_in_the_same_chain() {
+    let source = RULES
+        .replace("Order=RowMajor", "Order=RowMajor\nNoCellSignal=Absent")
+        .replace(
+            "Effect=Eff_PlaceEntity(Pool)",
+            "Effect=Eff_PlaceEntity(Pool),Eff_PlaceEntity(Pool),Eff_SetCounter(Global,Enabled,0)",
+        );
+    let ini = format!(
+        "{source}\n[Counter:Misses]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Event:Absent]\nGlobal=yes\nEvent=OnCustomSignal(Absent)\nEffect=Eff_AddCounter(OwnerHouse,Misses,1)\n"
+    );
+    for (blocked, cap, limit, placed, signals, exhausted) in [
+        (true, 2, 3, 0, 2, false),
+        (true, 2, 1, 0, 0, true),
+        (false, 1, 3, 1, 0, false),
+        (false, 2, 3, 2, 0, false),
+    ] {
+        let rules = ini
+            .replace("MaxExisting=2", &format!("MaxExisting={cap}"))
+            .replace("MaxCandidates=3", &format!("MaxCandidates={limit}"));
+        let (mut sim, s) = setup(&rules, blocked);
+        let counter = s.counter("Misses").unwrap();
+        while sim.counter(ScopeTarget::Global, s.counter("Enabled").unwrap()) == Some(1)
+            && sim.frame() < 3
+        {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.entities().count(), placed);
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), counter),
+            Some(signals)
+        );
+        assert_eq!(
+            sim.diagnostics()
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::PlacementSearchExhausted),
+            exhausted
+        );
+        sim.step(&[]).unwrap();
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), counter),
+            Some(signals)
+        );
+    }
+}

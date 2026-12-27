@@ -40,6 +40,7 @@ pub(crate) enum Image {
     Voxel {
         voxel: Voxel,
         tumble: bool,
+        spin_scale: f32,
         scale_percent: u16,
     },
 }
@@ -335,6 +336,7 @@ impl Catalog {
                 Some((_, v)) if v == "no" => false,
                 Some((at, _)) => return Err(err(at, "Debris.Tumble must be yes or no")),
             };
+            let spin_scale = bounded(fields, source, section, "Debris.SpinScale", 1.0, 0.0..=8.0)?;
             let scale_percent = bounded(fields, source, section, "Debris.Scale", 100, 1..=400)?;
             let landing = if let Some((at, name)) = fields.remove("Debris.Landing") {
                 self.landing(&name)
@@ -374,6 +376,7 @@ impl Catalog {
                 image: Image::Voxel {
                     voxel,
                     tumble,
+                    spin_scale,
                     scale_percent,
                 },
                 motion,

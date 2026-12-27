@@ -34,6 +34,20 @@ pub(crate) struct Event {
 }
 
 impl Event {
+    pub(crate) fn pair(source: SlotHandle, house: Option<HouseId>, target: SlotHandle) -> Self {
+        Self {
+            bucket: None,
+            subject: SlotTarget::Entity(source),
+            source: Some(source),
+            caster_house: house,
+            target: Some(target),
+            target_cell: None,
+            target_surface: None,
+            depth: 0,
+            sequence_parent: None,
+        }
+    }
+
     pub(crate) fn counter(target: SlotTarget, id: CounterId, depth: u8) -> Self {
         Self {
             bucket: Some(Bucket::Counter(id)),
@@ -69,6 +83,9 @@ enum EffectOrigin {
     Event(EventId),
     Ability(AbilityId, SlotHandle),
     Cast(CastId, u16, AbilityId),
+    /// A previously accepted ownership lease expires with its source.
+    /// No live cast or authored event necessarily owns this transaction.
+    Retirement,
 }
 
 type BucketResult<T = ()> = Result<T, (EffectOrigin, DiagnosticKind)>;
@@ -210,18 +227,23 @@ impl Sim {
                 self.in_pass_range(id, radius)
             }
             Condition::OnLand(actor, lands) => {
-                let Some(SlotTarget::Entity(id)) = self.actor_target(event, actor) else {
-                    return false;
-                };
-                self.spatial_pose_slot(id)
-                    .filter(|p| p.layer == Layer::Ground)
-                    .and_then(|p| {
-                        self.map.as_ref()?.surface_cell(engine_map::SurfaceNode {
+                let node = if actor == ActorSelector::TargetCell {
+                    event.target_surface.map(|t| t.node).or_else(|| {
+                        event.target_cell.map(|cell| engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell,
+                        })
+                    })
+                } else {
+                    self.event_pose(event, actor)
+                        .filter(|p| p.layer == Layer::Ground)
+                        .map(|p| engine_map::SurfaceNode {
                             surface: engine_map::SurfaceId(p.surface_id),
                             cell: p.position.cell_floor(),
                         })
-                    })
-                    .is_some_and(|cell| lands.contains_code(cell.land_type))
+                };
+                node.and_then(|node| self.surface_land(node))
+                    .is_some_and(|land| lands.contains_code(land))
             }
             Condition::OnLayer(actor, layer) => {
                 matches!(self.actor_target(event,actor), Some(SlotTarget::Entity(id)) if self.spatial_pose_slot(id).is_some_and(|pose|pose.layer==crate::area_effects::layer(layer)))
@@ -366,6 +388,9 @@ impl Sim {
                 kind: error.1,
             }),
             EffectOrigin::Ability(_, source) => self.reject_weapon_effect(source, error.1),
+            EffectOrigin::Retirement => {
+                self.reject_ability(AbilityDiagnosticKind::EffectFailure(error.1))
+            }
             EffectOrigin::Cast(cast, stage, _) => {
                 let reason = AbilityDiagnosticKind::EffectFailure(error.1);
                 self.reject_ability(reason);

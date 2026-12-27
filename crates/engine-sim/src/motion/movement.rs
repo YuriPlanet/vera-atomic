@@ -51,6 +51,7 @@ use super::storage::{BitSet, DenseSparseSet};
 use super::*;
 use occupancy::{MotionReservations, Occupancy};
 use std::collections::VecDeque;
+pub use subcell::GroundReservation;
 pub(crate) use subcell::{CellLease, CellSnapshot, GroundAccess, SubSlot, slot_center};
 
 pub const PATHS_PER_FRAME: usize = 32;
@@ -291,7 +292,8 @@ enum MotionAction {
     Ready,
     Turn(u16),
     BeginRetreat,
-    Recenter {
+    AnchoredTravel {
+        facing: u16,
         position: Position,
         arrived: bool,
     },
@@ -392,14 +394,22 @@ impl Movement {
         map.is_some_and(|map| map.cell(cell).is_some_and(|c| !c.blocked))
             && self.occupancy.whole_available(cell, Some(entity))
     }
-    pub(crate) fn occupy_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
-        self.occupancy.insert(cell, entity);
-        self.occupancy.mark_footprint(cell, entity);
+    pub(crate) fn occupy_extra(&mut self, entity: SlotHandle, cell: CellCoord, passable: bool) {
+        if !passable {
+            self.occupancy.insert(cell, entity);
+        }
+        self.occupancy.mark_footprint(cell, entity, passable);
+    }
+    pub(crate) fn passage_owner(&self, cell: CellCoord) -> Option<SlotHandle> {
+        self.occupancy.passage(cell)
     }
     pub(crate) fn mark_footprint_anchor(&mut self, entity: SlotHandle, cell: CellCoord) {
-        self.occupancy.mark_footprint(cell, entity);
+        self.occupancy.mark_footprint(cell, entity, false);
     }
     pub(crate) fn release_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
+        if self.occupancy.release_passage(cell, entity) {
+            return;
+        }
         self.set_zone_structure(cell, false);
         self.occupancy.remove(cell, entity);
     }

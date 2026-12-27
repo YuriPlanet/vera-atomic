@@ -432,19 +432,21 @@ impl Slots {
         };
         for (index, layer) in layers.iter().enumerate() {
             if let Some((_, Some(observer))) = self.event_frame
-                && observer != entity.house
+                && !entity.identity.controlled_by(observer)
             {
                 use crate::visuals::Audience;
                 match layer.state.audience {
                     Audience::All => {}
                     Audience::Owner => continue,
                     Audience::Allies
-                        if !host.is_some_and(|h| {
-                            h.sim().houses_are_allied(
-                                engine_sim::HouseId(observer),
-                                engine_sim::HouseId(entity.house),
-                            ) == Some(true)
-                        }) =>
+                        if !host.zip(entity.identity.known_house()).is_some_and(
+                            |(h, owner)| {
+                                h.sim().houses_are_allied(
+                                    engine_sim::HouseId(observer),
+                                    engine_sim::HouseId(owner),
+                                ) == Some(true)
+                            },
+                        ) =>
                     {
                         continue;
                     }
@@ -463,7 +465,7 @@ impl Slots {
                 let Some((_, Some(observer))) = self.event_frame else {
                     continue;
                 };
-                if observer != entity.house
+                if !entity.identity.controlled_by(observer)
                     || !host
                         .zip(engine_sim::EntityId::from_wire(entity.handle.0))
                         .is_some_and(|(h, id)| {

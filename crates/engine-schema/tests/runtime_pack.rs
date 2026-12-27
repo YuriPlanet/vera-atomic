@@ -148,6 +148,8 @@ fn only_explicit_public_bindings_survive_and_source_symbols_stay_available() {
 [Counter:PublicCounter]\n@PublicBinding=yes\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Counter:PrivateCounter]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Status:PublicStatus]\n@PublicBinding=yes\n[Status:PrivateStatus]\n\
+[DataLink:PublicRelation]\n@PublicBinding=yes\nOnSourceLost=Detach\n\
+[DataLink:PrivateRelation]\nOnSourceLost=Detach\n\
 [Condition:PublicCondition]\n@PublicBinding=yes\nOp=Cond_Always\n\
 [Condition:PrivateCondition]\nOp=Cond_Always\n\
 [Entity:PublicUnit]\n@PublicBinding=yes\n[Entity:PrivateUnit]\n";
@@ -158,6 +160,7 @@ fn only_explicit_public_bindings_survive_and_source_symbols_stay_available() {
         "PublicTag",
         "PublicCounter",
         "PublicStatus",
+        "PublicRelation",
         "PublicCondition",
         "PublicUnit",
     ] {
@@ -174,6 +177,7 @@ fn only_explicit_public_bindings_survive_and_source_symbols_stay_available() {
         "PrivateTag",
         "PrivateCounter",
         "PrivateStatus",
+        "PrivateRelation",
         "PrivateCondition",
         "PrivateUnit",
     ] {
@@ -363,17 +367,22 @@ fn valid_checksum_and_fingerprint_do_not_hide_a_condition_cycle() {
 
 #[test]
 fn valid_checksum_does_not_hide_an_invalid_external_binding() {
-    let compiled = compile_ini("binding.ini", "[Entity:E]\n@PublicBinding=yes\n").unwrap();
-    let mut bytes = export_runtime_rules(&compiled, StripMode::Bindings).unwrap();
-    let rules_len = u32::from_le_bytes(bytes[58..62].try_into().unwrap()) as usize;
-    let bindings = 62 + rules_len;
-    assert!(u32::from_le_bytes(bytes[bindings..bindings + 4].try_into().unwrap()) > 0);
-    bytes[bindings + 5..bindings + 9].copy_from_slice(&u32::MAX.to_le_bytes());
-    reseal(&mut bytes);
-    assert!(matches!(
-        read_runtime_rules(&bytes),
-        Err(engine_schema::vrules::PackError::InvalidReference(_))
-    ));
+    for text in [
+        "[Entity:E]\n@PublicBinding=yes\n",
+        "[DataLink:Flow]\n@PublicBinding=yes\nOnSourceLost=Detach\n",
+    ] {
+        let compiled = compile_ini("binding.ini", text).unwrap();
+        let mut bytes = export_runtime_rules(&compiled, StripMode::Bindings).unwrap();
+        let rules_len = u32::from_le_bytes(bytes[58..62].try_into().unwrap()) as usize;
+        let bindings = 62 + rules_len;
+        assert!(u32::from_le_bytes(bytes[bindings..bindings + 4].try_into().unwrap()) > 0);
+        bytes[bindings + 5..bindings + 9].copy_from_slice(&u32::MAX.to_le_bytes());
+        reseal(&mut bytes);
+        assert!(matches!(
+            read_runtime_rules(&bytes),
+            Err(engine_schema::vrules::PackError::InvalidReference(_))
+        ));
+    }
 }
 
 #[test]

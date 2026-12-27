@@ -32,14 +32,24 @@ mod econ_entry;
 mod fields;
 #[path = "yr_core_equivalence/gunners.rs"]
 mod gunners;
+#[path = "yr_core_equivalence/identity.rs"]
+mod identity;
 #[path = "yr_core_equivalence/lab_production.rs"]
 mod lab_production;
+#[path = "yr_core_equivalence/mirage.rs"]
+mod mirage;
 #[path = "yr_core_equivalence/motion.rs"]
 mod motion;
+#[path = "yr_core_equivalence/overlays.rs"]
+mod overlays;
 #[path = "yr_core_equivalence/profile.rs"]
 mod profile;
+#[path = "yr_core_equivalence/scenario.rs"]
+mod scenario;
 #[path = "yr_core_equivalence/skirmish.rs"]
 mod skirmish;
+#[path = "yr_core_equivalence/watch.rs"]
+mod watch;
 
 fn pack() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack")
@@ -391,6 +401,19 @@ fn exercise(inputs: [Compilation; 3]) {
         cast: m.sims[0].cast_sessions(engineer)[0].id,
         target: AbilityTarget::Entity(oil),
     }]);
+    // Ownership and the award commit only after traversal. Compare each
+    // intervening frame across all three independent representations.
+    let requested = m.frame;
+    assert_eq!(m.sims[0].owner(oil), Some(neutral));
+    let mut inside = false;
+    while m.sims[0].is_alive(engineer) && m.frame - requested < 64 {
+        assert_eq!(m.sims[0].owner(oil), Some(neutral));
+        assert_eq!(m.sims[0].counter(ScopeTarget::House(a), money), Some(10000));
+        inside |= m.sims[0].position(engineer).unwrap().cell_floor() == CellCoord { x: 13, y: 18 };
+        m.step(&[]);
+    }
+    assert!(inside && !m.sims[0].is_alive(engineer));
+    let transit = m.frame - requested;
     assert_eq!(m.sims[0].owner(oil), Some(a));
     assert_eq!(m.sims[0].counter(ScopeTarget::House(a), money), Some(11000));
 
@@ -414,7 +437,7 @@ fn exercise(inputs: [Compilation; 3]) {
         cast(a, find(&m, "GAPILE"), "TrainGI"),
         cast(b, find(&m, "NAHAND"), "TrainE2"),
     ]);
-    m.until(24);
+    m.until(24 + transit);
     let war = find(&m, "HARV");
     // Pin the Soviet worker to the first gem cell.
     let gems = resource(&symbols, "GemField");
@@ -424,7 +447,7 @@ fn exercise(inputs: [Compilation; 3]) {
         resource: gems,
         target: Some(CellCoord { x: 24, y: 15 }),
     }]);
-    m.until(65);
+    m.until(65 + transit);
     let balance = |m: &Match, h, name: &str| {
         m.sims[0]
             .counter(ScopeTarget::House(h), symbols.counter(name).unwrap())
@@ -463,7 +486,7 @@ fn exercise(inputs: [Compilation; 3]) {
         assert!(m.sims[0].has_tag(ScopeTarget::Entity(tank), symbols.tag(badge).unwrap()));
     }
     let mut docked = None;
-    while m.frame < 740 {
+    while m.frame < 740 + transit {
         m.step(&[]);
         if m.sims[0].route_delivery(chrono).is_some()
             && m.sims[0].route_service_ticks(chrono).is_some()
@@ -510,36 +533,43 @@ fn exercise(inputs: [Compilation; 3]) {
     ]);
     find(&m, "AMCV");
     find(&m, "SMCV");
-    m.until(750);
+    m.until(750 + transit);
     assert_eq!(
         balance(&m, a, "Money"),
         11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
     );
-    m.until(780);
+    m.until(780 + transit);
     assert_eq!(
         balance(&m, a, "Money"),
         11000 - 800 - 100 - 200 + 7 * 20 + 20 * 25
     );
-    m.until(1150);
+    m.until(1150 + transit);
     assert_eq!(cargo(&m, war, "WarGem"), 40);
     assert!(cargo(&m, chrono, "ChronoOre") > 0);
-    m.until(1520);
+    m.until(1520 + transit);
     assert_eq!(balance(&m, b, "Money"), 10000 - 600 - 100 - 100 + 40 * 50);
     assert_eq!(cargo(&m, war, "WarGem"), 0);
     // Keep the calibrated economic sequence intact. Only the direct
     // runtime input previews the command before all three submit it.
     let barracks = find(&m, "GAPILE");
     let toggle = symbols.ability("TogglePower").unwrap();
-    let load = cargo(&m, barracks, "PowerUse");
+    assert_eq!(
+        m.sims[2].observe_ability_admission(a, barracks, toggle, &mut 4096),
+        Ok(false)
+    );
+    m.check();
+    m.step(&[spawn(&symbols, a, "MapNAPSIS", 17, 26)]);
+    let radar = find(&m, "MapNAPSIS");
+    let load = cargo(&m, radar, "PowerUse");
     assert!(load > 0);
     let demand = balance(&m, a, "PowerDemand");
     for expected in [demand - load, demand] {
         assert_eq!(
-            m.sims[2].observe_ability_admission(a, barracks, toggle, &mut 4096),
+            m.sims[2].observe_ability_admission(a, radar, toggle, &mut 4096),
             Ok(true)
         );
         m.check();
-        m.step(&[cast(a, barracks, "TogglePower")]);
+        m.step(&[cast(a, radar, "TogglePower")]);
         assert_eq!(balance(&m, a, "PowerDemand"), expected);
     }
     println!(
@@ -655,6 +685,7 @@ Effects=Eff_DealDamage(Target,10)
 [Entity:Post]
 Abilities=Respond
 Aim.TurnRate=8
+Aim.InitialFacing=160
 Aim.ReturnRate=0
 "#;
     let sugar = r#"

@@ -176,6 +176,91 @@ fn same_texel_last_writer_owns_visibility_and_mask_is_cached() {
 }
 
 #[test]
+fn visible_emissions_choose_history_and_radar_without_leaking_hidden_coordinates() {
+    use crate::window::{controls::EventHistory, display::collect_events};
+    use std::time::Instant;
+    let base = engine_schema::compile_ini("rules", "[Entity:Hit]\n@PublicBinding=yes\n").unwrap();
+    let fire = base.symbols.template("Hit").unwrap().0;
+    let frame = RenderFramePacket {
+        observer: Some(0),
+        fog: Some(view(0, &[2, 1, 0])),
+        frame: 3,
+        ..Default::default()
+    };
+    let cues = [0, 1, 2].map(|x| Cue {
+        frame: 3,
+        sequence: 0,
+        kind: CueKind::Emitted {
+            template: fire,
+            entity: Handle(17),
+            pose: Pose {
+                position: Point {
+                    x: x << 32,
+                    y: 0,
+                    z: 0,
+                },
+                surface_id: 0,
+                layer: Layer::Ground,
+            },
+        },
+    });
+    for (keys, remember, pulse) in [
+        ("LocateEvent=Hit", true, false),
+        ("RadarEvent=Hit", false, true),
+        ("LocateEvent=Hit\nRadarEvent=Hit", true, true),
+        ("Name.Hit=Explosion", false, false),
+    ] {
+        let text = format!("[TacticalFeedback]\n{keys}\n");
+        let config = VisualConfig::compile("hud", &text, &base.rules, &base.symbols).unwrap();
+        let style = config.tactical.as_ref();
+        let mut history = EventHistory::default();
+        let filtered = collect_events(
+            &mut history,
+            &frame,
+            &frame,
+            &base.rules,
+            style,
+            None,
+            &cues,
+        );
+        let mut map = sample_map();
+        map.observe_events(frame.frame, &filtered, &frame, style);
+        assert_eq!(map.pulses.len(), usize::from(pulse));
+        assert_eq!(filtered.len(), usize::from(pulse));
+        assert_eq!(history.cycle(Instant::now()), remember.then_some([0., 0.]));
+        let mut changed = frame.clone();
+        changed.observer = Some(1);
+        assert!(
+            collect_events(
+                &mut history,
+                &frame,
+                &changed,
+                &base.rules,
+                style,
+                None,
+                &cues
+            )
+            .is_empty()
+        );
+        assert!(history.cycle(Instant::now()).is_none());
+        let mut offline = frame.clone();
+        offline.radar_enabled = false;
+        let filtered = collect_events(
+            &mut history,
+            &frame,
+            &offline,
+            &base.rules,
+            style,
+            None,
+            &cues,
+        );
+        map.observe_events(frame.frame, &filtered, &offline, style);
+        assert!(map.pulses.is_empty());
+        assert_eq!(history.cycle(Instant::now()).is_some(), remember);
+    }
+}
+
+#[test]
 fn offline_and_observer_changes_clear_pulses_and_hide_live_dots() {
     let mut map = sample_map();
     let camera = Camera {
@@ -191,7 +276,7 @@ fn offline_and_observer_changes_clear_pulses_and_hide_live_dots() {
         layer: Layer::Ground,
         surface_id: 0,
         facing: 0,
-        house: 0,
+        identity: engine_render_proto::Identity::trusted(0),
         template_id: 0,
         blueprint_pending: false,
         health: None,
@@ -315,7 +400,7 @@ fn fog_budget_exhaustion_is_black_and_offline_reserves_only_one_quad() {
             layer: Layer::Ground,
             surface_id: 0,
             facing: 0,
-            house: 0,
+            identity: engine_render_proto::Identity::trusted(0),
             template_id: 0,
             blueprint_pending: false,
             health: None,
@@ -358,7 +443,7 @@ fn visible_enemy_building_becomes_only_a_fog_memory_dot() {
         layer: Layer::Ground,
         surface_id: 0,
         facing: 0,
-        house: 1,
+        identity: engine_render_proto::Identity::trusted(1),
         template_id: compiled.symbols.template("Building").unwrap().0,
         blueprint_pending: false,
         health: None,

@@ -48,6 +48,61 @@ fn skirmish_pack_hides_pending_buildings() {
         &compiled.symbols,
     )
     .unwrap();
+    use crate::sidebar::SidebarDraw;
+    let style = config.tactical.as_ref().unwrap();
+    assert_eq!(style.preview_opacity, 25);
+    assert!(style.preview_last_build);
+    assert_eq!(
+        (style.tip_opacity, style.tip_blur, style.tip_width),
+        (40, 80, 0)
+    );
+    assert!(
+        style
+            .placement
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|art| art.opacity == 64)
+    );
+    for (good, bad) in [
+        ("PreviewOpacity=25", "PreviewOpacity=101"),
+        ("PreviewFrame=LastBuild", "PreviewFrame=Missing"),
+    ] {
+        let bad_ini = text.replacen(good, bad, 1);
+        assert!(
+            VisualConfig::compile("bad", &bad_ini, &compiled.rules, &compiled.symbols).is_err(),
+            "{bad}"
+        );
+    }
+    let mut draws = Vec::new();
+    crate::window::controls::tactical::append_tip_lines(
+        style,
+        &mut draws,
+        [101., 127.],
+        ["building title 技术前置", "Cost $500", "Power -50"],
+        [0., 0., 112., 130.],
+    );
+    let SidebarDraw::Backdrop { rect, sigma: 80 } = draws[0] else {
+        panic!("missing local tooltip blur")
+    };
+    assert!(rect[0] >= 1. && rect[1] >= 1. && rect[2] <= 111. && rect[3] <= 129.);
+    assert!(matches!(draws[1],SidebarDraw::Rect{color,..} if (color[3]-0.4).abs()<0.001));
+    let labels = draws
+        .iter()
+        .filter_map(|d| match d {
+            SidebarDraw::ClippedText { clip, text, .. } => {
+                assert_eq!(*clip, rect);
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .step_by(2)
+        .collect::<Vec<_>>();
+    assert!(labels.len() > 3);
+    assert_eq!(
+        labels.concat().replace(' ', ""),
+        "buildingtitle技术前置Cost$500Power-50"
+    );
     for name in [
         "GAPOWR", "NAPOWR", "GAREFN", "NAREFN", "GAPILE", "NAHAND", "GAWEAP", "NAWEAP", "GAAIRC",
         "NARADR", "GAPILL", "NALASR", "GAWALL", "NAWALL", "ATESLA", "TESLA", "GATECH", "GAGAP",

@@ -275,31 +275,46 @@ fn skirmish_pack_layout_uses_available_height() {
             Some(open),
             "{theme} expanded reopen is covered"
         );
-        for name in [
-            "CommandToggle",
-            "Group1",
-            "Group2",
-            "SelectType",
-            "Deploy",
-            "Guard",
-        ] {
-            let id = node(&format!("{prefix}{name}"));
-            let control = compact.node(id).unwrap();
-            assert_eq!(control.rect, control.clip, "{theme} {name}");
-            let center = [
-                (control.rect[0] + control.rect[2]) / 2.0,
-                (control.rect[1] + control.rect[3]) / 2.0,
-            ];
-            assert_eq!(
-                compact.hit(center, |other| {
-                    matches!(
-                        &config.node(other).unwrap().widget,
-                        Widget::Button(_) | Widget::Slider(_)
-                    )
-                }),
-                Some(id),
-                "{theme} {name}"
-            );
+        // Three groups and the first authored gap precede Guard. At the
+        // minimum virtual width the later commands no longer fit the row.
+        let wide =
+            CanvasLayout::resolve_filtered(&config, [1160, 620], side, |id| id != settings_id)
+                .unwrap();
+        for (layout, full) in [(&compact, false), (&wide, true)] {
+            for name in [
+                "CommandToggle",
+                "Group1",
+                "Group2",
+                "Group3",
+                "Guard",
+                "Deploy",
+                "AttackMove",
+                "Stop",
+                "PlanningArt",
+                "SelectType",
+                "Cheer",
+            ] {
+                let id = node(&format!("{prefix}{name}"));
+                let control = layout.node(id).unwrap();
+                let shown = full
+                    || matches!(
+                        name,
+                        "CommandToggle" | "Group1" | "Group2" | "Group3" | "Guard"
+                    );
+                if shown {
+                    assert_eq!(control.rect, control.clip, "{theme} {name}");
+                } else {
+                    let [x, y, right, bottom] = control.clip;
+                    assert!(x >= right || y >= bottom, "{theme} {name}");
+                }
+                let [x, y, right, bottom] = control.rect;
+                let center = [(x + right) * 0.5, (y + bottom) * 0.5];
+                assert_eq!(
+                    layout.hit(center, accepts) == Some(id),
+                    shown,
+                    "{theme} {name}"
+                );
+            }
         }
     }
 }

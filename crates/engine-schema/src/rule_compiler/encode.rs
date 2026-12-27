@@ -182,6 +182,33 @@ plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostM
 plain_enum!(CostScope { CostScope::Shot => 0, CostScope::Operation => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2, SourceLost::FollowTransform => 3 });
 plain_enum!(LocomotorMode { LocomotorMode::Ground => 0, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
+// The 1..=16 distance and one source bit form a single optional probe setting.
+impl Encode for Clearance {
+    fn encode(&self, out: &mut Vec<u8>) {
+        let flag = match self.source {
+            ClearanceSource::Occupied => 0,
+            ClearanceSource::Surface => 0x80,
+        };
+        let steps = if self.valid() { self.steps } else { 0 };
+        (steps | flag).encode(out);
+    }
+}
+impl Decode for Clearance {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let value = u8::decode(r)?;
+        let source = if value & 0x80 != 0 {
+            ClearanceSource::Surface
+        } else {
+            ClearanceSource::Occupied
+        };
+        let steps = value & 0x7f;
+        let probe = Self { steps, source };
+        probe
+            .valid()
+            .then_some(probe)
+            .ok_or("invalid clearance distance or reserved bits")
+    }
+}
 plain_enum!(FlightGuidance { FlightGuidance::Direct => 0, FlightGuidance::Course => 1 });
 impl Encode for ProductPlacement {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -222,7 +249,7 @@ plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAi
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
 plain_enum!(AreaSample { AreaSample::Auto => 0, AreaSample::Occupied => 1, AreaSample::Center => 2, AreaSample::Anchor => 3 });
-plain_enum!(AreaSurfaceSource { AreaSurfaceSource::Fixed => 0, AreaSurfaceSource::Contact => 1 });
+plain_enum!(AreaSurfaceSource { AreaSurfaceSource::Fixed => 0, AreaSurfaceSource::Contact => 1, AreaSurfaceSource::Support => 2 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
 impl Encode for ModifierKind {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -238,8 +265,16 @@ impl Encode for AreaShape {
             Self::Cylinder => variant!(out, 0),
             Self::Sphere => variant!(out, 1),
             Self::Cone { cos_half_angle } => variant!(out, 2, cos_half_angle),
-            Self::Line { half_width } => variant!(out, 3, half_width),
+            Self::Line {
+                half_width,
+                stop_at_target: false,
+            } => variant!(out, 3, half_width),
+            Self::Line {
+                half_width,
+                stop_at_target: true,
+            } => variant!(out, 6, half_width),
             Self::Square => variant!(out, 4),
+            Self::GridSquare => variant!(out, 5),
         }
     }
 }
@@ -277,6 +312,8 @@ impl Encode for EventOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Self::Spawn => variant!(out, 0),
+            Self::Watch(watch) => variant!(out, 52, watch),
+            Self::Receipt(event, stage) => variant!(out, 53, event, stage),
             Self::ProducedFromFactory => variant!(out, 1),
             Self::ReachTarget => variant!(out, 2),
             Self::Landed => variant!(out, 44),
@@ -288,6 +325,7 @@ impl Encode for EventOp {
             Self::CellContact => variant!(out, 48),
             Self::OwnerChanged => variant!(out, 49),
             Self::Fire => variant!(out, 41),
+            Self::Sustain(a) => variant!(out, 54, a),
             Self::StatusExpired(status) => variant!(out, 42, status),
             Self::EnterContainer => variant!(out, 37),
             Self::ExitContainer => variant!(out, 38),
@@ -296,7 +334,8 @@ impl Encode for EventOp {
             Self::CustomSignal(e) => variant!(out, 6, e),
             Self::CounterChanged(c) => variant!(out, 7, c),
             Self::HouseDefeated => variant!(out, 39),
-            Self::HouseTagLost(tag) => variant!(out, 40, tag),
+            Self::HouseTagChanged(tag, crate::HouseTagEdge::Lost) => variant!(out, 40, tag),
+            Self::HouseTagChanged(tag, crate::HouseTagEdge::Any) => variant!(out, 55, tag),
             Self::PreFatalDamage => variant!(out, 32),
             Self::PostHeal => variant!(out, 50),
             Self::PostTakeDamage => variant!(out, 33),
@@ -477,8 +516,10 @@ impl Encode for EffectOp {
             Self::ExitContainer(a, false) => variant!(out, 50, a),
             Self::ExitContainer(a, true) => variant!(out, 77, a),
             Self::AttachEntity(a, b) => variant!(out, 51, a, b),
+            Self::SetAppearance(actor, source) => variant!(out, 96, actor, source),
             Self::LinkEntities(a, b, link) => variant!(out, 95, a, b, link),
-            Self::DetachEntity(a) => variant!(out, 52, a),
+            Self::DetachEntity(a, false) => variant!(out, 52, a),
+            Self::DetachEntity(a, true) => variant!(out, 97, a),
             Self::PlaceBlueprint(a) => variant!(out, 53, a),
             Self::PlaceBlueprintAt(a, destination) => variant!(out, 58, a, destination),
             Self::DefeatHouse(a) => variant!(out, 59, a),
@@ -530,7 +571,12 @@ impl Encode for ValueOp {
             Self::Integer(value) => variant!(out, 18, value),
             Self::Draw(max, salt) => variant!(out, 26, max, salt),
             Self::OwnedCount(tag) => variant!(out, 27, tag),
+            Self::AllianceCount(tag) => variant!(out, 34, tag),
+            Self::ActiveCount(crate::HouseGroup::House) => variant!(out, 30),
+            Self::ActiveCount(crate::HouseGroup::Alliance) => variant!(out, 31),
+            Self::ActiveCount(crate::HouseGroup::Side) => variant!(out, 32),
             Self::HealAmount => variant!(out, 20),
+            Self::TagDelta => variant!(out, 33),
             Self::FieldLevel(a, id) => variant!(out, 23, a, id),
             Self::SiteLevel(a, id) => variant!(out, 24, a, id),
             Self::HeightAboveSupport(a) => variant!(out, 25, a),
@@ -545,7 +591,9 @@ impl Encode for SourceOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Self::EntityCounter(x) => variant!(out, 0, x),
-            Self::PublicTimer(event, stock) => variant!(out, 1, event, stock),
+            Self::PublicTimer(ability, ordinal, stock, tag) => {
+                variant!(out, 1, ability, ordinal, stock, tag)
+            }
         }
     }
 }
@@ -559,6 +607,7 @@ macro_rules! record_partial { ($t:ty { $($field:ident),* $(,)? }) => {
 }; }
 mod navigation_map;
 mod records;
+mod watch;
 record!(ServiceDef {
     offset,
     facing,
@@ -571,6 +620,7 @@ record!(ServiceDef {
     off_map,
     maintain_full,
     dependent,
+    retry_delay,
     vacancy_delay,
     queue_vacancies,
     target_filter
@@ -623,21 +673,14 @@ record!(SpanRule {
     endpoint,
     displace
 });
-record!(CellPlacementDef {
-    span,
-    template,
-    alternate,
-    house,
-    land_types,
-    count_tag,
-    max_existing,
-    max_candidates,
-    seed,
-    seed_counter,
-    order
-});
+mod placement;
 record!(WeightedChoice { weight, effect });
-record!(WeightedChoiceDef { seed, choices });
+record!(WeightedChoiceDef {
+    seed,
+    min_draws,
+    max_draws,
+    choices
+});
 plain_enum!(CellQueryShape { CellQueryShape::Square => 0, CellQueryShape::Circle => 1 });
 plain_enum!(CellBlockFilter { CellBlockFilter::Any => 0, CellBlockFilter::Yes => 1, CellBlockFilter::No => 2 });
 plain_enum!(CellOccupancyFilter { CellOccupancyFilter::Any => 0, CellOccupancyFilter::Empty => 1, CellOccupancyFilter::Occupied => 2 });
@@ -721,24 +764,32 @@ fn encode_base(tables: &TypedTables) -> Vec<u8> {
     out
 }
 
-fn fields(t: &TypedTables, out: &mut Vec<u8>) {
+fn extensions(t: &TypedTables, out: &mut Vec<u8>) {
     if !t.cell_fields.is_empty() {
         out.extend_from_slice(b"FIELDS\0");
         t.cell_fields.encode(out);
+    }
+    if let Some(d) = t.diplomacy {
+        out.extend_from_slice(b"DIPLOMACY\0");
+        d.auto_target_lease_delay.encode(out);
+        d.initial_scan_spread.encode(out);
+        d.change_condition.encode(out);
+        d.minimum_alliances.encode(out);
+        d.auto_target_exempt_tag.encode(out);
     }
 }
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
-    fields(tables, &mut out);
+    extensions(tables, &mut out);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
     let mut out = encode_base(tables);
     tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
-    fields(tables, &mut out);
+    extensions(tables, &mut out);
     out
 }
 pub(super) fn threat_sources_fingerprint(tables: &TypedTables) -> u64 {

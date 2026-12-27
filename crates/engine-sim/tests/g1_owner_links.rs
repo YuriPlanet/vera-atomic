@@ -72,7 +72,10 @@ fn spawn(sim: &mut Sim, symbols: &Symbols, h: u32, cell: CellCoord) -> EntityId 
 }
 
 fn setup(policy: &str) -> (Sim, Symbols, [EntityId; 4]) {
-    let c = compile_ini("links.ini", &RULES.replace("Replace", policy)).unwrap();
+    with_rules(&RULES.replace("Replace", policy))
+}
+fn with_rules(rules: &str) -> (Sim, Symbols, [EntityId; 4]) {
+    let c = compile_ini("links.ini", rules).unwrap();
     let mut sim = Sim::try_new_on_map(
         c.rules,
         (0..3)
@@ -158,5 +161,83 @@ fn permanent_claim_replaces_the_lease_even_when_owner_is_unchanged() {
         let new = spawn(&mut sim, &s, 1, CellCoord { x: 2, y: 1 });
         assert!(!sim.owner_bound(new));
         assert_eq!(sim.owner_link_count(new), 0);
+    }
+}
+
+#[test]
+fn a_lease_released_by_death_returns_control_and_prepaid_work_once() {
+    use engine_sim::ScopeTarget;
+    let rules = RULES.replace(
+        "Abilities=Lease,Claim,Release",
+        "Abilities=Lease,Claim,Release,Hit,Remove,Prepare\nEvents=Changed\nCounters=Transfers",
+    ) + r"
+[Counter:Transfers]
+Scope=Entity
+Min=0
+Max=200
+Initial=0
+[Counter:Funds]
+Scope=House
+Min=0
+Max=500
+Initial=100
+[Event:Changed]
+Event=OnOwnerChanged
+Effect=Eff_AddCounter(Self,Transfers,1)
+[Ability:Hit]
+TriggerMode=Active
+CastSteps=Victim
+[CastStep:Victim]
+Input=Entity
+Effects=Eff_DealDamage(Target,100)
+[Ability:Remove]
+TriggerMode=Active
+CastSteps=Erase
+[CastStep:Erase]
+Input=Entity
+Effects=Eff_DestroyEntity(Target)
+[QueueManager:Line]
+Capacity=1
+[Ability:Prepare]
+TriggerMode=Active
+QueueManager=Line
+ChargeTime=20
+Cost=Funds(30)
+CostMode=Prepay
+Effects=Eff_AddCounter(Self,Transfers,100)
+";
+    for method in ["Hit", "Remove", "Release"] {
+        let (mut sim, s, [source, unit, _, other]) = with_rules(&rules);
+        let money = |sim: &Sim, i| {
+            sim.counter(ScopeTarget::House(HouseId(i)), s.counter("Funds").unwrap())
+                .unwrap()
+        };
+        let changes = |sim: &Sim| {
+            sim.counter(ScopeTarget::Entity(unit), s.counter("Transfers").unwrap())
+                .unwrap()
+        };
+        issue(&mut sim, &s, source, "Lease", unit);
+        assert_eq!(changes(&sim), 1);
+        sim.step(&[Command::RequestAbility {
+            house: HouseId(0),
+            caster: unit.into(),
+            ability: s.ability("Prepare").unwrap(),
+        }])
+        .unwrap();
+        assert_eq!(money(&sim, 0), 70);
+        if method == "Release" {
+            issue(&mut sim, &s, source, method, unit);
+        } else {
+            issue(&mut sim, &s, other, method, source);
+            assert!(!sim.is_alive(source));
+        }
+        assert!(!sim.owner_bound(unit));
+        assert_eq!(sim.owner(unit), Some(HouseId(1)));
+        for _ in 0..26 {
+            assert_eq!(changes(&sim), 2, "{method}");
+            assert_eq!((money(&sim, 0), money(&sim, 1)), (100, 100), "{method}");
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.diagnostics().is_empty(), "{method}");
     }
 }

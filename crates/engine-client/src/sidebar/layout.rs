@@ -27,6 +27,12 @@ use primitives::{progress, rect, text, text_scaled};
 /// Rectangles are [left, top, right, bottom] in physical pixels, half-open.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SidebarDraw {
+    /// Composite the visible screen behind an active tooltip, before foreground text.
+    #[cfg(feature = "window")]
+    Backdrop {
+        rect: [f32; 4],
+        sigma: u16,
+    },
     Rect {
         rect: [f32; 4],
         color: [f32; 4],
@@ -330,6 +336,7 @@ impl Sidebar {
         self.draw_grid(
             &mut out,
             packet,
+            None,
             self.active,
             self.focus,
             &slots,

@@ -112,7 +112,7 @@ impl Sim {
         let host = self
             .register_spawn(group.host, house, pose)
             .expect("reserved carrier");
-        self.commit_prepared_air_movement(host, group.exit);
+        self.commit_prepared_air_movement(host, group.exit, None);
         // An entity-directed pass uses the ordinary, generation-checked attack
         // order. Cell-only passes never acquire an implicit combat target.
         if event.target_cell.is_none()

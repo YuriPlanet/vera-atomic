@@ -87,6 +87,9 @@ impl Sim {
             return Ok(false);
         };
         let (ability_id, ability) = ability;
+        if ability.activation.sustain.is_some() {
+            return Ok(false);
+        }
         // IndexTag and target filters select entities. A point target has no
         // candidate entity; area effects apply their own hit rules at commit time.
         if area
@@ -135,30 +138,57 @@ impl Sim {
         Ok(true)
     }
 
-    pub(super) fn weapon_entity_valid(
+    /// Returns the first admissible slot in authored order. Pursuit and order
+    /// feedback use this independent of reload or current trigger availability.
+    pub(super) fn weapon_for_target(
         &self,
         shooter: SlotHandle,
-        target: SlotHandle,
+        target: ForceTarget,
         budget: &mut usize,
-        check: EntityTargetCheck,
-    ) -> Result<bool, ()> {
+        require_range: bool,
+        intent: TargetIntent,
+    ) -> Result<Option<AbilityId>, ()> {
         let Some(template) = self.template_slot(shooter) else {
-            return Ok(false);
+            return Ok(None);
         };
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
         for &id in &self.rules.templates()[template.0 as usize].abilities {
             spend(budget)?;
             let ability = &self.rules.abilities[id.0 as usize];
-            if ability.search_area.is_none() {
+            let Some(search) = ability.search_area else {
                 continue;
-            }
-            let area = self.rules.search_areas[ability.search_area.unwrap().0 as usize];
+            };
+            let area = self.rules.search_areas[search.0 as usize];
             let area = (area, self.weapon_radius(shooter, area.radius, range));
-            if self.weapon_target_matches(shooter, target, ability, area, check, budget)? {
-                return Ok(true);
+            let valid = match target {
+                ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity) => self
+                    .weapon_target_matches(
+                        shooter,
+                        entity,
+                        ability,
+                        area,
+                        EntityTargetCheck {
+                            require_range,
+                            default_relation: matches!(target, ForceTarget::HostileEntity(_))
+                                .then_some(Relation::Enemy),
+                            intent,
+                        },
+                        budget,
+                    )?,
+                ForceTarget::Cell(_) | ForceTarget::Surface(_) => self.point_target_matches(
+                    shooter,
+                    target,
+                    (id, ability),
+                    area,
+                    (require_range, true),
+                    budget,
+                )?,
+            };
+            if valid {
+                return Ok(Some(id));
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     pub(in crate::combat::weapons) fn select_forced_weapon<const TRACE: bool>(
@@ -234,7 +264,7 @@ impl Sim {
                     EntityTargetCheck {
                         require_range: true,
                         default_relation: None,
-                        aim_at_target: true,
+                        intent: TargetIntent::Command,
                     },
                     budget,
                 )?,
@@ -248,7 +278,7 @@ impl Sim {
                             EntityTargetCheck {
                                 require_range: true,
                                 default_relation: Some(Relation::Enemy),
-                                aim_at_target: true,
+                                intent: TargetIntent::Command,
                             },
                             budget,
                         )?

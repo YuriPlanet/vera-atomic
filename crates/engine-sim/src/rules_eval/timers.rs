@@ -449,11 +449,10 @@ impl<P: Copy + Default + Into<Origin>> Schedule<P> {
 impl Schedule<Origin> {
     pub(crate) fn time_left(
         &self,
-        house: HouseId,
+        target: TimerTarget,
         event: EventId,
         now: u64,
     ) -> Option<(u64, bool)> {
-        let target = TimerTarget::House(house);
         let kind = TimerKind::Signal(event);
         let i = self.find(target, kind).ok()?;
         let held = self.entries(target)[i].payload.remaining;

@@ -7,6 +7,45 @@ use super::*;
 use crate::topology::preflight::TopologyPreflightError;
 
 impl Sim {
+    fn expand_retirements(
+        &self,
+        roots: &mut Vec<(SlotHandle, PendingWrite)>,
+        budget: &mut DerivedBudget,
+    ) -> BucketResult {
+        if roots.is_empty()
+            || roots.len() == 1
+                && self.container_children(roots[0].0).is_empty()
+                && self.attachment_children(roots[0].0).is_empty()
+        {
+            return Ok(());
+        }
+        roots.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
+        roots.dedup_by_key(|(entity, _)| *entity);
+        let mut expanded = crate::storage::BitSet::default();
+        let mut index = 0;
+        while index < roots.len() {
+            let (entity, write) = roots[index];
+            index += 1;
+            if expanded.contains(entity.slot as usize) {
+                continue;
+            }
+            expanded.set(entity.slot as usize, true);
+            let contained = self.container_children(entity);
+            let attached = self.attachment_children(entity);
+            budget.spend_topology(contained.len() + attached.len(), write.rule)?;
+            roots.extend(
+                contained
+                    .iter()
+                    .chain(attached)
+                    .copied()
+                    .map(|child| (child, write)),
+            );
+        }
+        roots.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
+        roots.dedup_by_key(|(entity, _)| *entity);
+        Ok(())
+    }
+
     pub(in crate::events_domain::events) fn prepare_writes(
         &self,
         writes: &mut Vec<PendingWrite>,
@@ -86,40 +125,33 @@ impl Sim {
             .find_map(|write| self.cast_operation(write.event, write.rule));
         // A host's children are destroyed by the same commit. Resolve this
         // complete set before preparing any competing identity operation or refund.
-        let mut destroyed: Vec<_> = writes
-            .iter()
-            .filter_map(|write| {
-                if let (Write::Destroy, SlotTarget::Entity(entity)) = (write.op, write.target) {
-                    Some((entity, *write))
-                } else {
-                    None
+        let mut destroyed = Vec::new();
+        let mut dying = Vec::new();
+        for &write in writes.iter() {
+            if let SlotTarget::Entity(entity) = write.target {
+                if matches!(write.op, Write::Destroy) {
+                    destroyed.push((entity, write));
+                } else if write.rule == EffectOrigin::Retirement {
+                    dying.push((entity, write));
                 }
-            })
-            .collect();
-        destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
-        destroyed.dedup_by_key(|(entity, _)| *entity);
-        let mut expanded = crate::storage::BitSet::default();
-        let mut index = 0;
-        while index < destroyed.len() {
-            let (entity, write) = destroyed[index];
-            index += 1;
-            if expanded.contains(entity.slot as usize) {
-                continue;
             }
-            expanded.set(entity.slot as usize, true);
-            let contained = self.container_children(entity);
-            let attached = self.attachment_children(entity);
-            budget.spend_topology(contained.len() + attached.len(), write.rule)?;
-            destroyed.extend(
-                contained
-                    .iter()
-                    .chain(attached)
-                    .copied()
-                    .map(|child| (child, write)),
-            );
         }
-        destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
-        destroyed.dedup_by_key(|(entity, _)| *entity);
+        self.expand_retirements(&mut destroyed, budget)?;
+        if self.has_owner_links() {
+            // A contained controller can be retired with its parent without
+            // having a Destroy write of its own. Restore its outside leases too.
+            self.expand_retirements(&mut dying, budget)?;
+            for &(id, w) in destroyed.iter().chain(&dying) {
+                let target = SlotTarget::Entity(id);
+                if w.target != target && !self.dependents(id).is_empty() {
+                    writes.push(PendingWrite {
+                        target,
+                        op: Write::ReleaseOwners,
+                        ..w
+                    });
+                }
+            }
+        }
         let destroyed_entities: Vec<_> = destroyed.iter().map(|(entity, _)| *entity).collect();
         let bindings = self.prepare_bindings(writes, budget, &destroyed_entities)?;
         let mut retired = destroyed_entities.clone();
@@ -514,6 +546,7 @@ impl Sim {
                     Write::Emit(..)
                         | Write::Flight(_)
                         | Write::PlaceEntity(..)
+                        | Write::PlacementSignal(..)
                         | Write::Launch(..)
                         | Write::Enqueue(..)
                         | Write::Move(..)
@@ -546,6 +579,14 @@ impl Sim {
                     return Err((
                         merged.rule.min(next.rule),
                         DiagnosticKind::ConflictingImpulseProfiles,
+                    ));
+                }
+                if let (Write::Appearance(a), Write::Appearance(b)) = (merged.op, next.op)
+                    && a != b
+                {
+                    return Err((
+                        merged.rule.min(next.rule),
+                        DiagnosticKind::ConflictingAppearanceWrites,
                     ));
                 }
                 if let (Write::HouseOutcome(a), Write::HouseOutcome(b)) = (merged.op, next.op)

@@ -5,7 +5,7 @@ use engine_assets::{ArchiveSource, hva_file::HvaFile, shp_file::ShpFile, vxl_fil
 
 #[test]
 #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
-fn retail_sandbox_shadow_sources_resolve_without_copying_assets() {
+fn retail_skirmish_shadow_sources_resolve_without_copying_assets() {
     let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
     let source = crate::app::retail::open_visual_sources(std::path::Path::new(&root)).unwrap();
     for name in ["htnk", "beag"] {
@@ -25,7 +25,7 @@ fn retail_sandbox_shadow_sources_resolve_without_copying_assets() {
             0,
             0,
             Default::default(),
-            name == "beag",
+            if name == "beag" { 0.7 } else { 1. },
         )
         .unwrap();
         assert!(

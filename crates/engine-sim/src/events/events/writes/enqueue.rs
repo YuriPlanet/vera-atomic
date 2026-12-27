@@ -28,20 +28,37 @@ struct Claim {
     debit: Option<PayerAccount>,
 }
 impl Sim {
-    pub(super) fn commit_request(&mut self, target: SlotTarget, id: AbilityId, request: Request) {
-        match request {
+    pub(super) fn commit_request(
+        &mut self,
+        target: SlotTarget,
+        id: AbilityId,
+        request: Request,
+        bucket: Option<Bucket>,
+    ) {
+        let operation = match request {
             Request::Admitted(candidate) => {
                 let SlotTarget::Entity(factory) = target else {
                     unreachable!()
                 };
                 self.enqueue_prepaid(factory, id, candidate)
-                    .expect("admitted production");
+                    .expect("admitted production")
+                    .1
             }
             Request::Direct(house, payer) => {
                 let actor = CastActor::from_target(target).expect("checked direct subject");
-                self.begin_direct_cast(actor, house, id, payer, TriggerContext::Enqueue);
+                self.begin_direct_cast(actor, house, id, payer, TriggerContext::Enqueue)
+                    .1
             }
             Request::Queue => unreachable!("unprepared queue"),
+        };
+        if let Some(Bucket::Watch(origin, Some(watch))) = bucket {
+            let house = self.operation_store.record(operation).initiator_house;
+            let source = CastActor::from_target(target).and_then(CastActor::entity);
+            self.watches
+                .as_mut()
+                .expect("active watch")
+                .receipts
+                .accept(operation, watch, origin, house, source);
         }
     }
 
@@ -263,6 +280,11 @@ impl Sim {
                 global -= 1;
             } else {
                 cast_ids -= 1;
+            }
+            // A tracked root has one request. VisitOwned supplies alternative
+            // executors in canonical order. Only a fully admitted one wins.
+            if matches!(write.event.bucket, Some(Bucket::Watch(_, Some(_)))) {
+                break;
             }
         }
         Ok(())

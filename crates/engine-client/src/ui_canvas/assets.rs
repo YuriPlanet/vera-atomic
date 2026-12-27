@@ -35,7 +35,7 @@ struct FrameKey {
 struct ImageGroup {
     archives: Option<String>,
     image: String,
-    palette: String,
+    palette: Option<String>,
     tint: Option<[u8; 4]>,
     frames: Vec<Option<Arc<SpriteFrame>>>,
 }
@@ -74,7 +74,7 @@ impl CanvasAssets {
     /// True only when at least one configured visual can request named art.
     pub fn needs_assets(config: &CanvasConfig) -> bool {
         fn named(spec: &ImageSpec) -> bool {
-            spec.image.is_some() && spec.palette.is_some()
+            spec.image.is_some()
         }
         config.images.values().any(named)
             || config.nodes.iter().any(|node| match &node.widget {
@@ -140,13 +140,13 @@ impl CanvasAssets {
 
     /// Preload a standalone named image when a caller does not own a full canvas.
     pub fn preload_image(&mut self, source: &impl CanvasAssetSource, spec: &ImageSpec) {
-        let (Some(image), Some(palette)) = (&spec.image, &spec.palette) else {
+        let Some(image) = &spec.image else {
             return;
         };
         if self.groups.iter().any(|group| {
             group.archives.as_deref() == spec.archive.as_deref()
                 && group.image.as_str() == image.as_str()
-                && group.palette.as_str() == palette.as_str()
+                && group.palette == spec.palette
                 && group.tint == spec.tint
         }) {
             return;
@@ -154,9 +154,31 @@ impl CanvasAssets {
         let mut group = ImageGroup {
             archives: spec.archive.clone(),
             image: image.clone(),
-            palette: palette.clone(),
+            palette: spec.palette.clone(),
             tint: spec.tint,
             frames: Vec::new(),
+        };
+        let Some(palette) = &spec.palette else {
+            let left = (CACHE_BYTES.saturating_sub(self.bytes) / 8).min(MAX_PIXELS);
+            if self.frame_count < MAX_FRAMES
+                && left > 0
+                && image.to_ascii_lowercase().ends_with(".pcx")
+                && let Some(bytes) = source
+                    .read(group.archives.as_deref(), image, MAX_BYTES)
+                    .ok()
+                    .flatten()
+                && let Some(mut art) = engine_assets::hud::pcx(&bytes, left)
+            {
+                tint_pixels(&mut art.rgba, spec.tint);
+                let pixels = art.rgba.len() / 4;
+                let frame =
+                    SpriteFrame::new(art.width, art.height, 0, 0, art.rgba, vec![0.; pixels]);
+                group.frames.push(Some(Arc::new(frame)));
+                self.bytes += pixels * 8;
+                self.frame_count += 1;
+            }
+            self.groups.push(group);
+            return;
         };
         let Some(pal) = source
             .read(group.archives.as_deref(), palette, 768)
@@ -206,11 +228,10 @@ impl CanvasAssets {
 
     fn frame(&self, spec: &ImageSpec, frame: u32) -> Option<(FrameKey, Arc<SpriteFrame>)> {
         let image = spec.image.as_deref()?;
-        let palette = spec.palette.as_deref()?;
         let index = self.groups.iter().position(|group| {
             group.archives.as_deref() == spec.archive.as_deref()
                 && group.image == image
-                && group.palette == palette
+                && group.palette == spec.palette
                 && group.tint == spec.tint
         })?;
         self.groups[index]
@@ -228,9 +249,15 @@ impl CanvasAssets {
             })
     }
 
+    #[cfg(feature = "window")]
+    pub(crate) fn image_size(&self, spec: &ImageSpec) -> Option<[u32; 2]> {
+        let image = self.frame(spec, spec.frame)?.1;
+        Some([image.width, image.height])
+    }
+
     /// Number of retained frames for this image group, for progress-driven visuals.
     pub fn frame_count(&self, spec: &ImageSpec) -> usize {
-        let (Some(image), Some(palette)) = (spec.image.as_deref(), spec.palette.as_deref()) else {
+        let Some(image) = spec.image.as_deref() else {
             return 0;
         };
         self.groups
@@ -238,7 +265,7 @@ impl CanvasAssets {
             .find(|group| {
                 group.archives.as_deref() == spec.archive.as_deref()
                     && group.image == image
-                    && group.palette == palette
+                    && group.palette == spec.palette
                     && group.tint == spec.tint
             })
             .map_or(0, |group| group.frames.len())
@@ -341,6 +368,15 @@ impl CanvasAssets {
                 Vec::new()
             };
         };
+        if image.width > crate::sprite::MAX_SPRITE_FRAME_EXTENT
+            && spec.mode != ImageMode::SplitStretchX
+        {
+            return if budget.take(1) == 1 {
+                fallback(rect, clip, spec.fallback_color)
+            } else {
+                Vec::new()
+            };
+        }
         match spec.mode {
             ImageMode::Native => {
                 if budget.take(1) == 0 {
@@ -430,40 +466,47 @@ impl CanvasAssets {
                 if split == 0 || split >= image.width || width <= 0.0 {
                     return Vec::new();
                 }
-                if width <= native_width {
-                    if budget.take(1) == 0 {
-                        return Vec::new();
-                    }
-                    return vec![SidebarDraw::Texture {
-                        rect: [
-                            rect[0],
-                            rect[1],
-                            rect[0] + native_width,
-                            rect[1] + image.height as f32 * pixel_scale,
-                        ],
-                        clip,
-                        image,
-                    }];
-                }
-                let Some(left) = self.slice(&key, &image, [0, 0, split, image.height]) else {
-                    return Vec::new();
-                };
-                let Some(right) = self.slice(&key, &image, [split, 0, image.width, image.height])
-                else {
-                    return Vec::new();
-                };
-                let middle = rect[0] + split as f32 * pixel_scale;
                 let bottom = rect[1] + image.height as f32 * pixel_scale;
-                let pieces = [
-                    ([rect[0], rect[1], middle, bottom], left),
-                    ([middle, rect[1], end, bottom], right),
-                ];
-                pieces
-                    .into_iter()
-                    .filter_map(|(rect, image)| {
-                        (budget.take(1) == 1).then_some(SidebarDraw::Texture { rect, clip, image })
-                    })
-                    .collect()
+                // A wide source is retained on CPU only. Reusable, source-aligned
+                // pages avoid viewport-sized cache entries and oversized GPU frames.
+                let mut out = Vec::new();
+                let mut append = |from: u32, to: u32, start: f32, stop: f32| {
+                    let step = (stop - start) / (to - from) as f32;
+                    let mut left = from;
+                    while left < to {
+                        let right = to.min(left + crate::sprite::MAX_SPRITE_FRAME_EXTENT);
+                        let x = start + (left - from) as f32 * step;
+                        let r = if right == to {
+                            stop
+                        } else {
+                            start + (right - from) as f32 * step
+                        };
+                        if r > clip[0] && x < clip[2] && budget.take(1) == 1 {
+                            let Some(page) =
+                                self.slice(&key, &image, [left, 0, right, image.height])
+                            else {
+                                return false;
+                            };
+                            out.push(SidebarDraw::Texture {
+                                rect: [x, rect[1], r, bottom],
+                                clip,
+                                image: page,
+                            });
+                        }
+                        left = right;
+                    }
+                    true
+                };
+                let complete = if width <= native_width {
+                    append(0, image.width, rect[0], rect[0] + native_width)
+                } else {
+                    let middle = rect[0] + split as f32 * pixel_scale;
+                    append(0, split, rect[0], middle) && append(split, image.width, middle, end)
+                };
+                if !complete {
+                    out.clear()
+                }
+                out
             }
         }
     }
@@ -600,6 +643,17 @@ fn fallback(rect: [f32; 4], clip: [f32; 4], color: Option<[u8; 4]>) -> Vec<Sideb
     }
 }
 
+fn tint_pixels(rgba: &mut [u8], tint: Option<[u8; 4]>) {
+    if let Some(tint) = tint {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            for channel in 0..4 {
+                pixel[channel] =
+                    ((u16::from(pixel[channel]) * u16::from(tint[channel]) + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
 fn decode_frame(
     shp: &ShpFile,
     palette: &Palette,
@@ -611,8 +665,8 @@ fn decode_frame(
     let pixels = width.checked_mul(height)?;
     if width == 0
         || height == 0
-        || width > 2048
-        || height > 2048
+        || width > 8192
+        || height > crate::sprite::MAX_SPRITE_FRAME_EXTENT as usize
         || pixels > MAX_PIXELS
         || usize::from(frame.frame_x) + usize::from(frame.frame_width) > width
         || usize::from(frame.frame_y) + usize::from(frame.frame_height) > height
@@ -620,14 +674,7 @@ fn decode_frame(
         return None;
     }
     let mut rgba = shp.frame_to_rgba(index, palette).ok()?;
-    if let Some(tint) = tint {
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            for channel in 0..4 {
-                pixel[channel] =
-                    ((u16::from(pixel[channel]) * u16::from(tint[channel]) + 127) / 255) as u8;
-            }
-        }
-    }
+    tint_pixels(&mut rgba, tint);
     let mut canvas = vec![0; pixels * 4];
     let row = usize::from(frame.frame_width) * 4;
     for y in 0..usize::from(frame.frame_height) {

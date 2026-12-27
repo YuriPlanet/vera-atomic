@@ -1,7 +1,47 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::Clip;
+use super::{Clip, IniError, Run, error, ini, number};
+
+impl Run {
+    pub(super) fn read(
+        source: &str,
+        s: &mut ini::Section,
+        len: u32,
+        conflict: bool,
+    ) -> Result<Option<Self>, IniError> {
+        if !s.fields.contains_key("RunFrames") {
+            return Ok(None);
+        }
+        let frames = number(&mut s.fields, source, &s.name, "RunFrames", 0_u32)?;
+        let elapsed = number(&mut s.fields, source, &s.name, "RunDuration", 0_u64)?;
+        let speed = number(&mut s.fields, source, &s.name, "RunSpeed", 0_u16)?;
+        let ticks = number(&mut s.fields, source, &s.name, "RunTicks", 1_u16)?;
+        let tail = number(&mut s.fields, source, &s.name, "TailStart", 0_u32)?;
+        if conflict
+            || frames == 0
+            || frames > tail / 8
+            || tail >= len
+            || !(1..=600).contains(&elapsed)
+            || ticks == 0
+            || !(1..=256).contains(&speed)
+        {
+            return Err(error(
+                source,
+                &s.name,
+                s.line,
+                "expected eight directional strips, duration, speed and a final strip",
+            ));
+        }
+        Ok(Some(Self {
+            frames,
+            elapsed,
+            speed,
+            tail,
+            ticks,
+        }))
+    }
+}
 
 impl Clip {
     fn extra(&self) -> u64 {

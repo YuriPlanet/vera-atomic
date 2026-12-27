@@ -269,7 +269,13 @@ fn attachment_can_begin_outside_the_map_and_detach() {
         }]
     ));
     assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(4, 0));
-    assert!(apply(&mut sim, &[TopologyOp::Detach { entity: child }]));
+    assert!(apply(
+        &mut sim,
+        &[TopologyOp::Detach {
+            entity: child,
+            stay: false
+        }]
+    ));
     assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(3, -1));
 }
 

@@ -260,16 +260,33 @@ fn describe(symbols: IndexedSymbols<'_>, record: &TraceRecord<Event>) -> String 
         id.map_or_else(String::new, |id| resolve(RuleKind::Ability, id.0))
     };
     let message = match record.event {
+        Event::WatchReceipt {
+            rule,
+            house,
+            stage,
+            operation,
+        } => {
+            let id = operation.map_or_else(String::new, |n| format!(" | operation {n}"));
+            format!(
+                "{} {stage:?} | house {}{id}",
+                resolve(RuleKind::Event, rule.0),
+                house.0
+            )
+        }
         Event::Bucket { trigger, depth } => {
             let trigger = match trigger {
                 Some(EventKind::CounterChanged(id)) => {
                     format!("Counter changed {}", resolve(RuleKind::Counter, id.0))
                 }
-                Some(EventKind::HouseTagLost(tag)) => {
-                    format!("House lost tag {}", name(symbols, RuleKind::Tag, tag.0))
+                Some(EventKind::HouseTagChanged(tag, edge)) => {
+                    format!("House tag {edge:?} {}", name(symbols, RuleKind::Tag, tag.0))
                 }
                 Some(EventKind::CustomSignal(id)) => {
                     format!("Signal {}", resolve(RuleKind::Event, id.0))
+                }
+                Some(EventKind::Watch(spec)) => format!("Watch {:?} {:?}", spec.scope, spec.edge),
+                Some(EventKind::Receipt(origin, stage)) => {
+                    format!("Receipt {} {stage:?}", resolve(RuleKind::Event, origin.0))
                 }
                 Some(trigger) => format!("{trigger:?}"),
                 None => "Effect or status pulse".into(),

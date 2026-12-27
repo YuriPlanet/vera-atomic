@@ -73,6 +73,13 @@ impl Sim {
         }
         // Paid is the refundable escrow, not the cost of completed work.
         record.paid = 0;
+        if matches!(
+            record.trigger,
+            crate::operation_store::TriggerContext::Enqueue
+        ) && let Some(watches) = &mut self.watches
+        {
+            watches.receipts.committed(operation, &self.rules);
+        }
         if self.rules.abilities[ability.0 as usize]
             .search_area
             .is_some()
@@ -164,7 +171,7 @@ impl Sim {
         let duration = def.charge_time.unwrap_or(0) as u64;
         // A zero-charge first shot settles only with its effect transaction.
         // Charged or queued operations retain their ordinary prepayment timing.
-        let defer_upfront = def.instant_burst();
+        let defer_upfront = def.instant_operation();
         let rate = self.ability_charge_rate(trigger.shooter, ability);
         let operation = self.create_operation(
             ability,
@@ -339,7 +346,7 @@ impl Sim {
             return false;
         }
         let def = &self.rules.abilities[record.ability.0 as usize];
-        let defer_upfront = record.trigger.weapon().is_some() && def.instant_burst();
+        let defer_upfront = record.trigger.weapon().is_some() && def.instant_operation();
         if !defer_upfront && let Some(basis) = upfront {
             self.debit_installments(record, 0, basis.units);
         }
@@ -365,6 +372,38 @@ impl Sim {
         false
     }
 
+    pub(super) fn advance_channel<const TRACE: bool>(
+        &mut self,
+        handle: OperationHandle,
+        channel: engine_schema::SustainDef,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) -> CastProgress {
+        let mut budget = self.area_work_remaining;
+        let pulse = self.channel_pulse(handle, channel, &mut budget);
+        self.area_work_remaining = budget;
+        match pulse {
+            Ok(Some(event)) => {
+                self.drain::<TRACE>(event, &[], derived, fused);
+                if let Some(session) = self.operation_store.casts.get(handle) {
+                    if event.target.is_some_and(|t| self.is_alive_slot(t)) && !session.invalidated {
+                        self.set_cast_ready(
+                            handle,
+                            self.frame.saturating_add(u64::from(channel.period)),
+                        );
+                    } else {
+                        self.finish_session_cast(handle, true, false);
+                    }
+                }
+            }
+            Ok(None) => self.cancel_weapon_operation(handle),
+            Err(()) => {
+                self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
+                return CastProgress::Deferred;
+            }
+        }
+        CastProgress::Settled
+    }
     pub(super) fn complete_shot(&mut self, operation: OperationHandle) {
         let Some(record) = self.operation_store.get(operation).copied() else {
             return;
@@ -373,6 +412,13 @@ impl Sim {
             return;
         };
         let invalidated = session.invalidated || !session.caster.live(self);
+        if !invalidated && let Some(channel) = self.channel_for(operation) {
+            self.set_cast_ready(
+                operation,
+                self.frame.saturating_add(u64::from(channel.period)),
+            );
+            return;
+        }
         if record.burst_remaining <= 1 {
             self.finish_session_cast(operation, true, false);
             return;

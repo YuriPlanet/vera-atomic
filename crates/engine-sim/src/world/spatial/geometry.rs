@@ -163,6 +163,13 @@ impl SearchArea {
                 (squared <= i128::from(self.radius).pow(2)).then_some(squared)
             }
             AreaShape::Cylinder => (squared <= i128::from(self.radius).pow(2)).then_some(squared),
+            AreaShape::GridSquare => {
+                let a = self.origin.cell_floor();
+                let b = pose.position.cell_floor();
+                let cells = a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
+                let distance = i128::from(cells) << 32;
+                (distance <= i128::from(self.radius)).then(|| distance * distance)
+            }
             AreaShape::Square => {
                 let distance = dx.abs().max(dy.abs());
                 (distance <= i128::from(self.radius)).then_some(distance * distance)
@@ -189,8 +196,23 @@ impl SearchArea {
                 (dot * ONE >= distance * direction.length * i128::from(cos_half_angle))
                     .then_some(squared)
             }
-            AreaShape::Line { half_width } => {
+            AreaShape::Line {
+                half_width,
+                stop_at_target,
+            } => {
                 let direction = self.direction?;
+                if stop_at_target {
+                    // Compare the exact projection against the endpoint, including
+                    // the entire cap. A facing alone is not an endpoint.
+                    let (x, y) = direction.exact?;
+                    if (dx - x)
+                        .checked_mul(x)?
+                        .checked_add((dy - y).checked_mul(y)?)?
+                        > 0
+                    {
+                        return None;
+                    }
+                }
                 let dot = dx * i128::from(direction.x) + dy * i128::from(direction.y);
                 let cross = dx * i128::from(direction.y) - dy * i128::from(direction.x);
                 if let Some((x, y)) = direction.exact {
@@ -219,7 +241,7 @@ impl SearchArea {
     /// Circular shapes intersect the exact cell rectangle; authored boxes stay bounded
     /// by their clipped cells.
     pub(crate) fn cell_within_path(self, cell: CellCoord) -> bool {
-        if matches!(self.shape, AreaShape::Square) {
+        if matches!(self.shape, AreaShape::Square | AreaShape::GridSquare) {
             return true;
         }
         let clamp = |origin: i64, first: i32| -> i128 {
@@ -239,7 +261,7 @@ impl SearchArea {
         };
         let reach = i128::from(self.radius)
             + match self.shape {
-                AreaShape::Line { half_width } => i128::from(half_width),
+                AreaShape::Line { half_width, .. } => i128::from(half_width),
                 _ => 0,
             };
         squared <= reach.pow(2)
@@ -254,7 +276,7 @@ impl SearchArea {
 
     pub(crate) fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
         let extent = match self.shape {
-            AreaShape::Line { half_width } => self.radius.saturating_add(half_width),
+            AreaShape::Line { half_width, .. } => self.radius.saturating_add(half_width),
             _ => self.radius,
         };
         let radius = i128::from(extent) + i128::from(self.index_margin);
@@ -295,6 +317,35 @@ mod tests {
     }
 
     #[test]
+    fn target_plane_includes_width_at_the_tip_but_never_extends_range() {
+        let origin = pose(0, 0, 0);
+        let aim = pose(3, 3, 0);
+        let line = |n, d| {
+            SearchArea::directed(
+                origin,
+                n << 32,
+                AreaShape::Line {
+                    half_width: 2_i64 << 32,
+                    stop_at_target: true,
+                },
+                d,
+            )
+            .unwrap()
+        };
+        let direction = Direction::between(origin.position, aim.position);
+        let area = line(8_i64, direction);
+        assert!(area.distance_squared(aim).is_some());
+        assert!(area.distance_squared(pose(2, 4, 0)).is_some());
+        assert!(area.distance_squared(pose(3, 4, 0)).is_none());
+        assert!(area.distance_squared(pose(4, 4, 0)).is_none());
+        assert!(line(4, direction).distance_squared(aim).is_none());
+        assert!(
+            line(8, Some(Direction::facing(0)))
+                .distance_squared(pose(1, 0, 0))
+                .is_none()
+        );
+    }
+    #[test]
     fn square_area_includes_diagonal_boundary_and_ranks_by_square_distance() {
         let area = SearchArea::world(pose(0, 0, 0), 2_i64 << 32, AreaShape::Square).unwrap();
         assert_eq!(
@@ -311,7 +362,10 @@ mod tests {
         let line = SearchArea::directed(
             origin,
             3_i64 << 32,
-            AreaShape::Line { half_width: 0 },
+            AreaShape::Line {
+                half_width: 0,
+                stop_at_target: false,
+            },
             Some(Direction::facing(8192)),
         )
         .unwrap();
@@ -352,7 +406,10 @@ mod tests {
         let area = SearchArea::directed(
             source,
             3_i64 << 32,
-            AreaShape::Line { half_width: 0 },
+            AreaShape::Line {
+                half_width: 0,
+                stop_at_target: false,
+            },
             Some(direction),
         )
         .unwrap();
@@ -389,7 +446,10 @@ mod tests {
             ..aim
         };
         for shape in [
-            AreaShape::Line { half_width: 0 },
+            AreaShape::Line {
+                half_width: 0,
+                stop_at_target: false,
+            },
             AreaShape::Cone {
                 cos_half_angle: ONE as i64,
             },

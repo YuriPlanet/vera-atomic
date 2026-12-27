@@ -280,6 +280,7 @@ fn gpu_voxel_diffuse_and_highlight_pixels_render_offscreen() {
                 pick_through: true,
                 band: Default::default(),
                 depth_offset: 0.0,
+                color_mask: [0; 3],
                 ignore_fog: false,
             }],
         };
@@ -487,11 +488,11 @@ fn closer_triangle_wins_independently_of_submission_order() {
 fn invalid_names_transforms_frames_and_dimensions_fail_before_allocation() {
     let (mut vxl, mut hva, palette) = sample();
     let body = rasterize(&vxl, &hva, &palette, 0, 0).unwrap();
-    let shadow = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap();
+    let shadow = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 1.0).unwrap();
     hva.section_names[0] = "other".into();
     assert_eq!(rasterize(&vxl, &hva, &palette, 0, 0).unwrap(), body);
     assert_eq!(
-        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap(),
+        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 1.0).unwrap(),
         shadow
     );
     let (mut another, _, _) = sample();
@@ -508,7 +509,7 @@ fn invalid_names_transforms_frames_and_dimensions_fail_before_allocation() {
         Err(VoxelError::SectionMismatch)
     );
     assert_eq!(
-        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false),
+        rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), 1.0),
         Err(VoxelError::SectionMismatch)
     );
     let (mut vxl, mut hva, palette) = sample();

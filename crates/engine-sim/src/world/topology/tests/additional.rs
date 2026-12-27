@@ -385,7 +385,7 @@ fn destroyed_container_children_use_real_optional_pose_and_removal_order() {
 
 #[test]
 fn placement_uses_owned_actual_footprint_and_pending_plans_never_reveal() {
-    let c=compile_ini("place.ini", "[FogOfWar]\nEnabled=yes\nMode=ShroudAndFog\n[Entity:Provider]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:Plan]\nBlueprint=yes\nFootprint=Rect(1,1)\nVision.Radius=1\nPlacement.Range=2\nPlacement.ProviderTag=Provider\n").unwrap();
+    let c=compile_ini("place.ini", "[FogOfWar]\nEnabled=yes\nMode=ShroudAndFog\n[Entity:Provider]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:Plan]\nBlueprint=yes\nFootprint=Rect(1,1)\nVision.Radius=1\nPlacement.Range=2\nPlacement.ProviderFilter=Nearby\n[Filter:Nearby]\nRequireTags=Provider\nCondition=Cond_SameOwner(Self,Target)\n").unwrap();
     let plan = c.symbols.template("Plan").unwrap();
     let provider = c.symbols.template("Provider").unwrap();
     let map = StaticMap::from_cells(

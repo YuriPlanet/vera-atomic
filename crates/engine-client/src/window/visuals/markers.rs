@@ -14,7 +14,7 @@ const FACING_STEP: u16 = 2048;
 
 #[derive(Default)]
 pub struct MarkerFrames {
-    frames: BTreeMap<(u16, u32), Arc<SpriteFrame>>,
+    frames: BTreeMap<(u16, Option<u32>), Arc<SpriteFrame>>,
     blueprint: Option<Arc<SpriteFrame>>,
     resources: BTreeMap<(u8, u8), Arc<SpriteFrame>>,
 }
@@ -29,9 +29,9 @@ impl MarkerFrames {
                 .or_insert_with(|| Arc::new(raster_resource(key.0, key.1))),
         )
     }
-    pub fn frame(&mut self, facing: u16, house: u32) -> Arc<SpriteFrame> {
+    pub fn frame(&mut self, facing: u16, house: Option<u32>) -> Arc<SpriteFrame> {
         let direction = facing.wrapping_add(FACING_STEP / 2) / FACING_STEP * FACING_STEP;
-        let house = house % 32;
+        let house = house.map(|id| id % 32);
         Arc::clone(
             self.frames
                 .entry((direction, house))
@@ -80,7 +80,7 @@ fn edge([ax, ay]: [f32; 2], [bx, by]: [f32; 2], [x, y]: [f32; 2]) -> f32 {
     (bx - ax) * (y - ay) - (by - ay) * (x - ax)
 }
 
-fn raster_marker(facing: u16, house: u32) -> SpriteFrame {
+fn raster_marker(facing: u16, house: Option<u32>) -> SpriteFrame {
     let triangle = marker_offsets(facing);
     let [red, green, blue] = marker_rgb(house).map(|linear| {
         let srgb = if linear <= 0.003_130_8 {
@@ -146,10 +146,10 @@ mod tests {
     #[test]
     fn marker_reuses_heading_and_color_with_visible_pixels() {
         let mut cache = MarkerFrames::default();
-        let shape = cache.frame(0, 1);
-        assert!(Arc::ptr_eq(&shape, &cache.frame(5, 33)));
-        assert_ne!(shape.rgba(), cache.frame(16_384, 1).rgba());
-        assert_ne!(shape.rgba(), cache.frame(0, 2).rgba());
+        let shape = cache.frame(0, Some(1));
+        assert!(Arc::ptr_eq(&shape, &cache.frame(5, Some(33))));
+        assert_ne!(shape.rgba(), cache.frame(16_384, Some(1)).rgba());
+        assert_ne!(shape.rgba(), cache.frame(0, Some(2)).rgba());
         let opaque_pixels = shape
             .rgba()
             .as_chunks::<4>()
@@ -166,7 +166,7 @@ mod tests {
         let mut cache = MarkerFrames::default();
         let blueprint = cache.blueprint();
         assert!(Arc::ptr_eq(&blueprint, &cache.blueprint()));
-        assert_ne!(blueprint.rgba(), cache.frame(0, 0).rgba());
+        assert_ne!(blueprint.rgba(), cache.frame(0, Some(0)).rgba());
         assert_eq!(blueprint.rgba()[3], 0);
         let center = (14 * SIZE + 14) * 4;
         assert_eq!(blueprint.rgba()[center + 3], 255);

@@ -80,10 +80,7 @@ pub fn read_preset_pack(bytes: &[u8]) -> Result<PresetPack, PackError> {
 fn materialize(pack: &PresetPack, namespace: usize) -> String {
     let mut text = String::new();
     for record in &pack.records {
-        if matches!(
-            record.kind.as_str(),
-            "Pathfinding" | "EntityDefaults" | "ElevationModel" | "FogOfWar"
-        ) {
+        if crate::rule_compiler::singleton(&record.kind) {
             text.push_str(&format!("[{}]\n", record.kind));
         } else {
             text.push_str(&format!(
