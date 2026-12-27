@@ -50,6 +50,8 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
 
 #[test]
 fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
+    use crate::visuals::config::beam::Binding;
+
     let c = skirmish_pack();
     let text = VisualConfig::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -98,6 +100,26 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
             "template {i}"
         );
     }
+    // A team link is live across ranks. Its ability selects the muzzle,
+    // not a rank predicate. Two bindings would draw both rays every frame.
+    let source = id("BORIS");
+    let primary = c.symbols.ability("BORISPrimary").unwrap().0;
+    let elite = c.symbols.ability("BORISPrimaryElite").unwrap().0;
+    let mounts = &cfg.definition(source).unwrap().fire_flh;
+    assert_eq!(mounts[&primary], mounts[&elite]);
+    let team = c
+        .symbols
+        .iter()
+        .find(|s| s.kind == engine_schema::RuleKind::DataLink && s.name == "FlightGroupLink")
+        .unwrap();
+    let mut links = cfg.beam_bindings[source as usize]
+        .keys()
+        .filter_map(|(ability, trigger)| {
+            matches!(trigger, Binding::Linked(link, _) if link.0 == team.id).then_some(*ability)
+        });
+    assert_eq!(links.next(), Some(primary));
+    assert_eq!(links.next(), None, "duplicate designation for one team");
+
     for name in ["ATESLA", "TESLA", "MapGAWALL", "MapNAWALL"] {
         assert!(
             cfg.tactical.as_ref().unwrap().names.contains_key(&id(name)),

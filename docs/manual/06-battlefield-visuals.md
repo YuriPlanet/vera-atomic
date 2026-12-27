@@ -344,7 +344,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 ### 状态染色、亮度与闪烁
 
 - `[StateTint:模板:名称]` 可匹配 `When.Tag`、`When.Status` 和所属阵营的计数器比较。`When.OwnerCounter` 可搭配 `When.OwnerBelow` 检查小于，或搭配 `When.OwnerAtLeast` 检查大于等于。配置多项条件时需要同时满足。每模板最多 16 组状态。匹配状态时可用 `Brightness.Start`、`Brightness.Loop` 和 `Brightness.End` 按状态的逻辑帧插值，见[铁幕配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini)。
-- `BrightnessOffset` 对匹配对象加亮或压暗，范围 −2 至 2，默认 0。要给另一端标记目标，使用[空袭标定原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini)中的 `LinkedEffect.技能`，按有效关联绑定光束。`BeamVisual` 的 `TargetMask` 对可见目标的颜色通道按位取或，`TargetBrightness.Loop` 为循环亮度曲线。可先配置 `TargetBrightness.Start`，此时须同时提供循环曲线。线色、目标遮罩和目标亮度各自配置。最后一条关联解除或任一端失去观察权，停止对应标记。
+- `BrightnessOffset` 对匹配对象加亮或压暗，范围 −2 至 2，默认 0。要给另一端标记目标，使用[空袭标定原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini)中的 `LinkedEffect.技能`。后缀指定发射点，是否绘制由有效的 `DataLink` 决定。普通和精英共用同一关联和发射点时，只绑定一次，否则两条光束会叠绘。`BeamVisual` 的 `TargetMask` 对可见目标的颜色通道按位取或，`TargetBrightness.Loop` 为循环亮度曲线。可先配置 `TargetBrightness.Start`，此时须同时提供循环曲线。线色、目标遮罩和目标亮度各自配置。最后一条关联解除或任一端失去观察权，停止对应标记。
 - `Color` 接受六位十六进制 RGB，`Brightness` 接受 `0..2`。同时生效的样式分别累乘 RGB 和亮度，再把亮度作用到地图和对象光照上。两项默认值分别为白色和 `1`。
 - 可成对设置 `Pulse.Period` 与 `Pulse.On`，用逻辑帧定义周期及每周期启用帧数。周期最多 600 帧，启用帧数至少为 1 并小于周期。按当前逻辑帧对周期取余决定开关，多个脉冲可以与持续状态同时生效。
 - [调色测试](../../crates/engine-client/src/window/visuals/state_tints_tests.rs)在同一辆车上叠加保护、加速和低电样式，跨越各自的脉冲与状态到期边界，检查亮度、透明度和拾取。参阅[表现覆盖层](../../crates/engine-client/scenarios/skirmish-pack/testing/feedback.visuals.ini)。
