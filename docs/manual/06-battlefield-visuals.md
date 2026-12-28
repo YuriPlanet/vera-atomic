@@ -198,7 +198,7 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 
 ### 建筑主体、地基与状态槽
 
-- 若要在受损时切换动画，请使用 `When.HealthAbove` 和 `When.HealthAtMost`。下例中苏军雷达在生命值高于 50% 时使用第 0–44 帧，降至 50% 或以下时使用第 46–90 帧。`YRPoweredActivityStyle` 统一启用拾取及影帧，并在 `Power_Supply` 低于 `Power_Demand` 时暂停。
+- 若要在受损时切换动画，请使用 `When.HealthAbove` 和 `When.HealthAtMost`。下例中苏军雷达在生命值高于 50% 时使用第 0–45 帧，降至 50% 或以下时使用第 46–91 帧。两段均每 4 个逻辑帧换图。`YRPoweredActivityStyle` 统一启用拾取及影帧，并在 `Power_Supply` 低于 `Power_Demand` 时暂停。
 - `Shadow=yes` 必须在需要阴影的图层上启用。主体和活动层分别读取各自的影帧。
 
 **在 [visuals/structures/radar.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/radar.ini) 中** · 原稿节选
@@ -210,9 +210,8 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 Image=ngradr_a.shp
 DepthBias=52                    ; 附着层局部深度
 YSortAdjust=6                   ; 绘制顺序比主体原点靠后 6 行
-Idle.Frames=45                  ; 帧数
-Idle.Ticks=4                    ; 缺省帧间隔
-Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
+Idle.Frames=46                  ; 当前血量档的总帧数
+Idle.Ticks=4                    ; 固定帧间隔
 When.HealthAbove=50             ; 生命值百分比，不含端点
 
 [Layer:NARADR:Layer_ActivityDamaged]
@@ -221,9 +220,8 @@ Image=ngradr_a.shp
 DepthBias=52                    ; 附着层局部深度
 YSortAdjust=6                   ; 绘制顺序比主体原点靠后 6 行
 Idle.Start=46                   ; 零基起帧
-Idle.Frames=45                  ; 帧数
-Idle.Ticks=4                    ; 缺省帧间隔
-Idle.TicksByRate=3,4,4,4,5,7    ; 从 10 到 60 TPS 各档的帧间隔
+Idle.Frames=46                  ; 当前血量档的总帧数
+Idle.Ticks=4                    ; 固定帧间隔
 When.HealthAtMost=50            ; 生命值百分比，含端点
 ```
 
