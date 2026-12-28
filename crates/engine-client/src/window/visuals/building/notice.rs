@@ -52,7 +52,7 @@ impl Slots {
         }
         action.epoch = self.epoch;
         if let Some(i) = replacement {
-            if layers[i].state.playback != Playback::OnceThenHide || action.started.is_some() {
+            if !layers[i].state.playback.hides_on_end() || action.started.is_some() {
                 self.notices.remove(&handle);
             }
             return None;

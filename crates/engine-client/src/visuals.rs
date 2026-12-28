@@ -17,7 +17,7 @@ pub(crate) use config::animations::{
 #[cfg(feature = "window")]
 pub(crate) use config::beam::{BeamKind, BeamStyle, ChargeArc};
 #[cfg(feature = "window")]
-pub(crate) use config::building::{Audience, Placement, Playback};
+pub(crate) use config::building::{ActivitySource, Audience, Placement, Playback};
 #[cfg(feature = "window")]
 pub(crate) use config::deck;
 #[cfg(feature = "window")]

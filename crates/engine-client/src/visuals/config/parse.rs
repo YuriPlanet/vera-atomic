@@ -749,7 +749,9 @@ impl VisualConfig {
             result.delivery_layers |= layers.iter().any(|l| {
                 l.state.delivery.is_some()
                     || l.state.servicing.is_some()
-                    || l.state.service_client.is_some()
+                    || l.state.activity.is_some_and(|trigger| {
+                        matches!(trigger.source, super::building::ActivitySource::Service(_))
+                    })
             });
             *flag = layers.iter().any(|layer| layer.state != Default::default());
         }

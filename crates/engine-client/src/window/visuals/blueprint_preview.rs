@@ -6,7 +6,7 @@ use super::SceneVisuals;
 use crate::{
     sprite::{SpriteInstance, SpriteScene},
     terrain::TerrainIndex,
-    visuals::{Placement, Playback, VisualError, VisualPose, VoxelOverrides},
+    visuals::{Placement, VisualError, VisualPose, VoxelOverrides},
 };
 use engine_render_proto::{Handle, RenderFramePacket};
 
@@ -64,13 +64,17 @@ impl SceneVisuals {
                 .filter(|(_, layer)| {
                     layer.state.event == Some(Placement::Blueprint)
                         && layer.state.replace_body
-                        && layer.state.playback == Playback::OnceThenHide
+                        && layer.state.playback.hides_on_end()
                 })
                 .max_by_key(|(_, layer)| layer.state.priority)
         });
         let resolved = if let Some((index, layer)) = build {
             let pose = VisualPose::Idle {
-                elapsed_frames: layer.visual.idle.duration().saturating_sub(1),
+                elapsed_frames: if layer.state.playback.reversed() {
+                    0
+                } else {
+                    layer.visual.idle.duration().saturating_sub(1)
+                },
             };
             assets.resolve_layer_on_ramp(config, &ghost, index, pose, ramp)?
         } else {

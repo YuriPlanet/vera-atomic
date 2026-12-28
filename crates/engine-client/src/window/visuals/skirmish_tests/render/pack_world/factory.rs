@@ -4,7 +4,7 @@
 //! From a yard order to a second factory on the same footprint.
 //! This probe consumes normal player orders and the player's actual render packets.
 use super::*;
-use crate::visuals::{AnimationTrigger, VisualPose};
+use crate::visuals::AnimationTrigger;
 use engine_render_proto::Entity;
 use engine_sim::OperationId;
 use std::sync::Arc;
@@ -31,51 +31,6 @@ fn observe(w: &mut World, commands: &[Command]) {
         )
         .unwrap();
     assert_eq!(lost, 0, "frame {}", w.frame.frame);
-}
-
-fn actor(w: &World, id: EntityId) -> Entity {
-    *w.frame
-        .entities
-        .iter()
-        .find(|e| e.handle == Handle(id.to_wire()))
-        .expect("observer has a real actor")
-}
-
-fn layer<'a>(
-    w: &'a mut World,
-    e: Entity,
-    name: &str,
-    age: u64,
-) -> Option<&'a sprite::SpriteInstance> {
-    let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
-    let index = cfg
-        .layers(e.template_id)
-        .iter()
-        .position(|l| l.name == name)
-        .unwrap();
-    let pose = if cfg.layers(e.template_id)[index].state.sync_body {
-        VisualPose::Frame {
-            index: age.try_into().unwrap(),
-        }
-    } else {
-        VisualPose::Idle {
-            elapsed_frames: age,
-        }
-    };
-    let expected = assets.resolve_layer(cfg, &e, index, pose).unwrap().frame;
-    let mut drawn = w
-        .visuals
-        .sprites
-        .instances
-        .iter()
-        .filter(|s| s.entity == e.handle && Arc::ptr_eq(&s.frame, &expected));
-    let sprite = drawn.next()?;
-    assert!(
-        drawn.next().is_none(),
-        "duplicate {name} at {}",
-        w.frame.frame
-    );
-    Some(sprite)
 }
 
 fn checkpoint(w: &mut World, name: &str) {

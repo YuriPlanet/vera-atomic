@@ -3,6 +3,7 @@
 
 //! Deterministic presentation-only selection and clocks for named visual slots.
 use super::observe;
+mod activity;
 #[path = "delivery.rs"]
 mod delivery;
 #[path = "factory_exit.rs"]
@@ -11,10 +12,9 @@ mod notice;
 mod rearm;
 #[path = "building_replacements.rs"]
 mod replacements;
-mod service;
 use crate::{
     session::SessionHost,
-    visuals::{Placement, Playback, VisualConfig, VisualLayer, VisualPose},
+    visuals::{ActivitySource, Placement, Playback, VisualConfig, VisualLayer, VisualPose},
 };
 use engine_render_proto::{
     Entity, Handle, RenderFramePacket,
@@ -87,7 +87,8 @@ pub(super) struct Slots {
     event_starts: BTreeSet<(Handle, Placement, Option<u32>)>,
     notices: BTreeMap<Handle, notice::Action>,
     deliveries: delivery::Services,
-    service_work: BTreeMap<(Handle, engine_schema::TagId), service::Work>,
+    activities: BTreeMap<(Handle, ActivitySource), activity::Work>,
+    reports: activity::ReportsByBinding,
     exits: factory_exit::Exits,
     pub rate: Option<usize>,
 }
@@ -242,8 +243,8 @@ impl Slots {
         if let (Some(old), Some(new)) = (old, new) {
             result.copy_releases(previous, old, new);
             result
-                .service_work
-                .extend(previous.service_work.iter().filter_map(|(&key, &work)| {
+                .activities
+                .extend(previous.activities.iter().filter_map(|(&key, &work)| {
                     (old.layers(work.template) == new.layers(work.template)).then_some((key, work))
                 }));
             result
@@ -268,9 +269,7 @@ impl Slots {
                 let Some(layer) = old.layers(template).get(index) else {
                     continue;
                 };
-                if layer.state.service_client.is_some()
-                    && old.layers(template) != new.layers(template)
-                {
+                if layer.state.activity.is_some() && old.layers(template) != new.layers(template) {
                     continue;
                 }
                 if let Some(next) = new
@@ -330,6 +329,7 @@ impl Slots {
     }
     pub fn begin(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
+        self.reports.clear();
     }
     pub fn observe(&mut self, config: Option<&VisualConfig>, frame: &RenderFramePacket) {
         if self.replacements.observe(config, frame)
@@ -339,7 +339,7 @@ impl Slots {
                 config
                     .layers(template)
                     .get(index)
-                    .is_none_or(|layer| layer.state.playback != Playback::OnceThenHide)
+                    .is_none_or(|layer| !layer.state.playback.hides_on_end())
             });
         }
     }
@@ -347,7 +347,7 @@ impl Slots {
         self.clocks.retain(|_, clock| clock.epoch == self.epoch);
         self.rearm.retain(|_, release| release.epoch == self.epoch);
         self.notices.retain(|_, action| action.epoch == self.epoch);
-        self.service_work.retain(|_, work| work.epoch == self.epoch);
+        self.activities.retain(|_, work| work.epoch == self.epoch);
     }
 
     pub fn observe_cues(
@@ -373,7 +373,7 @@ impl Slots {
             self.loops.clear();
             self.rearm.clear();
             self.notices.clear();
-            self.service_work.clear();
+            self.activities.clear();
             self.exits = Default::default();
         }
         if valid && let Some(config) = config {
@@ -383,7 +383,7 @@ impl Slots {
         if reset && let Some(config) = config {
             self.clocks.retain(|&(_, template, index), _| {
                 config.layers(template).get(index).is_none_or(|layer| {
-                    layer.state.event.is_none() && layer.state.service_client.is_none()
+                    layer.state.event.is_none() && layer.state.activity.is_none()
                 })
             });
         }
@@ -590,8 +590,8 @@ impl Slots {
             {
                 continue;
             }
-            let service_edge = if let Some(client) = layer.state.service_client {
-                let Some(start) = self.service_trigger(entity, host, client.tag, client.edge)
+            let activity_edge = if let Some(trigger) = layer.state.activity {
+                let Some(start) = self.activity_trigger(entity, host, trigger.source, trigger.edge)
                 else {
                     continue;
                 };
@@ -599,9 +599,9 @@ impl Slots {
             } else {
                 false
             };
-            if layer.state.playback == Playback::OnceThenHide {
+            if layer.state.playback.hides_on_end() {
                 let key = (entity.handle, entity.template_id, index);
-                let triggered = service_edge
+                let triggered = activity_edge
                     || layer.state.event.is_some_and(|event| {
                         self.event_starts.contains(&(
                             entity.handle,
@@ -648,7 +648,10 @@ impl Slots {
         }
         let replacement = replacement.map(|(_, index)| index);
         if let Some(index) = replacement {
-            if layers[index].state.playback == Playback::OnceThenHide {
+            // Construction and transformation hide the finished structure.
+            // Transitions during normal operation retain independent attachments.
+            let body = &layers[index].state;
+            if body.playback.hides_on_end() && body.activity.is_none() {
                 active.fill(false);
             }
             active[index] = true;
@@ -681,7 +684,7 @@ impl Slots {
                     layer.state.pause_tag.is_some() || layer.state.pause_compare.is_some();
                 if layer.state.playback == Playback::Loop
                     && !has_pause
-                    && layer.state.service_client.is_none()
+                    && layer.state.activity.is_none()
                 {
                     // Include the seeded stagger in the clock so a change in rate
                     // preserves each variant's progress, even while paused.
@@ -729,17 +732,18 @@ impl Slots {
                 } else {
                     elapsed.min(end)
                 };
-                if layer.state.playback == Playback::OnceThenHide
+                let elapsed = if layer.state.playback.reversed() {
+                    end - elapsed
+                } else {
+                    elapsed
+                };
+                if layer.state.playback.hides_on_end()
                     && let Some(seq) = &layer.visual.infantry
                 {
                     return seq.action_pose(0, elapsed);
                 }
                 Some(VisualPose::Idle {
-                    elapsed_frames: if layer.state.playback == Playback::Reverse {
-                        end - elapsed
-                    } else {
-                        elapsed
-                    },
+                    elapsed_frames: elapsed,
                 })
             })
             .collect();

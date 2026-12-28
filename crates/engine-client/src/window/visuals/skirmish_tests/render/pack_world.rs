@@ -8,7 +8,7 @@ use crate::{
     window::visuals::{SceneLighting, capture},
 };
 use engine_assets::ArchiveSource;
-use engine_render_proto::fog::FogCell;
+use engine_render_proto::{Entity, fog::FogCell};
 mod air_death;
 mod beams;
 mod bridge_retail;
@@ -29,6 +29,52 @@ mod strategic;
 mod strike;
 mod surfaces;
 mod tools;
+
+fn actor(w: &World, id: EntityId) -> Entity {
+    *w.frame
+        .entities
+        .iter()
+        .find(|e| e.handle == Handle(id.to_wire()))
+        .expect("observer has a real actor")
+}
+
+fn layer<'a>(
+    w: &'a mut World,
+    e: Entity,
+    name: &str,
+    age: u64,
+) -> Option<&'a sprite::SpriteInstance> {
+    use crate::visuals::VisualPose;
+    let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
+    let index = cfg
+        .layers(e.template_id)
+        .iter()
+        .position(|l| l.name == name)
+        .unwrap();
+    let pose = if cfg.layers(e.template_id)[index].state.sync_body {
+        VisualPose::Frame {
+            index: age.try_into().unwrap(),
+        }
+    } else {
+        VisualPose::Idle {
+            elapsed_frames: age,
+        }
+    };
+    let expected = assets.resolve_layer(cfg, &e, index, pose).unwrap().frame;
+    let mut drawn = w
+        .visuals
+        .sprites
+        .instances
+        .iter()
+        .filter(|s| s.entity == e.handle && std::sync::Arc::ptr_eq(&s.frame, &expected));
+    let sprite = drawn.next()?;
+    assert!(
+        drawn.next().is_none(),
+        "duplicate {name} at {}",
+        w.frame.frame
+    );
+    Some(sprite)
+}
 
 impl World {
     fn add_display(

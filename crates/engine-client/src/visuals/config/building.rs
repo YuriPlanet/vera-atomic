@@ -5,10 +5,13 @@
 use crate::ini::{Fields, IniError, diagnostic, number};
 use engine_schema::{CounterId, Rules, Scope, Symbols, TagId, TemplateId};
 
+mod activity;
 mod placement;
+mod playback;
 mod rearm;
-mod service;
+pub(crate) use activity::ActivitySource;
 pub(crate) use placement::Placement;
+pub(crate) use playback::Playback;
 
 const MAX_LAYERS: usize = 64;
 const MAX_DEPTH_OFFSET: u32 = 256;
@@ -86,15 +89,6 @@ pub(super) fn check_limit(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum Playback {
-    #[default]
-    Loop,
-    Once,
-    OnceThenHide,
-    Reverse,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Audience {
     #[default]
@@ -136,7 +130,7 @@ pub(crate) struct LayerState {
     pub producing: Option<bool>,
     pub unloading: Option<ExitFilter>,
     pub servicing: Option<bool>,
-    pub service_client: Option<service::Client>,
+    pub activity: Option<activity::Trigger>,
     pub ticks_by_rate: Option<[u16; 6]>,
     pub delivery: Option<bool>,
     pub pause_tag: Option<TagId>,
@@ -192,11 +186,7 @@ pub(super) fn validate_replacement(
             }
         }
     }
-    if fields
-        .get("Playback")
-        .is_some_and(|(_, value)| matches!(value.as_str(), "Once" | "OnceThenHide" | "Reverse"))
-        || fields.keys().any(|key| key.starts_with("Pause."))
-    {
+    if Playback::idle_only(fields) || fields.keys().any(|key| key.starts_with("Pause.")) {
         for (key, (line, _)) in fields {
             if key.starts_with("Move.") || key.starts_with("Fire.") {
                 return Err(diagnostic(
@@ -239,9 +229,8 @@ pub(super) fn validate_clips(
     motion: bool,
 ) -> Result<(), IniError> {
     if motion
-        && (fields.get("Playback").is_some_and(|(_, value)| {
-            matches!(value.as_str(), "Once" | "OnceThenHide" | "Reverse")
-        }) || fields.contains_key("Idle.TicksByRate")
+        && (Playback::idle_only(fields)
+            || fields.contains_key("Idle.TicksByRate")
             || fields.keys().any(|key| key.starts_with("Pause.")))
     {
         return Err(diagnostic(
@@ -481,21 +470,7 @@ pub(super) fn compile(
         })
         .transpose()?;
     let event = placement::parse(fields, source, section, symbols)?;
-    let playback = match fields.remove("Playback") {
-        None => Playback::Loop,
-        Some((_, value)) if value == "Loop" => Playback::Loop,
-        Some((_, value)) if value == "Once" => Playback::Once,
-        Some((_, value)) if value == "OnceThenHide" => Playback::OnceThenHide,
-        Some((_, value)) if value == "Reverse" => Playback::Reverse,
-        Some((at, _)) => {
-            return Err(diagnostic(
-                source,
-                section,
-                at,
-                "Playback must be Loop, Once, OnceThenHide or Reverse",
-            ));
-        }
-    };
+    let playback = Playback::read(fields, source, section)?;
     if replaces.is_some() && event.is_some() {
         return Err(diagnostic(
             source,
@@ -504,27 +479,23 @@ pub(super) fn compile(
             "When.Event and When.Replaces are mutually exclusive",
         ));
     }
-    let service_client = service::read(fields, source, section, symbols, playback)?;
-    if service_client.is_some()
-        && (replaces.is_some() || event.is_some() || sync_body || replace_body)
-    {
+    let activity = activity::read(fields, source, section, symbols, rules, playback)?;
+    if activity.is_some() && (replaces.is_some() || event.is_some() || sync_body) {
         return Err(diagnostic(
             source,
             section,
             line,
-            "When.ServiceClient requires an independent mounted layer without another trigger",
+            "When.ServiceClient and When.PublicTimer require an independent clock without another trigger",
         ));
     }
-    if (playback == Playback::OnceThenHide)
-        != (replaces.is_some()
-            || event.is_some()
-            || service_client.is_some_and(|c| c.edge.is_some()))
+    if playback.hides_on_end()
+        != (replaces.is_some() || event.is_some() || activity.is_some_and(|c| c.edge.is_some()))
     {
         return Err(diagnostic(
             source,
             section,
             line,
-            "OnceThenHide requires When.Replaces, When.Event or a When.ServiceClient edge and vice versa",
+            "OnceThenHide or ReverseThenHide requires When.Replaces, When.Event or an activity edge and vice versa",
         ));
     }
     let flag = |fields: &mut Fields, key: &str| {
@@ -738,7 +709,7 @@ pub(super) fn compile(
         producing,
         unloading,
         servicing: flag(fields, "When.Servicing")?,
-        service_client,
+        activity,
         ticks_by_rate: super::animations::frame_delays(
             fields,
             source,

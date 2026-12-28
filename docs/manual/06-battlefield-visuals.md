@@ -230,7 +230,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
 - `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、`When.WaterType`（`Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving` 或 `Land` 表示任意非水面）、健康百分比和所属阵营的计数器比较；水陆换图可分别声明 `Water` 与 `Land` 两层，离水自动恢复。
 - `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，用 `ReverseOnAbility` 表达销毁后变卖逆播。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
-- `Playback=OnceThenHide` 选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主，`When.Event=UnitProduced` 匹配实际交付单位的工厂。`When.Event=Notice(标签名)` 只匹配观察者已收到的 `Eff_Notify` 锚点、模板和标签。见[研磨厂开门与收门](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/yuri.ini)。
+- `Playback=OnceThenHide` 正放后隐藏，`Playback=ReverseThenHide` 倒放后隐藏。每层选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主，`When.Event=UnitProduced` 匹配实际交付单位的工厂。`When.Event=Notice(标签名)` 只匹配观察者已收到的 `Eff_Notify` 锚点、模板和标签。见[研磨厂开门与收门](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/yuri.ini)。
 - 一次事件令符合触发条件的各血量片段同时起算。可见片段随血量切换并延续原有进度。可在同一个 `Slot` 用更高 `Priority` 临时替代闲置层，再次触发会重新起播。替换主体时暂隐其他附层。见[遭遇战绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)。
 
 - 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。切换速度档时，图层和独立动画从当前画面和帧内进度继续播放。已落地的碎片也沿用落地片段的进度。
@@ -245,7 +245,14 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 工厂门层可复用 [YRBayFloorStyle、YRBayDoorStyle 和 YRBayDamagedStyle](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/structures.ini)，再用产物标签区分出口。放行等待与交接由[生产技能](05-abilities-production-and-economy.md#product-handoff)声明。
 
-- [维修臂](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/depots.ini)用 `When.ServiceClient=Structure_ServiceStarted,Begin` 观察实际停靠者的工作标签。阶段 `Begin`、`End` 配 `Playback=OnceThenHide`，`Active` 配 `Playback=Loop`。同槽的展开、收回优先于工作循环，空闲层优先级最低。若一次付款就修满并离站，只有收到对应站点通知的观察方能看到这次起动。标签不公开或访客身份不明时不推断工作状态。
+<a id="layer-public-timer"></a>
+
+- `When.PublicTimer=绑定名,剩余帧数,阶段` 读取所属玩家的 [公开计时](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini)。第一个参数必须是 `Source=PublicTimer(...)` 的 `UiBinding`。阈值从 0 到重置时长减一，单位是仿真帧。0 表示等到充满。按同一玩家的公开汇总值判断，不能读取某座建筑的内部事件或私有倒计时。
+- 例如 [核弹发射井](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/superweapons.ini)的 `When.PublicTimer=Nuke_Clock,900,Begin` 在剩余帧数从大于 900 变到小于等于 900 时触发。保持在范围内时 `Active` 有效，回到范围外触发 `End`。`Begin` 和 `End` 用 `Playback=OnceThenHide` 或倒放的 `Playback=ReverseThenHide`，`Active` 用 `Playback=Loop`。起止帧按同一个区间取值，倒放只改变次序。
+- 分离的装饰层与常态层共用 `Slot`，按 `Priority` 选出一层。若开合图已包含整个建筑，使用 `Role=ReplaceBody` 直接参与主体优先级选择，不能再指定 `Slot`。核弹井用 `YRPoweredBodyStyle` 轮换主体，未触发时显示关闭图。独立的 `YRBuildingBackplateStyle` 保留塔身，施工时与其他附层一起隐藏。开盖仅表示倒计时进入指定区间。
+- 首次观察直接显示对应常态，缺少授权的玩家身份或计时行时不触发过渡。切换观察者、回退或失去建筑视野会结束已观察的过渡。停电停帧由原有 `Pause.*` 设置决定。此开关不改变技能就绪判定，不能与服务、交付、变形或事件起播共用一个图层。
+
+- [维修臂](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/depots.ini)和[船厂](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/shipyards.ini)用 `When.ServiceClient=Structure_ServiceStarted,Begin` 观察实际停靠者的工作标签。阶段 `Begin`、`End` 配 `Playback=OnceThenHide`，`Active` 配 `Playback=Loop`。同槽的展开、收回优先于工作循环，空闲层优先级最低。若一次付款就修满并离站，只有收到对应站点通知的观察方能看到这次起动。标签不公开或访客身份不明时不推断工作状态。
 - `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已经完成倒车的矿车。
 - 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格。朝向取自仿真。配合 [RouteCycle](05-abilities-production-and-economy.md) 的 `ReverseApproach=Offset(-1,0)`，车头先朝外对正。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
 

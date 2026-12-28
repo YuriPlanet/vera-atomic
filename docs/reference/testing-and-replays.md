@@ -192,7 +192,7 @@ cargo test --locked -p engine-client --no-default-features --features app --test
 ```
 
 - [手册检查](../../crates/engine-schema/tests/movement_manual.rs) · [原生字段检查](../../crates/engine-schema/src/rule_compiler/schema.rs) · [实战名录检查](../../crates/engine-client/tests/yr_core_equivalence/pack_layout.rs)
-- 运行 `python -B scripts/check-yr-roster.py '<原版 INI 所在目录>' --standard '<标准化八文件目录>'`。原版 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 用于核对[原始登记](unit-registry.csv)、[附属形态](unit-forms.csv)和引用。默认包的训练时间、建筑深度、选框和动画段使用[标准表与正式扩展](../milestones/m10-skirmish-acceptance.md#sources)。省略 `--standard` 会按零售原表严格比较，已知差异会报错。`--print-matrix` 与 `--print-forms` 只输出登记。`python -B scripts/diagnostics/test_yr_roster.py` 可在无游戏文件时测试检查器。
+- 运行 `python -B scripts/check-yr-roster.py '<原版 INI 所在目录>' --standard '<标准化八文件目录>'`。原版 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 用于核对[原始登记](unit-registry.csv)、[附属形态](unit-forms.csv)和引用。默认包的训练时间、建筑深度、选框、动画段和固定帧速使用[标准表与正式扩展](../milestones/m10-skirmish-acceptance.md#sources)。检查器还逐个反查建筑动画槽，分别核对完好和受损主体。除[已记录的三项素材缺口](../milestones/m10-5-in-game.md#building-art)外，缺少绑定即报错。省略 `--standard` 会按零售原表严格比较，已知差异会报错。`--print-matrix` 与 `--print-forms` 只输出登记。`python -B scripts/diagnostics/test_yr_roster.py` 可在无游戏文件时测试检查器。
 
 <a id="playtest"></a>
 

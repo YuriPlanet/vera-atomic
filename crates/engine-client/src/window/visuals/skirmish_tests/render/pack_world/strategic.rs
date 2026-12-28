@@ -6,6 +6,8 @@ use super::*;
 use crate::window::controls::ControlGroups;
 use engine_sim::{AbilityCaster, OwnerBinding, ScopeTarget};
 
+mod charge;
+
 fn local() -> World {
     let mut w = World::match_view(
         "[Settings]\nSide=9\nColor=1\nBases=Yes\nUnitCount=0\nAIPlayers=1\nSuperWeapons=Yes\n[HouseHandicaps]\nMulti2=1\n",

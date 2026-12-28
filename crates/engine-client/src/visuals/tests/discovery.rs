@@ -292,11 +292,17 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             }
         }
         let airport = config.layers(compiled.symbols.template("CAAIRP").unwrap().0);
-        for name in ["Layer_Activity", "Layer_Flag"] {
-            assert!(
-                airport.iter().any(|l| l.name == name),
+        for (name, ticks) in [
+            ("Layer_Activity", 9),
+            ("Layer_ActivityDamaged", 18),
+            ("Layer_Flag", 3),
+        ] {
+            let layer = airport.iter().find(|l| l.name == name).unwrap();
+            assert_eq!(
+                layer.visual.idle.ticks_per_frame, ticks,
                 "{theater} airport {name}"
             );
+            assert!(layer.state.ticks_by_rate.is_none());
         }
         for name in ["E1", "E2", "INIT"] {
             let layers = config.layers(compiled.symbols.template(name).unwrap().0);
@@ -317,7 +323,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 "{theater} YAGRND {name}"
             );
         }
-        assert_eq!(mounted, [209, 8], "{theater} SHP/VXL building mounts");
+        assert_eq!(mounted, [228, 8], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"

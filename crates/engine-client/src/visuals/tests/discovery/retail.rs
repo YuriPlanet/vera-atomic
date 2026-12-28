@@ -34,6 +34,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
         .unwrap()
         .unwrap();
     assert_eq!(&raw[..8], &[0, 0, 60, 0, 60, 0, 60, 0]);
+    let mut reference = None;
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
         let config = VisualConfig::compile_for_theater(
             "visuals.ini",
@@ -49,6 +50,15 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
         bindings::check_materials(&config, &mut assets, theater);
         assets.check_projection_assets(&config, &source, theater);
         check_building_strips(&config, &mut assets, &compiled.symbols, theater);
+        let geometry = silo_geometry(&config, &mut assets, &compiled.symbols, theater);
+        if let Some(previous) = &reference {
+            assert!(
+                &geometry == previous,
+                "{theater} changed the composite silo shape"
+            );
+        } else {
+            reference = Some(geometry);
+        }
         let digits = &config.insignia.digits.as_ref().unwrap().art;
         assert_eq!(digits.image, "digits.shp");
         let mut glyphs = 0;
@@ -296,6 +306,99 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
 
 // Several ART slots share one SHP. Check the actual resolved boundary on both
 // sides of the damage threshold, including the rest pose after construction.
+// The generic body is transparent in the main theaters. Snow supplies a separate
+// tower in that image and leaves exactly its pixels out of some operating poses.
+fn silo_geometry(
+    cfg: &VisualConfig,
+    assets: &mut VisualAssets,
+    symbols: &engine_schema::Symbols,
+    theater: &str,
+) -> Vec<Vec<(i32, i32)>> {
+    let e = entity(symbols.template("NAMISL").unwrap().0, false);
+    let layers = cfg.layers(e.template_id);
+    let mut pixels = |name: &str, frame: u32| {
+        let f = if name == "Body" {
+            assets
+                .resolve_frame(cfg, &e, VisualPose::Idle { elapsed_frames: 0 })
+                .unwrap()
+                .frame
+        } else {
+            let index = layers.iter().position(|l| l.name == name).unwrap();
+            let ticks = layers[index].visual.idle.ticks_per_frame;
+            assets
+                .resolve_layer(
+                    cfg,
+                    &e,
+                    index,
+                    VisualPose::Idle {
+                        elapsed_frames: u64::from(frame * ticks),
+                    },
+                )
+                .unwrap()
+                .frame
+        };
+        assert!(f.writes_depth());
+        let width = f.width as usize;
+        f.rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p[3] != 0)
+            .map(|(i, _)| {
+                (
+                    f.offset_x + (i % width) as i32,
+                    f.offset_y + (i / width) as i32,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut geometry = Vec::new();
+    for suffix in ["", "Damaged"] {
+        let tower = pixels(&format!("Layer_Backplate{suffix}"), 0);
+        assert_eq!(
+            tower.len(),
+            if theater == "SNOW" { 2358 } else { 0 },
+            "{theater} tower {suffix}"
+        );
+        let (body, count) = if suffix.is_empty() {
+            ("Body", 10552)
+        } else {
+            ("Layer_DamagedBody", 10755)
+        };
+        let mut closed = pixels(body, 0);
+        assert_eq!(closed.len(), count, "{theater} {body}");
+        closed.sort_unstable();
+        assert!(tower.iter().all(|p| closed.binary_search(p).is_ok()));
+        geometry.push(closed);
+        for (part, count) in [("Open", 16), ("Ready", 1), ("Close", 16)] {
+            let name = format!("Layer_{part}{suffix}");
+            let index = layers.iter().position(|l| l.name == name).unwrap();
+            assert!(layers[index].state.replace_body);
+            assert_eq!(layers[index].visual.idle.frames, count);
+            for i in 0..count {
+                let mut shape = pixels(&name, i);
+                let ink = shape.len();
+                shape.extend(&tower);
+                shape.sort_unstable();
+                shape.dedup();
+                if part == "Open" && i == 0 {
+                    assert_eq!(geometry.last(), Some(&shape), "{theater} {name} first pose");
+                }
+                if part == "Ready" {
+                    assert_eq!(
+                        shape.len(),
+                        ink + tower.len(),
+                        "{theater} {name} tower must be unobstructed"
+                    );
+                }
+                geometry.push(shape);
+            }
+        }
+    }
+    geometry
+}
+
 fn check_building_strips(
     cfg: &VisualConfig,
     assets: &mut VisualAssets,
@@ -365,7 +468,6 @@ fn audit_building_slot(
         ("YAGNTC", "Layer_Standby") => (202, -15),
         ("YAGNTC", "Layer_Ready") => (52, -15),
         ("YAPPET" | "GAWEAT", "Layer_Ready" | "Layer_Standby") => (22, 17),
-        ("NAMISL", "Layer_Ready") => (6, 17),
         _ => return,
     };
     assert_eq!((bias, f.sort_adjust()), (z, sort as f32), "{name} {layer}");

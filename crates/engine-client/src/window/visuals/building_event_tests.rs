@@ -499,6 +499,7 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
 mod grinder;
 mod handoff;
 mod service;
+mod timers;
 
 #[test]
 #[ignore = "requires the installed retail art and a GPU adapter"]

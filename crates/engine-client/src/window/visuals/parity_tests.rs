@@ -533,7 +533,7 @@ fn retail_explosion_stages_and_damaged_activity() {
         }
         view.update(&f, &[], &[]).unwrap();
         let (cfg, assets) = view.assets.as_mut().unwrap();
-        for (e, start) in f.entities.iter().zip([3, 8, 19]) {
+        for (e, (start, delay)) in f.entities.iter().zip([(3, 4), (8, 4), (19, 3)]) {
             let active = if hp > 50 {
                 "Layer_Activity"
             } else {
@@ -546,8 +546,11 @@ fn retail_explosion_stages_and_damaged_activity() {
                 if hp > 50 { 0 } else { start }
             );
             let layout = layers[slot].visual.idle;
-            let time = f.frame / u64::from(layers[slot].state.ticks_by_rate.unwrap()[4])
-                * u64::from(layout.ticks_per_frame);
+            // These host animations are not normalized. Changing the game
+            // speed changes the wall time but never advances the strip early.
+            assert_eq!(layout.ticks_per_frame, delay);
+            assert!(layers[slot].state.ticks_by_rate.is_none());
+            let time = f.frame;
             let expected = assets
                 .resolve_layer(
                     cfg,

@@ -45,7 +45,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 | 高阶玩法 | [战略技能与控制](docs/milestones/m10-ability-acceptance.md)及[经济、渗透、实验室与空袭](docs/milestones/m10-04-11-combat-and-production-audit.md#closeout)有分项回归。已知差异见[差异总表](docs/reference/skirmish-behavior-audit.md)。 |
 | 对局边界 | 当前 CnCNet 入口用于本地对局，电脑槽位可作靶子。另有命令行显式加载的[原生命令脚本](docs/manual/05-abilities-production-and-economy.md#遭遇战-ai)。[真人与规模清单](docs/roadmap.md#playtest-batch)单列待验证的项目。 |
 
-[M10 验收记录](docs/milestones/m10-skirmish-acceptance.md#g20)区分已测功能与待验场景。[M10.5](docs/milestones/m10-5-in-game.md) 更新局内操控、高清显示、弹窗、武器表现、[建筑动画与选框](docs/milestones/m10-5-in-game.md#building-art)、[桥面与雾边](docs/milestones/m10-5-in-game.md#bridge)和[两栖单位上岸](docs/manual/03-movement-and-pathfinding.md#shore)，按功能整理[预设与遭遇战包](crates/engine-client/scenarios/skirmish-pack/README.md)，逐项记录[实战差异](docs/reference/skirmish-behavior-audit.md#priority-checks)。[交火与建筑联验](docs/milestones/m10-5-in-game.md#integration)区分素材装配、事件触发、离屏画面与真人复核。AI、存档、联机和传统 Mod 迁移依次安排在 M11–M14，首发条件见 [M15](docs/roadmap.md#m15)。
+[M10 验收记录](docs/milestones/m10-skirmish-acceptance.md#g20)区分已测功能与待验场景。[M10.5](docs/milestones/m10-5-in-game.md) 更新局内操控、高清显示、弹窗、武器表现、[建筑动画与选框](docs/milestones/m10-5-in-game.md#building-art)、[超武开合](docs/manual/06-battlefield-visuals.md#layer-public-timer)、[桥面与雾边](docs/milestones/m10-5-in-game.md#bridge)和[两栖单位上岸](docs/manual/03-movement-and-pathfinding.md#shore)，按功能整理[预设与遭遇战包](crates/engine-client/scenarios/skirmish-pack/README.md)，逐项记录[实战差异](docs/reference/skirmish-behavior-audit.md#priority-checks)。[交火与建筑联验](docs/milestones/m10-5-in-game.md#integration)区分素材装配、事件触发、离屏画面与真人复核。AI、存档、联机和传统 Mod 迁移依次安排在 M11–M14，首发条件见 [M15](docs/roadmap.md#m15)。
 
 ## 修改 Mod
 

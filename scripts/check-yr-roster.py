@@ -199,35 +199,77 @@ def check_training(definitions, rows, rules):
     return products
 
 
-def slot_depth(body, art, image, start, frames, damaged):
-    # Theater discovery replaces the second letter. Damaged art uses the same
-    # slot adjustment, even if the referenced animation has its own ZAdjust.
-    def key(name):
-        return (name[:1] + name[2:]).upper()
+ANIMATION = re.compile(r"(active|special|idle|production|super)anim(two|three|four)?(damaged)?")
+# These sheets are absent in all seven original image candidates. GAREFN
+# keeps L3 on its highest optional tier. The gap generator retains its body.
+MISSING_SHEETS = {("GAGAP", "GAGAP_A"), ("GAGAP", "GAGAP_AD"), ("GAREFN", "GAREFNL4")}
 
-    slots = []
-    for slot, animation in body.items():
-        if not re.fullmatch(r"(active|special|idle|production|super)anim(two|three|four)?(damaged)?", slot):
-            continue
-        clip = art.get(animation, {})
-        if key(clip.get("image", animation)) == key(Path(image).stem):
-            slots.append((slot, clip))
+
+def image_key(name):
+    """Theater discovery substitutes only the second letter."""
+    return (name[:1] + name[2:]).upper()
+
+
+def animation_slots(body):
+    for slot, name in body.items():
+        if ANIMATION.fullmatch(slot) and name.strip().lower() not in ("", "none", "<none>"):
+            yield slot, name
+
+
+def matching_slots(body, art, image, start, frames, damaged):
+    slots = [(slot, art.get(name, {})) for slot, name in animation_slots(body)
+             if image_key(art.get(name, {}).get("image", name)) == image_key(Path(image).stem)]
     if not slots:
         raise SystemExit(f"{image}: missing ART slot depth")
-    # An idle pose, a production strip and both damage states can share the
-    # same image. A repeating clip can skip its lead-in. LoopEnd is exclusive.
-    same_band = [(slot, clip) for slot, clip in slots if slot.endswith("damaged") == damaged]
-    candidates = set()
-    for slot, clip in same_band or slots:
+    # A layer with no health condition may cover both damage bands. An
+    # explicit condition must never match the other band by default.
+    matches = set()
+    for slot, clip in slots:
+        if damaged is not None and slot.endswith("damaged") != damaged:
+            continue
         first = int(clip.get("start", 0))
         repeat = int(clip.get("loopstart", first))
         end = int(clip.get("loopend", -1))
         if start not in (first, repeat) or (end > repeat and start + frames != end):
             continue
+        # A one-shot sheet can give an exclusive End or the length of a
+        # later segment (e.g. service arms). A reverse LoopEnd may equal Start.
+        stop = int(clip.get("end", -1))
+        if end <= repeat and stop > 0 and start + frames != (stop if stop > first else first + stop):
+            continue
+        matches.add(slot)
+    if not matches:
+        raise SystemExit(f"{image}: no matching ART frame range [{start}, {start + frames})")
+    return matches
+
+
+def body_animation_slots(image, art, fields, damaged):
+    """Only an actual closed pose can satisfy the corresponding ART slot."""
+    sheet = fields.get("image", "")
+    if not sheet or image_key(Path(sheet).stem) == image_key(image):
+        return set()
+    if damaged and (fields.get("role") != "ReplaceBody" or "when.healthatmost" not in fields):
+        return set()
+    start = int(fields.get("idle.start", 0))
+    if int(fields.get("idle.frames", 1)) != 1:
+        return set()
+    matches = set()
+    for slot, name in animation_slots(art[image]):
+        clip = art.get(name, {})
+        if (slot.endswith("damaged") == damaged
+                and image_key(clip.get("image", name)) == image_key(Path(sheet).stem)
+                and int(clip.get("start", 0)) == start
+                and int(clip.get("loopend", 0)) == start + 1):
+            matches.add(slot)
+    return matches
+
+
+def slot_depth(body, slots):
+    # Damage variants inherit the host slot's adjustment.
+    candidates = set()
+    for slot in slots:
         stem = slot.removesuffix("damaged")
         candidates.add((int(body.get(stem + "zadjust", 0)), int(body.get(stem + "ysort", 0))))
-    if not candidates:
-        raise SystemExit(f"{image}: no matching ART frame range [{start}, {start + frames})")
     if len(candidates) > 1:
         return None  # One sprite can serve different forward and reverse slots.
     z, sort = candidates.pop()
@@ -236,7 +278,37 @@ def slot_depth(body, art, image, start, frames, damaged):
     return 2 - z, round((sort - 256) * 15 / 256)
 
 
-def check_layer_depths(visuals, buildings, rules, art):
+def check_fixed_rate(section, effective, slots, body, art):
+    """Ordinary strips with Normalized=no keep a fixed number of ticks per frame."""
+    if int(effective.get("idle.frames", 1)) < 2 or "when.delivery" in effective:
+        return  # The transfer animation is synchronized to the depot's service clock.
+    for slot in slots:
+        clip = art[body[slot]]
+        rate = int(clip.get("rate", 0))
+        if rate <= 0 or clip.get("normalized", "no").lower() in ("yes", "true", "1"):
+            continue
+        delay = max(1, 900 // rate)
+        if (int(effective.get("idle.ticks", 1)) != delay
+                or "idle.ticksbyrate" in effective or "idle.cyclebyrate" in effective):
+            raise SystemExit(f"[{section}] ART [{body[slot]}] requires fixed Idle.Ticks={delay}")
+
+
+def check_animation_coverage(covered, rules, art):
+    missing = []
+    unavailable = []
+    for name, seen in sorted(covered.items()):
+        body = art[rules[name].get("image", name)]
+        for slot, animation in animation_slots(body):
+            if slot not in seen:
+                target = unavailable if (name, animation) in MISSING_SHEETS else missing
+                target.append(f"[{name}] {slot}={animation}")
+    if missing:
+        raise SystemExit("Unbound building animation slots:\n" + "\n".join(missing))
+    print(f"Bound ART slots: {sum(map(len, covered.values()))}. "
+          f"Unavailable retail sheets: {', '.join(unavailable) or 'none'}")
+
+
+def check_layer_depths(visuals, buildings, rules, art, covered):
     counts = {}
     layered = {}
     mismatches = []
@@ -253,7 +325,14 @@ def check_layer_depths(visuals, buildings, rules, art):
             obj = rules[name]
             body = art[obj.get("image", name)]
             # Door bodies and floors use their draw paths, not animation slots.
-            if preset in ("YRBayDoorStyle", "YRBayDamagedStyle"):
+            if preset == "YRBuildingBackplateStyle":
+                if (image_key(Path(effective["image"]).stem) != image_key(obj.get("image", name))
+                        or effective.get("order") != "Behind"
+                        or int(effective.get("idle.start", 0)) != int("when.healthatmost" in effective)):
+                    raise SystemExit(f"[{section}] expected the original backing sheet and damage band")
+                group = "backplate"
+                expected = (-1, 0, "Building", "yes")
+            elif preset in ("YRBayDoorStyle", "YRBayDamagedStyle"):
                 group = "door"
                 expected = (40 if layer.startswith("Layer_Roof") else 20, 0, "Building", "yes")
             elif preset == "YRBayFloorStyle" or layer == "Layer_Bib":
@@ -268,13 +347,24 @@ def check_layer_depths(visuals, buildings, rules, art):
                     raise SystemExit(f"[{section}] expected Anchor={anchor} from turret draw point")
                 group = "voxel"
                 expected = (-int(obj["turretanimzadjust"]), -13, "Mounted", "no")
-            elif preset in ("YRBuildUpStyle", "YRDeployStructureStyle", "YRDamagedBodyStyle",
-                            "YRPowerIconStyle", "YRRepairIconStyle"):
+            elif preset == "YRDamagedBodyStyle":
+                covered[name].update(body_animation_slots(obj.get("image", name), art, effective, True))
+                continue
+            elif preset in ("YRBuildUpStyle", "YRDeployStructureStyle", "YRPowerIconStyle", "YRRepairIconStyle"):
                 continue
             else:
                 group = "animation"
-                depth = slot_depth(body, art, effective["image"], int(effective.get("idle.start", 0)),
-                                   int(effective.get("idle.frames", 1)), "when.healthatmost" in effective)
+                health = ("when.healthatmost" in effective if
+                          {"when.healthatmost", "when.healthabove"} & effective.keys() else None)
+                slots = matching_slots(body, art, effective["image"], int(effective.get("idle.start", 0)),
+                                       int(effective.get("idle.frames", 1)), health)
+                if effective.get("when.publictimer"):
+                    reverse = effective.get("playback") == "ReverseThenHide"
+                    slots = {s for s in slots if (art[body[s]].get("reverse") == "yes") == reverse}
+                    if not slots:
+                        raise SystemExit(f"[{section}] wrong playback direction")
+                covered[name].update(slots)
+                depth = slot_depth(body, slots)
                 if depth is None:
                     # Multi-slot composites have a client-defined back/front pair.
                     # Validate both passes without claiming a unique ART ZAdjust.
@@ -288,7 +378,12 @@ def check_layer_depths(visuals, buildings, rules, art):
                         raise SystemExit(f"[{section}] inconsistent damage layer depth")
                     group = "composite"
                     depth = (bias, -15)
-                expected = (*depth, "Mounted", "no")
+                else:
+                    check_fixed_rate(section, effective, slots, body, art)
+                if effective.get("role") == "ReplaceBody":
+                    expected = (depth[0], 0, "Building", "yes")
+                else:
+                    expected = (*depth, "Mounted", "no")
             actual = (int(effective.get("depthbias", 0)), int(effective.get("ysortadjust", 0)),
                       effective.get("depthmode", "Building"), effective.get("depthwrite", "yes"))
             if actual != expected:
@@ -329,6 +424,7 @@ def check_building_offsets(rules, art, definitions):
     """Audit primary declarations. The client tests also verify expanded layer inheritance."""
     buildings = set(rules["BuildingTypes"].values())
     sources = pack_sources(PACK / "visuals.ini")
+    covered = {}
     checked = shifted = 0
     visuals = pack_sections(sources)
     for path, sections in sources.items():
@@ -342,6 +438,8 @@ def check_building_offsets(rules, art, definitions):
                 if name not in buildings:
                     continue
                 image = rules[name].get("image", name)
+                slots = covered.setdefault(name, set())
+                slots.update(body_animation_slots(image, art, fields, False))
                 expected = art[image].get("zshapepointmove", "0,0")
                 actual = fields.get("zshapepointmove", "0,0")
                 if tuple(map(int, actual.split(","))) != tuple(map(int, expected.split(","))):
@@ -352,7 +450,9 @@ def check_building_offsets(rules, art, definitions):
                     raise SystemExit(f"{path.name} [{section}] expected DepthBias={bias} from ART [{image}]")
                 checked += 1
                 shifted += expected != "0,0"
-    check_layer_depths(visuals, buildings, rules, art)
+    storage = pack_sections(pack_sources(PACK / "visuals/profiles/storage.ini"))
+    check_layer_depths(visuals | storage, buildings, rules, art, covered)
+    check_animation_coverage(covered, rules, art)
     check_brackets(visuals, definitions, buildings, rules, art)
     print(f"Matched building ZShapePointMove and NormalZAdjust: {checked} ({shifted} shifted)")
 
