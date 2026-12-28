@@ -14,7 +14,7 @@
 
 <a id="entity"></a>
 
-## Entity（109）
+## Entity（111）
 
 `Muzzle.FireFLH`、`Muzzle.WorldOffset`、`AlternateFLH0` 至 `AlternateFLH4` 和 `Container.SlingOffset` 均可用 [`Offset3(x,y,z)`](../../crates/engine-schema/src/rule_compiler/parse.rs)，每个分量限制在 −64 至 64 格。`Muzzle.WorldOffset` 只接受此形式。其余字段另支持[直接写三个整数](../../crates/engine-schema/src/rule_compiler/compile/cargo.rs)，单位为 leptons（256 为 1 格）。
 
@@ -88,11 +88,13 @@
 | `Entity.Assist.Interval` | u16 帧，可缺 | 协作节拍 | 不改变来源数量 |
 | `Entity.CargoSize` | u16，1–256，默认 1 | 乘员尺寸 | 座位有余但超过单件上限仍拒绝 |
 | `Entity.Container.Capacity` | u16，1–256，可缺 | 内部容量 | 外吊不占内载名额 |
+| `Entity.Container.MaxDepth` | u8，1–3，默认 2 | 嵌套层数 | 单件能入座，加入后超过祖先的深度限制仍拒绝 |
 | `Entity.Container.CountBySize` | bool，默认按尺寸 | 容量核算 | 改计人数仍检查单件上限 |
 | `Entity.Container.SizeLimit` | u16，1–256，须有容量 | 单件限制 | 总容量和单件上限独立 |
 | `Entity.Container.FireFromHost` | bool，否 | 射口启用 | 不授予宿主额外技能 |
 | `Entity.Container.AlternateFire` | bool，否 | 射口选择 | 同样乘员换射口取样 |
 | `Entity.Container.NestedFire` | bool，否 | 嵌套射口 | 吊起载具时检查车内射手 |
+| `Entity.Container.PlatformFire` | bool，否 | 平台开火 | 允许直接入座的载具开火，内层乘员要另验射口权限 |
 | `Entity.Container.FireBlockedBy` | StatusId，可缺 | 射口抑制 | 暂停开火不逐出成员 |
 | `Entity.Container.RangeBonus` | u8 格，0 | 射口射程 | 不改乘员独立基础射程 |
 | `Entity.Container.DamageMultiplier` | 定点倍率，6/5 | 射口火力 | 在载与离载分开核对 |
@@ -134,7 +136,7 @@
 
 <a id="ability"></a>
 
-## Ability（30）
+## Ability（32）
 
 | 原生字段 | 类型和缺省 | 消费语义 | 独立变化、拒绝条件或迁移 |
 | --- | --- | --- | --- |
@@ -145,6 +147,7 @@
 | `Ability.PublicActivation` | bool，默认 no | 首次实际提交向各观察方公开技能 ID | 必须允许主动请求。取消、目标和施法者信息不公开 |
 | `Ability.StartCondition` | ConditionOp 列表，空 | 启动门槛 | 前置不足时不可启动，即使目标有效 |
 | `Ability.SearchArea` | SearchAreaId，可缺 | 空间候选 | 扩大索敌范围不改费用时点 |
+| `Ability.RangeElevation` | Planar 或 Spatial，可缺 | 地对地射程 | 下射时按高差分级增加射程，对空武器不借用地面加成 |
 | `Ability.SelectCondition` | ConditionOp 列表，空 | 候选选择 | 只从可攻击对象中选缺血者 |
 | `Ability.TargetFilter` | FilterId，可缺 | 整次目标准入 | 与单步输入约束取交集 |
 | `Ability.AbandonWhen` | 单个条件，缺省无 | 未放行订单的撤单条件 | 条件为真按已付额退款一次。[仿真准入](../../crates/engine-sim/src/abilities/abilities/validation.rs)要求队列，且只能引用受理时可用的目标 |
@@ -153,6 +156,7 @@
 | `Ability.Cooldown` | i64 帧，缺省无 | 截止帧 | 末发冷却与连发间隔可不同 |
 | `Ability.CooldownKey` | AbilityId，随技能自身 | 同主体共享截止帧 | 切换挂载后原键仍计时，未声明冷却不能单设 |
 | `Ability.ChargeTime` | i64 帧，可缺 | 工时与蓄能 | 相同冷却的预热可不同 |
+| `Ability.ChargeCondition` | Condition，可缺 | 蓄力条件 | 起手时不满足则跳过这段蓄力，保留其余准入和冷却 |
 | `Ability.Sustain.Area` | SearchAreaId，可缺 | 首次提交后维持实体目标的范围 | 离开后断开，不扩大起手范围 |
 | `Ability.Sustain.Period` | 正 u32 帧，1 | 维持期间触发 OnSustain | 不重复结算起手费用 |
 | `Ability.Sustain.Key` | AbilityId，缺省本技能 | 持续关联共享键 | 引用同一根键，禁止嵌套指向另一个键 |
@@ -171,7 +175,7 @@
 
 <a id="locomotor"></a>
 
-## Locomotor（82）
+## Locomotor（83）
 
 | 原生字段 | 类型和缺省 | 消费语义 | 独立变化、拒绝条件或迁移 |
 | --- | --- | --- | --- |
@@ -180,7 +184,7 @@
 | `Locomotor.MinSpeedPerTick` | 定点格每帧，0 | 向量速度下界 | 不自动打开进场引导 |
 | `Locomotor.TurnSpeed` | 定点圈每帧，地面半圈、向量 0 | 角速度硬限 | 固定步幅与当前角差比例不同 |
 | `Locomotor.SteeringGain` | 定点比例，0 | 向量转向 | 仅向量，不能与角速度并写 |
-| `Locomotor.Surfaces` | SurfaceMask，向量 Air、其余 Ground | 可通行表面 | 允许通行不保证静态建筑可落位 |
+| `Locomotor.Surfaces` | SurfaceMask，向量 Air、其余 Ground | 可通行表面 | [接触面](../manual/03-movement-and-pathfinding.md#shore)允许通行不保证静态建筑可落位 |
 | `Locomotor.NavClearance` | 1–255 格，默认 1 | 最小净空 | 窄道可通单车但拒绝宽车 |
 | `Locomotor.SpeedByLand` | 九项定点倍率，均为 1 | 地类速度 | 同坡度上水陆可不同 |
 | `Locomotor.UphillSpeedFactor` | 定点倍率，1 | 上坡推进 | 不影响下坡 |
@@ -224,6 +228,7 @@
 | `Locomotor.FollowupOffsets` | 1–255 个 Vector3，可缺 | 第二发起的局部位置 | 不是给同轮每发重复相加的位置差 |
 | `Locomotor.LaunchPivot` | 定点格，0 | 车身转轴 | 仅车身转动时发射点随之改变 |
 | `Locomotor.MirrorBurst` | bool，否 | 交替偏移 | 同一连发偶数发才镜像 |
+| `Locomotor.InheritFirepower` | bool，是，仅 Ballistic | 发射者火力传递 | 独立火箭使用自身伤害，平台的火力倍率不叠加 |
 | `Locomotor.FlightTime` | u32 帧，缺省自动 | 定时弧线 | 仅弹道求解允许显式时间 |
 | `Locomotor.ArcTimeScale` | 定点倍率，1 | 自动弧线时间 | 显式飞行时间拒绝再调倍率 |
 | `Locomotor.LeadFactor` | 定点比例，0 | 单次预瞄 | 非零不与追踪并用 |
@@ -334,6 +339,6 @@
 
 ## 供电与演出
 
-- `Eff_SetTimerPaused(OwnerHouse,IronReady,true)` 挂起已有计时器。传 `false` 从剩余时长恢复，重复设置同值不重计。暂停中追加时长累加到余量，重置建立新的活动截止帧，取消清除整个键。见 [YRGridGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/grid.ini)。
-- [铁幕着色](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/grid.ini)按状态剩余帧选用 `Brightness.Start`、`Brightness.Loop`、`Brightness.End`，各曲线从第 0 帧起，支持 2–32 个节点，亮度 0–2。
-- [坠落碎片](../../crates/engine-client/scenarios/skirmish-pack/yr-core/fragments.ini)可声明 `MaxFallSpeed`，单位为 leptons/帧。视觉落地不结算第二次伤害。
+- `Eff_SetTimerPaused(OwnerHouse,Event_IronReady,true)` 挂起已有计时器。传 `false` 从剩余时长恢复，重复设置同值不重计。暂停中追加时长累加到余量，重置建立新的活动截止帧，取消清除整个键。见 [YRGridUnlock](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/infiltration.ini)。
+- [铁幕着色](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/superweapons.ini)按状态剩余帧选用 `Brightness.Start`、`Brightness.Loop`、`Brightness.End`，各曲线从第 0 帧起，支持 2–32 个节点，亮度 0–2。
+- [坠落碎片](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/fragments.ini)可声明 `MaxFallSpeed`，单位为 leptons/帧。视觉落地不结算第二次伤害。

@@ -56,7 +56,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         println!(
-            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR | -SPAWN] [--pack DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 10|12|15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
+            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR | -SPAWN] [--pack DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 10|12|15|20|30|60] [--mute] [--subframe-interpolation]"
         );
         return Ok(());
     }
@@ -71,7 +71,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut asset_dir = None;
     let mut pack_dir = None;
     let mut config_paths = ConfigPaths::default();
-    let mut right_click_orders = false;
     let mut subframe_interpolation = false;
     let mut audio_muted = false;
     let mut i = if is_spawn || bare_scenario {
@@ -138,8 +137,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                 args.get(i)
                     .ok_or_else(|| format!("{flag} requires a path"))?,
             ));
-        } else if args[i] == "--right-click-orders" {
-            right_click_orders = true;
         } else if args[i] == "--subframe-interpolation" {
             subframe_interpolation = true;
         } else if args[i] == "--mute" {
@@ -159,7 +156,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             tps = Some(rate);
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --pack DIR, --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps, --right-click-orders and --subframe-interpolation".into(),
+                "-SPAWN accepts --pack DIR, --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps and --subframe-interpolation".into(),
             );
         } else if args[i] == "--presets" {
             i += 1;
@@ -258,6 +255,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut selection_preferences = crate::sidebar::SelectionPreferences::default();
     let mut readouts = crate::ui_canvas::ReadoutPreferences::default();
     let mut spawn_colors = None;
+    let mut public_slots = None;
+    let mut local_name = None;
     let mut spawn_inputs = None;
     let (mut session, window_size, mut art) = if is_spawn {
         let (config, launch, map) = support::cncnet::read_spawn_inputs(Path::new("."))?;
@@ -271,6 +270,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         support::cncnet::report(&config, &session);
         tps = Some(tps.unwrap_or_else(|| spawn_rate(config.speed)));
         spawn_audio = Some(config.audio);
+        public_slots = Some(config.players.iter().map(|p| p.slot).collect());
+        local_name = config.local_name.clone();
         selection_preferences = config.selection;
         readouts = config.readouts;
         spawn_colors = Some(
@@ -326,7 +327,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         config_paths.apply_asset_csf(&mut files, &art.cameo_source()?)?;
     }
     let mut sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
-    let canvas_config = files.canvas(session.host.symbols())?;
+    let mut canvas_config = files.canvas(session.host.symbols())?;
+    canvas_config.display = viewport::load_preferences(canvas_config.display);
     canvas_config.validate_sidebar(session.host.rules(), sidebar.as_ref().map(|s| s.model()))?;
     files.validate_tools(&hotkeys, &canvas_config, sidebar.as_ref())?;
     let canvas_assets = if crate::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config) {
@@ -381,6 +383,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     crate::sidebar::bitmap::install_font(art.as_ref().map(|a| a.source()));
+    crate::sidebar_render::install_fonts(
+        &canvas.config.fonts,
+        config_paths.ui_layout.as_deref(),
+        sidebar.as_ref().and_then(|s| s.font_path()),
+    );
     let mut minimap = Some({
         let mut minimap = minimap::Minimap::new(session.host.terrain());
         minimap.set_rules(session.host.rules());
@@ -437,8 +444,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             }
             if let Some(plan) = session.retail_plan() {
                 config.validate_damage_stages(&plan.damage_stages(session.host.symbols())?)?;
+                config.require_map_bodies(session.host.symbols(), plan.object_templates());
             }
-            SceneVisuals::load(config, art.source(), bounds)?
+            files.load_visuals(config, art.source(), bounds, Some(&art.theater))?
         }
         (Some(_), None) => return Err("visual assets unavailable".into()),
         (None, _) => SceneVisuals::new(bounds),
@@ -472,13 +480,17 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     );
     lighting.update(&frame, visuals.config());
     lighting.relight(&mut terrain_geometry, terrain);
-    visuals.update_with_terrain(
-        &frame,
-        &frame.transient_fx.cues,
-        &visual_alpha,
-        Some(&terrain_index),
-        Some(&session.host),
-    )?;
+    visuals
+        .update_with_terrain(
+            &frame,
+            &frame.transient_fx.cues,
+            &visual_alpha,
+            Some(&terrain_index),
+            Some(&session.host),
+        )
+        .map_err(|issue| {
+            files.locate_asset_error(issue, art.as_ref().map(|a| a.theater.as_str()))
+        })?;
     visuals.observe_cloak(&frame, &session.host);
     let display_frame = frame.clone();
     let display_sprites = visuals.sprites.clone();
@@ -489,6 +501,15 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     } else {
         Default::default()
     };
+    let popups = popups::Popups::roster(
+        session.host.houses().len(),
+        scene
+            .as_ref()
+            .and_then(|s| s.retail())
+            .map(|r| r.neutral_house),
+        public_slots,
+        local_name,
+    );
     let reload = (!is_spawn).then(|| ScenarioReload {
         theater: art.as_ref().map(|art| art.theater.clone()),
         sources,
@@ -500,7 +521,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     });
     let camera_bounds = camera_bounds::PlayableView::from_map(session.host.map());
     let mut app = App {
+        popups,
         window_size,
+        display: Default::default(),
         session,
         canvas,
         canvas_cast: crate::window::canvas_cast::CanvasCast::default(),
@@ -536,10 +559,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         cursor_inside: false,
         focused: true,
         world_pressed: None,
-        pan: None,
-        right_pressed: None,
-        right_dragged: false,
-        right_click_orders,
         subframe_interpolation,
         hotkeys,
         formation_key: None,

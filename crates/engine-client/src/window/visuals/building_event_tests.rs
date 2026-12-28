@@ -279,6 +279,7 @@ fn blueprint_event_requires_a_single_valid_once_then_hide_trigger() {
     let compiled = compile_ini("rules", "[Entity:A]\n[Entity:B]\n").unwrap();
     for invalid in [
         VISUAL.replace("When.Event=BlueprintPlaced", "When.Event=EntityDestroyed"),
+        VISUAL.replace("When.Event=BlueprintPlaced", "When.Event=Notice(Unknown)"),
         VISUAL.replace(
             "When.Event=BlueprintPlaced",
             "When.Event=BlueprintPlaced\nWhen.Replaces=A",
@@ -313,7 +314,7 @@ pub(super) fn placed_building(
     let config = VisualConfig::compile("pack", &text, &compiled.rules, &compiled.symbols).unwrap();
     let yard = compiled.symbols.template(yard).unwrap();
     let building = compiled.symbols.template(name).unwrap();
-    let ability = compiled.symbols.ability("PlaceBuilding").unwrap();
+    let ability = compiled.symbols.ability("Ability_PlaceBuilding").unwrap();
     let cell = TerrainCell {
         height: 0,
         ramp: 0,
@@ -379,8 +380,8 @@ pub(super) fn placed_building(
 fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
     use engine_sim::{Command, ScopeTarget};
     for (name, yard, side, truck, counter, amount) in [
-        ("GAREFN", "GACNST", 0, "CMIN", "ChronoOre", 20),
-        ("NAREFN", "NACNST", 1, "HARV", "WarOre", 40),
+        ("GAREFN", "GACNST", 0, "CMIN", "Counter_ChronoOre", 20),
+        ("NAREFN", "NACNST", 1, "HARV", "Counter_WarOre", 40),
     ] {
         let (mut host, config, depot) = placed_building(name, yard, side);
         for _ in 0..80 {
@@ -393,6 +394,9 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
             .unwrap();
         let target = ScopeTarget::Entity(worker);
         let counter = host.symbols().counter(counter).unwrap();
+        let house = ScopeTarget::House(engine_sim::HouseId(0));
+        let credits = host.symbols().counter("Economy_Credits").unwrap();
+        let initial = host.sim().counter(house, credits).unwrap();
         host.step(&[Command::AddCounter {
             target,
             counter,
@@ -408,6 +412,18 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
             slots.index_deliveries(Some(&host), &frame, Some(&config));
             let age = host.sim().route_service_ticks(worker);
             let unloading = age.is_some_and(|t| t >= 10);
+            if let Some(t) = age {
+                let delivered = if t == 29 { amount } else { 0 };
+                assert_eq!(
+                    host.sim().counter(house, credits),
+                    Some(initial + 25 * delivered),
+                    "{truck} service {t}"
+                );
+                assert_eq!(
+                    host.sim().counter(target, counter),
+                    Some(amount - delivered)
+                );
+            }
             for id in [worker, depot] {
                 let actor = frame
                     .entities
@@ -428,9 +444,9 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
                     let pose = |name: &str| {
                         view.poses[layers.iter().position(|l| l.name == name).unwrap()]
                     };
-                    assert!(pose("Lights").is_some());
-                    assert_eq!(pose("Unload").is_some(), unloading);
-                    if let Some(VisualPose::Idle { elapsed_frames }) = pose("Unload") {
+                    assert!(pose("Layer_Lights").is_some());
+                    assert_eq!(pose("Layer_Unload").is_some(), unloading);
+                    if let Some(VisualPose::Idle { elapsed_frames }) = pose("Layer_Unload") {
                         elapsed.push(elapsed_frames);
                     }
                 }
@@ -440,8 +456,12 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
                 break;
             }
         }
-        // The last image remains visible through the settlement tick.
-        assert_eq!(elapsed, (0..19).chain([18]).collect::<Vec<_>>());
+        // The last of 20 distinct frames coincides with the settlement.
+        assert_eq!(elapsed, (0..20).collect::<Vec<_>>());
+        assert_eq!(
+            host.sim().counter(house, credits),
+            Some(initial + 25 * amount)
+        );
         assert_eq!(host.sim().counter(target, counter), Some(0));
     }
 }
@@ -476,7 +496,10 @@ fn skirmish_pack_blueprint_placement_starts_its_buildup() {
     );
 }
 
+mod grinder;
 mod handoff;
+mod service;
+mod timers;
 
 #[test]
 #[ignore = "requires the installed retail art and a GPU adapter"]
@@ -502,9 +525,9 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
         size: [160.; 2],
     };
     for (building, yard, side, train, product) in [
-        ("GAPILE", "GACNST", 0, "TrainGI", "GI"),
-        ("NAHAND", "NACNST", 5, "TrainE2", "E2"),
-        ("YABRCK", "YACNST", 9, "TrainINIT", "INIT"),
+        ("GAPILE", "GACNST", 0, "E1_Train", "E1"),
+        ("NAHAND", "NACNST", 5, "E2_Train", "E2"),
+        ("YABRCK", "YACNST", 9, "INIT_Train", "INIT"),
     ] {
         let (mut host, config, factory) = placed_building(building, yard, side);
         let mut visuals = super::SceneVisuals::load(config, &source, host.map().bounds()).unwrap();
@@ -514,7 +537,7 @@ fn retail_barracks_exits_preserve_infantry_visibility() {
             counter: host.symbols().counter(name).unwrap(),
             delta: 10000,
         };
-        host.step(&[credit("Money"), credit("PowerSupply")])
+        host.step(&[credit("Economy_Credits"), credit("Power_Supply")])
             .unwrap();
         host.step(&[Command::RequestAbility {
             house,

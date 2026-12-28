@@ -11,7 +11,7 @@ fn retail_visible_ship_plays_one_status_attachment_until_released() {
         "xmp03t4.map",
         "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
         |_| {},
     );
@@ -37,7 +37,7 @@ fn retail_visible_ship_plays_one_status_attachment_until_released() {
         .animations
         .clips
         .iter()
-        .position(|c| c.name == "VesselHold")
+        .position(|c| c.name == "Anim_VesselHold")
         .unwrap();
     let binding = config
         .animations
@@ -128,7 +128,7 @@ fn retail_visible_ship_plays_one_status_attachment_until_released() {
         if tick == 76 {
             assert!(w.host.sim().health(vessel).unwrap().0 < hp);
             let rescuer = spawn_at(&mut w, "DLPH", PLAYER, offset(-2));
-            let ability = w.host.symbols().ability("FreeShip").unwrap();
+            let ability = w.host.symbols().ability("Ability_FreeShip").unwrap();
             w.host
                 .step(&[Command::RequestAbility {
                     house: PLAYER,

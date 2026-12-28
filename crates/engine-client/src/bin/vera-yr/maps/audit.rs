@@ -10,13 +10,29 @@ use engine_map::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scenery {
+    Rock,
+    Rubble,
+}
+
+#[derive(Default)]
 pub(super) struct Registry {
     terrain: BTreeSet<String>,
     images: BTreeMap<String, String>,
     overlays: Vec<String>,
-    scenery: BTreeSet<String>,
+    scenery: BTreeMap<String, Scenery>,
 }
 impl Registry {
+    pub(super) fn ground_rock(&self, id: u8, name: &str) -> bool {
+        self.overlays
+            .get(usize::from(id))
+            .is_some_and(|registered| {
+                name.eq_ignore_ascii_case(registered)
+                    && self.scenery.get(registered) == Some(&Scenery::Rock)
+            })
+    }
+
     pub(super) fn load(source: &impl ArchiveSource) -> Result<Self> {
         let ini = source
             .read("rulesmd.ini", 16 * 1024 * 1024)?
@@ -24,7 +40,7 @@ impl Registry {
         let mut terrain = BTreeSet::new();
         let mut images = BTreeMap::new();
         let mut overlays = Vec::new();
-        let mut scenery = BTreeSet::new();
+        let mut scenery = BTreeMap::new();
         let mut section = String::new();
         for row in engine_schema::ini_text::lines(&String::from_utf8_lossy(&ini)) {
             if let Some(s) = row.section() {
@@ -47,7 +63,11 @@ impl Registry {
                         "isarock" | "isrubble"
                     ) && matches!(name.as_str(), "YES" | "TRUE" | "1") =>
                     {
-                        scenery.insert(section.clone());
+                        if key.trim().eq_ignore_ascii_case("IsARock") {
+                            scenery.insert(section.clone(), Scenery::Rock);
+                        } else {
+                            scenery.entry(section.clone()).or_insert(Scenery::Rubble);
+                        }
                     }
                     _ if key.trim().eq_ignore_ascii_case("Image") => {
                         images.insert(section.clone(), name);
@@ -439,7 +459,7 @@ pub(super) fn report(
             } else if item.is_some()
                 && !entity
                 && !resource
-                && !registry.scenery.contains(&name.to_ascii_uppercase())
+                && !registry.scenery.contains_key(&name.to_ascii_uppercase())
             {
                 warn(receipt, "unbound overlays retain map projection");
             }

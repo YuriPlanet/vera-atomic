@@ -26,7 +26,8 @@ pub enum CursorKind {
 impl CursorKind {
     pub(super) fn for_tactical(action: crate::sidebar::TacticalAbility) -> Self {
         match action {
-            crate::sidebar::TacticalAbility::Deploy => Self::Deploy,
+            crate::sidebar::TacticalAbility::Deploy
+            | crate::sidebar::TacticalAbility::ClickSelf => Self::Deploy,
             crate::sidebar::TacticalAbility::PickSelf(_) => Self::Tool,
         }
     }
@@ -34,8 +35,9 @@ impl CursorKind {
 
 #[derive(Default)]
 pub struct ControlFeedback {
+    pub(in crate::window) pointer: Option<super::dispatch::Pointer>,
+    pub(in crate::window) zoom: Option<super::camera::Zoom>,
     pub(in crate::window) comms: super::comms::Feedback,
-    pub(super) last_click: Option<(Handle, Instant)>,
     pub(super) navigation: super::navigation::Navigation,
     pub(in crate::window) type_key: super::selection::groups::TypeKey,
     pub flash: Option<([f32; 2], CursorKind, Instant)>,
@@ -48,14 +50,6 @@ pub struct ControlFeedback {
 }
 
 impl ControlFeedback {
-    pub(super) fn double_click(&mut self, entity: Handle, now: Instant) -> bool {
-        let double = self.last_click.is_some_and(|(previous, at)| {
-            previous == entity && now.saturating_duration_since(at) <= Duration::from_millis(400)
-        });
-        self.last_click = if double { None } else { Some((entity, now)) };
-        double
-    }
-
     pub(crate) fn flash(&mut self, point: [f32; 2], kind: CursorKind) {
         self.flash = Some((point, kind, Instant::now()));
     }
@@ -113,6 +107,16 @@ impl super::super::App {
             .context_cast(LOCAL_HOUSE, caster, target)?;
         Some((caster, ability))
     }
+    pub(super) fn self_click_role(&self, entity: EntityId) -> crate::sidebar::TacticalAbility {
+        use crate::sidebar::TacticalAbility;
+        if self.sidebar.as_ref().is_some_and(|sidebar| {
+            sidebar.mounts_tactical_ability(&self.session.host, entity, TacticalAbility::ClickSelf)
+        }) {
+            TacticalAbility::ClickSelf
+        } else {
+            TacticalAbility::Deploy
+        }
+    }
     pub(crate) fn context_cursor(&self, camera: &Camera, picked: Option<EntityId>) -> CursorKind {
         if self.controls.type_key.active()
             && self.target_mode.is_none()
@@ -165,18 +169,13 @@ impl super::super::App {
             }
             return CursorKind::for_tactical(role);
         }
-        let mode =
-            self.target_mode
-                .or_else(|| match click_chord(self.control, self.shift, self.alt) {
-                    Some(Chord::Order(mode)) => Some(mode),
-                    _ => None,
-                });
+        let mode = self.target_mode.or_else(|| match self.pointer_chord() {
+            Some(Chord::Order(mode)) => Some(mode),
+            _ => None,
+        });
         if self.selected.is_empty() && mode != Some(TargetMode::Beacon) {
             return if mode.is_some()
-                || matches!(
-                    click_chord(self.control, self.shift, self.alt),
-                    Some(Chord::ForceMove)
-                )
+                || matches!(self.pointer_chord(), Some(Chord::ForceMove))
                 || self.patrol.is_some()
             {
                 CursorKind::Blocked
@@ -219,10 +218,7 @@ impl super::super::App {
                 TargetMode::Beacon => CursorKind::Skill,
             };
         }
-        if matches!(
-            click_chord(self.control, self.shift, self.alt),
-            Some(Chord::ForceMove)
-        ) {
+        if matches!(self.pointer_chord(), Some(Chord::ForceMove)) {
             return if self.pick_movement_target(camera, summary).is_some() {
                 CursorKind::Move
             } else {
@@ -242,11 +238,14 @@ impl super::super::App {
             && let Some(entity) = EntityId::from_wire(handle.0)
             && let Some(sidebar) = &self.sidebar
         {
-            if sidebar.can_tactical_ability(&self.session.host, entity, TacticalAbility::Deploy) {
+            let role = self.self_click_role(entity);
+            if sidebar.can_tactical_ability(&self.session.host, entity, role) {
                 return CursorKind::Deploy;
             }
-            if sidebar.mounts_tactical_ability(&self.session.host, entity, TacticalAbility::Deploy)
-            {
+            if role == TacticalAbility::ClickSelf {
+                return CursorKind::Select;
+            }
+            if sidebar.mounts_tactical_ability(&self.session.host, entity, role) {
                 return CursorKind::NoDeploy;
             }
         }

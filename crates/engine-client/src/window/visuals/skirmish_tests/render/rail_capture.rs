@@ -31,7 +31,7 @@ fn deploy(host: &mut SessionHost, template: &str, at: CellCoord) {
         .request(
             host,
             entity,
-            host.symbols().ability("PlaceBuilding").unwrap(),
+            host.symbols().ability("Ability_PlaceBuilding").unwrap(),
         )
         .unwrap();
     let receipt = host
@@ -57,7 +57,7 @@ fn grant(host: &mut SessionHost, mcv_start: CellCoord) {
     };
     host.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
-        counter: host.symbols().counter("PowerSupply").unwrap(),
+        counter: host.symbols().counter("Power_Supply").unwrap(),
         delta: 1800,
     }])
     .unwrap();
@@ -91,7 +91,7 @@ fn retail_support_rail_real_capture() {
     let selected = BTreeSet::new();
     camera.center[0] += 88.;
     let (terrain, mut visuals, display_sprites) =
-        super::canvas_world::scene(host, &frame, &art, &index, &visual_ini);
+        super::canvas_world::scene(host, &frame, &art, &index, &visual_ini, &[]);
     // Isolate the cursor preview from the placed structure in the real match.
     // Only this projection is marked pending. The captured frame is unmodified.
     {
@@ -151,6 +151,7 @@ fn retail_support_rail_real_capture() {
     let style = visuals.config().unwrap().fog_visual();
     let fog = geometry::FogRender {
         view: fog_view.clone(),
+        smooth_edges: style.smooth_edges,
         shroud_color: style.shroud_color,
         fog_opacity: style.fog_opacity,
         shroud_mask: visuals.shroud_mask().cloned(),
@@ -177,7 +178,7 @@ fn retail_support_rail_real_capture() {
                 minimap: Some(&mut minimap),
                 visuals: Some(&visuals),
                 cursor,
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: actual_side,
                 target: None,
                 tactical: None,
@@ -191,7 +192,7 @@ fn retail_support_rail_real_capture() {
             .config
             .nodes
             .iter()
-            .find(|node| node.name == "SupportRail")
+            .find(|node| node.name == "Widget_SupportRail")
             .unwrap();
         let visuals_grid = sidebar
             .canvas_grid_visuals(rail.id, frame.frame, &selected)
@@ -222,6 +223,7 @@ fn retail_support_rail_real_capture() {
         }
         let config = visuals.config().unwrap();
         let mut feedback = crate::window::controls::tactical::Hud {
+            producer: None,
             health_numbers: false,
             style: config.tactical.as_ref().unwrap(),
             frame: &frame,
@@ -230,7 +232,7 @@ fn retail_support_rail_real_capture() {
             clip: state.layout.as_ref().unwrap().tactical,
             draws: Vec::new(),
         };
-        feedback.append_clocks(host.sim(), config);
+        feedback.append_clocks(host.sim(), config, 1.);
         // Two public timers. The three other support actions stay private.
         let labels = feedback
             .draws

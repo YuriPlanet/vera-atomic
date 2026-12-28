@@ -56,7 +56,7 @@ pub(super) fn check(
         zoom: 1.,
         size: [320., 256.],
     };
-    let render = |s: &sprite::SpriteScene| draw(&packet, s, index, terrain, &camera);
+    let render = |s: &sprite::SpriteScene| draw(&packet, s, index, terrain, &camera, false);
     let mut alone = scene.clone();
     alone.instances.retain(|s| s.entity == deck.handle);
     let empty = render(&alone);
@@ -148,8 +148,9 @@ fn draw(
     index: &TerrainIndex,
     terrain: &StaticGeometry,
     camera: &Camera,
+    fxaa: bool,
 ) -> Vec<u8> {
-    let g = geometry::build_with_sprites(
+    let mut g = geometry::build_with_sprites(
         camera,
         index,
         terrain,
@@ -158,6 +159,7 @@ fn draw(
         None,
         &[],
     );
+    g.vxl_fxaa = fxaa;
     pollster::block_on(crate::gpu::render_offscreen(camera, terrain, &g)).unwrap()
 }
 
@@ -168,7 +170,11 @@ fn check_coverage(
     terrain: &StaticGeometry,
     camera: &Camera,
 ) {
-    let combined = draw(packet, scene, index, terrain, camera);
+    // Source-texel equality is a pre-resolve invariant. Independently verify
+    // which visible aircraft fragments the optional resolve can change.
+    let combined = draw(packet, scene, index, terrain, camera, false);
+    let filtered = draw(packet, scene, index, terrain, camera, true);
+    let mut owned = vec![false; combined.len() / 4];
     // Preserve aircraft-to-aircraft occlusion and terrain. A roof receiver
     // cannot exist without its host. Keep shadows on the tested scene only:
     // the reference must match the original hull pixels including wing tips.
@@ -176,7 +182,7 @@ fn check_coverage(
     planes
         .instances
         .retain(|s| s.entity != packet.entities[0].handle && !s.frame.darken());
-    let reference = draw(packet, &planes, index, terrain, camera);
+    let reference = draw(packet, &planes, index, terrain, camera, false);
     let mut coverage = Vec::new();
     for e in &packet.entities[1..] {
         let item = scene
@@ -222,6 +228,7 @@ fn check_coverage(
                 && sprite::pick(camera, index, scene, point) == Some(e.handle)
             {
                 visible += 1;
+                owned[j / 4] = true;
             }
         }
         coverage.push(visible);
@@ -235,6 +242,26 @@ fn check_coverage(
             e.handle
         );
     }
+    let mut changed = 0;
+    for (i, (a, b)) in combined
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(filtered.as_chunks::<4>().0)
+        .enumerate()
+    {
+        if a != b {
+            assert!(
+                owned[i],
+                "FXAA altered a non-aircraft pixel at ({},{})",
+                i % 320,
+                i / 320
+            );
+            changed += 1;
+        }
+    }
+    assert!(changed > 0, "the aircraft exercised no VXL edge filtering");
+    eprintln!("pad VXL resolve changed {changed} visible aircraft pixels");
     // Pads 0 and 2 carry the same model and heading on both decks.
     assert!(
         coverage[0] * 10 >= coverage[2] * 9,

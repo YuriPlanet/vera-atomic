@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Local presentation-only key bindings; never part of simulation or recordings.
+mod binding;
+use super::groups::GroupAction;
 use crate::ini;
 use crate::sidebar::{TacticalAbility, ToolName};
+pub(crate) use binding::{Binding, Mods, ReservedKey, Trigger};
 use std::io;
+#[cfg(test)]
 use winit::keyboard::{Key, KeyCode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,11 +39,67 @@ pub(crate) enum Action {
     Health,
     Follow,
     AttackMove,
+    SelectOrder,
+    Cancel,
+    Scroll,
+    ZoomIn,
+    ZoomOut,
+    PanLeft,
+    PanRight,
+    PanDown,
+    PanUp,
+    ForceAttack,
+    ForceMove,
+    AttackMoveTarget,
+    GuardTarget,
+    Group(usize, GroupAction),
+    Diplomacy,
+    EditKeys,
+    View(usize),
+    SetView(usize),
+    Slower,
+    Faster,
+    TogglePause,
+    ToggleFxMute,
+    ToggleEvaMute,
+    Confirm,
+    ConfirmSecondary,
+    Chat,
+    BeaconNote,
+    DeleteBeacon,
 }
 
 impl Action {
-    fn optional(self) -> bool {
-        matches!(self, Self::Rail(_) | Self::Beacon | Self::Select(_))
+    pub(crate) fn chord(self) -> Option<super::Chord> {
+        use super::{Chord, TargetMode};
+        Some(match self {
+            Self::ForceAttack => Chord::Order(TargetMode::ForceAttack),
+            Self::ForceMove => Chord::ForceMove,
+            Self::AttackMoveTarget => Chord::Order(TargetMode::AttackMove),
+            Self::GuardTarget => Chord::Order(TargetMode::Guard),
+            _ => return None,
+        })
+    }
+    pub(crate) fn key(self) -> WindowKey {
+        match self {
+            Self::Group(i, GroupAction::Recall) => WindowKey::Group(i),
+            Self::PanLeft => WindowKey::Left,
+            Self::PanRight => WindowKey::Right,
+            Self::PanDown => WindowKey::Down,
+            Self::PanUp => WindowKey::Up,
+            _ => WindowKey::Action(self),
+        }
+    }
+    fn conflicts_with(self, other: Self) -> bool {
+        if self == Self::Scroll || other == Self::Scroll {
+            let tap = if self == Self::Scroll { other } else { self };
+            return tap.chord().is_some()
+                || matches!(
+                    tap,
+                    Self::SelectOrder | Self::FormationLine | Self::SelectType | Self::Scroll
+                );
+        }
+        true
     }
     /// Persistent pointer tools share the same binding for keys and canvas buttons.
     pub(crate) fn tool(self) -> Option<TacticalAbility> {
@@ -66,48 +126,70 @@ fn optional_action(name: &str) -> Option<Action> {
     (1..=10).contains(&n).then(|| Action::Rail(Some(n - 1)))
 }
 
-fn pad_digit(code: KeyCode) -> Option<char> {
-    use KeyCode::*;
-    let codes = [
-        Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9,
-    ];
-    codes
-        .iter()
-        .position(|c| *c == code)
-        .map(|i| char::from(b'0' + i as u8))
+pub(crate) fn shortcut(key: Binding) -> String {
+    key.to_string()
 }
 
-pub(crate) fn shortcut(key: char) -> String {
-    match key {
-        ' ' => "Space".into(),
-        '0'..='9' => format!("Num{key}"),
-        _ => key.to_string(),
-    }
-}
-
-const ACTIONS: [(Action, &str, char); 22] = [
-    (Action::Stop, "Stop", 'S'),
-    (Action::Scatter, "Scatter", 'X'),
-    (Action::Cheer, "Cheer", 'C'),
-    (Action::Guard, "Guard", 'G'),
-    (Action::Deploy, "Deploy", 'D'),
-    (Action::Route, "Route", 'Z'),
-    (Action::Structure, "Structure", 'Q'),
-    (Action::Defense, "Defense", 'W'),
-    (Action::Infantry, "Infantry", 'E'),
-    (Action::Unit, "Unit", 'R'),
-    (Action::SelectType, "SelectType", 'T'),
-    (Action::Home, "Home", 'H'),
-    (Action::Event, "Event", ' '),
-    (Action::FormationLine, "FormationLine", 'F'),
-    (Action::FormationLock, "FormationLock", 'O'),
-    (Action::NextUnit, "NextUnit", 'M'),
-    (Action::PreviousUnit, "PreviousUnit", 'N'),
-    (Action::Combat, "Combat", 'P'),
-    (Action::Rank, "Rank", 'Y'),
-    (Action::Health, "Health", 'U'),
-    (Action::Follow, "Follow", 'V'),
-    (Action::AttackMove, "AttackMove", 'A'),
+const ACTIONS: &[(Action, &str, &str)] = &[
+    (Action::Stop, "Stop", "S"),
+    (Action::Scatter, "Scatter", "X"),
+    (Action::Cheer, "Cheer", "C"),
+    (Action::Guard, "Guard", "G"),
+    (Action::Deploy, "Deploy", "D"),
+    (Action::Route, "Route", "Z"),
+    (Action::Structure, "Structure", "Q"),
+    (Action::Defense, "Defense", "W"),
+    (Action::Infantry, "Infantry", "E"),
+    (Action::Unit, "Unit", "R"),
+    (Action::SelectType, "SelectType", "T"),
+    (Action::Home, "Home", "H"),
+    (Action::Event, "Event", "Space"),
+    (Action::FormationLine, "FormationLine", "F"),
+    (Action::FormationLock, "FormationLock", "O"),
+    (Action::NextUnit, "NextUnit", "M"),
+    (Action::PreviousUnit, "PreviousUnit", "N"),
+    (Action::Combat, "Combat", "P"),
+    (Action::Rank, "Rank", "Y"),
+    (Action::Health, "Health", "U"),
+    (Action::Follow, "Follow", "V"),
+    (Action::AttackMove, "AttackMove", "A"),
+    (Action::SelectOrder, "SelectOrder", "MouseLeft"),
+    (Action::Cancel, "Cancel", "MouseRight"),
+    (Action::Scroll, "Scroll", "MouseRight"),
+    (Action::ZoomIn, "ZoomIn", "WheelUp"),
+    (Action::ZoomOut, "ZoomOut", "WheelDown"),
+    (Action::ForceAttack, "ForceAttack", "Ctrl+MouseLeft"),
+    (Action::ForceMove, "ForceMove", "Alt+MouseLeft"),
+    (
+        Action::AttackMoveTarget,
+        "AttackMoveTarget",
+        "Ctrl+Shift+MouseLeft",
+    ),
+    (Action::GuardTarget, "GuardTarget", "Ctrl+Alt+MouseLeft"),
+    (Action::PanLeft, "PanLeft", "ArrowLeft"),
+    (Action::PanRight, "PanRight", "ArrowRight"),
+    (Action::PanUp, "PanUp", "ArrowUp"),
+    (Action::PanDown, "PanDown", "ArrowDown"),
+    (Action::Diplomacy, "Diplomacy", "Tab"),
+    (Action::EditKeys, "EditKeys", "Ctrl+K"),
+    (Action::View(0), "View1", "F1"),
+    (Action::View(1), "View2", "F2"),
+    (Action::View(2), "View3", "F3"),
+    (Action::View(3), "View4", "F4"),
+    (Action::SetView(0), "SetView1", "Ctrl+F1"),
+    (Action::SetView(1), "SetView2", "Ctrl+F2"),
+    (Action::SetView(2), "SetView3", "Ctrl+F3"),
+    (Action::SetView(3), "SetView4", "Ctrl+F4"),
+    (Action::Slower, "Slower", "F6"),
+    (Action::Faster, "Faster", "F7"),
+    (Action::TogglePause, "TogglePause", "Pause"),
+    (Action::ToggleFxMute, "ToggleFxMute", "Unbound"),
+    (Action::ToggleEvaMute, "ToggleEvaMute", "Unbound"),
+    (Action::Confirm, "Confirm", "Enter"),
+    (Action::ConfirmSecondary, "ConfirmSecondary", "NumpadEnter"),
+    (Action::Chat, "Chat", "Backslash"),
+    (Action::BeaconNote, "BeaconNote", "Backspace"),
+    (Action::DeleteBeacon, "DeleteBeacon", "Delete"),
 ];
 
 /// Resolve a presentation command; held-only bindings are not click actions.
@@ -119,7 +201,33 @@ pub(crate) fn action_named(name: &str) -> Option<Action> {
         return ToolName::new(name).map(Action::Tool);
     }
     ACTIONS.iter().find_map(|(action, key, _)| {
-        (*action != Action::FormationLine && key.eq_ignore_ascii_case(name)).then_some(*action)
+        (matches!(
+            action,
+            Action::Stop
+                | Action::Scatter
+                | Action::Cheer
+                | Action::Guard
+                | Action::Deploy
+                | Action::Route
+                | Action::Structure
+                | Action::Defense
+                | Action::Infantry
+                | Action::Unit
+                | Action::SelectType
+                | Action::Home
+                | Action::Event
+                | Action::FormationLock
+                | Action::NextUnit
+                | Action::PreviousUnit
+                | Action::Combat
+                | Action::Rank
+                | Action::Health
+                | Action::Follow
+                | Action::AttackMove
+                | Action::View(_)
+                | Action::SetView(_)
+        ) && key.eq_ignore_ascii_case(name))
+        .then_some(*action)
     })
 }
 
@@ -128,7 +236,6 @@ pub(crate) enum WindowKey {
     Action(Action),
     Group(usize),
     Escape,
-    Enter,
     Up,
     Down,
     Left,
@@ -156,28 +263,102 @@ pub(crate) fn command_named(name: &str) -> Option<WindowKey> {
 
 #[path = "hotkeys_editor.rs"]
 mod editor;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CameraSettings {
+    pub smooth_zoom: bool,
+    pub zoom_speed: u16,
+    pub scroll_speed: u16,
+}
+
+impl Default for CameraSettings {
+    fn default() -> Self {
+        Self {
+            smooth_zoom: true,
+            zoom_speed: 100,
+            scroll_speed: 100,
+        }
+    }
+}
+
+impl CameraSettings {
+    fn set(&mut self, key: &str, value: &str) -> Option<()> {
+        let speed = || value.parse::<u16>().ok().filter(|v| (10..=400).contains(v));
+        match key {
+            "smoothzoom" => {
+                self.smooth_zoom = match value.to_ascii_lowercase().as_str() {
+                    "true" | "yes" | "1" => true,
+                    "false" | "no" | "0" => false,
+                    _ => return None,
+                }
+            }
+            "zoomspeed" => self.zoom_speed = speed()?,
+            "scrollspeed" => self.scroll_speed = speed()?,
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
 pub struct Hotkeys {
     actions: Vec<(Action, String)>,
-    defaults: Option<Vec<Option<char>>>,
+    defaults: Option<Vec<Option<Binding>>>,
     editor: Option<editor::Draft>,
-    bindings: Vec<Option<char>>,
-    edge_scroll: bool,
+    bindings: Vec<Option<Binding>>,
+    explicit: Vec<bool>,
+    pub(crate) camera: CameraSettings,
+    camera_keys: std::collections::BTreeSet<String>,
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
+        let mut actions = Vec::new();
+        let mut bindings = Vec::new();
+        let mut bind = |action, name: &str, value: &str| {
+            actions.push((action, name.to_owned()));
+            bindings.push(
+                (value != "Unbound").then(|| Binding::parse(value).expect("valid default binding")),
+            );
+        };
+        for &(action, name, value) in ACTIONS {
+            bind(action, name, value);
+        }
+        for (i, digit) in (1..=9).chain([0]).enumerate() {
+            for (action, prefix, modifier) in [
+                (GroupAction::Recall, "", ""),
+                (GroupAction::Assign, "Assign", "Ctrl+"),
+                (GroupAction::Add, "Add", "Shift+"),
+                (GroupAction::Center, "Center", "Alt+"),
+            ] {
+                bind(
+                    Action::Group(i, action),
+                    &format!("{prefix}Group{digit}"),
+                    &format!("{modifier}Digit{digit}"),
+                );
+            }
+        }
         Self {
+            explicit: vec![false; actions.len()],
             defaults: None,
             editor: None,
-            actions: ACTIONS.iter().map(|&(a, s, _)| (a, s.to_owned())).collect(),
-            bindings: ACTIONS.iter().map(|&(_, _, key)| Some(key)).collect(),
-            edge_scroll: false,
+            actions,
+            bindings,
+            camera: Default::default(),
+            camera_keys: Default::default(),
         }
     }
 }
 
 impl Hotkeys {
     pub(crate) const MAX_BYTES: usize = 65_536;
+
+    fn conflict(&self, keys: &[Option<Binding>], index: usize, binding: Binding) -> Option<usize> {
+        keys.iter().enumerate().find_map(|(i, key)| {
+            (i != index
+                && *key == Some(binding)
+                && self.actions[index].0.conflicts_with(self.actions[i].0))
+            .then_some(i)
+        })
+    }
 
     pub(crate) fn parse(source: &str, text: &str) -> io::Result<Self> {
         let invalid = |line, message: &str| {
@@ -187,42 +368,65 @@ impl Hotkeys {
             return Err(invalid(0, "hotkeys INI exceeds 65536 bytes"));
         }
         let mut result = Self::default();
-        let mut binding_lines = vec![0; ACTIONS.len()];
-        let mut section_line = 0;
-        let mut edge_line = 0;
+        let mut lines = vec![0; result.actions.len()];
+        let (mut hotkeys, mut camera, mut in_camera) = (false, false, false);
         for line in ini::lines(text) {
             if line.content.starts_with('[') {
-                if section_line != 0
-                    || line
-                        .section()
-                        .is_none_or(|s| !s.trim().eq_ignore_ascii_case("Hotkeys"))
-                {
-                    return Err(invalid(line.number, "expected one [Hotkeys] section"));
+                match line.section().map(str::trim) {
+                    Some(s) if !hotkeys && s.eq_ignore_ascii_case("Hotkeys") => {
+                        hotkeys = true;
+                        in_camera = false;
+                    }
+                    Some(s) if !camera && s.eq_ignore_ascii_case("Camera") => {
+                        camera = true;
+                        in_camera = true;
+                    }
+                    _ => {
+                        return Err(invalid(
+                            line.number,
+                            "expected one [Hotkeys] and optional [Camera]",
+                        ));
+                    }
                 }
-                section_line = line.number;
                 continue;
             }
-            if section_line == 0 {
+            if !hotkeys && !camera {
                 return Err(invalid(line.number, "field outside section"));
             }
             let (name, value) = line
                 .pair()
-                .ok_or_else(|| invalid(line.number, "expected Action=Letter"))?;
-            if name.trim().eq_ignore_ascii_case("EdgeScroll") {
-                if edge_line != 0 {
-                    return Err(invalid(line.number, "duplicate EdgeScroll"));
+                .ok_or_else(|| invalid(line.number, "expected name=value"))?;
+            let (name, value) = (name.trim(), value.trim());
+            if in_camera {
+                let key = name.to_ascii_lowercase();
+                if !result.camera_keys.insert(key.clone())
+                    || result.camera.set(&key, value).is_none()
+                {
+                    return Err(io::Error::other(ini::diagnostic(
+                        source,
+                        "Camera",
+                        line.number,
+                        format!(
+                            "invalid or duplicate {name} (SmoothZoom is boolean, speeds are 10..400)"
+                        ),
+                    )));
                 }
-                edge_line = line.number;
-                result.edge_scroll = match value.trim().to_ascii_lowercase().as_str() {
-                    "true" | "yes" | "1" => true,
-                    "false" | "no" | "0" => false,
-                    _ => return Err(invalid(line.number, "EdgeScroll must be true or false")),
-                };
                 continue;
             }
-            let name = name.trim();
-            let optional = optional_action(name);
-            let index = if let Some(action) = optional {
+            let index = if let Some(i) = result
+                .actions
+                .iter()
+                .position(|(_, n)| n.eq_ignore_ascii_case(name))
+            {
+                i
+            } else {
+                let action = optional_action(name)
+                    .or_else(|| {
+                        name.strip_prefix("Tool.")
+                            .and_then(ToolName::new)
+                            .map(Action::Tool)
+                    })
+                    .ok_or_else(|| invalid(line.number, &format!("unknown action {name}")))?;
                 if matches!(action, Action::Select(_))
                     && result.selectors().count() >= crate::sidebar::MAX_SELECTORS
                 {
@@ -233,71 +437,36 @@ impl Hotkeys {
                 }
                 result.actions.push((action, name.to_owned()));
                 result.bindings.push(None);
-                binding_lines.push(0);
-                if value.trim().eq_ignore_ascii_case("Unbound") {
-                    continue;
-                }
-                result.bindings.len() - 1
-            } else if let Some(raw) = name.strip_prefix("Tool.") {
-                let key =
-                    ToolName::new(raw).ok_or_else(|| invalid(line.number, "invalid tool name"))?;
-                if result.actions.iter().any(|(a, _)| *a == Action::Tool(key)) {
-                    return Err(invalid(line.number, &format!("duplicate action {name}")));
-                }
-                if result.actions.iter().filter(|(a, _)| !a.optional()).count()
-                    > (b'A'..=b'Z').len()
-                {
-                    return Err(invalid(line.number, "no more available hotkeys"));
-                }
-                result.actions.push((Action::Tool(key), name.to_owned()));
-                result.bindings.push(None);
-                binding_lines.push(0);
-                result.bindings.len() - 1
-            } else {
-                ACTIONS
-                    .iter()
-                    .position(|(_, action, _)| action.eq_ignore_ascii_case(name))
-                    .ok_or_else(|| invalid(line.number, &format!("unknown action {name}")))?
+                result.explicit.push(false);
+                lines.push(0);
+                result.actions.len() - 1
             };
-            if binding_lines[index] != 0 {
-                return Err(invalid(
-                    line.number,
-                    &format!("duplicate action {}", name.trim()),
-                ));
+            if result.explicit[index] {
+                return Err(invalid(line.number, &format!("duplicate action {name}")));
             }
-            let value = value.trim().as_bytes();
-            let key = if optional.is_some()
-                && value.len() == 4
-                && value[..3].eq_ignore_ascii_case(b"Num")
-                && value[3].is_ascii_digit()
-            {
-                char::from(value[3])
-            } else if value.eq_ignore_ascii_case(b"Space") {
-                ' '
-            } else if value.len() == 1 && value[0].is_ascii_alphabetic() {
-                char::from(value[0].to_ascii_uppercase())
+            result.explicit[index] = true;
+            lines[index] = line.number;
+            result.bindings[index] = if value.eq_ignore_ascii_case("Unbound") {
+                None
             } else {
-                return Err(invalid(
-                    line.number,
-                    "key must be one ASCII letter or Space",
-                ));
+                Some(
+                    Binding::parse(value)
+                        .filter(|k| k.valid_for(result.actions[index].0))
+                        .ok_or_else(|| {
+                            invalid(line.number, &format!("invalid binding for {name}: {value}"))
+                        })?,
+                )
             };
-            binding_lines[index] = line.number;
-            result.bindings[index] = Some(key);
         }
-        if section_line == 0 {
+        if !hotkeys {
             return Err(invalid(0, "hotkeys INI requires [Hotkeys]"));
         }
-        for index in 0..result.bindings.len() {
-            let Some(key) = result.bindings[index] else {
-                continue;
-            };
-            if let Some(first) = result.bindings[..index]
-                .iter()
-                .position(|&binding| binding == Some(key))
+        for (i, key) in result.bindings.iter().enumerate() {
+            if let Some(key) = *key
+                && let Some(first) = result.conflict(&result.bindings[..i], i, key)
             {
                 return Err(invalid(
-                    binding_lines[first].max(binding_lines[index]),
+                    lines[first].max(lines[i]),
                     &format!("hotkeys conflict: {key}"),
                 ));
             }
@@ -305,15 +474,17 @@ impl Hotkeys {
         Ok(result)
     }
 
-    pub(crate) fn binding(&self, action: Action) -> Option<char> {
+    pub(crate) fn binding(&self, action: Action) -> Option<Binding> {
         self.actions
             .iter()
             .position(|entry| entry.0 == action)
             .and_then(|i| self.bindings[i])
     }
 
-    pub(super) fn letter(&self, action: Action) -> char {
-        self.binding(action).expect("displayed shortcut is bound")
+    pub(crate) fn label(&self, action: Action) -> String {
+        self.binding(action)
+            .map(shortcut)
+            .unwrap_or_else(|| "-".into())
     }
 
     pub(crate) fn selectors(&self) -> impl Iterator<Item = ToolName> + '_ {
@@ -323,74 +494,75 @@ impl Hotkeys {
         })
     }
 
-    pub(crate) fn tools(&self) -> impl Iterator<Item = (ToolName, char)> + '_ {
+    pub(crate) fn tools(&self) -> impl Iterator<Item = (ToolName, Option<Binding>)> + '_ {
         self.actions
             .iter()
             .zip(&self.bindings)
-            .filter_map(|((a, _), key)| {
-                if let (Action::Tool(tool), Some(k)) = (a, key) {
-                    Some((*tool, *k))
-                } else {
-                    None
-                }
+            .filter_map(|((a, _), key)| match a {
+                Action::Tool(tool) => Some((*tool, *key)),
+                _ => None,
             })
     }
-    pub(crate) fn edge_scroll(&self) -> bool {
-        self.edge_scroll
+
+    pub(crate) fn lookup(&self, binding: Binding) -> Option<Action> {
+        if matches!(binding.trigger, Trigger::Code(code) if binding.mods.reserved(code).is_some()) {
+            return None;
+        }
+        let find = |key| {
+            self.actions
+                .iter()
+                .zip(&self.bindings)
+                .find_map(|((a, _), k)| (*a != Action::Scroll && *k == Some(key)).then_some(*a))
+        };
+        if let Some(a) = find(binding) {
+            return Some(a);
+        }
+        let mods = binding.mods;
+        if mods.ctrl
+            && mods.shift
+            && mods.alt
+            && let Some(Action::AttackMoveTarget) = find(Binding {
+                mods: Mods { alt: false, ..mods },
+                ..binding
+            })
+        {
+            return Some(Action::AttackMoveTarget);
+        }
+        let plain = find(Binding {
+            mods: Mods::default(),
+            ..binding
+        })?;
+        let allow = match plain {
+            Action::Confirm
+            | Action::ConfirmSecondary
+            | Action::BeaconNote
+            | Action::Chat
+            | Action::DeleteBeacon => !mods.ctrl && !mods.alt,
+            Action::Route
+            | Action::SelectOrder
+            | Action::Cancel
+            | Action::ZoomIn
+            | Action::ZoomOut => true,
+            Action::Combat
+            | Action::Rank
+            | Action::Health
+            | Action::FormationLine
+            | Action::PanUp
+            | Action::PanLeft
+            | Action::PanRight
+            | Action::PanDown => !mods.ctrl && !mods.alt,
+            _ => false,
+        };
+        allow.then_some(plain)
     }
 
+    #[cfg(test)]
     pub(crate) fn resolve(&self, physical: KeyCode, logical: &Key) -> Option<WindowKey> {
-        let group = match physical {
-            KeyCode::Digit1 => Some(0),
-            KeyCode::Digit2 => Some(1),
-            KeyCode::Digit3 => Some(2),
-            KeyCode::Digit4 => Some(3),
-            KeyCode::Digit5 => Some(4),
-            KeyCode::Digit6 => Some(5),
-            KeyCode::Digit7 => Some(6),
-            KeyCode::Digit8 => Some(7),
-            KeyCode::Digit9 => Some(8),
-            KeyCode::Digit0 => Some(9),
-            _ => None,
-        };
-        if let Some(group) = group {
-            return Some(WindowKey::Group(group));
-        }
-        match physical {
-            KeyCode::Escape => return Some(WindowKey::Escape),
-            KeyCode::Enter => return Some(WindowKey::Enter),
-            KeyCode::ArrowUp => return Some(WindowKey::Up),
-            KeyCode::ArrowDown => return Some(WindowKey::Down),
-            KeyCode::ArrowLeft => return Some(WindowKey::Left),
-            KeyCode::ArrowRight => return Some(WindowKey::Right),
-            KeyCode::Space => {
-                return self
-                    .bindings
-                    .iter()
-                    .position(|&key| key == Some(' '))
-                    .map(|i| WindowKey::Action(self.actions[i].0));
-            }
-            _ => {}
-        }
-        if let Some(c) = pad_digit(physical) {
-            return self
-                .bindings
-                .iter()
-                .position(|&key| key == Some(c))
-                .map(|i| WindowKey::Action(self.actions[i].0));
-        }
-        let Key::Character(text) = logical else {
-            return None;
-        };
-        let bytes = text.as_bytes();
-        if bytes.len() != 1 || !bytes[0].is_ascii_alphabetic() {
-            return None;
-        }
-        let key = char::from(bytes[0].to_ascii_uppercase());
-        self.bindings
-            .iter()
-            .position(|&binding| binding == Some(key))
-            .map(|i| WindowKey::Action(self.actions[i].0))
+        self.lookup(Binding {
+            trigger: Trigger::keyboard(physical, logical)?,
+            mods: Default::default(),
+        })
+        .map(Action::key)
     }
 }
 
@@ -415,9 +587,12 @@ mod tests {
         pack.apply_user(&user);
         assert_eq!(
             pack.tools()
-                .map(|(name, key)| (name.as_str().to_owned(), key))
+                .map(|(name, key)| (name.as_str().to_owned(), key.unwrap().to_string()))
                 .collect::<Vec<_>>(),
-            [("Service".to_owned(), 'J'), ("Custom".to_owned(), 'B')]
+            [
+                ("Service".to_owned(), "J".to_owned()),
+                ("Custom".to_owned(), "B".to_owned())
+            ]
         );
         assert_eq!(
             pack.resolve(KeyCode::KeyJ, &Key::Character("j".into())),
@@ -465,8 +640,8 @@ mod tests {
             resolve(&custom, "i"),
             Some(WindowKey::Action(Action::FormationLock))
         );
-        assert_eq!(custom.binding(Action::FormationLine), Some('J'));
-        assert_eq!(custom.binding(Action::FormationLock), Some('I'));
+        assert_eq!(custom.binding(Action::FormationLine), Binding::parse("J"));
+        assert_eq!(custom.binding(Action::FormationLock), Binding::parse("I"));
 
         for ini in [
             "[Hotkeys]\nStop=F\nFormationLine=F\n",
@@ -527,13 +702,12 @@ mod tests {
     }
 
     #[test]
-    fn navigation_and_edge_scrolling_can_be_overridden_without_conflicts() {
+    fn navigation_can_be_overridden_without_conflicts() {
         let keys = Hotkeys::parse(
             "keys.ini",
-            "[Hotkeys]\nEvent=V\nFollow=T\nHome=Space\nSelectType=H\nEdgeScroll=yes\n",
+            "[Hotkeys]\nEvent=V\nFollow=T\nHome=Space\nSelectType=H\n",
         )
         .unwrap();
-        assert!(keys.edge_scroll());
         assert_eq!(
             keys.resolve(KeyCode::Space, &Key::Character(" ".into())),
             Some(WindowKey::Action(Action::Home))
@@ -542,24 +716,19 @@ mod tests {
             keys.resolve(KeyCode::KeyV, &Key::Character("v".into())),
             Some(WindowKey::Action(Action::Event))
         );
-        assert!(!Hotkeys::default().edge_scroll());
-        assert!(Hotkeys::parse("keys.ini", "[Hotkeys]\nEdgeScroll=maybe").is_err());
-        assert!(
-            Hotkeys::parse("keys.ini", "[Hotkeys]\nEdgeScroll=true\nEdgeScroll=false").is_err()
-        );
     }
 
     #[test]
     fn named_screen_shortcuts_can_be_unbound_and_share_the_command_bar() {
-        let key = "Select.Controlled";
-        let selector = ToolName::new("Controlled").unwrap();
+        let key = "Select.TemporaryControl";
+        let selector = ToolName::new("TemporaryControl").unwrap();
         let action = Action::Select(selector);
-        let ini = "[Hotkeys]\nSelect.Controlled=Unbound";
+        let ini = "[Hotkeys]\nSelect.TemporaryControl=Unbound";
         let keys = Hotkeys::parse("keys", ini).unwrap();
         assert_eq!(keys.selectors().collect::<Vec<_>>(), [selector]);
         assert_eq!(keys.binding(action), None);
         let bound = Hotkeys::parse("keys", &ini.replace("Unbound", "Num9")).unwrap();
-        assert_eq!(bound.binding(action), Some('9'));
+        assert_eq!(bound.binding(action), Binding::parse("Num9"));
         assert_eq!(command_named(key), Some(WindowKey::Action(action)));
         assert!(Hotkeys::parse("keys", &format!("{ini}\n{key}=Num9")).is_err());
     }

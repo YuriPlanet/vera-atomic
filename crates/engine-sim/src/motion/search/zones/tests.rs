@@ -19,6 +19,94 @@ fn terrain(land_type: u8) -> TerrainCell {
 }
 
 #[test]
+fn beach_permission_separates_static_and_chunked_components_in_both_orders() {
+    use engine_schema::{LandType, SurfaceMask, compile_ini};
+
+    // The only difference is the contact bit. The speed masks are identical.
+    let rules = compile_ini(
+        "shore-zones.ini",
+        "\
+[Locomotor:Dry]\nMode=Ground\nSpeedPerTick=0.5\nSurfaces=Ground|Water\n\
+[Locomotor:Cross]\nMode=Ground\nSpeedPerTick=0.5\nSurfaces=Ground|Beach|Water\n",
+    )
+    .unwrap()
+    .rules;
+    // Keep the beach inside the middle chunk. Crossing the chunk boundaries
+    // alone cannot distinguish the movers. The local labels must differ too.
+    let width = 19;
+    let map = StaticMap::from_cells(
+        (0..width)
+            .map(|x| {
+                let land = if x == 10 {
+                    LandType::Beach
+                } else {
+                    LandType::Clear
+                };
+                (cell(x, 0), terrain(land as u8))
+            })
+            .collect(),
+    )
+    .unwrap();
+    let start = cell(0, 0);
+    let requested = cell(width - 1, 0);
+    for first in [true, false] {
+        let mut cache = ZoneCache::default();
+        for (i, crossing) in [first, !first, first, !first].into_iter().enumerate() {
+            let mover = rules
+                .locomotors
+                .iter()
+                .find(|l| l.surfaces.contains(SurfaceMask::BEACH) == crossing)
+                .unwrap();
+            let profile = SearchProfile {
+                surfaces: mover.surfaces.0,
+                corner_mode: rules.pathfinding.corner_mode,
+                speed_by_land: &mover.speed_by_land,
+                nav_clearance: mover.nav_clearance,
+            };
+            let mut work = ZoneWork::default();
+            let cold = if i < 2 { width as usize } else { 0 };
+            let mut remaining = cold;
+            assert_eq!(
+                cache.same_component(
+                    &map,
+                    (start, requested),
+                    &profile,
+                    &mut work,
+                    &mut remaining
+                ),
+                Ok(crossing)
+            );
+            assert_eq!((work.built_cells, remaining), (cold, 0));
+
+            let mut budget = 10_000;
+            let result = cache
+                .structural_component(
+                    &map,
+                    ZoneRequest {
+                        start,
+                        requested,
+                        resume: None,
+                    },
+                    &profile,
+                    |_| false,
+                    |_, _| Ok(false),
+                    &mut budget,
+                )
+                .unwrap();
+            match result {
+                ComponentResult::Connected(_) => assert!(crossing),
+                ComponentResult::Disconnected(component) => {
+                    assert!(!crossing);
+                    assert!(component.contains(cell(9, 0)));
+                    assert!(!component.contains(cell(10, 0)));
+                    assert!(!component.contains(requested));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn profiles_distinguish_materials_and_projection_skips_occupied_cells() {
     let map = StaticMap::from_cells(vec![
         (cell(-2, 0), terrain(0)),

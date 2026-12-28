@@ -12,8 +12,11 @@ pub(super) const FACTORY_SWITCHES: &str = include_str!(concat!(
 ));
 
 fn demand(sim: &Sim, s: &engine_schema::Symbols, owner: HouseId) -> i64 {
-    sim.counter(ScopeTarget::House(owner), s.counter("PowerDemand").unwrap())
-        .unwrap()
+    sim.counter(
+        ScopeTarget::House(owner),
+        s.counter("Power_Demand").unwrap(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -29,7 +32,11 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
         )
         .unwrap(),
     );
-    for name in ["RepairBuilding", "SellBuilding", "TogglePower"] {
+    for name in [
+        "Structure_Repair",
+        "Structure_Sell",
+        "Structure_TogglePower",
+    ] {
         let role = TacticalAbility::pick(name).unwrap();
         assert_eq!(
             panel
@@ -40,7 +47,7 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
             [s.ability(name).unwrap()]
         );
     }
-    let toggle = s.ability("TogglePower").unwrap();
+    let toggle = s.ability("Structure_TogglePower").unwrap();
     let eligible = [
         "AMRADR",
         "GADEPT",
@@ -64,7 +71,7 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
         "NAPSIS",
         "YAGRND",
         "YAGGUN",
-        "MapNAPSIS",
+        "NAPSIS_OnMap",
         "NAPSYB",
     ];
     assert_eq!(
@@ -113,7 +120,7 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
             sim.observe_ability_admission(HouseId(1), site, toggle, &mut 4096)
                 .is_err()
         );
-        for (name, ready) in [("RepairBuilding", false), ("SellBuilding", true)] {
+        for (name, ready) in [("Structure_Repair", false), ("Structure_Sell", true)] {
             assert_eq!(
                 sim.observe_ability_admission(PLAYER, site, s.ability(name).unwrap(), &mut 4096),
                 Ok(ready)
@@ -124,13 +131,13 @@ fn skirmish_pack_pick_self_tools_match_authoritative_admission() {
     let installed = demand(&sim, s, PLAYER);
     assert_eq!(installed, 60);
     sim.step(&[
-        request(s, locked, "TogglePower"),
-        request(s, pending, "TogglePower"),
-        request(s, plant, "TogglePower"),
+        request(s, locked, "Structure_TogglePower"),
+        request(s, pending, "Structure_TogglePower"),
+        request(s, plant, "Structure_TogglePower"),
     ])
     .unwrap();
     assert_eq!(demand(&sim, s, PLAYER), installed);
-    assert!(!sim.has_tag(ScopeTarget::Entity(locked), s.tag("PowerOff").unwrap()));
+    assert!(!sim.has_tag(ScopeTarget::Entity(locked), s.tag("Power_Off").unwrap()));
 }
 
 #[test]
@@ -141,7 +148,7 @@ fn factory_switch_opt_in_holds_one_order_rejects_new_orders_and_resumes_once() {
     spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
     place_building(&mut sim, s, "GAPOWR", PLAYER, 10, 15);
     let factory = place_building(&mut sim, s, "GAPILE", PLAYER, 15, 10);
-    let cash = s.counter("Money").unwrap();
+    let cash = s.counter("Economy_Credits").unwrap();
     let owner = ScopeTarget::House(PLAYER);
     sim.step(&[Command::AddCounter {
         target: owner,
@@ -150,21 +157,26 @@ fn factory_switch_opt_in_holds_one_order_rejects_new_orders_and_resumes_once() {
     }])
     .unwrap();
     let start = sim.counter(owner, cash).unwrap();
-    let q = QueueManagerId(named_id(s, RuleKind::QueueManager, "InfantryQueue"));
-    sim.step(&[request(s, factory, "TrainGI")]).unwrap();
+    let q = QueueManagerId(named_id(
+        s,
+        RuleKind::QueueManager,
+        "QueueManager_InfantryQueue",
+    ));
+    sim.step(&[request(s, factory, "E1_Train")]).unwrap();
     let order = sim.house_production_queue(PLAYER, q)[0].id;
     for _ in 0..21 {
         sim.step(&[]).unwrap();
     }
-    sim.step(&[request(s, factory, "TogglePower")]).unwrap();
+    sim.step(&[request(s, factory, "Structure_TogglePower")])
+        .unwrap();
     let balance = sim.counter(owner, cash);
     assert_eq!(demand(&sim, s, PLAYER), 0);
-    assert!(sim.has_tag(ScopeTarget::Entity(factory), s.tag("PowerOff").unwrap()));
+    assert!(sim.has_tag(ScopeTarget::Entity(factory), s.tag("Power_Off").unwrap()));
     assert_eq!(
-        sim.observe_ability_admission(PLAYER, factory, s.ability("TrainGI").unwrap(), &mut 4096),
+        sim.observe_ability_admission(PLAYER, factory, s.ability("E1_Train").unwrap(), &mut 4096),
         Ok(false)
     );
-    sim.step(&[request(s, factory, "TrainGI")]).unwrap();
+    sim.step(&[request(s, factory, "E1_Train")]).unwrap();
     for _ in 0..140 {
         sim.step(&[]).unwrap();
     }
@@ -172,7 +184,8 @@ fn factory_switch_opt_in_holds_one_order_rejects_new_orders_and_resumes_once() {
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].id, order);
     assert_eq!(sim.counter(owner, cash), balance);
-    sim.step(&[request(s, factory, "TogglePower")]).unwrap();
+    sim.step(&[request(s, factory, "Structure_TogglePower")])
+        .unwrap();
     assert_eq!(demand(&sim, s, PLAYER), 10);
     for _ in 0..100 {
         sim.step(&[]).unwrap();
@@ -181,7 +194,7 @@ fn factory_switch_opt_in_holds_one_order_rejects_new_orders_and_resumes_once() {
     assert_eq!(sim.counter(owner, cash), Some(start - 200));
     assert_eq!(
         sim.entities()
-            .filter(|&id| sim.template(id) == s.template("GI"))
+            .filter(|&id| sim.template(id) == s.template("E1"))
             .count(),
         1
     );
@@ -200,29 +213,32 @@ fn skirmish_pack_switch_radar_drops_only_last_service_and_selling_never_debits_t
         assert_eq!(demand(&sim, s, PLAYER), 100);
         assert!(sim.radar_enabled(PLAYER), "{name}");
         if name == "GAAIRC" {
-            sim.step(&[request(s, a, "TogglePower"), request(s, b, "TogglePower")])
-                .unwrap();
+            sim.step(&[
+                request(s, a, "Structure_TogglePower"),
+                request(s, b, "Structure_TogglePower"),
+            ])
+            .unwrap();
             assert_eq!(demand(&sim, s, PLAYER), 100);
             assert!(sim.radar_enabled(PLAYER));
-            sim.step(&[request(s, b, "SellBuilding")]).unwrap();
+            sim.step(&[request(s, b, "Structure_Sell")]).unwrap();
             assert!(sim.radar_enabled(PLAYER));
-            sim.step(&[request(s, a, "SellBuilding")]).unwrap();
+            sim.step(&[request(s, a, "Structure_Sell")]).unwrap();
             assert!(!sim.radar_enabled(PLAYER));
             assert_eq!(demand(&sim, s, PLAYER), 0);
             continue;
         }
-        sim.step(&[request(s, a, "TogglePower")]).unwrap();
+        sim.step(&[request(s, a, "Structure_TogglePower")]).unwrap();
         assert!(sim.radar_enabled(PLAYER));
         assert_eq!(demand(&sim, s, PLAYER), 50);
-        sim.step(&[request(s, b, "TogglePower")]).unwrap();
+        sim.step(&[request(s, b, "Structure_TogglePower")]).unwrap();
         assert!(!sim.radar_enabled(PLAYER));
         assert_eq!(demand(&sim, s, PLAYER), 0);
-        sim.step(&[request(s, a, "TogglePower")]).unwrap();
+        sim.step(&[request(s, a, "Structure_TogglePower")]).unwrap();
         assert!(sim.radar_enabled(PLAYER));
-        sim.step(&[request(s, b, "SellBuilding")]).unwrap();
+        sim.step(&[request(s, b, "Structure_Sell")]).unwrap();
         assert!(!sim.is_alive(b));
         assert_eq!(demand(&sim, s, PLAYER), 50);
-        sim.step(&[request(s, a, "SellBuilding")]).unwrap();
+        sim.step(&[request(s, a, "Structure_Sell")]).unwrap();
         assert!(!sim.radar_enabled(PLAYER));
         assert_eq!(demand(&sim, s, PLAYER), 0);
     }
@@ -252,12 +268,14 @@ fn skirmish_pack_switch_releases_helpers_and_does_not_suppress_other_buildings()
             }
         }
         assert_eq!(sim.contributors(root), Some(1), "before {root_name}");
-        sim.step(&[request(s, switched, "TogglePower")]).unwrap();
+        sim.step(&[request(s, switched, "Structure_TogglePower")])
+            .unwrap();
         for _ in 0..5 {
             sim.step(&[]).unwrap();
         }
         assert_eq!(sim.contributors(root), Some(0), "after {root_name}");
-        sim.step(&[request(s, switched, "TogglePower")]).unwrap();
+        sim.step(&[request(s, switched, "Structure_TogglePower")])
+            .unwrap();
         for _ in 0..5 {
             sim.step(&[]).unwrap();
         }
@@ -275,17 +293,18 @@ fn skirmish_pack_switch_off_captured_and_destroyed_load() {
         spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
         place_building(&mut sim, s, "GAPILE", PLAYER, 10, 15);
         let radar = place_building(&mut sim, s, "NARADR", PLAYER, 15, 10);
-        let toggle = request(s, radar, "TogglePower");
+        let toggle = request(s, radar, "Structure_TogglePower");
         sim.step(&[toggle.clone(), toggle]).unwrap();
         // A duplicate command may cancel the first or be denied as busy. Never debit twice.
-        if !sim.has_tag(ScopeTarget::Entity(radar), s.tag("PowerOff").unwrap()) {
+        if !sim.has_tag(ScopeTarget::Entity(radar), s.tag("Power_Off").unwrap()) {
             assert_eq!(demand(&sim, s, PLAYER), 60);
-            sim.step(&[request(s, radar, "TogglePower")]).unwrap();
+            sim.step(&[request(s, radar, "Structure_TogglePower")])
+                .unwrap();
         }
         assert_eq!(demand(&sim, s, PLAYER), 10);
         if capture {
             let eng = spawn_template(&mut sim, s, "ENGINEER", enemy, 17, 10);
-            let ability = s.ability("CaptureBuilding").unwrap();
+            let ability = s.ability("Engineer_Capture").unwrap();
             sim.step(&[Command::RequestAbility {
                 house: enemy,
                 caster: eng.into(),
@@ -307,7 +326,7 @@ fn skirmish_pack_switch_off_captured_and_destroyed_load() {
             }
             assert_eq!(sim.owner(radar), Some(enemy));
             assert_eq!(demand(&sim, s, enemy), 50);
-            assert!(!sim.has_tag(ScopeTarget::Entity(radar), s.tag("PowerOff").unwrap()));
+            assert!(!sim.has_tag(ScopeTarget::Entity(radar), s.tag("Power_Off").unwrap()));
         } else {
             let unit = spawn_template(&mut sim, s, "HTNK", enemy, 19, 10);
             sim.step(&[Command::Attack {

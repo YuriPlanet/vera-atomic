@@ -100,6 +100,10 @@ pub struct Minimap {
     footprints: Vec<Vec<(i32, i32)>>,
     pulses: VecDeque<Pulse>,
     pulse_observer: Option<u32>,
+    contacts: std::collections::HashMap<
+        engine_render_proto::Handle,
+        (engine_render_proto::ObservedKey, u64),
+    >,
     radar_online: bool,
     offline_color: [f32; 4],
     cached: Option<([f32; 4], Vec<SidebarDraw>)>,
@@ -169,6 +173,7 @@ impl Minimap {
             footprints: Vec::new(),
             pulses: VecDeque::new(),
             pulse_observer: None,
+            contacts: Default::default(),
             radar_online: true,
             offline_color: [0.005_181_517, 0.009_134_059, 0.014_443_844, 1.0],
             cached: None,
@@ -285,6 +290,7 @@ impl Minimap {
         style: Option<&crate::visuals::TacticalStyle>,
     ) {
         if self.pulse_observer != frame.observer || !frame.radar_enabled || !self.radar_online {
+            self.contacts.clear();
             self.pulses.clear();
         }
         self.pulse_observer = frame.observer;
@@ -297,6 +303,7 @@ impl Minimap {
             .as_ref()
             .is_some_and(|view| frame.observer != Some(view.observer))
         {
+            self.contacts.clear();
             self.pulses.clear();
             return;
         }

@@ -13,6 +13,7 @@ pub(crate) struct LightDetail {
     colored_combat: bool,
     pub flashes: bool,
     pub warhead_particles: bool,
+    pub smooth_terrain: bool,
 }
 
 impl LightDetail {
@@ -39,11 +40,13 @@ pub(super) fn quality(source: &str, entries: &mut Vec<Section>) -> Result<LightD
     let flash = effects::bounded(&mut fields, source, name, "FlashMinimum", 0u8, 0..=2)?;
     let check_colored = effects::flag(&mut fields, source, name, "CombatMinimum.ApplyColored")?;
     let hide = effects::flag(&mut fields, source, name, "HideFlashes")?;
+    let smooth_terrain = effects::flag(&mut fields, source, name, "SmoothTerrain")?;
     let warhead_particles = effects::flag(&mut fields, source, name, "WarheadParticles")?;
     if let Some((key, (line, _))) = fields.into_iter().next() {
         return Err(diagnostic(source, name, line, format!("unknown {key}")));
     }
     Ok(LightDetail {
+        smooth_terrain,
         combat: !hide && level >= combat,
         colored_combat: !hide && (!check_colored || level >= combat),
         flashes: !hide && level >= flash,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{production_visibility::place, secret_lab_visibility::spawn_new, *};
+use crate::window::pack_hud::hud_id;
 use crate::{
     Camera,
     sidebar::GridVisual,
@@ -52,7 +53,7 @@ pub(super) fn world(
         compiled
             .symbols
             .iter()
-            .find(|s| s.kind == RuleKind::TileResource && s.name == "OreField")
+            .find(|s| s.kind == RuleKind::TileResource && s.name == "TileResource_OreField")
             .unwrap()
             .id,
     );
@@ -113,7 +114,7 @@ pub(super) fn draw(
             minimap: None,
             visuals: None,
             cursor: [-1., -1.],
-            volumes: [100; 3],
+            settings: Default::default(),
             side: host.houses()[0].side,
             target: None,
             tactical: None,
@@ -126,7 +127,7 @@ pub(super) fn draw(
         .config
         .nodes
         .iter()
-        .find(|node| node.name == "SupportRail")
+        .find(|node| node.name == "Widget_SupportRail")
         .unwrap();
     let visuals = sidebar
         .canvas_grid_visuals(node.id, frame.frame, &selection)
@@ -169,7 +170,7 @@ fn install(host: &mut SessionHost) -> EntityId {
     spawn_new(host, "AMCV", 1, 34, 34);
     host.step(&[Command::AddCounter {
         target: ScopeTarget::House(LOCAL_HOUSE),
-        counter: host.symbols().counter("PowerSupply").unwrap(),
+        counter: host.symbols().counter("Power_Supply").unwrap(),
         delta: 1800,
     }])
     .unwrap();
@@ -186,31 +187,31 @@ fn rail_three_profiles_share_defense_art_and_timers_without_selecting_a_building
         (
             0,
             [
-                "CallLightningStorm",
-                "CallChronoSphere",
-                "CallAmericanParaDropSpecial",
-                "CallForceShield",
-                "CallParaDropSpecial",
+                "LightningStorm_Button",
+                "ChronoSphere_Button",
+                "AmericanParaDropSpecial_Button",
+                "ForceShield_Button",
+                "ParaDropSpecial_Button",
             ],
         ),
         (
             5,
             [
-                "CallNuke",
-                "CallIronCurtain",
-                "CallSpyPlaneSpecial",
-                "CallForceShield",
-                "CallParaDropSoviet",
+                "Nuke_Button",
+                "IronCurtain_Button",
+                "SpyPlaneSpecial_Button",
+                "ForceShield_Button",
+                "ParaDropSoviet_Button",
             ],
         ),
         (
             9,
             [
-                "CallPsychicDominator",
-                "CallGeneticConverter",
-                "CallPsychicReveal",
-                "CallForceShield",
-                "CallParaDropYuri",
+                "PsychicDominator_Button",
+                "GeneticConverter_Button",
+                "PsychicReveal_Button",
+                "ForceShield_Button",
+                "ParaDropYuri_Button",
             ],
         ),
     ] {
@@ -337,18 +338,13 @@ fn retail_rail_mounted_art_and_shared_cameos() {
             .config
             .nodes
             .iter()
-            .find(|n| n.name == "SupportRail")
+            .find(|n| n.name == "Widget_SupportRail")
             .unwrap()
             .widget
         else {
             panic!("rail required")
         };
         let skin = grid.rail.as_ref().unwrap().skin(side).unwrap();
-        let prefix = match side {
-            0 => "",
-            5 => "Soviet",
-            _ => "Yuri",
-        };
         for mark in [&state.config.comms.beacon, &state.config.comms.radar_beacon] {
             let spec = mark.as_ref().unwrap();
             let count = state.assets.frame_count(spec);
@@ -361,20 +357,20 @@ fn retail_rail_mounted_art_and_shared_cameos() {
             }
         }
         for name in [
-            "Rail",
-            "Tiles",
-            "Group1",
-            "Group2",
-            "Group3",
-            "Deploy",
-            "Stop",
-            "AttackMove",
-            "Cheer",
-            "Beacon",
-            "Planning",
+            "image_command_rail",
+            "image_command_tiles",
+            "image_command_group_1",
+            "image_command_group_2",
+            "image_command_group_3",
+            "image_command_deploy",
+            "image_command_stop",
+            "image_command_attack_move",
+            "image_command_cheer",
+            "image_command_beacon",
+            "image_command_planning",
         ] {
-            let key = format!("{prefix}Command{name}");
-            let spec = &state.config.images[&key];
+            let key = hud_id(side, name);
+            let spec = &state.config.images[key];
             let clip = [0., 0., 4096., 32.];
             let draws = state.assets.draw(spec, None, clip, clip, 1.0);
             assert!(!draws.is_empty()&&draws.iter().all(|d| matches!(d,SidebarDraw::Texture{image,..} if image.width<=crate::sprite::MAX_SPRITE_FRAME_EXTENT)),"{key}");
@@ -430,23 +426,26 @@ fn rail_rejects_invalid_data_before_first_draw() {
             "RouteActivity(CMIN,CMIN)",
         ),
         ("RouteActivity(CMIN,HARV,SMIN,YAREFN)", "RouteActivity()"),
-        ("Compare=PowerSupply", "Compare=UnknownSource"),
+        ("Compare=Power_Supply", "Compare=UnknownSource"),
         ("Preference=RouteActivity", "Preference=Program"),
         ("OfflineColor=128,128,128,255", ""),
         ("Rail.Rows=3", "Rail.Rows=257"),
-        ("Rail.Sides.Yuri=9", "Rail.Sides.Yuri=9,9"),
-        ("Rail.Sides.Yuri=9", "Rail.Sides.Yuri=5"),
+        ("Rail.Sides.Group_Yuri=9", "Rail.Sides.Group_Yuri=9,9"),
+        ("Rail.Sides.Group_Yuri=9", "Rail.Sides.Group_Yuri=5"),
         (
-            "Rail.Button.CallNuke=3,1,Soviet,Soviet",
-            "Rail.Button.CallNuke=3,1,Soviet,Allied",
+            "Rail.Button.Nuke_Button=3,1,Group_Soviet,Group_Soviet",
+            "Rail.Button.Nuke_Button=3,1,Group_Soviet,Group_Allied",
         ),
         (
-            "Rail.Button.CallNuke=3,1,Soviet,Soviet",
-            "Rail.Button.CallNuke=3,1,missing",
+            "Rail.Button.Nuke_Button=3,1,Group_Soviet,Group_Soviet",
+            "Rail.Button.Nuke_Button=3,1,missing",
         ),
-        ("Rail.Button.CallNuke=3,1", "Rail.Button.CallNuke=3,0"),
-        ("Rail.Button.CallNuke=3,1", "Rail.Button.NoSuchButton=3,1"),
-        ("Rail.Button.CallNuke=3,1", "Rail.Button.CallNuke=3,3"),
+        ("Rail.Button.Nuke_Button=3,1", "Rail.Button.Nuke_Button=3,0"),
+        (
+            "Rail.Button.Nuke_Button=3,1",
+            "Rail.Button.NoSuchButton=3,1",
+        ),
+        ("Rail.Button.Nuke_Button=3,1", "Rail.Button.Nuke_Button=3,3"),
     ] {
         assert!(source.contains(old), "{old}");
         let changed = source.replace(old, new);
@@ -481,7 +480,7 @@ fn capture_moves_timer_visibility_and_button_authority_to_the_new_owner() {
         host.step(&[Command::RequestAbility {
             house,
             caster: engineer.into(),
-            ability: host.symbols().ability("CaptureBuilding").unwrap(),
+            ability: host.symbols().ability("Engineer_Capture").unwrap(),
         }])
         .unwrap();
         host.step(&[Command::SelectAbilityTarget {
@@ -520,9 +519,9 @@ fn capture_moves_timer_visibility_and_button_authority_to_the_new_owner() {
 fn production_progress_uses_observed_orders_and_survives_page_changes() {
     use crate::sidebar::TacticalTab;
     for (side, yard, build) in [
-        (0, "GACNST", "BuildGAPOWR"),
-        (5, "NACNST", "BuildNAPOWR"),
-        (9, "YACNST", "BuildYAPOWR"),
+        (0, "GACNST", "GAPOWR_Build"),
+        (5, "NACNST", "NAPOWR_Build"),
+        (9, "YACNST", "YAPOWR_Build"),
     ] {
         let (mut host, mut sidebar, mut state) = session(side);
         let caster = spawn_new(&mut host, yard, 0, 11, 11);
@@ -538,7 +537,7 @@ fn production_progress_uses_observed_orders_and_survives_page_changes() {
         host.step(&[
             Command::AddCounter {
                 target: ScopeTarget::House(LOCAL_HOUSE),
-                counter: host.symbols().counter("Money").unwrap(),
+                counter: host.symbols().counter("Economy_Credits").unwrap(),
                 delta: 1000,
             },
             Command::RequestAbility {
@@ -551,13 +550,17 @@ fn production_progress_uses_observed_orders_and_survives_page_changes() {
         for _ in 0..15 {
             host.step(&[]).unwrap();
         }
+        let indicator = state
+            .config
+            .layout_for_side(side)
+            .unwrap()
+            .dialog
+            .highlight
+            .unwrap()
+            .map(|channel| f32::from(channel) / 255.0);
         let paint = |draws: &[SidebarDraw]| {
             draws.iter().find_map(|d| match d {
-                SidebarDraw::Rect { rect, color }
-                    if *color == [244. / 255., 204. / 255., 69. / 255., 1.] =>
-                {
-                    Some(rect[2] - rect[0])
-                }
+                SidebarDraw::Rect { rect, color } if *color == indicator => Some(rect[2] - rect[0]),
                 _ => None,
             })
         };

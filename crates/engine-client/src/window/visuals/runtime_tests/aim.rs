@@ -229,7 +229,7 @@ fn visual_mount_uses_committed_bearing_then_resumes_the_visible_order() {
             frame.entities[0].handle = Handle(target.handle.0 + (1 << 32));
         }
         animation.begin(tick, Some(&config));
-        animation.index_targets(&frame, None, None);
+        animation.index_targets(&frame, None, None, &[]);
         let observed = animation.sample(&config, tank, tick, None);
         assert_eq!(observed.entity.turret_facing, Some(expected), "tick {tick}");
         animation.finish(tick);
@@ -247,7 +247,7 @@ fn held_beam_has_one_live_link_no_repeated_shot_and_no_hidden_tail() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     let input = RuleSources::read(&dir.join("rules.ini")).unwrap();
     let rules = compile_layers(&input.layers().collect::<Vec<_>>()).unwrap();
-    let text = "[Visual:CLEG]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFireFLH.NeutronRifle=64,0,128\nFireEffect.NeutronRifle=Held\n[BeamVisual:Held]\nKind=Radiation\nColor=80C8FF\nCoreColor=FFFFFF\nTicks=8\nAmplitude=10\nSegments=24\n";
+    let text = "[Visual:CLEG]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFireFLH.NeutronRifle=64,0,128\nFireEffect.NeutronRifle=Held\n[BeamVisual:Held]\nKind=Radiation\nColor=80C8FF\nCoreColor=FFFFFF\nTicks=8\nAmplitude=10\nSegments=24\n[Visual:ENGINEER]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nIdle.Frames=5\nIdle.Ticks=1\n[Layer:ENGINEER:Activity]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=7\nIdle.Frames=8\nIdle.Ticks=1\nWhen.HealthAbove=50\nPauseOpacity=0.25\n[StateTint:*:Displacement]\nWhen.Status=State_TimeLock\nPauseAnimations=yes\nPauseOpacity=0.5\nBrightness.Loop=0:1.6,6:1.2,12:1.6\n";
     let config = VisualConfig::compile("visuals.ini", text, &rules.rules, &rules.symbols).unwrap();
     let ground = TerrainCell {
         ramp: 0,
@@ -303,7 +303,9 @@ fn held_beam_has_one_live_link_no_repeated_shot_and_no_hidden_tail() {
     };
     let mut shots = 0;
     let mut frames = 0;
+    let mut paused = None;
     let mut previous = session.snapshot_for(HouseId(0), None);
+    let shooter = engine_sim::EntityId::from_wire(previous.entities[0].handle.0).unwrap();
     for tick in 0..30 {
         session
             .step(if tick == 0 { &setup[1..] } else { &[] })
@@ -315,10 +317,44 @@ fn held_beam_has_one_live_link_no_repeated_shot_and_no_hidden_tail() {
             .iter()
             .filter(|cue| matches!(cue.kind, CueKind::WeaponFired { .. }))
             .count();
-        let expected = usize::from(session.sim().has_sustained());
+        let expected = usize::from(
+            session
+                .sim()
+                .sustained_target(Some(HouseId(0)), shooter)
+                .is_some(),
+        );
         assert_eq!(expected, shots, "tick {tick}");
         assert_eq!(step(&mut visuals, &session, &frame), expected);
         assert_eq!(step(&mut visuals, &session, &frame), expected);
+        if expected != 0 {
+            let target = frame
+                .entities
+                .iter()
+                .find(|e| e.template_id == session.symbols().template("ENGINEER").unwrap().0)
+                .unwrap();
+            let parts = visuals
+                .sprites
+                .instances
+                .iter()
+                .filter(|p| p.entity == target.handle)
+                .map(|p| {
+                    assert_eq!(p.opacity, if p.primary { 0.5 } else { 0.25 });
+                    p.frame.clone()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(parts.len(), 2);
+            assert_eq!(
+                paused.get_or_insert_with(|| parts.clone()),
+                &parts,
+                "frozen body and activity at {tick}"
+            );
+            let level = visuals.state_tints.snapshot(target.handle).brightness;
+            let factor = 1.6 - ((frames % 12).min(12 - frames % 12) as f32 / 6.) * 0.4;
+            assert!(
+                (level - factor).abs() < 0.001,
+                "tick {tick} level {level}, expected {factor}"
+            );
+        }
         frames += expected;
         previous = frame;
     }

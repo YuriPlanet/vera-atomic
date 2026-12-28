@@ -14,7 +14,7 @@
 
 [运行原稿](../../crates/engine-sim/tests/c1_subject.rs)中的 `SCAN` 使用一次性玩家额度，`ACCESS` 用事件和玩家标签组合多个设施共享进度。控制方、主体、会话、步骤和重选代次必须全部一致。
 
-`PublicActivation=yes` 只适用于允许主动请求的技能。第一次有效提交时可以向其他玩家[广播技能 ID](07-audio-and-eva.md)，待选点、充能、拒绝和取消均不触发。它和 `PublicTimer` 的授权相互独立。只需本方语音时选 `Event:Activated`。参见[实战设施](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)及[无施法来源位置的播报回归](../../crates/engine-client/tests/yr_core_equivalence/support/strategic.rs)。
+`PublicActivation=yes` 只适用于允许主动请求的技能。第一次有效提交时可以向其他玩家[广播技能 ID](07-audio-and-eva.md)，待选点、充能、拒绝和取消均不触发。它和 `PublicTimer` 的授权相互独立。只需本方语音时选 `Event:Activated`。参见[实战设施](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini)及[无施法来源位置的播报回归](../../crates/engine-client/tests/yr_core_equivalence/support/strategic.rs)。
 
 ### 生产单位
 
@@ -54,11 +54,13 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 | `StartCondition` | `Condition` 列表 | 启动前置条件 |
 | `AbandonWhen` | 一个条件名，仅限队列 | 成立时撤销未放行订单，见[队列撤权](#order-revoke) |
 | `SearchArea` | `SearchArea` 名 | 实体/地格目标的武器索敌范围；可与自动或手动入口组合 |
+| `RangeElevation` | 可选的 `Planar(层差,增量,上限)` 或 `Spatial(层差,增量,上限)` | 要求非方形 `SearchArea`。仅在地对地时使用。向低处射击每满指定正整数层差增加一档，增量和上限均在 (0,64] 格内。前者按水平距离判定，后者将已限幅的水平增量和正高差合成斜距增量，再按球形范围判定 |
 | `SelectCondition` | `Condition` 列表 | 候选目标选择阶段求值，可引用 `Target`；与 `StartCondition` 分别在各自阶段判断 |
 | `TargetFilter` | `Filter` 名 | 目标合法性校验 |
 | `Burst` / `BurstDelay` | `1..256`（缺省 1）/ 非负整数帧（缺省 0） | 连发次数与间隔；单发间隔必须为零，多发间隔必须为正 |
 | `ChargeTime` | 非负整数帧（缺省 0） | 蓄力或工时总帧数 |
-| `ChargeModifier` | `BuildSpeed` 或 `RechargeSpeed` | 指定工时倍率，未写时固定为 `RechargeSpeed`，是否绑定队列不改变其含义。队列生产的 `BuildSpeed` 由规则包的 `YRBuild` / `YRTrain` 显式绑定。该选值同时控制启动、暂停恢复和后续推进 |
+| `ChargeCondition` | 一个条件名或内联条件，缺省总是蓄力 | 仅适用于 `ChargeTime>0` 且没有 `QueueManager` 的直接技能。开工快照只取一次条件值。真时取完整工时，假时直接跳过蓄力。连发各发沿用本次取值。费用、资格和提交仍使用同一技能 |
+| `ChargeModifier` | `BuildSpeed` 或 `RechargeSpeed` | 指定工时倍率，未写时固定为 `RechargeSpeed`，是否绑定队列不改变其含义。队列生产的 `BuildSpeed` 由规则包的 `YRBuildStructure` / `YRTrainUnit` 显式绑定。该选值同时控制启动、暂停恢复和后续推进 |
 | `Cooldown` | 非负整数帧（缺省 0） | 武器每次中间发成功均写入短间隔，成功末发写入完整冷却。中断不会撤销已写的截止帧 |
 | `CooldownKey` | 技能名，缺省为自身 | 指定同一施法者的[共享冷却键](#多个技能共用冷却) |
 | `Cost` | 1–16 项 `计数器(正整数)`，逗号分隔 | 仅限 `House` 或 `Entity` 计数器。同账合并后须在有符号 64 位正整数范围内。与 `CostMode` 成对声明 |
@@ -138,6 +140,7 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 | `Input` | `Cell`（选格） \| `Entity`（选实体）；无 `Input` 时自动步进 |
 | `CaptureArea` | 引用 `[SearchArea]`，按玩家选点捕获实体进 `TargetGroup`（记录相对偏移以便 `Eff_Relocate`） |
 | `TargetFilter` | 约束该步骤输入目标 |
+| `RequireVisibleStatus` | 仅适用于 `Input=Entity`，要求施法方能观察目标上的指定有效状态。上下文操作、点选、接近与到达时均复核。同属一方或已识别建筑本身不能代替状态探测。见[工程师拆弹](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) |
 | `AutoSearchArea` | 自动入口（AI/自动队列）选点所用的 `[SearchArea]`（须同时配 `Input`） |
 | `CaptureOrigin` | 必须配 `CaptureArea`。缺省 `Selected` 取本次选择，`Previous` 在当前步重查上次输入处的成员，相对偏移也从上次输入处计算 |
 | `AutoSearchOrigin` | `Self`（默认） \| `Previous`（须配 `AutoSearchArea`）。两种 Previous 都要求前面有输入步骤。显式表面点保留层和精确坐标，普通地格使用地面格心，实体按原身份重新验证可见性并取当前位置 |
@@ -174,11 +177,11 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 
 队列工位驻留至最后一发完成。`CostScope=Shot` 按发结算，`Operation` 按整轮结算。每发按 `ChargeModifier` 指定的倍率推进工时。即时武器的费用跟有效效果同次提交。空地开火遵循[战斗与弹头规则](04-combat-and-events.md)。[冷却和中断回归](../../crates/engine-sim/tests/b4_cooldown_retry.rs)覆盖技能换装、连发、弹药和槽位复用。
 
-`YRStrafe` 选用 `PayOnCast` 和 `Operation`，首发前失效不扣款，首发成功后被拦截不退款。后续发次仍受目标、授权与取消约束。
+`YRStrafingRun` 选用 `PayOnCast` 和 `Operation`，首发前失效不扣款，首发成功后被拦截不退款。后续发次仍受目标、授权与取消约束。
 
 出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
 
-遭遇战预设 [YRLowPower](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini) 使用 `LowPower.Group` 指定生产线的在线标签，`LowPower.Period` 设采样间隔。只统计本方已落位且开关开启的同组设施。低电按供需比限制在 0.5 至 0.8，满电倍率为 1。每多一座同组工厂，工作速率乘 1.25。手动关闭的工厂立即停工，其他厂的速率在下个采样点更新。
+遭遇战预设 [YRPowerPenalty](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/power.ini) 使用 `PowerPenalty.Group` 指定生产线的在线标签，`PowerPenalty.Period` 设采样间隔。只统计本方已落位且开关开启的同组设施。低电按供需比限制在 0.5 至 0.8，满电倍率为 1。每多一座同组工厂，工作速率乘 1.25。手动关闭的工厂立即停工，其他厂的速率在下个采样点更新。
 
 <a id="order-revoke"></a>
 
@@ -192,7 +195,7 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 
 `ProductPlacement=Exit(39,Transfer)` 将完工后的等待和堵门重试纳入同一张订单。只用于有出口的单件、无目标输入的队列生产，延迟必须为正。可免费、预付或按进度付费，不能留到放行时收费。无交接需求时直接使用 `Exit` 或 `Exit(帧数)`。
 
-只有已结清、正在放行或等候出口的产品随易主转交。保留产物、名额与剩余等待，旧持有者不收退款，新持有者不再付费。若接收方队列已满，保留双方原有的已付清订单，容量和生产限额继续约束后续下单。未完工订单仍按取消规则处理。产物实际出厂时才分配实体，出口阻塞期间不会提前作战。参见[战车厂预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)及[交接回归](../../crates/engine-sim/tests/production/production_during_charge/handoff.rs)。交接保留原订单编号。查询、暂停与取消在授权队列内按编号定位，不要求接收队列按编号排序。
+只有已结清、正在放行或等候出口的产品随易主转交。保留产物、名额与剩余等待，旧持有者不收退款，新持有者不再付费。若接收方队列已满，保留双方原有的已付清订单，容量和生产限额继续约束后续下单。未完工订单仍按取消规则处理。产物实际出厂时才分配实体，出口阻塞期间不会提前作战。参见[战车厂预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)及[交接回归](../../crates/engine-sim/tests/production/production_during_charge/handoff.rs)。交接保留原订单编号。查询、暂停与取消在授权队列内按编号定位，不要求接收队列按编号排序。
 
 ### 产物继承工厂效果
 
@@ -222,7 +225,7 @@ ApplyToChild=Eff_SetTag(Child,Linked,true)  ; 对产物施加的效果
 
 ### 已有实体之间建链
 
-`Eff_LinkEntities(Source,Self,FlightGroupLink)` 在[空袭机群的出生事件](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/weapons.ini)中把本次派遣来源与新实体按具名 `DataLink` 关联。用来源句柄区分同时派出的不同机群。建链与断链沿用同一套代际检查和来源失效策略。
+`Eff_LinkEntities(Source,Self,Link_FlightGroupLink)` 在[空袭机群的出生事件](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/soviet.ini)中把本次派遣来源与新实体按具名 `DataLink` 关联。用来源句柄区分同时派出的不同机群。建链与断链沿用同一套代际检查和来源失效策略。
 
 - `Eff_VisitLinks(Self,Home,Release)` 从指定实体的 `DataLink` 反向索引选取仍在场的有效成员，逐个绑定 `Target` 执行具名效果。按槽位稳定排序，保留原来源与施放方，过滤代际已失效、链路未激活及容器内的成员，检查整段反向列表计入写入预算。可用于回收随从、编队共享效果及宿主失效后的归属转交。纯 INI 回归见[宿主与成员](../../crates/engine-sim/tests/production/gather/retention.rs)。
 
@@ -258,7 +261,7 @@ ApplyToChild=Eff_SetTag(Child,Linked,true)  ; 对产物施加的效果
 
 普通生产模式下，已下单数量占用容量，出厂后由向量实体保留宿主代际句柄与槽号，离场期间不腾位。缺省停靠仍在图上。独立机体在空中失去宿主会寻找同队列的己方空位。没有可用空位时，配置了重试间隔的机体继续等待，否则移除。服务对象的发射消耗仍由技能费用处理。可用 `Side(OwnerHouse)` 读取玩家的国家编号，给按钮与技能声明一致的国家条件。[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/air.ini) · [四槽测试](../../crates/engine-sim/tests/production/service.rs)
 
-补充技能只生成指定出口的产物，可配置启动条件与费用。到期前不占用工位、不扣费。条件未满足时保留原缺位，条件发生变化后重新检查。出口数决定可拥有多少机体，队列容量约束在途订单，两者可不同。手动指令和其他事件不能插入缺位申请。[实战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) · [付费与共享工位回归](../../crates/engine-sim/tests/m10_3_d2_service/vacancies.rs)
+补充技能只生成指定出口的产物，可配置启动条件与费用。到期前不占用工位、不扣费。条件未满足时保留原缺位，条件发生变化后重新检查。出口数决定可拥有多少机体，队列容量约束在途订单，两者可不同。手动指令和其他事件不能插入缺位申请。[实战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini) · [付费与共享工位回归](../../crates/engine-sim/tests/m10_3_d2_service/vacancies.rs)
 
 启用 `Service.OffMap=yes` 的机体回收后脱离战场索引，原槽不释放。维护时钟只对现有机体执行补给与治疗。宿主易主仅使原先有机体的槽位新计战损，之前未补齐的槽保留截止帧。[实战参数](../reference/skirmish-parameters.md#m10-3-d)
 
@@ -269,30 +272,30 @@ ApplyToChild=Eff_SetTag(Child,Linked,true)  ; 对产物施加的效果
 - 矿车用 `RouteCycle.Resources` 指定矿种，用 `RouteCycle.Counters` 指定对应的载货量。两份列表按顺序一一对应。
 - `RouteCycle.DepotFilter` 决定矿车返回哪座精炼厂。到达卸货位置并完成等待后，`RouteCycle.Signal` 指定的事件将货物换成资金。
 - 装卸时间、固定入口、续采范围和共享容量只适用于瓦片资源。配置固定入口后，可选中有货的矿车，点击己方可用精炼厂提前交货。
-- 实战包把采集和卸货的公共设置封装在 [YRMiner](../../crates/engine-client/scenarios/skirmish-pack/yr-core/economy.ini)。超时空采矿车的两种货物合用 20 单位容量，默认每单位矿石 25、宝石 50，满仓纯普通矿在没有加成时入账 500。增长与扩散见[矿区设置](02-entities-and-world.md#矿石生长和扩散)。
+- 实战包把采集和卸货的公共设置封装在 [YRHarvestOre](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/economy.ini)。超时空采矿车的两种货物合用 20 单位容量，默认每单位矿石 25、宝石 50，满仓纯普通矿在没有加成时入账 500。增长与扩散见[矿区设置](02-entities-and-world.md#矿石生长和扩散)。
 
 **在 [economy.ini](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) 中** · 原稿节选
 
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini -->
 ```ini
 [Entity:CMIN]
-@Preset=YRTrackedOrders(),YRBoardable(),YRVehiclePassenger()
-RouteCycle.ReturnMotion=ReturnShift
+@Preset=YROrderTracking(),YRLoadPassengers(),YRVehicleSlot()
+RouteCycle.ReturnMotion=Motion_ReturnShift
 RouteCycle.TransferRange=50
 @PublicBinding=yes
-Locomotor=Track
+Locomotor=Motion_Track
 Vitality.MaxHP=1000
 Vitality.Armor=Medium
 Vision.Radius=4
-Tags=RadImmune,Combatant,FieldRecipient,Crusher,MatchAsset,Machine
-Statuses=Regenerating,VehicleDamagedSpeed
-Events=CrushInfantry
-Miner.Ore=ChronoOre
-Miner.Gem=ChronoGem
-Miner.Capacity=20
-Miner.Unload=ChronoUnloadCargo
-Miner.OreEvent=GatherOre
-Miner.GemEvent=GatherGem
+Tags=Radiation_RadImmune,Combat_Unit,Radiation_FieldRecipient,Combat_Crusher,Match_Asset,Combat_Machine,Transport_UnarmedDelivery
+Statuses=State_Regenerating,State_VehicleDamagedSpeed
+Events=Combat_CrushInfantry
+HarvestOre.Ore=Counter_ChronoOre
+HarvestOre.Gem=Counter_ChronoGem
+HarvestOre.Capacity=20
+HarvestOre.Unload=Event_ChronoUnloadCargo
+HarvestOre.OreEvent=Event_GatherOre
+HarvestOre.GemEvent=Event_GatherGem
 ```
 
 | 字段 | 说明 |
@@ -318,31 +321,32 @@ Miner.GemEvent=GatherGem
 | `RouteCycle.MixResources` | 瓦片路线默认 `no`。`yes` 允许续采时搜索其他已声明矿种。与共享容量独立。 |
 | `RouteCycle.Period` / `AutoStart` | 调度周期（正整数帧）与出生是否自动开采（`yes \| no`） |
 
-- `YRMiner` 的 `Miner.SearchRadius` 默认为 48 格，`Miner.ContinueRadius` 为 6 格，`Miner.RescanAfterUnload` 为 `yes`。因此卸货后若近处有空矿位，采矿车会去近处，即使上一处仍有余矿。`YRSortie` 用 `Sortie.Radius` 同时指定空载和续采范围，空载也要返回所属设施。参见[两种采矿车回交](../../crates/engine-client/tests/yr_core_equivalence/field/delivery.rs)及[指定目标与搜索边界](../../crates/engine-sim/tests/production/gather/route_search.rs)。
-- 采矿脉冲用 `Eff_TransferTileCounter`，卸货结算用 `Eff_TransferCounterScaled`。正整数基础单价和可选 `Limit` 分别指定每份入账额和一次最多转出多少份。`Scale` 可引用按收款方计算的 `ValueExpr`，`Remainder` 指定独立 House 结转计数器；`YRMiner`/`YRSortie` 默认把矿石与宝石分别接到 `HarvesterOreScale`/`HarvesterGemScale`（每座已落位 `GAOREP` 加 25%）与 `OreBonusCarry`/`GemBonusCarry`，一次交与分次交均按确定性定点累计。
-- 收款目标为 `OwnerHouse` 时可成对传入 `Scale` 与 `Remainder`。前者引用具名数值表达式，按事件前态求倍率。结果不为正时不成交。后者引用专用 House 计数器，初值和下限为 0，上限为 4294967295，不能带仓储或与本笔借贷计数器重名。同一玩家共用该计数器的交易共享 Q32.32 小数，独立渠道请分别声明。只对实际成交数量结转，超出上限、丢弃的余货和内部调仓不重复计价。
+- `YRHarvestOre` 的 `HarvestOre.SearchRadius` 默认为 48 格，`HarvestOre.ContinueRadius` 为 6 格，`HarvestOre.RescanAfterUnload` 为 `yes`。因此卸货后若近处有空矿位，采矿车会去近处，即使上一处仍有余矿。`YRAircraftSortie` 用 `AircraftSortie.Radius` 同时指定空载和续采范围，空载也要返回所属设施。参见[两种采矿车回交](../../crates/engine-client/tests/yr_core_equivalence/field/delivery.rs)及[指定目标与搜索边界](../../crates/engine-sim/tests/production/gather/route_search.rs)。
+- 采矿脉冲用 `Eff_TransferTileCounter`，卸货结算用 `Eff_TransferCounterScaled`。正整数基础单价和可选 `Limit` 分别指定每份入账额和一次最多转出多少份。`Scale` 可引用按收款方计算的 `ValueExpr`，`Remainder` 指定独立 House 结转计数器；`YRHarvestOre`/`YRAircraftSortie` 默认把矿石与宝石分别接到 `Value_HarvesterOreScale`/`Value_HarvesterGemScale`（每座已落位 `GAOREP` 加 25%）与 `Economy_OreBonusCarry`/`Economy_GemBonusCarry`，一次交与分次交均按确定性定点累计。
+- 收款目标为 `OwnerHouse` 或 `SourceHouse` 时可成对传入 `Scale` 与 `Remainder`。前者引用具名数值表达式，按事件前态求倍率。结果不为正时不成交。后者引用专用 House 计数器，初值和下限为 0，上限为 4294967295，不能带仓储或与本笔借贷计数器重名。同一玩家共用该计数器的交易共享 Q32.32 小数，独立渠道请分别声明。只对实际成交数量结转，超出上限、丢弃的余货和内部调仓不重复计价。
+- [回收入账](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)在 `OnEnterContainer` 以进入者为主体，按其生产倍率定价，以 `SourceHouse` 指向接收设施的所属方。盟友交付时两者可以不同。[研磨厂](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini)分别访问乘员和附着物。使用 `OwnedCount(Structure_IndustrialPlantActive,Target)` 按每个对象自己的工业工厂数量结算，收款方仍为研磨厂所属玩家。
 - 纯 INI 回归见 [分批交矿](../../crates/engine-sim/tests/production/economy_transfer.rs) 与 [仓储容量](../../crates/engine-sim/tests/production/reserve.rs)。单价 25、倍率 1.25 时连续四次交一份，实收依次为 31、31、31、32。
 
 ### 从属采集与迁矿
 
-- 移动设施可挂 `@Preset=YRSurvey(Mobile=SMIN,Condition=BuildingPlaced,Counter=Placed)`，从属采集、形态替换和真实行驶各用原有执行路径。默认每 150 帧核对近 8 格与远 48 格，落脚点到矿格的距离加 3 须小于当前距离。无目标保持原位。手动收起不带目的地。
+- 移动设施可挂 `@Preset=YRMobileRefinery(Mobile=SMIN,Condition=Structure_BuildingPlaced,Counter=Structure_Placed)`，从属采集、形态替换和真实行驶各用原有执行路径。默认每 150 帧核对近 8 格与远 48 格，落脚点到矿格的距离加 3 须小于当前距离。无目标保持原位。手动收起不带目的地。
 - 使用[地格查询](02-entities-and-world.md#搜索地格和放置对象)的 `Site.Template` 选址时，先按直线距离、同行列顺序选最近资源，超过 `MaxCandidates` 放弃。再在其周围 `Site.Radius`内检查完整足迹和地面租约，跳过有矿的落脚点。可选 `Site.KeepWithin` 与 `Site.MinGain` 以格计，零表示不限制。只返回预选落脚点，抵达时重新校验。
-- `Eff_TransformEntity` 的 `Inherit=TargetCell` 把查询结果传给新实体出生事件。用 `Eff_MoveTo(Self,TargetCell)` 行驶，缺少目标时不下令。地面普通移动到达末个路径点才投递 `OnReachTarget`，停止、改令与不可达不视为成功。详见[采集回归](../../crates/engine-sim/tests/production/gather/retention.rs)和[实战规则](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/mining.ini)。
+- `Eff_TransformEntity` 的 `Inherit=TargetCell` 把查询结果传给新实体出生事件。用 `Eff_MoveTo(Self,TargetCell)` 行驶，缺少目标时不下令。地面普通移动到达末个路径点才投递 `OnReachTarget`，停止、改令与不可达不视为成功。详见[采集回归](../../crates/engine-sim/tests/production/gather/retention.rs)和[实战规则](../../crates/engine-client/scenarios/skirmish-pack/rules/economy/mining.ini)。
 
 ### 按余额提取
 
-`Eff_TransferCounterScaled` 可指定 `Share`，取值大于零且不超过 100%。按可用来源余额计算份额，向下取整后仍受单次上限及目标容量约束。未成交部分保留在来源。该字段和调整收款倍率的 `Scale` 独立。参见[情报效果](../../crates/engine-client/scenarios/skirmish-pack/rules/intelligence.ini)的 `CompromiseReserve` 和[奇数余额回归](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)。
+`Eff_TransferCounterScaled` 可指定 `Share`，取值大于零且不超过 100%。按可用来源余额计算份额，向下取整后仍受单次上限及目标容量约束。未成交部分保留在来源。该字段和调整收款倍率的 `Scale` 独立。参见[情报效果](../../crates/engine-client/scenarios/skirmish-pack/rules/intelligence.ini)的 `Specialist_CompromiseReserve` 和[奇数余额回归](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)。
 
 ### 出厂价值与回收
 
-[YRTrain](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) 默认取标准价的一半。用 `Train.SalvageShare` 改比例，`Train.SalvageCap` 限制折扣前的整数基值。超时空伊文的配置取全额再封顶 500。回收提交时读取该产品的 `Train.Scale`，因此工业工厂只影响声明相应倍率的产品。受益方沿用已有余数计数器，产物移除与入账同桶提交。
+[YRTrainUnit](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini) 默认取标准价的一半。用 `TrainUnit.SalvageShare` 改比例，`TrainUnit.SalvageCap` 限制折扣前的整数基值。超时空伊文的配置取全额再封顶 500。回收提交时读取该产品的 `TrainUnit.Scale`，因此工业工厂只影响声明相应倍率的产品。受益方沿用已有余数计数器，产物移除与入账同桶提交。
 
 同一组回归还验证有无折扣、显式上限、未配置基值的 50% 回收和实际到账金额。
 
 ### 胜负规则
 
 - 在 `[Event:名称]` 中用 `Eff_DefeatHouse(OwnerHouse)` 判败。`Eff_VictoryHouse(OwnerHouse)` 只让该玩家获胜，`Eff_VictoryHouse(Global)` 同时让所有仍在对局的玩家获胜。终态不会被后续事件覆盖。
-- 指定标签的最后一个持有者离开时，`OnHouseTagChanged(标签,Lost)` 在帧末复核。同帧变形或补回资格不会触发误判。`OnHouseTagChanged(标签,Any)` 订阅实际净增减，`TagDelta()` 给出该次的带符号人数差。最后一人离开时两类订阅按同一事件前态求值。延迟交付时合并未处理变化。`YRMobilePower` 用 `Power.Group` 绑定包内显式声明的共享标签，`Power.Amount` 正数发电、负数耗电，同组在不同形态中使用相同数值。见[可运行测试层](../../crates/engine-client/scenarios/skirmish-pack/testing/mobile-power.ini)。首次战败派发一次 `OnHouseDefeated`。可用 `Eff_VisitOwned(OwnerHouse,标签,子效果)` 批量清理，包括非空间成员，子效果的 `Target` 为匹配实体，玩家集合没有空间原点，`AreaDistance` 为零。以实体为起点则仅遍历在图成员，按原点计算距离。
+- 指定标签的最后一个持有者离开时，`OnHouseTagChanged(标签,Lost)` 在帧末复核。同帧变形或补回资格不会触发误判。`OnHouseTagChanged(标签,Any)` 订阅实际净增减，`TagDelta()` 给出该次的带符号人数差。最后一人离开时两类订阅按同一事件前态求值。延迟交付时合并未处理变化。`YRMobileGenerator` 用 `MobileGenerator.Group` 绑定包内显式声明的共享标签，`MobileGenerator.Amount` 正数发电、负数耗电，同组在不同形态中使用相同数值。见[可运行测试层](../../crates/engine-client/scenarios/skirmish-pack/testing/mobile-power.ini)。首次战败派发一次 `OnHouseDefeated`。可用 `Eff_VisitOwned(OwnerHouse,标签,子效果)` 批量清理，包括非空间成员，子效果的 `Target` 为匹配实体，玩家集合没有空间原点，`AreaDistance` 为零。以实体为起点则仅遍历在图成员，按原点计算距离。
 - `ActiveCount(House)`、`ActiveCount(Alliance)`、`ActiveCount(Side)` 分别统计尚在对局的玩家、不同同盟和不同阵营编号。胜者也已进入终态。中立方通过实战包开局规则退出计数。实战包在失败事件后延一帧检查同盟数，同帧全灭不会判出赢家。
 
 `[Diplomacy]` 可通过 `ChangeCondition` 指定在申请者 House 上求值的具名条件，`MinimumAlliances` 取 1–32，默认 1。加入已有同盟时按变更后的活跃组数复核，退出另立一组不受合并下限限制。没有声明该节的原生规则仅使用基础命令检查。遭遇战设为 2，自由交战另关闭变更条件。参见[实战规则](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)与[三路运行回归](../../crates/engine-client/tests/yr_core_equivalence/room/outcomes.rs)。
@@ -354,7 +358,7 @@ Miner.GemEvent=GatherGem
 ### 自动训练单位
 
 - 在 `[Commander:玩家编号]` 中用 `Orders` 列出命令。示例要求玩家 0 已有可生产的兵营和战车工厂。可先展开基地车并完成相应建设。
-- 每 8 帧检查一次。GI 少于 2 名且资金至少 200 时请求训练，GTNK 少于 2 辆且资金至少 700 时请求生产。实际下单仍须通过对应技能的准入检查。
+- 每 8 帧检查一次。E1 少于 2 名且资金至少 200 时请求训练，MTNK 少于 2 辆且资金至少 700 时请求生产。实际下单仍须通过对应技能的准入检查。
 
 **在 [ai-production.ini](../../crates/engine-client/scenarios/skirmish-pack/testing/ai-production.ini) 中** · 原稿节选
 
@@ -363,21 +367,21 @@ Miner.GemEvent=GatherGem
 [Commander:0]
 Period=8
 Work=20000
-Orders=Infantry,Tank
+Orders=Production_Infantry,Production_Tank
 
-[Order:Infantry]
+[Order:Production_Infantry]
 Kind=Request
 Caster=GAPILE
-Ability=TrainGI
+Ability=E1_Train
 Priority=30
-When=OwnBelow(GI,2),CounterAtLeast(Money,200)
+When=OwnBelow(E1,2),CounterAtLeast(Economy_Credits,200)
 
-[Order:Tank]
+[Order:Production_Tank]
 Kind=Request
 Caster=GAWEAP
-Ability=TrainGTNK
+Ability=MTNK_Train
 Priority=30
-When=OwnBelow(GTNK,2),CounterAtLeast(Money,700)
+When=OwnBelow(MTNK,2),CounterAtLeast(Economy_Credits,700)
 ```
 
 ### 命令类型

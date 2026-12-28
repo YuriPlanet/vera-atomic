@@ -529,7 +529,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         zoom: 1.0,
         size: [400.0, 300.0],
     };
-    let draw = geometry::build_with_sprites(
+    let mut draw = geometry::build_with_sprites(
         &camera,
         &index,
         &cached,
@@ -547,8 +547,33 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         None,
         &[],
     );
-    let rendered = pollster::block_on(render_offscreen(&camera, &cached, &draw)).unwrap();
-    let ground = pollster::block_on(render_offscreen(&camera, &cached, &terrain)).unwrap();
+    // FXAA changes colours near an edge, not the material that won depth.
+    // Test both the default output and exact palette agreement before FXAA.
+    let renderer = crate::gpu::TestRenderer::new();
+    assert!(draw.vxl_fxaa);
+    let filtered = renderer.render(&camera, &cached, &draw);
+    draw.vxl_fxaa = false;
+    let rendered = renderer.render(&camera, &cached, &draw);
+    let ground = renderer.render(&camera, &cached, &terrain);
+    let mut changed = 0;
+    for (i, (a, b)) in filtered
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(rendered.as_chunks::<4>().0)
+        .enumerate()
+    {
+        if a != b {
+            let point = [(i % 400) as f32 + 0.5, (i / 400) as f32 + 0.5];
+            assert_eq!(
+                sprite::pick(&camera, &index, &sprites, point),
+                Some(handle),
+                "FXAA reached unowned pixel {point:?}"
+            );
+            changed += 1;
+        }
+    }
+    assert!(changed > 0, "FXAA did not reach the visible tank");
     let origin = camera.screen(project(
         item.position[0],
         item.position[1],
@@ -583,7 +608,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
             picked_and_drawn += 1;
         }
     }
-    println!("skirmish depth: visible={pickable} matching={picked_and_drawn}");
+    println!("skirmish depth: visible={pickable} matching={picked_and_drawn} filtered={changed}");
     assert!(
         pickable >= 50,
         "not enough opaque pickable tank pixels: {pickable}"
@@ -597,7 +622,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
     // building already has independent activity, shadow and damage sheets.
     use crate::app::skirmish::pack::{entity, place_at, request};
     let host = &mut session.host;
-    host.step(&[request(host, entity(host, "AMCV"), "Deploy")])
+    host.step(&[request(host, entity(host, "AMCV"), "AMCV_Deploy")])
         .unwrap();
     place_at(host, "GAPOWR", 8, 1);
     let radar = place_at(host, "AMRADR", 11, 1);
@@ -618,7 +643,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         let layer = cfg
             .layers(found.template_id)
             .iter()
-            .position(|l| l.name == "PowerIcon")
+            .position(|l| l.name == "Layer_PowerIcon")
             .unwrap();
         let frames: Vec<_> = (0..7)
             .map(|index| {
@@ -644,7 +669,7 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         (frame, marker)
     };
     assert!(observe(host, &mut visuals).1.is_none());
-    let toggle = request(host, radar, "TogglePower");
+    let toggle = request(host, radar, "Structure_TogglePower");
     host.step(std::slice::from_ref(&toggle)).unwrap();
     host.step(&[]).unwrap();
     let (after, marker) = observe(host, &mut visuals);
@@ -676,8 +701,8 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         None,
         &[],
     );
-    let visible = pollster::block_on(render_offscreen(&camera, &cached, &marker_geometry)).unwrap();
-    let empty = pollster::block_on(render_offscreen(&camera, &cached, &empty_geometry)).unwrap();
+    let visible = renderer.render(&camera, &cached, &marker_geometry);
+    let empty = renderer.render(&camera, &cached, &empty_geometry);
     assert!(
         visible != empty,
         "indicator must produce visible GPU pixels"

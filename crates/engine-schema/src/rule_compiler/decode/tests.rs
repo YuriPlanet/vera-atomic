@@ -5,6 +5,8 @@
 use super::super::encode::Encode;
 use super::*;
 
+mod surfaces;
+
 fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8])) {
     let mut accepted = 0;
     for variant in 0..=u8::MAX {
@@ -30,7 +32,23 @@ fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8]
 }
 
 #[test]
+fn charge_condition_roundtrips_and_requires_a_direct_clock() {
+    let ini = "[Tag:Ready]\n[Ability:Fire]\nTriggerMode=Active\nChargeTime=3\nChargeCondition=Cond_HasTag(Self,Ready,false)\n";
+    for bad in [0, 4, 128, 255] {
+        assert!(Activation::decode(&mut Decoder::new(&[128, bad])).is_err());
+    }
+    let base = crate::compile_ini("windup", ini).unwrap();
+    let encode = super::super::encode::encode;
+    let loaded = decode_tables(&encode(&base.rules)).unwrap();
+    assert_eq!(loaded.abilities, base.rules.abilities);
+    let mut forged = (*base.rules).clone();
+    forged.abilities[0].charge_time = Some(0);
+    assert!(decode_tables(&encode(&forged)).is_err());
+}
+
+#[test]
 fn explicit_variants_roundtrip_and_reject_truncation() {
+    check_variants::<SurfaceMask>(15, |_, _| {});
     check_variants::<CostScope>(2, |_, _| {});
     check_variants::<InitialAim>(4, |_, _| {});
     check_variants::<crate::Clearance>(2 * 16, |_, _| {});
@@ -48,7 +66,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<RouteCycleSource>(2, |_, _| {});
     check_variants::<DepotSelector>(3, |_, _| {});
     check_variants::<RouteStarts>(16, |_, bytes| bytes[1] = 48);
-    check_variants::<ActorSelector>(16, |_, _| {});
+    check_variants::<ActorSelector>(17, |_, _| {});
     check_variants::<WatchScope>(5, |_, _| {});
     check_variants::<WatchEdge>(5, |_, _| {});
     check_variants::<WatchInitial>(2, |_, _| {});
@@ -57,6 +75,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
     check_variants::<WatchUntil>(3, |_, _| {});
     check_variants::<ReceiptStage>(6, |_, _| {});
     check_variants::<crate::HouseTagEdge>(2, |_, _| {});
+    check_variants::<NoticeAudience>(3, |_, _| {});
     check_variants::<EventOp>(31, |v, bytes| {
         if v == 5 {
             bytes[1] = 1;
@@ -75,7 +94,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<super::super::GroundContactPolicy>(3, |_, _| {});
-    check_variants::<EffectOp>(75, |v, bytes| {
+    check_variants::<EffectOp>(77, |v, bytes| {
         if v == 87 {
             bytes[3] = 1;
         }
@@ -90,7 +109,7 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
         }
     });
     check_variants::<ValueInput>(3, |_, _| {});
-    check_variants::<ValueOp>(35, |_, _| {});
+    check_variants::<ValueOp>(37, |_, _| {});
     check_variants::<SourceOp>(2, |_, _| {});
     check_variants::<CellResourceFilter>(5, |_, _| {});
 }
@@ -455,6 +474,41 @@ fn landing_policy_and_cost_scope_have_the_same_domain_after_decoding() {
     assert!(decode_tables(&encode(&forged)).is_err());
     forged.statuses[0].landing_facing = None;
     forged.statuses[0].override_locomotor = None;
+    assert!(decode_tables(&encode(&forged)).is_err());
+}
+
+#[test]
+fn private_status_and_entity_admission_are_checked_in_both_formats() {
+    use super::super::encode::encode;
+    let ini = "[Tag:Read]\n[Status:S]\nVisibility.DetectorTag=Read\nVisibility.DetectorRadius=4\nVisibility.RevealToCaster=yes\n[CastStep:Clear]\nInput=Entity\nRequireVisibleStatus=S\n";
+    let c = crate::compile_ini("status", ini).unwrap();
+    let tables = &*c.rules;
+    assert_eq!(decode_tables(&encode(tables)).unwrap(), *tables);
+    for (from, to) in [
+        ("DetectorTag=Read", "DetectorTag=Bad"),
+        ("Visibility.DetectorTag=Read", ""),
+        ("Visibility.DetectorRadius=4", ""),
+        ("DetectorRadius=4", "DetectorRadius=0"),
+        ("DetectorRadius=4", "DetectorRadius=65536"),
+        ("RevealToCaster=yes", "RevealToCaster=other"),
+        ("Input=Entity", "Input=Cell"),
+        ("RequireVisibleStatus=S", "RequireVisibleStatus=Missing"),
+    ] {
+        assert!(
+            crate::compile_ini("bad", &ini.replace(from, to)).is_err(),
+            "{from} -> {to}"
+        );
+    }
+    let mut forged = tables.clone();
+    forged.statuses[0]
+        .policy
+        .visibility
+        .as_mut()
+        .unwrap()
+        .radius = 0;
+    assert!(decode_tables(&encode(&forged)).is_err());
+    let mut forged = tables.clone();
+    forged.cast_steps[0].input = Some(CastInput::Cell);
     assert!(decode_tables(&encode(&forged)).is_err());
 }
 

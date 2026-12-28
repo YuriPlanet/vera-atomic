@@ -28,11 +28,11 @@ fn pack() -> &'static (PathBuf, Compilation) {
 #[test]
 fn retail_projectile_presets_use_their_muzzles_and_stock_shadow_policy() {
     let rows = &[
-        ("GrizzlyShell", [TANK_FORWARD, 0, 100], true, true),
-        ("RhinoShell", [TANK_FORWARD, 0, 100], true, true),
-        ("IFVMissile", [64, 48, 180], false, false),
-        ("FlakGroundShell", [65, 0, 220], true, false),
-        ("FlakAirShell", [65, 0, 220], false, false),
+        ("105mm_Projectile", [TANK_FORWARD, 0, 100], true, true),
+        ("120mm_Projectile", [TANK_FORWARD, 0, 100], true, true),
+        ("HoverMissile_Projectile", [64, 48, 180], false, false),
+        ("Combat_FlakGroundShell", [65, 0, 220], true, false),
+        ("Combat_FlakAirShell", [65, 0, 220], false, false),
     ];
     let (root, compiled) = pack();
     let ini = VisualConfig::read(root.join("visuals.ini")).unwrap();
@@ -57,6 +57,10 @@ fn retail_projectile_presets_use_their_muzzles_and_stock_shadow_policy() {
             assert_eq!(motion.flight_time, 0, "{name}");
             assert_eq!(motion.gravity, 6 * LEPTON, "{name}");
             assert!(motion.blocked_by_terrain, "{name}");
+        }
+        if name == "Combat_FlakAirShell" {
+            assert!(visuals.definition(id.0).is_none(), "{name}");
+            continue;
         }
         let visual = visuals.definition(id.0).unwrap();
         assert_eq!(
@@ -258,7 +262,7 @@ fn ground_shot(
 #[test]
 fn ground_cannons_clear_a_low_ridge_and_still_collide_with_a_high_cliff() {
     for (attacker, forward, pivot, up) in [
-        ("GTNK", TANK_FORWARD, 0, 100),
+        ("MTNK", TANK_FORWARD, 0, 100),
         ("HTNK", TANK_FORWARD, 0, 100),
         ("HTK", 65, -80, 220),
     ] {
@@ -271,7 +275,7 @@ fn ground_cannons_clear_a_low_ridge_and_still_collide_with_a_high_cliff() {
     ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 0, 3);
     ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 0, 4);
     ground_shot("HTNK", TANK_FORWARD, 0, 100, 2, 0, 8);
-    for name in ["GTNK", "HTNK"] {
+    for name in ["MTNK", "HTNK"] {
         assert_eq!(ground_shot(name, TANK_FORWARD, 0, 100, 1, 0, 0), 14);
     }
 }
@@ -305,7 +309,7 @@ fn ifv_alternates_missile_mounts_within_one_burst() {
 #[test]
 fn cannon_leads_a_moving_ground_target_only() {
     for moving in [false, true] {
-        let (mut sim, target) = duel("GTNK", 3, 0, 0, moving);
+        let (mut sim, target) = duel("MTNK", 3, 0, 0, moving);
         let mut found = false;
         for _ in 0..=CANNON_READY + 4 {
             for event in sim.presentation_events() {

@@ -27,13 +27,14 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             || source
                 .mount_warnings()
                 .iter()
-                .any(|w| w.contains("[Mix:ExpansionArt]"))
+                .any(|w| w.contains("[Mix:Archive_ExpansionArt]"))
     );
     eprintln!("Expansion health digits present={digits_present}");
     let raw = engine_assets::ArchiveSource::read(&source, "nukedie.shp", 8000000)
         .unwrap()
         .unwrap();
     assert_eq!(&raw[..8], &[0, 0, 60, 0, 60, 0, 60, 0]);
+    let mut reference = None;
     for theater in ["TEMPERATE", "SNOW", "URBAN", "NEWURBAN", "DESERT", "LUNAR"] {
         let config = VisualConfig::compile_for_theater(
             "visuals.ini",
@@ -48,6 +49,16 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
         #[cfg(feature = "window")]
         bindings::check_materials(&config, &mut assets, theater);
         assets.check_projection_assets(&config, &source, theater);
+        check_building_strips(&config, &mut assets, &compiled.symbols, theater);
+        let geometry = silo_geometry(&config, &mut assets, &compiled.symbols, theater);
+        if let Some(previous) = &reference {
+            assert!(
+                &geometry == previous,
+                "{theater} changed the composite silo shape"
+            );
+        } else {
+            reference = Some(geometry);
+        }
         let digits = &config.insignia.digits.as_ref().unwrap().art;
         assert_eq!(digits.image, "digits.shp");
         let mut glyphs = 0;
@@ -87,8 +98,8 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .any(|p| p[3] != 0),
                 "{name} {theater}"
             );
-            for key in ["DamagedBody", "Occupied"] {
-                if name == "CAWASH16" && key == "Occupied" {
+            for key in ["Layer_DamagedBody", "Layer_Occupied"] {
+                if name == "CAWASH16" && key == "Layer_Occupied" {
                     assert!(!config.layers(id.0).iter().any(|l| l.name == key));
                     continue;
                 }
@@ -145,7 +156,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     }
                 }
             }
-            if ["AMCV", "HTNK", "GTNK", "GI", "HTK", "NARADR"].contains(name) {
+            if ["AMCV", "HTNK", "MTNK", "E1", "HTK", "NARADR"].contains(name) {
                 let shadow = visual
                     .shadow
                     .unwrap_or_else(|| panic!("{theater} {name} shadow missing"));
@@ -186,9 +197,12 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 .filter(|(_, l)| {
                     matches!(l.visual.depth_mode, ShpDepthMode::Mounted(..))
                         || l.state.exit_ability.is_some()
-                        || l.name.starts_with("Crane")
+                        || l.name.starts_with("Layer_Crane")
                         || l.state.variant.is_some()
-                        || matches!(l.name.as_str(), "RepairIcon" | "BuildUp" | "DamagedBody")
+                        || matches!(
+                            l.name.as_str(),
+                            "Layer_RepairIcon" | "Layer_BuildUp" | "Layer_DamagedBody"
+                        )
                 })
             {
                 let layout = l.visual.idle;
@@ -216,7 +230,10 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                         let f = &v.frame;
                         assert!(!f.writes_depth());
                         audit_building_slot(name, &l.name, l.visual.depth_bias, f, &host);
-                        if name == "YAGGUN" && l.name == "Turret" && matches!(direction, 12 | 28) {
+                        if name == "YAGGUN"
+                            && l.name == "Layer_Turret"
+                            && matches!(direction, 12 | 28)
+                        {
                             check_housing_axis(f, theater, direction);
                         }
                         for (j, &z) in f.depth().iter().enumerate() {
@@ -243,17 +260,22 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             }
         }
         let radar = entity(compiled.symbols.template("NARADR").unwrap().0, false);
-        for (name, start) in [("Activity", 0), ("ActivityDamaged", 46)] {
+        for (name, start) in [("Layer_Activity", 0), ("Layer_ActivityDamaged", 46)] {
             let layers = config.layers(compiled.symbols.template("NARADR").unwrap().0);
             let index = layers.iter().position(|l| l.name == name).unwrap();
             let idle = layers[index].visual.idle;
             assert_eq!(
                 (idle.start, idle.frames, idle.ticks_per_frame),
-                (start, 45, 4)
+                (start, 46, 4)
             );
-            for elapsed_frames in [0, 176, 180] {
+            for (elapsed_frames, index_in_strip) in [(0, 0), (180, 45), (183, 45), (184, 0)] {
                 let pose = VisualPose::Idle { elapsed_frames };
                 let resolved = assets.resolve_layer(&config, &radar, index, pose).unwrap();
+                assert_eq!(
+                    resolved.frame_index,
+                    start + index_in_strip,
+                    "{theater} {name}"
+                );
                 let shadow = resolved.shadow.unwrap();
                 assert!(
                     shadow.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
@@ -261,7 +283,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                 );
             }
         }
-        for name in ["GrizzlyShell", "RhinoShell"] {
+        for name in ["105mm_Projectile", "120mm_Projectile"] {
             let mut shell = entity(compiled.symbols.template(name).unwrap().0, false);
             shell.layer = engine_render_proto::Layer::Air;
             let shadow = assets
@@ -282,6 +304,151 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
     }
 }
 
+// Several ART slots share one SHP. Check the actual resolved boundary on both
+// sides of the damage threshold, including the rest pose after construction.
+// The generic body is transparent in the main theaters. Snow supplies a separate
+// tower in that image and leaves exactly its pixels out of some operating poses.
+fn silo_geometry(
+    cfg: &VisualConfig,
+    assets: &mut VisualAssets,
+    symbols: &engine_schema::Symbols,
+    theater: &str,
+) -> Vec<Vec<(i32, i32)>> {
+    let e = entity(symbols.template("NAMISL").unwrap().0, false);
+    let layers = cfg.layers(e.template_id);
+    let mut pixels = |name: &str, frame: u32| {
+        let f = if name == "Body" {
+            assets
+                .resolve_frame(cfg, &e, VisualPose::Idle { elapsed_frames: 0 })
+                .unwrap()
+                .frame
+        } else {
+            let index = layers.iter().position(|l| l.name == name).unwrap();
+            let ticks = layers[index].visual.idle.ticks_per_frame;
+            assets
+                .resolve_layer(
+                    cfg,
+                    &e,
+                    index,
+                    VisualPose::Idle {
+                        elapsed_frames: u64::from(frame * ticks),
+                    },
+                )
+                .unwrap()
+                .frame
+        };
+        assert!(f.writes_depth());
+        let width = f.width as usize;
+        f.rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p[3] != 0)
+            .map(|(i, _)| {
+                (
+                    f.offset_x + (i % width) as i32,
+                    f.offset_y + (i / width) as i32,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut geometry = Vec::new();
+    for suffix in ["", "Damaged"] {
+        let tower = pixels(&format!("Layer_Backplate{suffix}"), 0);
+        assert_eq!(
+            tower.len(),
+            if theater == "SNOW" { 2358 } else { 0 },
+            "{theater} tower {suffix}"
+        );
+        let (body, count) = if suffix.is_empty() {
+            ("Body", 10552)
+        } else {
+            ("Layer_DamagedBody", 10755)
+        };
+        let mut closed = pixels(body, 0);
+        assert_eq!(closed.len(), count, "{theater} {body}");
+        closed.sort_unstable();
+        assert!(tower.iter().all(|p| closed.binary_search(p).is_ok()));
+        geometry.push(closed);
+        for (part, count) in [("Open", 16), ("Ready", 1), ("Close", 16)] {
+            let name = format!("Layer_{part}{suffix}");
+            let index = layers.iter().position(|l| l.name == name).unwrap();
+            assert!(layers[index].state.replace_body);
+            assert_eq!(layers[index].visual.idle.frames, count);
+            for i in 0..count {
+                let mut shape = pixels(&name, i);
+                let ink = shape.len();
+                shape.extend(&tower);
+                shape.sort_unstable();
+                shape.dedup();
+                if part == "Open" && i == 0 {
+                    assert_eq!(geometry.last(), Some(&shape), "{theater} {name} first pose");
+                }
+                if part == "Ready" {
+                    assert_eq!(
+                        shape.len(),
+                        ink + tower.len(),
+                        "{theater} {name} tower must be unobstructed"
+                    );
+                }
+                geometry.push(shape);
+            }
+        }
+    }
+    geometry
+}
+
+fn check_building_strips(
+    cfg: &VisualConfig,
+    assets: &mut VisualAssets,
+    symbols: &engine_schema::Symbols,
+    theater: &str,
+) {
+    for (name, slot, frames) in [
+        ("GAOREP", "Activity", 8),
+        ("GASPYSAT", "Activity", 16),
+        ("NAINDP", "Activity", 13),
+        ("YAPPET", "Activity", 5),
+        ("CAHOSP", "Activity", 2),
+        ("CATHOSP", "Activity", 2),
+        ("CAMOV02", "Activity", 2),
+        ("CASEAT02", "Activity", 20),
+        ("YACNST", "Productionanim", 18),
+        ("GAYARD", "Delivery", 42),
+        ("NAYARD", "Delivery", 41),
+        ("YAYARD", "Delivery", 16),
+        ("YAYARD", "Idle", 16),
+        ("YAYARD", "ActiveThree", 16),
+    ] {
+        let e = entity(symbols.template(name).unwrap().0, false);
+        let layers = cfg.layers(e.template_id);
+        for (suffix, start) in [("", 0), ("Damaged", frames)] {
+            let mut resolve = |slot: &str, count: u32| {
+                let key = format!("Layer_{slot}{suffix}");
+                let i = layers.iter().position(|l| l.name == key).unwrap();
+                let layout = layers[i].visual.idle;
+                assert_eq!(layout.frames, count, "{theater} {name} {key}");
+                let elapsed_frames = layout.duration() - 1;
+                let v = assets
+                    .resolve_layer(cfg, &e, i, VisualPose::Idle { elapsed_frames })
+                    .unwrap();
+                assert_eq!(v.frame_index, start + frames - 1, "{theater} {name} {key}");
+                v
+            };
+            let last = resolve(slot, frames);
+            if name == "YACNST" {
+                let rest = resolve("Idleanim", 1);
+                assert!(
+                    last.frame.rgba() == rest.frame.rgba(),
+                    "{theater} {name} {suffix}"
+                );
+                assert!(last.shadow.is_some() && last.shadow == rest.shadow);
+            }
+        }
+    }
+}
+
 // Values derived from the host animation slot, including damaged frames.
 fn audit_building_slot(
     name: &str,
@@ -292,16 +459,15 @@ fn audit_building_slot(
 ) {
     let layer = layer.strip_suffix("Damaged").unwrap_or(layer);
     let (z, sort) = match (name, layer) {
-        ("CAAIRP", "Activity") => (-3, -15),
-        ("CAAIRP", "Flag") => (102, 6),
-        ("CASLAB", "Flag") => (52, 6),
-        ("YAPSYT", "Active" | "DamagedActive") => (52, -15),
-        ("NAIRON", "Ready" | "Standby") => (9, -15),
-        ("GACSPH", "Ready" | "Standby") => (22, 27),
-        ("YAGNTC", "Standby") => (202, -15),
-        ("YAGNTC", "Ready") => (52, -15),
-        ("YAPPET" | "GAWEAT", "Ready" | "Standby") => (22, 17),
-        ("NAMISL", "Ready") => (6, 17),
+        ("CAAIRP", "Layer_Activity") => (-3, -15),
+        ("CAAIRP", "Layer_Flag") => (102, 6),
+        ("CASLAB", "Layer_Flag") => (52, 6),
+        ("YAPSYT", "Layer_Active" | "Layer_DamagedActive") => (52, -15),
+        ("NAIRON", "Layer_Ready" | "Layer_Standby") => (9, -15),
+        ("GACSPH", "Layer_Ready" | "Layer_Standby") => (22, 27),
+        ("YAGNTC", "Layer_Standby") => (202, -15),
+        ("YAGNTC", "Layer_Ready") => (52, -15),
+        ("YAPPET" | "GAWEAT", "Layer_Ready" | "Layer_Standby") => (22, 17),
         _ => return,
     };
     assert_eq!((bias, f.sort_adjust()), (z, sort as f32), "{name} {layer}");
@@ -415,7 +581,7 @@ fn retail_storage_profile_light_tiers() {
             let e = entity(compiled.symbols.template(name).unwrap().0, false);
             let mut total = 0;
             for (index, layer) in cfg.layers(e.template_id).iter().enumerate() {
-                if !layer.name.starts_with("Lights") {
+                if !layer.name.starts_with("Layer_Lights") {
                     continue;
                 }
                 total += 1;
@@ -423,6 +589,22 @@ fn retail_storage_profile_light_tiers() {
                     let v = assets
                         .resolve_layer(&cfg, &e, index, VisualPose::Idle { elapsed_frames })
                         .unwrap();
+                    if matches!(layer.name.as_str(), "Layer_Lights" | "Layer_LightsDamaged") {
+                        let tier = format!("{}3", layer.name);
+                        let i = cfg
+                            .layers(e.template_id)
+                            .iter()
+                            .position(|l| l.name == tier)
+                            .unwrap();
+                        let other = assets
+                            .resolve_layer(&cfg, &e, i, VisualPose::Idle { elapsed_frames })
+                            .unwrap();
+                        assert!(layer.visual.image.ends_with("refnl3.shp"));
+                        assert!(
+                            v.frame == other.frame && v.shadow == other.shadow,
+                            "{theater} {name} {tier}"
+                        );
+                    }
                     assert!(
                         v.frame.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
                         "{theater} {name} {} {elapsed_frames}",

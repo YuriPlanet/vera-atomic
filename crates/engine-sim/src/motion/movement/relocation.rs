@@ -4,6 +4,7 @@
 use super::*;
 
 type RelocationEntry = (SlotHandle, engine_map::SurfaceNode, Option<CellLease>);
+type Landing = (SlotHandle, engine_map::SurfaceNode);
 
 /// Outcome of an automatic route-cycle return teleport. A zero or negative
 /// MoveSpeed waits in place without dropping the depot lease or target cell.
@@ -109,7 +110,7 @@ impl Sim {
         center: engine_map::SurfaceNode,
         birth: &[(CellLease, GroundAccess)],
     ) -> Option<Vec<RelocationEntry>> {
-        self.relocation_pass(captured, center, birth, false)
+        self.relocation_pass(captured, center, birth, false, None)
     }
 
     /// Reject failed claims, then re-plan without vacating their source cells.
@@ -121,20 +122,63 @@ impl Sim {
         center: engine_map::SurfaceNode,
         birth: &[(CellLease, GroundAccess)],
         budget: &mut usize,
+        mut mismatches: Option<&mut Vec<Landing>>,
     ) -> Result<Option<Vec<RelocationEntry>>, ()> {
         let mut eligible = captured.to_vec();
+        let mut result = None;
         while !eligible.is_empty() {
             *budget = budget.checked_sub(eligible.len() + birth.len()).ok_or(())?;
-            let Some(plan) = self.relocation_pass(&eligible, center, birth, true) else {
+            let Some(plan) =
+                self.relocation_pass(&eligible, center, birth, true, mismatches.as_deref_mut())
+            else {
+                if let Some(rejected) = mismatches {
+                    rejected.clear();
+                }
                 return Ok(None);
             };
             if plan.len() == eligible.len() {
-                return Ok(Some(plan));
+                result = Some(plan);
+                break;
             }
             let mut accepted = plan.iter().map(|item| item.0).peekable();
             eligible.retain(|item| accepted.next_if_eq(&item.0).is_some());
         }
-        Ok(None)
+        if let Some(rejected) = mismatches
+            && !rejected.is_empty()
+        {
+            let plan = result.as_deref().unwrap_or_default();
+            *budget = budget
+                .checked_sub(rejected.len() + plan.len() + birth.len())
+                .ok_or(())?;
+            self.filter_free_landings(rejected, plan, birth);
+        }
+        Ok(result)
+    }
+
+    /// A terrain failure does not vacate the source. Only the final successful
+    /// plan releases leases, including when a rejected tail invalidates a chain.
+    fn filter_free_landings(
+        &self,
+        rejected: &mut Vec<Landing>,
+        plan: &[RelocationEntry],
+        birth: &[(CellLease, GroundAccess)],
+    ) {
+        let departing: Vec<_> = plan.iter().map(|entry| entry.0).collect();
+        let mut leases = crate::topology::lease::LeaseTransaction::new(self, &departing);
+        let arrivals = plan
+            .iter()
+            .filter_map(|&(entity, _, lease)| lease.map(|slot| (slot, self.ground_access(entity))));
+        for (lease, access) in birth.iter().copied().chain(arrivals) {
+            if !leases.claim_exact(lease, access) {
+                rejected.clear();
+                return;
+            }
+        }
+        rejected.retain(|&(entity, node)| {
+            leases
+                .claim_node(node, self.ground_access(entity), None)
+                .is_some()
+        });
     }
 
     fn relocation_pass(
@@ -143,6 +187,7 @@ impl Sim {
         center: engine_map::SurfaceNode,
         birth: &[(CellLease, GroundAccess)],
         partial: bool,
+        mut mismatches: Option<&mut Vec<Landing>>,
     ) -> Option<Vec<RelocationEntry>> {
         let surface = center.surface;
         let center = center.cell;
@@ -189,14 +234,23 @@ impl Sim {
                     || locomotor.is_some_and(|l| {
                         l.nav_clearance > 1 && map.clearance(node) < l.nav_clearance
                     })
-                    || map.surface_cell(node).is_none_or(|terrain| {
-                        if nonexclusive && locomotor.is_none() {
-                            terrain.blocked
-                        } else {
-                            !super::terrain_allows(locomotor, terrain)
-                        }
-                    })
                 {
+                    return None;
+                }
+                let terrain = map.surface_cell(node)?;
+                if terrain.blocked {
+                    return None;
+                }
+                if (!nonexclusive || locomotor.is_some())
+                    && !super::terrain_allows(locomotor, terrain)
+                {
+                    // A closed span, obstacle, lack of clearance or zero land
+                    // speed on an otherwise supported surface is not a mismatch.
+                    if let Some(rejected) = mismatches.as_deref_mut()
+                        && !terrain.allows_surface(locomotor.map_or(1, |l| l.surfaces.0))
+                    {
+                        rejected.push((entity, node));
+                    }
                     return None;
                 }
                 let lease = if nonexclusive {

@@ -41,11 +41,11 @@ Modifiers=AttackSpeed(0)
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
-Abilities=GIPrimary
+@Preset=YRInfantry(Motion=Motion_Foot)
+Abilities=E1_Primary
 
 [Filter:CarrierFilter]
-RequireTags=OpenCarrier
+RequireTags=Garrison_OpenCarrier
 
 [CastStep:TakeHostTarget]
 Input=Entity
@@ -62,30 +62,30 @@ CastSteps=TakeHostTarget
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 Abilities=TakeHost
 
 [Entity:C3Target]
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=1
-Tags=Combatant,MatchAsset
+Tags=Combat_Unit,Match_Asset
 
 [Entity:C3PriorityTarget]
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=1
-Tags=Combatant,MatchAsset,HostPriority
+Tags=Combat_Unit,Match_Asset,HostPriority
 
 [Entity:C3AirTarget]
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=1
-@Preset=YRFlyer(Motion=LiftJUMPJET)
-Tags=AirTarget
+@Preset=YRAirUnit(Motion=Motion_LiftJUMPJET)
+Tags=Combat_AirTarget
 
 [Filter:HostPriorityFilter]
-RequireTags=HostPriority,Combatant
+RequireTags=HostPriority,Combat_Unit
 
 [SearchArea:C3Range6Priority]
 Radius=6
@@ -93,56 +93,56 @@ TargetFilter=HostPriorityFilter
 
 [SearchArea:C3Range1Ground]
 Radius=1
-TargetFilter=GroundCombatants
+TargetFilter=Filter_GroundCombatants
 
 [Ability:C3FocusPrimary]
 TriggerMode=Auto
 SearchArea=C3Range6Priority
 Cooldown=100
-Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
+Effects=C3Impact,Eff_SearchArea(TargetCell,Area_DirectImpact,C3Impact)
 
 [Entity:C3FocusCarrier]
 Vitality.MaxHP=100000
 Vitality.Armor=Heavy
 Vision.Radius=12
-@Preset=YRMotorUnit(Motion=Drive4Turn5),YRVehiclePassenger(Size=6)
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5),YRVehicleSlot(Size=6)
 Container.Capacity=5
 Container.SizeLimit=2
 Container.FireFromHost=yes
 Container.RangeBonus=2
-Tags=Machine,TroopCarrier,OpenCarrier
+Tags=Combat_Machine,Transport_TroopCarrier,Garrison_OpenCarrier
 Abilities=C3FocusPrimary
 
 [SearchArea:C3Range6Air]
 Radius=6
 Layer=Air
-TargetFilter=AirCombatants
+TargetFilter=Filter_AirCombatants
 
 [Ability:C3AirShot]
 TriggerMode=Auto
 SearchArea=C3Range6Air
 Cooldown=20
-Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
+Effects=C3Impact,Eff_SearchArea(TargetCell,Area_DirectImpact,C3Impact)
 
 [Entity:C3Flak]
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 Abilities=C3AirShot
 
 [Entity:C3ChargedGunner]
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 Abilities=C3ChargedShot
 
 [Entity:C3PortGunner]
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 Abilities=C3PortShot
 Counters=FireSwitch
 Events=BoostClock
@@ -155,7 +155,7 @@ Effect=Eff_SetModifier(Self,Self,RechargeSpeed,200%)
 Vitality.MaxHP=100000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 
 [Event:LockFireGate]
 Event=OnCounterChanged(FireSwitch)
@@ -175,27 +175,27 @@ Effects=C3Impact
 
 [Ability:C3ChargedShot]
 TriggerMode=Auto
-SearchArea=Range4Ground
+SearchArea=Area_Range4Ground
 ChargeTime=4
 Cooldown=20
 CostMode=Prepay
 Cost=C3Wallet(30)
-Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
+Effects=C3Impact,Eff_SearchArea(TargetCell,Area_DirectImpact,C3Impact)
 
 [Ability:C3PortShot]
 TriggerMode=Auto
-SearchArea=Range4Ground
+SearchArea=Area_Range4Ground
 ChargeTime=60
 Cooldown=20
 CostMode=Prepay
 Cost=C3Wallet(30)
-Effects=C3Impact,Eff_SearchArea(TargetCell,DirectImpact,C3Impact)
+Effects=C3Impact,Eff_SearchArea(TargetCell,Area_DirectImpact,C3Impact)
 
 [Entity:C3AuthCarrier]
 Vitality.MaxHP=100000
 Vitality.Armor=Heavy
 Vision.Radius=12
-@Preset=YRMotorUnit(Motion=Drive4Turn5),YRVehiclePassenger(Size=6)
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5),YRVehicleSlot(Size=6)
 Container.Capacity=5
 Container.SizeLimit=2
 Container.FireFromHost=yes
@@ -208,22 +208,22 @@ AlternateFLH1=45,-190,90
 AlternateFLH2=-120,200,80
 AlternateFLH3=-120,-200,80
 AlternateFLH4=220,0,130
-Tags=Machine,TroopCarrier,OpenCarrier
+Tags=Combat_Machine,Transport_TroopCarrier,Garrison_OpenCarrier
 Statuses=HostOffline
 Counters=FireSwitch
 Events=LockFireGate,UnlockFireGate
-Abilities=C3CarrierDummy,ExitCarrier
+Abilities=C3CarrierDummy,Ability_ExitCarrier
 
 [Entity:C3ShelterHost]
 Vitality.MaxHP=100000
 Vitality.Armor=Heavy
 Vision.Radius=12
-@Preset=YRMotorUnit(Motion=Drive4Turn5),YRVehiclePassenger(Size=6)
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5),YRVehicleSlot(Size=6)
 Container.Capacity=2
 Container.SizeLimit=2
 Container.FireFromHost=yes
 Container.RangeBonus=2
-Tags=Machine,TroopCarrier,OpenCarrier,VacantShelter
+Tags=Combat_Machine,Transport_TroopCarrier,Garrison_OpenCarrier,Garrison_VacantShelter
 Abilities=C3CarrierDummy
 "#;
 

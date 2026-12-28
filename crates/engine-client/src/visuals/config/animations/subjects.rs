@@ -5,10 +5,10 @@
 use super::*;
 
 impl Trigger {
-    pub(super) fn subject_kind(self) -> RuleKind {
+    pub(crate) fn subject_kind(self) -> RuleKind {
         match self {
             Self::WeaponFired => RuleKind::Ability,
-            Self::TagEntered => RuleKind::Tag,
+            Self::TagEntered | Self::Notice => RuleKind::Tag,
             _ => RuleKind::Entity,
         }
     }
@@ -63,6 +63,105 @@ impl Animations {
             }
             .ok_or_else(|| fail("unknown animation subject"))?;
             bind(id)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Origin {
+    Source,
+    Aim,
+    Port(u32),
+}
+
+impl Origin {
+    pub(super) fn read(
+        source: &str,
+        section: &mut ini::Section,
+        symbols: &Symbols,
+        trigger: Trigger,
+        follow: bool,
+        by_facing: bool,
+    ) -> Result<Self, IniError> {
+        let Some((line, value)) = section.fields.remove("Origin") else {
+            return Ok(Self::Source);
+        };
+        if trigger == Trigger::Notice {
+            let id = value
+                .strip_prefix("Port(")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .and_then(|name| symbols.ability(name.trim()))
+                .ok_or_else(|| {
+                    error(
+                        source,
+                        &section.name,
+                        line,
+                        "Notice origin requires Port(known ability)",
+                    )
+                })?;
+            return Ok(Self::Port(id.0));
+        }
+        if value == "Aim" && trigger == Trigger::WeaponFired && !follow && !by_facing {
+            return Ok(Self::Aim);
+        }
+        Err(error(
+            source,
+            &section.name,
+            line,
+            "Origin=Aim requires WeaponFired without Follow or Selection=Facing",
+        ))
+    }
+}
+
+impl Binding {
+    #[cfg(any(test, feature = "window"))]
+    pub(crate) fn at_aim(&self) -> bool {
+        self.origin == Origin::Aim
+    }
+
+    pub(crate) fn notice_port(&self) -> Option<u32> {
+        match self.origin {
+            Origin::Port(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+impl Animations {
+    // An event can be shared between templates. Only the templates with the
+    // requested port participate, and at least one must actually declare it.
+    pub(crate) fn validate_notice_ports(
+        &self,
+        defs: &[Option<VisualDef>],
+        symbols: &Symbols,
+    ) -> Result<(), IniError> {
+        let mut unused: std::collections::BTreeSet<_> = self
+            .bindings
+            .iter()
+            .filter_map(Binding::notice_port)
+            .collect();
+        if unused.is_empty() {
+            return Ok(());
+        }
+        for def in defs.iter().flatten() {
+            for port in def.fire_flh.keys() {
+                unused.remove(port);
+            }
+        }
+        if let Some(missing) = symbols
+            .iter()
+            .find(|s| s.kind == RuleKind::Ability && unused.contains(&s.id))
+        {
+            return Err(error(
+                &missing.location.source,
+                &missing.location.section,
+                missing.location.line,
+                format!(
+                    "Notice Origin=Port({}) requires FireFLH.{} on a Visual",
+                    missing.name, missing.name
+                ),
+            ));
         }
         Ok(())
     }

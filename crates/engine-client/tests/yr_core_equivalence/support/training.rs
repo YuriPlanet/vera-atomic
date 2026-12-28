@@ -11,7 +11,7 @@ fn owned(sim: &Sim, s: &Symbols, name: &str) -> Vec<EntityId> {
 }
 
 fn veteran(sim: &Sim, s: &Symbols, id: EntityId) -> bool {
-    sim.has_tag(ScopeTarget::Entity(id), s.tag("Veteran").unwrap())
+    sim.has_tag(ScopeTarget::Entity(id), s.tag("Rank_Veteran").unwrap())
 }
 
 #[test]
@@ -23,11 +23,12 @@ fn an_infiltrated_school_trains_clones_and_flying_recruits_but_not_existing_form
         infiltrator_camp(&mut sim, &s);
         sim.step(&[
             spawn(&s, AGENT, "NACLON", 2, 2),
-            spawn(&s, AGENT, "GI", 34, 26),
+            spawn(&s, AGENT, "E1", 34, 26),
         ])
         .unwrap();
         let vat = owned(&sim, &s, "NACLON")[0];
-        sim.step(&[issue(&s, vat, "PlaceBuilding")]).unwrap();
+        sim.step(&[issue(&s, vat, "Ability_PlaceBuilding")])
+            .unwrap();
         sim.step(&[Command::SelectAbilityTarget {
             stage: 0,
             attempt: 0,
@@ -48,15 +49,19 @@ fn an_infiltrated_school_trains_clones_and_flying_recruits_but_not_existing_form
     });
     let mut m = Match { sims, frame: 0 };
     m.check();
-    let first = owned(&m.sims[0], &s, "GI")[0];
+    let first = owned(&m.sims[0], &s, "E1")[0];
     assert!(!veteran(&m.sims[0], &s, first));
-    for (order, form) in [("GIDeploy", "GI_Deployed"), ("GIUndeploy", "GI")] {
-        let src = if form == "GI" { "GI_Deployed" } else { "GI" };
+    for (order, form) in [("E1_Deploy", "E1_FormDeployed"), ("E1_Undeploy", "E1")] {
+        let src = if form == "E1" {
+            "E1_FormDeployed"
+        } else {
+            "E1"
+        };
         let actor = owned(&m.sims[0], &s, src)[0];
         m.step(&[issue(&s, actor, order)]);
         let switched = owned(&m.sims[0], &s, form)[0];
         assert!(!veteran(&m.sims[0], &s, switched));
-        assert_eq!(unit_charge(&m.sims[0], &s, switched, "CombatXP"), 0);
+        assert_eq!(unit_charge(&m.sims[0], &s, switched, "Rank_Experience"), 0);
         m.until(m.frame + 3);
     }
     m.step(&[
@@ -80,17 +85,17 @@ fn an_infiltrated_school_trains_clones_and_flying_recruits_but_not_existing_form
         );
     }
     let camp = owned(&m.sims[0], &s, "GAPILE")[0];
-    let before = charge(&m.sims[0], &s, AGENT, "Money");
-    m.step(&[issue(&s, camp, "TrainCCOMAND")]);
+    let before = charge(&m.sims[0], &s, AGENT, "Economy_Credits");
+    m.step(&[issue(&s, camp, "CCOMAND_Train")]);
     m.until(1310);
     let sim = &m.sims[0];
     let products = owned(sim, &s, "CCOMAND");
     assert_eq!(products.len(), 2, "{:?}", sim.production_diagnostics());
     for unit in products {
         assert!(veteran(sim, &s, unit));
-        assert_eq!(unit_charge(sim, &s, unit, "CombatXP"), 3 * 2000);
+        assert_eq!(unit_charge(sim, &s, unit, "Rank_Experience"), 3 * 2000);
     }
-    assert_eq!(before - charge(sim, &s, AGENT, "Money"), 2000);
+    assert_eq!(before - charge(sim, &s, AGENT, "Economy_Credits"), 2000);
 }
 
 #[test]
@@ -121,7 +126,7 @@ fn stolen_factory_training_distinguishes_naval_units_from_land_and_flying_vehicl
         let unit = owned(&m.sims[0], &s, name)[0];
         assert_eq!(veteran(&m.sims[0], &s, unit), trained, "{name}");
         assert_eq!(
-            unit_charge(&m.sims[0], &s, unit, "CombatXP") > 0,
+            unit_charge(&m.sims[0], &s, unit, "Rank_Experience") > 0,
             trained,
             "{name}"
         );
@@ -154,7 +159,7 @@ fn cross_factory_research_keeps_the_locked_price_until_the_last_grant_is_revoked
         ability: s.ability(name).unwrap(),
     };
     let before = funds(&m.sims[0], &s);
-    let tag = s.tag("LabTNKD").unwrap();
+    let tag = s.tag("Support_LabTNKD").unwrap();
     let mut grants = Vec::new();
     for i in 0..70 {
         m.step(&[spawn(
@@ -174,7 +179,7 @@ fn cross_factory_research_keeps_the_locked_price_until_the_last_grant_is_revoked
     }
     assert_eq!(grants.len(), 2);
     // The first order starts at full price. Only its waiting successor sees the new plant.
-    m.step(&[train("TrainHTNK"), train("TrainTNKD")]);
+    m.step(&[train("HTNK_Train"), train("TNKD_Train")]);
     assert_eq!(m.sims[0].production_queue(factory).len(), 2);
     m.until(m.frame + 30);
     let plant = industry(&mut m, &s);
@@ -199,7 +204,7 @@ fn cross_factory_research_keeps_the_locked_price_until_the_last_grant_is_revoked
     // Revoking the final source removes both the partially paid and the waiting order.
     let plant = industry(&mut m, &s);
     let balance = funds(&m.sims[0], &s);
-    m.step(&[train("TrainTNKD"), train("TrainTNKD")]);
+    m.step(&[train("TNKD_Train"), train("TNKD_Train")]);
     m.until(m.frame + 100);
     assert_eq!(m.sims[0].production_queue(factory).len(), 2);
     assert!((1..675).contains(&(balance - funds(&m.sims[0], &s))));
@@ -209,7 +214,7 @@ fn cross_factory_research_keeps_the_locked_price_until_the_last_grant_is_revoked
     ]);
     assert!(m.sims[0].production_queue(factory).is_empty());
     assert_eq!(funds(&m.sims[0], &s), balance);
-    m.step(&[train("TrainTNKD")]);
+    m.step(&[train("TNKD_Train")]);
     m.until(m.frame + 40);
     assert!(m.sims[0].production_queue(factory).is_empty());
     assert_eq!(funds(&m.sims[0], &s), balance);

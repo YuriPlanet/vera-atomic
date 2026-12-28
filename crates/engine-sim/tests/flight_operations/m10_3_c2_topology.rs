@@ -15,10 +15,10 @@ const LAYER: &str = r#"
 [Ability:SlowUnload]
 @PublicBinding=yes
 TriggerMode=Active
-StartCondition=MountedContents
+StartCondition=Transport_MountedContents
 Effects=Eff_VisitContents(Self,SlowDebark)
 [Effect:SlowDebark]
-Op=Eff_SignalAfter(Target,Disembark,40)
+Op=Eff_SignalAfter(Target,Transport_Disembark,40)
 [Ability:ContendLoad]
 TriggerMode=Active
 CastSteps=ContendLoadStep
@@ -29,19 +29,19 @@ Effects=Eff_AttachEntity(Target,Self),Eff_EnterContainer(Self,Target)
 Vitality.MaxHP=300
 Vitality.Armor=Light
 Vision.Radius=7
-@Preset=YRMotorUnit(Motion=LiftHIND)
-Rank.Counter=CombatXP
-Counters=StandardPrice
+@Preset=YRGroundVehicle(Motion=Motion_LiftHIND)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
 Container.Capacity=10
 Container.SizeLimit=2
 Container.NestedFire=yes
 Container.SlingCapacity=1
 Container.SlingSizeLimit=6
 Container.SlingRange=2
-Container.SlingRequireTags=VehiclePassenger
+Container.SlingRequireTags=Transport_VehiclePassenger
 Container.SlingOffset=0,0,0
-Tags=AirTarget,TroopCarrier,VehiclePassenger
-Abilities=PickUpSling,ExitCarrier,ExitSling,ExitPassengers,SlowUnload,ContendLoad
+Tags=Combat_AirTarget,Transport_TroopCarrier,Transport_VehiclePassenger
+Abilities=Ability_PickUpSling,Ability_ExitCarrier,Ability_ExitSling,Ability_ExitPassengers,SlowUnload,ContendLoad
 "#;
 
 fn center(at: CellCoord) -> Position {
@@ -197,7 +197,7 @@ fn settle(sim: &mut Sim, entities: &[(EntityId, CellCoord)]) {
 fn delayed_disembark_checks_the_original_assembly_relation() {
     let (mut sim, symbols) = scenario();
     let host = symbols.template("SlowHost").unwrap();
-    let gi = symbols.template("GI").unwrap();
+    let gi = symbols.template("E1").unwrap();
     let a = spawn(&mut sim, host, CellCoord { x: 10, y: 10 });
     let b = spawn(&mut sim, host, CellCoord { x: 11, y: 10 });
     let passenger = spawn(&mut sim, gi, CellCoord { x: 10, y: 12 });
@@ -220,7 +220,7 @@ fn delayed_disembark_checks_the_original_assembly_relation() {
     sim.step(&[Command::RequestAbility {
         house: HouseId(0),
         caster: a.into(),
-        ability: symbols.ability("ExitPassengers").unwrap(),
+        ability: symbols.ability("Ability_ExitPassengers").unwrap(),
     }])
     .unwrap();
     for _ in 0..10 {
@@ -243,7 +243,7 @@ fn delayed_disembark_checks_the_original_assembly_relation() {
 fn delayed_disembark_ignores_a_reused_passenger_slot() {
     let (mut sim, symbols) = scenario();
     let host = symbols.template("SlowHost").unwrap();
-    let gi = symbols.template("GI").unwrap();
+    let gi = symbols.template("E1").unwrap();
     let a = spawn(&mut sim, host, CellCoord { x: 10, y: 10 });
     let b = spawn(&mut sim, host, CellCoord { x: 11, y: 10 });
     let old = spawn(&mut sim, gi, CellCoord { x: 10, y: 12 });
@@ -281,7 +281,7 @@ fn delayed_disembark_ignores_a_reused_passenger_slot() {
 fn slung_host_rejects_further_sling_keeps_nested_crew_and_cleans_chain() {
     let (mut sim, symbols) = scenario();
     let host = symbols.template("SlowHost").unwrap();
-    let gi = symbols.template("GI").unwrap();
+    let gi = symbols.template("E1").unwrap();
     let first = spawn(&mut sim, host, CellCoord { x: 10, y: 10 });
     let second = spawn(&mut sim, host, CellCoord { x: 11, y: 10 });
     let third = spawn(&mut sim, host, CellCoord { x: 9, y: 10 });
@@ -296,7 +296,7 @@ fn slung_host_rejects_further_sling_keeps_nested_crew_and_cleans_chain() {
     );
     assert!(pick_up_sling(&mut sim, first, second));
     assert!(slung(&sim, first, second));
-    let pick = symbols.ability("PickUpSling").unwrap();
+    let pick = symbols.ability("Ability_PickUpSling").unwrap();
     assert!(sim.context_cast(HouseId(0), second, first).is_none());
     let result = sim.step(&[Command::RequestAbility {
         house: HouseId(0),
@@ -386,7 +386,7 @@ fn new_order_cancels_an_unfinished_sling_approach() {
     let hind_id = spawn(&mut sim, hind, CellCoord { x: 4, y: 10 });
     let fv_id = spawn(&mut sim, fv, CellCoord { x: 10, y: 10 });
     settle(&mut sim, &[(hind_id, CellCoord { x: 4, y: 10 })]);
-    let pick = symbols.ability("PickUpSling").unwrap();
+    let pick = symbols.ability("Ability_PickUpSling").unwrap();
     let cast = sim
         .context_cast(HouseId(0), hind_id, fv_id)
         .expect("sling context cast");
@@ -426,7 +426,7 @@ fn delayed_disembark_cannot_follow_the_original_passenger_to_a_reused_host_slot(
         let old = spawn(&mut sim, template, site);
         let passenger = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             CellCoord { x: 11, y: 10 },
         );
         settle(&mut sim, &[(old, site)]);
@@ -439,7 +439,7 @@ fn delayed_disembark_cannot_follow_the_original_passenger_to_a_reused_host_slot(
         let start = sim.frame();
         sim.step(&[issue(old, "SlowUnload")]).unwrap();
         let host = if replace {
-            sim.step(&[issue(old, "ExitPassengers")]).unwrap();
+            sim.step(&[issue(old, "Ability_ExitPassengers")]).unwrap();
             sim.step(&[]).unwrap();
             assert!(sim.position(passenger).is_some());
             sim.step(&[Command::Despawn { entity: old }]).unwrap();
@@ -464,7 +464,7 @@ fn delayed_disembark_cannot_follow_the_original_passenger_to_a_reused_host_slot(
         assert_eq!(sim.position(passenger).is_none(), replace);
         assert_eq!(sim.container_templates(host).count(), usize::from(replace));
         if replace {
-            sim.step(&[issue(host, "ExitPassengers")]).unwrap();
+            sim.step(&[issue(host, "Ability_ExitPassengers")]).unwrap();
             sim.step(&[]).unwrap();
             assert!(
                 sim.position(passenger).is_some(),

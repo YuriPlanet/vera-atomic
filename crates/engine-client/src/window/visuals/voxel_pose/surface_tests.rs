@@ -81,7 +81,7 @@ fn upper_surface_uses_its_own_ramp_for_body_and_shadow() {
         cells: vec![0],
         tiles: vec![TileImage {
             indices: None,
-            ramp: Some(3),
+            ramp: Some(crate::app::retail::tile_ramp(3)),
             width: 1,
             height: 1,
             offset_x: 0,

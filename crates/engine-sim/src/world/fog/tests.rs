@@ -78,6 +78,43 @@ fn spawn(sim: &mut Sim, template: u32, house: u32, at: CellCoord) -> crate::Enti
 }
 
 #[test]
+fn shroud_only_keeps_explored_cells_observable_until_recovered() {
+    let mut sim = fixture("ShroudOnly", 32);
+    let viewer = HouseId(31);
+    let here = cell(4, 1);
+    let scout = spawn(&mut sim, 0, viewer.0, here);
+    sim.step(&[Command::Despawn { entity: scout }]).unwrap();
+    assert_eq!(sim.fog_at(viewer, here), Some(FogCell::Visible));
+    assert_eq!(sim.fog_at(HouseId(30), here), Some(FogCell::Unexplored));
+    let rival = spawn(&mut sim, 0, 0, here);
+    assert_eq!(sim.visible_to(viewer, rival, &mut 100), Ok(true));
+    sim.step(&[Command::SetAlliance {
+        house: HouseId(30),
+        alliance: 31,
+    }])
+    .unwrap();
+    assert_eq!(sim.visible_to(HouseId(30), rival, &mut 100), Ok(true));
+    sim.step(&[Command::SetAlliance {
+        house: HouseId(30),
+        alliance: 30,
+    }])
+    .unwrap();
+    assert_eq!(sim.visible_to(HouseId(30), rival, &mut 100), Ok(false));
+    let shroud = FogOp {
+        house_mask: 1 << 31,
+        center: here,
+        radius: 1,
+        duration: 0,
+        reveal: false,
+        full_map: false,
+    };
+    let prepared = sim.fog_prepare(&[shroud], &mut 100).unwrap();
+    sim.fog_commit(prepared);
+    assert_eq!(sim.fog_at(viewer, here), Some(FogCell::Unexplored));
+    assert_eq!(sim.visible_to(viewer, rival, &mut 100), Ok(false));
+}
+
+#[test]
 fn sight_moves_transfers_despawns_and_preserves_exploration_per_house() {
     let mut sim = fixture("ShroudAndFog", 2);
     let id = spawn(&mut sim, 0, 0, cell(1, 1));

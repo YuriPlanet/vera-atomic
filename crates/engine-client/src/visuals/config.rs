@@ -13,6 +13,7 @@ pub(crate) mod building;
 mod connectivity;
 mod cues;
 mod cursor;
+pub(crate) mod deck;
 pub(crate) mod fragments;
 mod insignia;
 #[cfg(feature = "window")]
@@ -30,6 +31,7 @@ mod effects;
 pub(crate) mod emitter;
 pub(crate) mod environment;
 mod extended;
+mod fallbacks;
 mod fog;
 mod illumination;
 mod impact;
@@ -37,6 +39,7 @@ pub(crate) mod infantry;
 mod lighting;
 pub(crate) mod palette;
 mod parse;
+mod poses;
 mod resources;
 mod smudge;
 pub(crate) mod state_tint;
@@ -150,145 +153,6 @@ pub(crate) struct VisibleSeat {
     pub offset: [i32; 4],
     pub facing: Option<u16>,
 }
-impl VisualDef {
-    #[cfg(feature = "window")]
-    pub(crate) fn is_fog_memory_building(&self) -> bool {
-        matches!(self.depth_mode, ShpDepthMode::Building(_))
-    }
-
-    /// Pick this part's firing window independently, falling back to global idle time.
-    pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
-        self.pose_with_motion(now, firing_started, None)
-    }
-
-    pub fn pose_with_motion(
-        &self,
-        now: u64,
-        firing_started: Option<u64>,
-        moving_since: Option<u64>,
-    ) -> VisualPose {
-        self.pose_on_surface(now, firing_started, moving_since, false)
-    }
-
-    pub fn pose_on_surface(
-        &self,
-        now: u64,
-        firing_started: Option<u64>,
-        moving_since: Option<u64>,
-        wet: bool,
-    ) -> VisualPose {
-        if let Some(sequence) = &self.infantry {
-            let fire = if sequence.layout(29).is_some() {
-                29
-            } else if wet && sequence.layout(22).is_some() {
-                22
-            } else {
-                4
-            };
-            if let Some(elapsed) = firing_started.and_then(|start| now.checked_sub(start)) {
-                if let Some(layout) = sequence.layout(fire) {
-                    if elapsed < layout.duration() {
-                        return VisualPose::Action {
-                            action: fire,
-                            elapsed_frames: elapsed,
-                        };
-                    }
-                } else if self.fire.is_some_and(|layout| elapsed < layout.duration()) {
-                    return VisualPose::Firing {
-                        elapsed_frames: elapsed,
-                    };
-                }
-            }
-            let walk = if wet && sequence.layout(17).is_some() {
-                17
-            } else {
-                3
-            };
-            if let Some(elapsed) = moving_since.and_then(|start| now.checked_sub(start)) {
-                if let Some(pose) = sequence.action_pose(walk, elapsed) {
-                    return pose;
-                }
-                if self.moving.is_some() {
-                    return VisualPose::Moving {
-                        elapsed_frames: elapsed,
-                    };
-                }
-            }
-            let ready = if sequence.layout(28).is_some() {
-                28
-            } else if wet && sequence.layout(16).is_some() {
-                16
-            } else {
-                0
-            };
-            if let Some(pose) = sequence.action_pose(ready, now) {
-                return pose;
-            }
-        }
-        if let Some(elapsed) = firing_started.and_then(|started| now.checked_sub(started))
-            && let Some(fire) = self.fire
-            && elapsed < fire.duration()
-        {
-            VisualPose::Firing {
-                elapsed_frames: elapsed,
-            }
-        } else if self.has_move()
-            && let Some(elapsed) = moving_since.and_then(|started| now.checked_sub(started))
-        {
-            VisualPose::Moving {
-                elapsed_frames: elapsed,
-            }
-        } else {
-            VisualPose::Idle {
-                elapsed_frames: now,
-            }
-        }
-    }
-
-    pub fn has_move(&self) -> bool {
-        self.moving.is_some()
-            || self.infantry.as_ref().is_some_and(|sequence| {
-                sequence.layout(3).is_some() || sequence.layout(17).is_some()
-            })
-    }
-
-    pub fn death_duration(&self) -> Option<u64> {
-        self.death_duration_for(None)
-    }
-
-    pub fn death_duration_for(&self, warhead: Option<u32>) -> Option<u64> {
-        self.death_layout(warhead)
-            .map(FrameLayout::duration)
-            .or_else(|| {
-                self.infantry.as_ref().and_then(|sequence| {
-                    [11, 20]
-                        .into_iter()
-                        .filter_map(|action| sequence.layout(action).map(FrameLayout::duration))
-                        .max()
-                })
-            })
-    }
-
-    pub(crate) fn death_layout(&self, warhead: Option<u32>) -> Option<FrameLayout> {
-        warhead
-            .and_then(|id| self.inf_death_warheads.get(&id).copied())
-            .or(self.inf_death)
-    }
-
-    pub(crate) fn layouts(&self) -> impl Iterator<Item = FrameLayout> {
-        [Some(self.idle), self.moving, self.fire, self.inf_death]
-            .into_iter()
-            .flatten()
-            .chain(self.inf_death_warheads.values().copied())
-            .chain(self.connectivity.as_ref().map(Connectivity::layout))
-            .chain(
-                self.infantry
-                    .iter()
-                    .flat_map(|sequence| sequence.actions.iter().copied().flatten()),
-            )
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FactoryExit {
     pub offset: [i32; 2],
@@ -352,6 +216,7 @@ pub struct VisualDef {
     pub infantry: Option<std::sync::Arc<InfantrySequence>>,
     pub(crate) prone_tag: Option<engine_schema::TagId>,
     pub(crate) action_tags: Vec<(u8, engine_schema::TagId)>,
+    pub(crate) notice_actions: Vec<(u8, engine_schema::TagId)>,
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
     pub(crate) turret_spin_per_tick: i16,
@@ -367,6 +232,7 @@ pub struct VisualDef {
     pub(crate) moving: Option<FrameLayout>,
     /// Use the same motion frames throughout flight, even when hovering.
     pub(crate) airborne_motion: bool,
+    pub(crate) pause_opacity: Option<f32>,
     pub fire: Option<FrameLayout>,
     pub(crate) inf_death: Option<FrameLayout>,
     pub(crate) inf_death_warheads: BTreeMap<u32, FrameLayout>,
@@ -381,8 +247,8 @@ pub struct VisualDef {
     pub(crate) fire_flh: BTreeMap<u32, beam::FireMount>,
     pub fire_beam: BTreeSet<u32>,
     pub(crate) assist_fire: BTreeSet<u32>,
-    /// Align the start of a firing strip with an existing operation's charge clock.
-    pub(crate) charge_actions: Vec<(engine_schema::AbilityId, u64)>,
+    /// Map an observed operation to the correct firing strip and its strike stage.
+    pub(crate) firing_actions: Vec<infantry::FiringAction>,
     particle: Option<Triggered<ParticleStyle>>,
     smudge: Option<Triggered<SmudgeStyle>>,
     pub(crate) hide_pending_blueprint: bool,
@@ -421,6 +287,35 @@ pub struct VisualLayer {
     pub recoil: Option<Recoil>,
 }
 impl VisualLayer {
+    /// A slot arbitrates geometry, never access. Future predicates must remain
+    /// private by default. This classification runs only while loading assets.
+    #[cfg(feature = "window")]
+    pub(crate) fn public_geometry(&self) -> bool {
+        self.state
+            == building::LayerState {
+                slot: self.state.slot.clone(),
+                priority: self.state.priority,
+                ..Default::default()
+            }
+    }
+
+    /// A tie keeps the first eligible layer in configuration order.
+    #[cfg(feature = "window")]
+    pub(crate) fn claim_slot<'a>(
+        &'a self,
+        index: usize,
+        winners: &mut BTreeMap<&'a str, (i32, usize)>,
+    ) -> bool {
+        let Some(name) = self.state.slot.as_deref() else {
+            return false;
+        };
+        let entry = winners.entry(name).or_insert((self.state.priority, index));
+        if self.state.priority > entry.0 {
+            *entry = (self.state.priority, index);
+        }
+        true
+    }
+
     pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
         self.visual.pose(now, firing_started)
     }
@@ -463,7 +358,7 @@ pub struct VisualConfig {
     pub(crate) terrain_animation: Option<TerrainAnimation>,
     pub(crate) environment: environment::Styles,
     pub(crate) fog_visual: FogVisual,
-    pub(crate) damage_flash: bool,
+    pub(crate) fallbacks: fallbacks::Fallbacks,
     pub(crate) alpha_images: BTreeMap<u32, alpha::AlphaImage>,
     pub(crate) light_detail: alpha::LightDetail,
     pulse_sizes: BTreeMap<(u32, u32), [u8; 16]>,
@@ -496,6 +391,7 @@ pub struct VisualConfig {
     pub(crate) hidden_body: Vec<bool>,
     pub(crate) cast_shadows: [u8; 2],
     pub(crate) map_overlays: BTreeMap<String, VisualDef>,
+    pub(crate) decks: deck::Catalog,
     pub(crate) meter_colors: Vec<Option<[f32; 3]>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }
@@ -700,11 +596,7 @@ impl VisualConfig {
             .iter()
             .flatten()
             .filter_map(|def| def.infantry.as_ref())
-            .any(|sequence| {
-                [16, 17, 20, 22]
-                    .into_iter()
-                    .any(|action| sequence.layout(action).is_some())
-            })
+            .any(|sequence| sequence.uses_water())
     }
     #[cfg(feature = "window")]
     pub(crate) fn exit_layer(&self, kind: &CueKind) -> Option<usize> {
@@ -740,7 +632,7 @@ impl VisualConfig {
                     .and_then(|def| def.infantry.as_ref())
                     .into_iter()
                     .flat_map(|sequence| {
-                        [4, 8, 22, 29]
+                        [4, 8, 22, 26, 29, 40, 41]
                             .into_iter()
                             .filter_map(|action| sequence.layout(action))
                     }),

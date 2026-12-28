@@ -101,13 +101,19 @@ fn staged_effects_use_per_round_time_and_reject_unstaged_subjects() {
     )
     .unwrap();
     let defs = &cfg.animations;
-    for (base, release) in [
-        ("RoundV3Primary", 60_u16),
-        ("RoundDREDPrimary", 80),
-        ("RoundCMISL", 120),
+    for (rounds, release) in [
+        (
+            ["V3Launcher_Projectile", "V3_PrimaryElite_Projectile"],
+            60_u16,
+        ),
+        (
+            ["DredLauncher_Projectile", "DRED_PrimaryElite_Projectile"],
+            80,
+        ),
+        (["CMISL_Projectile", "CMISLElite_Projectile"], 120),
     ] {
-        for suffix in ["", "Elite"] {
-            let id = pack.symbols.template(&format!("{base}{suffix}")).unwrap().0;
+        for round in rounds {
+            let id = pack.symbols.template(round).unwrap().0;
             let on_release = defs.by_key.get(&(AnimationTrigger::ProjectileLaunched, id));
             if release == 120 {
                 assert!(
@@ -116,7 +122,7 @@ fn staged_effects_use_per_round_time_and_reject_unstaged_subjects() {
                 );
             } else {
                 let launch = &defs.bindings[on_release.unwrap()[0]];
-                assert_eq!(defs.clips[launch.clips[0]].name, "ArtTakeoff");
+                assert_eq!(defs.clips[launch.clips[0]].name, "Anim_ArtTakeoff");
             }
             let mut mounted = Vec::new();
             let mut released = Vec::new();
@@ -141,8 +147,8 @@ fn staged_effects_use_per_round_time_and_reject_unstaged_subjects() {
                     if let Some((n, point)) = trail.sample(now, previous, current, clock) {
                         assert_eq!(point, if age == active { current } else { old });
                         let series = match effect.as_str() {
-                            "ArtTakeoff" => &mut mounted,
-                            "ArtV3Trail" => &mut released,
+                            "Anim_ArtTakeoff" => &mut mounted,
+                            "Anim_ArtV3Trail" => &mut released,
                             _ => panic!("unexpected staged effect {effect}"),
                         };
                         assert_eq!(n, series.len() as u64);
@@ -163,7 +169,7 @@ fn staged_effects_use_per_round_time_and_reject_unstaged_subjects() {
         }
     }
     for (subject, phase) in [
-        ("RoundCMISL", "Unsupported"),
+        ("CMISL_Projectile", "Unsupported"),
         ("BSUB", "Mounted"),
         ("HTNK", "Released"),
     ] {

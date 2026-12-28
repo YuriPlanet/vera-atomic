@@ -8,17 +8,17 @@ fn pack_allied_gate_opens_on_contact_before_cell_entry() {
     let mut session = movement_scene("passage");
     let host = &mut session.host;
     let mover = entity(host, "AMCV");
-    let event = named(host, RuleKind::Event, "OpenGate");
+    let event = named(host, RuleKind::Event, "Test_OpenGate");
     assert!(
         host.rules().templates()[host.symbols().template("AMCV").unwrap().0 as usize]
             .events
             .iter()
             .any(|id| id.0 == event)
     );
-    let gate = entity(host, "TestGate");
+    let gate = entity(host, "Test_Gate");
     assert!(host.sim().has_tag(
         ScopeTarget::Entity(gate),
-        host.symbols().tag("TestGate").unwrap()
+        host.symbols().tag("Test_Gate").unwrap()
     ));
     assert_eq!(
         host.sim().resolve_path_passage(mover, gate, &mut 100),
@@ -26,14 +26,17 @@ fn pack_allied_gate_opens_on_contact_before_cell_entry() {
     );
     let passage = &host.rules().pathfinding.passage_rules;
     assert_eq!(passage.len(), 2);
-    assert_eq!(passage[0].occupant_tag, host.symbols().tag("TestGate"));
+    assert_eq!(passage[0].occupant_tag, host.symbols().tag("Test_Gate"));
     assert_eq!(passage[0].relation, engine_schema::PassageRelation::Ally);
     assert_eq!(
         passage[0].decision,
         engine_schema::PassageDecision::Prospective(1)
     );
-    assert_eq!(passage[1].mover_tag, host.symbols().tag("Crusher"));
-    assert_eq!(passage[1].occupant_tag, host.symbols().tag("Crushable"));
+    assert_eq!(passage[1].mover_tag, host.symbols().tag("Combat_Crusher"));
+    assert_eq!(
+        passage[1].occupant_tag,
+        host.symbols().tag("Combat_Crushable")
+    );
     assert_eq!(passage[1].relation, engine_schema::PassageRelation::Enemy);
     assert_eq!(
         passage[1].decision,
@@ -41,7 +44,7 @@ fn pack_allied_gate_opens_on_contact_before_cell_entry() {
     );
     let gate_cell = CellCoord { x: 85, y: 54 };
     let target = CellCoord { x: 88, y: 54 };
-    let initial_money = house_counter(host, "Money");
+    let initial_money = house_counter(host, "Economy_Credits");
     let selected = [engine_render_proto::Handle(mover.to_wire())]
         .into_iter()
         .collect();
@@ -92,5 +95,5 @@ fn pack_allied_gate_opens_on_contact_before_cell_entry() {
     );
     assert!(entered, "vehicle should pass through the vacated gate cell");
     assert_eq!(host.sim().position(mover).unwrap().cell_floor(), target);
-    assert_eq!(house_counter(host, "Money"), initial_money + 1);
+    assert_eq!(house_counter(host, "Economy_Credits"), initial_money + 1);
 }

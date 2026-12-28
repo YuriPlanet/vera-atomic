@@ -25,15 +25,19 @@ fn drain_contact_stops_after_disengagement_and_transfers_only_real_cash() {
         };
         let disk = fly(&mut sim, plant, 15);
         tick(&mut sim, 12);
-        let tapped =
-            |sim: &Sim| sim.has_tag(ScopeTarget::Entity(plant), s.tag("TappedPlant").unwrap());
+        let tapped = |sim: &Sim| {
+            sim.has_tag(
+                ScopeTarget::Entity(plant),
+                s.tag("Weapon_TappedPlant").unwrap(),
+            )
+        };
         assert!(
             tapped(&sim),
             "contact={} {:?}",
-            unit_charge(&sim, &s, plant, "DrainContact"),
+            unit_charge(&sim, &s, plant, "Weapon_DrainContact"),
             sim.diagnostics()
         );
-        request(&mut sim, &s, plant, "SellBuilding");
+        request(&mut sim, &s, plant, "Structure_Sell");
         assert_eq!(sim.owner(plant), Some(PLAYER));
         sim.step(&[Command::Despawn { entity: disk }]).unwrap();
         tick(&mut sim, 3);
@@ -42,29 +46,29 @@ fn drain_contact_stops_after_disengagement_and_transfers_only_real_cash() {
             tick(&mut sim, 1);
         }
         let initial = funds(&sim, &s);
-        let other = charge(&sim, &s, AGENT, "Money");
+        let other = charge(&sim, &s, AGENT, "Economy_Credits");
         let disk = fly(&mut sim, refinery, 10);
         tick(&mut sim, 27);
         assert_eq!(initial, funds(&sim, &s));
         tick(&mut sim, 1);
         assert_eq!(initial - funds(&sim, &s), 30);
-        assert_eq!(charge(&sim, &s, AGENT, "Money") - other, 30);
+        assert_eq!(charge(&sim, &s, AGENT, "Economy_Credits") - other, 30);
         tick(&mut sim, 30);
         assert_eq!(initial - funds(&sim, &s), 60);
         sim.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 7 - funds(&sim, &s),
         }])
         .unwrap();
         tick(&mut sim, 29);
         assert_eq!(funds(&sim, &s), 0);
-        assert_eq!(charge(&sim, &s, AGENT, "Money") - other, 67);
+        assert_eq!(charge(&sim, &s, AGENT, "Economy_Credits") - other, 67);
         sim.step(&[
             Command::Despawn { entity: disk },
             Command::AddCounter {
                 target: ScopeTarget::House(PLAYER),
-                counter: s.counter("Money").unwrap(),
+                counter: s.counter("Economy_Credits").unwrap(),
                 delta: 99,
             },
         ])
@@ -104,7 +108,7 @@ fn designated_aircraft_ingress_attack_and_leave() {
         let mut rounds = 0;
         for _ in 0..400 {
             assert!(count(&sim, "BPLN") <= 2);
-            rounds = rounds.max(count(&sim, "MigRound"));
+            rounds = rounds.max(count(&sim, "Mig_Projectile"));
             stream.push(sim.state_hash());
             tick(&mut sim, 1);
         }
@@ -112,18 +116,18 @@ fn designated_aircraft_ingress_attack_and_leave() {
         assert!(rounds > 0, "{:?}", sim.diagnostics());
         assert_eq!(sim.owner(plant), None);
         assert_eq!(count(&sim, "BPLN"), 0);
-        assert_eq!(unit_charge(&sim, &s, marker, "StrikeCredit"), 0);
+        assert_eq!(unit_charge(&sim, &s, marker, "Weapon_StrikeCredit"), 0);
         tick(&mut sim, 100);
-        assert_eq!(unit_charge(&sim, &s, marker, "StrikeCredit"), 1);
+        assert_eq!(unit_charge(&sim, &s, marker, "Weapon_StrikeCredit"), 1);
     }
 }
 
 fn visit(sim: &mut Sim, s: &Symbols, guest: EntityId, port: EntityId) {
     assert_eq!(
         sim.context_cast(PLAYER, guest, port),
-        s.ability("SeekService")
+        s.ability("Ability_SeekService")
     );
-    request(sim, s, guest, "SeekService");
+    request(sim, s, guest, "Ability_SeekService");
     sim.step(&[Command::SelectAbilityTarget {
         stage: 0,
         attempt: 0,
@@ -140,7 +144,7 @@ fn captured_outpost_repairs_one_affordable_vehicle_per_pulse() {
     for input in inputs() {
         let (mut sim, s) = match_with_houses(input, 0, 100, &[], true);
         let neutral = HouseId(2);
-        sim.step(&[spawn(&s, neutral, "NeutralMarker", 2, 2)])
+        sim.step(&[spawn(&s, neutral, "Terrain_NeutralMarker", 2, 2)])
             .unwrap();
         sim.step(&[
             spawn(&s, neutral, "CAOUTP", 10, 10),
@@ -201,19 +205,26 @@ fn captured_outpost_repairs_one_affordable_vehicle_per_pulse() {
         assert_eq!(before - funds(&sim, &s), 2);
         sim.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 1 - funds(&sim, &s),
         }])
         .unwrap();
         tick(&mut sim, 28);
         assert_eq!(sim.health(tank).unwrap().0, hp + 8);
         assert_eq!(funds(&sim, &s), 1);
+        assert_eq!(
+            sim.position(tank).unwrap().cell_floor(),
+            CellCoord { x: 13, y: 11 }
+        );
         sim.step(&[Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 1,
         }])
         .unwrap();
+        assert_eq!(sim.health(tank).unwrap().0, (hp + 16).min(400));
+        assert_eq!(funds(&sim, &s), 0);
+        tick(&mut sim, 15);
         assert_eq!(sim.health(tank).unwrap().0, (hp + 16).min(400));
         assert_eq!(funds(&sim, &s), 0);
     }
@@ -222,7 +233,7 @@ fn captured_outpost_repairs_one_affordable_vehicle_per_pulse() {
 #[test]
 fn elite_air_team_aborts_a_lost_designation_without_retargeting() {
     let paths = inputs();
-    let xp = paths[0].symbols.counter("CombatXP").unwrap();
+    let xp = paths[0].symbols.counter("Rank_Experience").unwrap();
     for input in paths {
         let (mut sim, s) = setup(input);
         let plant = site(&mut sim, &s, "NAPOWR", 15, 15);
@@ -237,7 +248,7 @@ fn elite_air_team_aborts_a_lost_designation_without_retargeting() {
             delta: 10000,
         }])
         .unwrap();
-        assert!(sim.has_tag(ScopeTarget::Entity(marker), s.tag("Elite").unwrap()));
+        assert!(sim.has_tag(ScopeTarget::Entity(marker), s.tag("Rank_Elite").unwrap()));
         sim.step(&[Command::ForceAttack {
             house: AGENT,
             entities: vec![marker],
@@ -261,15 +272,15 @@ fn elite_air_team_aborts_a_lost_designation_without_retargeting() {
             tick(&mut sim, 1);
             assert!(
                 !sim.entities()
-                    .any(|id| sim.template(id) == s.template("MigRound"))
+                    .any(|id| sim.template(id) == s.template("Mig_Projectile"))
             );
         }
         assert_eq!(planes(&sim), 0);
         assert_eq!(sim.health(replacement), hp);
         tick(&mut sim, 48);
-        assert_eq!(unit_charge(&sim, &s, marker, "StrikeCredit"), 0);
+        assert_eq!(unit_charge(&sim, &s, marker, "Weapon_StrikeCredit"), 0);
         tick(&mut sim, 4);
-        assert_eq!(unit_charge(&sim, &s, marker, "StrikeCredit"), 1);
+        assert_eq!(unit_charge(&sim, &s, marker, "Weapon_StrikeCredit"), 1);
     }
 }
 
@@ -335,8 +346,8 @@ fn boris_multi_source_strike_recharges_only_for_its_own_lost_team() {
             .filter(|e| !team_a.contains(e))
             .collect();
         assert_eq!(team_b.len(), 2, "{:?}", sim.diagnostics());
-        assert_eq!(unit_charge(&sim, &s, ba, "StrikeCredit"), 0);
-        assert_eq!(unit_charge(&sim, &s, bb, "StrikeCredit"), 0);
+        assert_eq!(unit_charge(&sim, &s, ba, "Weapon_StrikeCredit"), 0);
+        assert_eq!(unit_charge(&sim, &s, bb, "Weapon_StrikeCredit"), 0);
         // Simulate BORIS A's whole team shot down in combat while B's team is airborne.
         let cmds: Vec<Command> = team_a
             .iter()
@@ -346,7 +357,7 @@ fn boris_multi_source_strike_recharges_only_for_its_own_lost_team() {
         let mut ready_offset = None;
         for step in 1..=120 {
             tick(&mut sim, 1);
-            if unit_charge(&sim, &s, ba, "StrikeCredit") == 1 {
+            if unit_charge(&sim, &s, ba, "Weapon_StrikeCredit") == 1 {
                 ready_offset = Some(step);
                 break;
             }
@@ -357,6 +368,6 @@ fn boris_multi_source_strike_recharges_only_for_its_own_lost_team() {
             "BORIS A must recharge ~100 frames after its own team loss independently of B's live team: ready_offset={ready_offset:?} b_still_flying={b_still_flying} diag={:?}",
             sim.diagnostics()
         );
-        assert_eq!(unit_charge(&sim, &s, bb, "StrikeCredit"), 0);
+        assert_eq!(unit_charge(&sim, &s, bb, "Weapon_StrikeCredit"), 0);
     }
 }

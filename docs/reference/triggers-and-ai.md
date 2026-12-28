@@ -57,7 +57,7 @@ flowchart TD
 
 ### 从作者配置到执行
 
-`[Event:*]` 支持原语、显式预设及受检裸键。高层组合留在 [YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/events.ini)。具体地图实例另行绑定区域、玩家槽、任务进度与结算动作，不在每张图里复制公共行为。
+`[Event:*]` 支持原语、显式预设及受检裸键。高层组合留在 [YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/events.ini)。具体地图实例另行绑定区域、玩家槽、任务进度与结算动作，不在每张图里复制公共行为。
 
 <a id="map-import"></a>
 
@@ -90,7 +90,7 @@ flowchart TD
 
 原版 `src/scenario.cpp`、`src/trigtype.cpp` 和 `src/tagtype.cpp` 装配场景与标签，`src/tag.cpp`、`src/trigger.cpp` 处理触发和重复方式，`src/foot.cpp` 与 `src/techno.cpp` 区分入格、发现和死亡。`src/tevent.cpp` 的最近产物类型不足以辨别并行同类订单。Atomic 从 `src/taction.cpp` 和 `src/reinf.cpp` 核对可观察行为，另用有代际的实际操作建立因果关联。原生层只有条件订阅和回执两种新增事件，时序、目标与结果仍组合[现有原语](../../AGENTS.md#三大支柱与伤害边界)。
 
-**具体复用点。** [YR-Core 电网预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/grid.ini) 里既有依靠供需计数变化的触发，也有每 15 帧检查一次的设施。可以共用条件依赖提取和到期索引，但必须保留声明的响应时点。先做逐帧差分，再删除等价的轮询分支。`Cond_TriggeredTimesGTE` 表示信号次数，不能拿来证明奖励已到账。
+**具体复用点。** [YR-Core 电网预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/infiltration.ini) 里既有依靠供需计数变化的触发，也有每 15 帧检查一次的设施。可以共用条件依赖提取和到期索引，但必须保留声明的响应时点。先做逐帧差分，再删除等价的轮询分支。`Cond_TriggeredTimesGTE` 表示信号次数，不能拿来证明奖励已到账。
 
 <a id="semantics"></a>
 

@@ -127,7 +127,7 @@ impl Feedback {
                     y - 16. - age as f32,
                 ],
                 &label,
-                rgba(col),
+                col,
                 1.,
             );
         }

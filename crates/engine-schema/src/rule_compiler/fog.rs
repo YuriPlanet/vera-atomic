@@ -32,6 +32,26 @@ impl Default for FogOfWarDef {
     }
 }
 
+impl FogMode {
+    /// Stable discriminant shared by rule archives, replay setup and state hashing.
+    pub const fn wire(self) -> u8 {
+        match self {
+            Self::ShroudAndFog => 0,
+            Self::ShroudOnly => 1,
+            Self::FogOnly => 2,
+        }
+    }
+
+    pub const fn from_wire(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::ShroudAndFog),
+            1 => Some(Self::ShroudOnly),
+            2 => Some(Self::FogOnly),
+            _ => None,
+        }
+    }
+}
+
 impl Parse for FogMode {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         match s.trim() {

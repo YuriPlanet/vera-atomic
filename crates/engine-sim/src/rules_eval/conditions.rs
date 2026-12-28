@@ -152,6 +152,23 @@ pub(crate) fn ability_start_conditions_supported(rules: &Rules, ability: Ability
 }
 
 impl Sim {
+    /// Use the admission snapshot once. Later posture changes can neither shorten
+    /// nor restart an operation, even if it is waiting for funds.
+    pub(crate) fn sampled_charge_duration(
+        &self,
+        ability: AbilityId,
+        event: Event,
+        budget: &mut usize,
+    ) -> Result<u64, ()> {
+        let def = self.rules.abilities.get(ability.0 as usize).ok_or(())?;
+        if let Some(gate) = def.activation.charge_condition
+            && !self.target_condition(event, gate, budget)?
+        {
+            return Ok(0);
+        }
+        Ok(def.charge_time.unwrap_or(0) as u64)
+    }
+
     pub(crate) fn ability_start_conditions_checked(
         &self,
         ability: AbilityId,

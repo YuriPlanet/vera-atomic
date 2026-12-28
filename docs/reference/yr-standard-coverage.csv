@@ -2,14 +2,14 @@ File,Line,Class,Condition,Module,Preset,Evidence
 extenginerules.ini,4,off,AI 并行队列关闭,M11,-,负开关，保留统一生产队列
 extenginerules.ini,6,external,三个 AI 难度均禁止越过生产上限,M11,-,AI 编译和下令共用实际工厂准入
 extenginerules.ini,"8,10",conditional,超武栏和受控选择快捷键,engine-client,hotkeys.ini,可绑定开关、十个槽位及临时受控对象。永久归属排除，默认未绑
-extenginerules.ini,14,default,科技树电厂组只含三方基础电厂,skirmish-pack,PowerTechnology,standard.rs 核电供电与电厂前置分离、夺回和出售
+extenginerules.ini,14,default,科技树电厂组只含三方基础电厂,skirmish-pack,Technology_PowerTechnology,standard.rs 核电供电与电厂前置分离、夺回和出售
 extenginerules.ini,15-18,default,实际持有且已落位,skirmish-pack,rules/requirements.ini,静态核对各厂、兵营、雷达和研究设施的组合条件
 extenginerules.ini,19,default,保留主表独立的移动替代项,skirmish-pack,rules/requirements.ini,standard.rs 矿场收放和最后来源消失
 extenginerules.ini,23,default,战败时归还中立设施,engine-sim,rules,room/outcomes.rs，原归属、实际占领与战败归还
 extenginerules.ini,25,external,组队反击,M11,-,队伍编译与应变，不改变玩家逐个下令
 extenginerules.ini,27,dependency,有空投舱来源才发射,engine-client,-,烟迹动画引用
 extenginerules.ini,29,off,同类选择不自动合并部署态,engine-client,-,独立分组声明另见 828–853
-extenginerules.ini,31,conditional,仅允许主动断电的建筑,yr-core,yr-core/power.ini,field.rs 手动拉闸与全局低电分开校验
+extenginerules.ini,31,conditional,仅允许主动断电的建筑,yr-core,yr-core/rules/power.ini,field.rs 手动拉闸与全局低电分开校验
 extenginerules.ini,"33,186",external,AI 的断电决策周期和门槛,M11,-,不作为玩家按钮冷却
 extenginerules.ini,35,dependency,离地状态与隐形,engine-sim,-,仅作用于隐形发生器。标准开局没有 CloakGenerator=yes，独立隐形潜艇不套用此阈值
 extenginerules.ini,"37,39",dependency,隐形及地下目标播报,engine-client,Event:Detected,在线雷达实际发现隐形目标才允许按模板播报。可用声音冷却 900/270 帧，未提供对应播报或地下单位时静默
@@ -17,12 +17,12 @@ extenginerules.ini,41,dependency,不要求赏金启用建筑,skirmish-pack,-,空
 extenginerules.ini,"43,45,47",conditional,多工程师房间，科技建筑例外,skirmish-pack,rules/economy.ini,room.rs 占领前生命、非整除和连续攻击
 extenginerules.ini,51,off,关闭旧混色修正,engine-client,-,不复刻低精度混色
 extenginerules.ini,"53,55,57",default,建筑排队、同类选择和图标排序,engine-client+engine-sim,sidebar/panels.ini,建筑按队列派工，允许同类选择，图标按分组、等级、实际报价、名称和稳定 ID 排序。HTNK 实测 900→675→900
-extenginerules.ini,59,conditional,单位有用电声明时,engine-sim,YRMobilePower,testing/mobile-power.ini，按归属计数变化维护发电与用电，非开局注入
+extenginerules.ini,59,conditional,单位有用电声明时,engine-sim,YRMobileGenerator,testing/mobile-power.ini，按归属计数变化维护发电与用电，非开局注入
 extenginerules.ini,61,conditional,图像重定向,M14+engine-client,视觉模板,明文预设在装配时解析二次 Image 引用，保留 YURIPR 到 YURIX 等映射。原版整包导入归 M14
 extenginerules.ini,63,conditional,连发重算,engine-sim,CooldownKey,b4_cooldown_retry.rs，连发中断保留原键已产生的短间隔。按项目约定不重置已提交时钟，不承诺扩展的全部延时算法
-extenginerules.ini,65,default,狂乱选敌,engine-sim,ChaosFoot / ChaosHull,confusion_rejects_orders_and_ignores_the_enemy_until_an_ally_arrives，队友范围、到期及不可控
+extenginerules.ini,65,default,狂乱选敌,engine-sim,Area_ChaosFoot / Area_ChaosHull + Filter_ChaosFoot / Filter_ChaosHull,confusion_rejects_orders_and_ignores_the_enemy_until_an_ally_arrives，队友范围、到期及不可控
 extenginerules.ini,67,external,AI 超武延迟,M11,-,AI 调度
-extenginerules.ini,"69,71",default,超时空状态显示,engine-client,AnimationBinding:ActiveDisplacement,CHRONOSK 每 6 帧采样建筑和实际载位，敌方无权看见的载员不生成附着
+extenginerules.ini,"69,71",default,超时空状态显示,engine-client,AnimationBinding:Play_ActiveDisplacement,CHRONOSK 每 6 帧采样建筑和实际载位，敌方无权看见的载员不生成附着
 extenginerules.ini,73,dependency,仓储资源索引,engine-sim,rules/profiles,默认直接入账，无启用仓储的矿厂。独立仓储由 storage.rs 复验余货和容量
 extenginerules.ini,75,default,受控基地车部署,engine-sim,YR-Core 部署,control.rs，三方受控基地车展开保留关联，释放后才能收起。显式标准开关优先
 extenginerules.ini,77,off,弹痕不销毁矿物,engine-client,-,表现不写资源账本
@@ -48,26 +48,26 @@ extenginerules.ini,147,off,被动阵营不取得自愈,engine-sim,-,不隐式授
 extenginerules.ini,149,external,战役控制方自愈,M12,-,标准对战不映射战役控制方
 extenginerules.ini,151,default,同盟自愈,engine-sim,医疗设施,medical_pulses_read_live_alliances_and_each_staffed_provider_once 按当前联盟生效
 extenginerules.ini,153,default,载员掩体状态更新,engine-sim,rules/garrisons.ini,ports.rs，出入和失去宿主后按帧复核实际载位
-extenginerules.ini,"155,159,161",conditional,单机聊天与信标,engine-client,ui/commands.ini,本地实时对局 J 放信标，第四个替换最早者。聊天只验证本地输入，不提供联网收发
+extenginerules.ini,"155,159,161",conditional,单机聊天与信标,engine-client,ui/command-bar.ini,本地实时对局 J 放信标，第四个替换最早者。聊天只验证本地输入，不提供联网收发
 extenginerules.ini,157,off,副武器动画不限定在陆地,engine-client,-,还需合法的动作段
 extenginerules.ini,"163,165",default,空降首尾延迟,engine-sim,SendFlight,support/airdrop.rs，按 5 帧间隔实投，清空后走出图航线，不附加等待
 extenginerules.ini,167,external,解放后的 AI 招募资格,M11,-,随队伍编译核对
-extenginerules.ini,169,default,建筑初始朝向,engine-sim,YREmplacementNorth,emplacements_mount_facing_screen_north_without_rotating_their_foundation，六种固定炮位初始指向屏幕北
+extenginerules.ini,169,default,建筑初始朝向,engine-sim,YRFixedTurret_BindEmplacementNorth,emplacements_mount_facing_screen_north_without_rotating_their_foundation，六种固定炮位初始指向屏幕北
 extenginerules.ini,"171,175",off,关闭随机朝向和默认区域警戒,engine-sim,-,不影响显式警戒命令
 extenginerules.ini,182,default,DISK 自身爬升覆盖,engine-sim,DISK,移动高度忽略建筑，保留其他飞行器使用建筑高度的正反例
 extenginerules.ini,190,off,刷箱不限定陆地,engine-sim,-,仍受有效落位约束
 extenginerules.ini,"192,194,196",conditional,工具箱上限与补基地车,skirmish-pack,工具箱,supply.rs，按车辆资格及 1499、1500、1501 边界验证基地车补发，房间开关独立
-extenginerules.ini,"200,202",conditional,双向变形仅继承剩余期限,engine-sim+skirmish-pack,rules/grid.ini,standard.rs 部署和还原共用截止帧
-extenginerules.ini,"204,206",conditional,有生目标受铁幕保护，力场忽略,skirmish-pack,rules/grid.ini,standard.rs 同区域步兵和车辆受击
+extenginerules.ini,"200,202",conditional,双向变形仅继承剩余期限,engine-sim+skirmish-pack,rules/superweapons.ini,standard.rs 部署和还原共用截止帧
+extenginerules.ini,"204,206",conditional,有生目标受铁幕保护，力场忽略,skirmish-pack,rules/superweapons.ini,standard.rs 同区域步兵和车辆受击
 extenginerules.ini,"208,245",default,无隐式射速抖动,engine-sim,Ability.Cooldown,mirage.rs 逐帧冷却，两个不同节的声明分别保留
 extenginerules.ini,210,off,不启用针对围墙的武器切换,engine-sim,-,E 另核正常命中
-extenginerules.ini,212,default,定时炸弹附着点,engine-client,Badge:TimedCharge,授权状态周期驱动六段动画，FootprintCenter 与建筑占地同心
+extenginerules.ini,212,default,定时炸弹附着点,engine-client,Badge:Badge_TimedCharge,授权状态周期驱动六段动画，FootprintCenter 与建筑占地同心
 extenginerules.ini,214,off,邻接墙额外伤害为零,engine-sim,-,不等于禁用范围伤害
-extenginerules.ini,"216,218",default,狂乱目标与任务,engine-sim,ChaosFoot / ChaosHull,实际命中可作用于己方，区域警戒期间只从合法候选选敌，终止后恢复控制
+extenginerules.ini,"216,218",default,狂乱目标与任务,engine-sim,Area_ChaosFoot / Area_ChaosHull + Filter_ChaosFoot / Filter_ChaosHull,实际命中可作用于己方，区域警戒期间只从合法候选选敌，终止后恢复控制
 extenginerules.ini,"223,225",dependency,空投舱与大气层进入动画,engine-client,-,核对动画声明及实际触发者
 extenginerules.ini,227,dependency,存在赏金授权时,engine-client,金额显示,标准包未给出实际赏金支付源，不伪造飘字。第 41 行仅定义启用者
 extenginerules.ini,"229,231,233,235",dependency,默认不可见动画占位,engine-client,-,区分通用火焰与逐建筑火点
-extenginerules.ini,239,default,飞碟光束,engine-client,DISKPrimary,ChargeArc 与激光按真实蓄能、开火触发。DiskWH 没有 AnimList，不额外生成爆炸
+extenginerules.ini,239,default,飞碟光束,engine-client,DiskLaser,ChargeArc 与激光按真实蓄能、开火触发。DiskWH 没有 AnimList，不额外生成爆炸
 extenginerules.ini,241,conditional,触电死亡,skirmish-pack,ELECTRO,实战死亡动画配置，独立于伤害
 extenginerules.ini,"247,249,251,253",conditional,用户开启放置预览,engine-client,visuals/hud/tactical.ini,建造末帧和两种预览格不透明度均 25%，格网最大 alpha 为 64，不阻断拾取
 extenginerules.ini,"255,257,259,261",default,高度及保护效果着色,engine-client,AirLevelScale / StateTint,战机和跳跃飞行高度 0.8/0.6，铁幕与护盾附加强度 0.5/0.3，失效恢复
@@ -84,8 +84,8 @@ extenginerules.ini,297,conditional,实际入账的可见收入,skirmish-pack,vis
 extenginerules.ini,299,off,不为 AI 显示收入,engine-client+M11,-,后续区分控制来源
 extenginerules.ini,301,conditional,缺图后备,engine-client,sidebar/panels.ini,XXICON.SHP 零售 60×48，正常 Cameo 不替换，后备也缺失才显示文字
 extenginerules.ini,303,conditional,战术视口外本方受敌击中,engine-client,audio,独立 150 帧抑制。受击应答缺失用攻击应答，友伤无播报
-extenginerules.ini,"305,307",conditional,观察到晋升边沿,engine-client,Animation:RankRise,普通和精英共用 VETERAN，首次观察与代际复用不触发
-extenginerules.ini,309,default,有效机群与标定目标,engine-client,BeamVisual:StrikeDesignation,标定线 FF1919；建筑颜色另由主表 HighRed 指定。无激光也独立验证建筑变色
+extenginerules.ini,"305,307",conditional,观察到晋升边沿,engine-client,Animation:Anim_RankRise,普通和精英共用 VETERAN，首次观察与代际复用不触发
+extenginerules.ini,309,default,有效机群与标定目标,engine-client,BeamVisual:Beam_StrikeDesignation,标定线 FF1919；建筑颜色另由主表 HighRed 指定。无激光也独立验证建筑变色
 extenginerules.ini,311,default,弹头动画深度,engine-client,Animation,impact_depth_uses_the_clip_value_without_an_extra_legacy_bias，额外偏移 0 保留片段自身深度
 extenginerules.ini,313,conditional,超武计时百分比,engine-client,PublicTimer,仅公示获准的六项战略技能，按真实状态向下取整，不公布设施坐标
 extenginerules.ini,315,off,飞机不强制使用待机朝向停靠,engine-sim,-,核查具体机位声明
@@ -103,7 +103,7 @@ extenginerules.ini,"533,536,539",dependency,阵营工程师引用,skirmish-pack,
 extenginerules.ini,543-570,external,国家旗帜,CnCNet,-,局外选择由启动器负责，局内复用另验
 extenginerules.ini,576-779,dependency,显式追加武器注册列表,M14+skirmish-pack,-,按条目追加，不按键覆盖，不等同可发射
 extenginerules.ini,783-786,dependency,追加动画注册,M14+engine-client,-,与美术扩展及实际触发分开
-extenginerules.ini,"789,792",default,桥头设施独立护甲,engine-sim+skirmish-pack,HutArmor,桥头设施单独护甲和 2000 生命，弹头实际伤害按独立倍率验证
+extenginerules.ini,"789,792",default,桥头设施独立护甲,engine-sim+skirmish-pack,Armor_HutArmor,桥头设施单独护甲和 2000 生命，弹头实际伤害按独立倍率验证
 extenginerules.ini,795,conditional,油井真实入账,skirmish-pack,visuals.ini,核对收入来源，与 297 同时生效
 extenginerules.ini,"798,801",dependency,地下占位音和核弹启动警报,engine-client,-,逐项区分无声引用和有效音效
 extenginerules.ini,805-813,off,五类飞机不弹出机组,skirmish-pack,-,不影响运输载荷处理

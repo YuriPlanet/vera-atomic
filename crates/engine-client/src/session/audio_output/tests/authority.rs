@@ -81,6 +81,66 @@ fn trigger(c: &AudioConfig, file: &str, seq: u32) -> AudioTrigger {
 }
 
 #[test]
+fn turret_loops_are_axis_driven_and_end_independently_of_movement() {
+    let loop_ini = format!(
+        "{INI}
+[Sound:Rotate]
+Sounds=tone,named,priority
+Control=loop
+Attack=1
+Decay=1
+Duration=5
+[Event:TurretLoop:Mover]
+Sound=Rotate
+"
+    );
+    let symbols = engine_schema::compile_ini("r", "[Entity:Mover]\n[Entity:Beacon]")
+        .unwrap()
+        .symbols;
+    let parse = |ini: &str| AudioConfig::compile("a", ini, &symbols);
+    assert!(parse(&loop_ini.replace("TurretLoop:Mover", "TurretLoop")).is_err());
+    assert!(parse(&loop_ini.replace("Sound=Rotate", "Sound=Point")).is_err());
+    let c = parse(&loop_ini).unwrap();
+    let mut p = AudioPlayer::new(Path::new(""), &AudioSource, &c);
+    let (tx, rx) = mpsc::sync_channel(16);
+    let mut m = Mixer::new(p.clips.clone(), 22050);
+    p.attempted = true;
+    p.sender = Some(tx);
+    let mut a = packet(0, 0, Visible);
+    a.entities[0].turret_facing = Some(65535);
+    let mut b = packet(1, 1, Visible);
+    b.entities[0].turret_facing = Some(2);
+    p.follow_motion(&c, &a, &b);
+    m.receive(&rx);
+    for kind in [AudioEvent::MoveLoop, AudioEvent::TurretLoop] {
+        assert!(
+            m.voices
+                .iter()
+                .any(|v| v.request.follow == Some((17, kind)))
+        );
+    }
+    let mut d = packet(2, 2, Visible);
+    d.entities[0].turret_facing = Some(2);
+    p.follow_motion(&c, &b, &d);
+    m.receive(&rx);
+    assert!(
+        m.voices
+            .iter()
+            .any(|v| v.request.follow == Some((17, AudioEvent::MoveLoop)))
+    );
+    assert!(
+        m.voices
+            .iter()
+            .any(|v| v.request.follow.is_none() && v.current == 2)
+    );
+    let mut hidden = packet(3, 2, Fog);
+    hidden.entities[0].turret_facing = Some(4);
+    p.follow_motion(&c, &d, &hidden);
+    m.receive(&rx);
+    assert!(m.voices.is_empty());
+}
+
+#[test]
 fn authorized_sources_follow_mix_and_stop_across_pause_and_lost_sight() {
     let (c, mut p, mut m, rx) = fixture(8);
     let camera = crate::Camera {
@@ -317,7 +377,10 @@ fn movement_loops_share_the_grace_period_but_drop_immediately_on_concealment() {
                 break;
             }
             assert_eq!(m.voices.len(), 1);
-            assert_eq!(m.voices[0].request.follow, (tick < 5).then_some(17));
+            assert_eq!(
+                m.voices[0].request.follow,
+                (tick < 5).then_some((17, AudioEvent::MoveLoop))
+            );
             last = next;
         }
     }

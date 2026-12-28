@@ -141,6 +141,8 @@ struct FrameKey {
 
 #[derive(Default)]
 struct Bindings {
+    #[cfg(feature = "window")]
+    seat_layers: Vec<u64>,
     asset_profile: Option<super::config::discovery::AssetProfile>,
     material_by_template: Vec<Option<MaterialBinding>>,
     material_by_alternate: Vec<Option<MaterialBinding>>,
@@ -150,6 +152,57 @@ struct Bindings {
     material_by_map_overlay: Vec<Option<MaterialBinding>>,
     material_by_animation: Vec<Option<MaterialBinding>>,
 }
+impl Bindings {
+    fn new(config: &super::VisualConfig) -> Self {
+        Self {
+            #[cfg(feature = "window")]
+            seat_layers: Vec::new(),
+            asset_profile: config.asset_profile.clone(),
+            material_by_template: vec![None; config.defs.len()],
+            material_by_alternate: vec![None; config.defs.len()],
+            material_by_layer: config
+                .layers
+                .iter()
+                .map(|layers| vec![None; layers.len()])
+                .collect(),
+            material_by_resource: vec![None; config.resource_art.len()],
+            material_by_smudge: vec![None; config.smudge_art.len()],
+            material_by_map_overlay: vec![None; config.map_overlays.len()],
+            material_by_animation: vec![None; config.animations.clips.len()],
+        }
+    }
+
+    #[cfg(feature = "window")]
+    fn bind_seats(&mut self, config: &super::VisualConfig) {
+        if !config.defs.iter().flatten().any(|d| d.seat.is_some()) {
+            return;
+        }
+        // Build after optional and generated parts are resolved, separately per
+        // regional profile. Only the winning public geometry reaches the draw loop.
+        self.seat_layers = config
+            .layers
+            .iter()
+            .zip(&self.material_by_layer)
+            .map(|(layers, materials)| {
+                let mut selected = 0_u64;
+                let mut named = BTreeMap::new();
+                for (index, (layer, material)) in layers.iter().zip(materials).enumerate() {
+                    if material.is_none() || !layer.public_geometry() {
+                        continue;
+                    }
+                    if !layer.claim_slot(index, &mut named) {
+                        selected |= 1 << index;
+                    }
+                }
+                for (_, index) in named.into_values() {
+                    selected |= 1 << index;
+                }
+                selected
+            })
+            .collect();
+    }
+}
+
 pub struct VisualAssets {
     pub(crate) observer: Option<u32>,
     shroud_mask: Option<Arc<FogMask>>,
@@ -189,6 +242,15 @@ impl VisualAssets {
             .material_by_template
             .get(template as usize)
             .is_some_and(Option::is_some)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn seat_layers(&self, template: u32) -> u64 {
+        self.bindings
+            .seat_layers
+            .get(template as usize)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Whether an attached layer has a loaded material.

@@ -111,6 +111,85 @@ fn surface_spawn_and_initial_scene_round_trip_from_disk() {
 }
 
 #[test]
+fn room_fog_mode_round_trip_rejects_invalid_modes_and_diverges_on_tampering() {
+    use engine_schema::FogMode;
+    let rules = compile_ini(
+        "visibility.ini",
+        "[FogOfWar]\nEnabled=yes\nMode=ShroudOnly\n",
+    )
+    .unwrap()
+    .rules;
+    let map = Arc::new(synthetic_map(false));
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    for mode in [
+        None,
+        Some(FogMode::ShroudOnly),
+        Some(FogMode::ShroudAndFog),
+        Some(FogMode::FogOnly),
+    ] {
+        let scene = InitialScene {
+            fog_mode: mode,
+            ..Default::default()
+        };
+        let mut sim =
+            Sim::try_start_on_map(rules.clone(), houses.clone(), Arc::clone(&map), &scene, &[])
+                .unwrap();
+        assert_eq!(sim.fog_mode(), mode.or(Some(FogMode::ShroudOnly)));
+        let mut recorder = super::Recorder::new_with_scene(
+            &rules,
+            Arc::clone(&map),
+            houses.clone(),
+            scene.clone(),
+            vec![],
+        )
+        .unwrap();
+        recorder.step(&mut sim, &[]).unwrap();
+        let path = recording_path();
+        recorder.finish().unwrap().write_file(&path).unwrap();
+        let mut loaded = Replay::read_file(&path).unwrap();
+        assert_eq!(loaded.world.as_ref().unwrap().scene, scene);
+        assert_eq!(
+            loaded
+                .verify_on_map(rules.clone(), Arc::clone(&map))
+                .unwrap(),
+            vec![sim.state_hash()]
+        );
+        loaded.world.as_mut().unwrap().scene.fog_mode = if mode == Some(FogMode::ShroudAndFog) {
+            None
+        } else {
+            Some(FogMode::ShroudAndFog)
+        };
+        assert!(matches!(
+            loaded.verify_on_map(rules.clone(), Arc::clone(&map)),
+            Err(ReplayError::Diverged { frame: 1, .. })
+        ));
+        let mut bytes = fs::read(&path).unwrap();
+        let scene_offset = b"VAREPL\0".len() + 2 * 8 + 4 + 8 * houses.len();
+        bytes[scene_offset] = u8::MAX;
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            Replay::read_file(&path).unwrap_err().to_string(),
+            "invalid scene fog mode"
+        );
+        fs::remove_file(path).unwrap();
+    }
+    let disabled = compile_ini("no-fog.ini", "[FogOfWar]\nEnabled=no\n")
+        .unwrap()
+        .rules;
+    let scene = InitialScene {
+        fog_mode: Some(FogMode::ShroudOnly),
+        ..Default::default()
+    };
+    assert!(matches!(
+        Sim::try_start_on_map(disabled, houses, map, &scene, &[]),
+        Err(engine_sim::SceneInitError::Rules(_))
+    ));
+}
+
+#[test]
 fn scene_round_trip_and_changed_initial_health_diverges() {
     let compiled = compile_ini("scene.ini", "[Entity:Wall]\nVitality.MaxHP=10\nBlueprint=yes\nFootprint=Rect(1,1)\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(0,0,1)\n").unwrap();
     let map = Arc::new(synthetic_map(false));
@@ -119,6 +198,7 @@ fn scene_round_trip_and_changed_initial_health_diverges() {
         alliance: 0,
     }];
     let scene = InitialScene {
+        fog_mode: None,
         replace_resource_cells: vec![TileResourceId(0)],
         resources: vec![InitialTileResource {
             cell: CellCoord { x: 1, y: 1 },

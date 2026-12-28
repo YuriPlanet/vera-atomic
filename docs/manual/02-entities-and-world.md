@@ -10,7 +10,7 @@
 
 从外部启动器加载旧图或预转换的原生场景，见[地图转换与排错](../reference/testing-and-replays.md#map-conversion)。预置静态物可在原图标明的位置保留阻挡基底。普通单位移动、动态建造和部署仍需通过地表与租约校验。
 
-**统一战区（Theater）**。一张地图共用同一套逻辑地格和通行规则。`TileSet` 选择地块集合，`Profile` 指定素材查找规则，`Biome` 决定区域外观。集合可以复用同一个素材预设，例如 `Garden` 和 `Temperate` 都引用 `TEMPERATE`。原版的温带、雪地、城市、新城市、沙漠和月球是随包提供的素材预设，作者可以另外注册集合。导入旧图时，原图的 Theater 只提供缺省外观。
+**统一战区（Theater）**。一张地图共用同一套逻辑地格和通行规则。`TileSet` 选择地块集合，`Profile` 指定素材查找规则，`Biome` 决定区域外观。集合可以复用同一个素材预设，例如 `Tiles_Garden` 和 `Temperate` 都引用 `TEMPERATE`。原版的温带、雪地、城市、新城市、沙漠和月球是随包提供的素材预设，作者可以另外注册集合。导入旧图时，原图的 Theater 只提供缺省外观。
 
 **可执行样例** · 先看包内的[地块表](../../crates/engine-client/scenarios/skirmish-pack/tiles.ini)和[混排图](../../crates/engine-client/scenarios/skirmish-pack/examples/mixed.amap)。地图沿 X 方向每五格换一套外观。坐标 (5,9) 用沙漠道路，按 Road 通行，位于雪地区域。(14,5) 的油井跨越区域边界，整栋显式使用雪地外观。坐标 (22,6) 示范自定义集合复用另一套色板。该图用于小范围验证，启动器是否列出自定义文件由外部客户端决定。
 
@@ -80,12 +80,13 @@ Tags=ExerciseTarget         ; 标签列表
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 实体独立声明共享容量，静止部署态也适用。共享子格禁止多格占地、蓝图和整格弯道，包括状态覆写 |
 | `OccupiesCell` | `yes \| no` | `yes` | `no` 表示非排他占格实体（工具箱、地雷等），不参与排他阻挡，通过 `OnCellContact` 交互 |
 | `Footprint` | `Rect(w,h)` / `Offset(x,y)` 列表 | 单格 `(0,0)` | 静态多格占地；`Offset` 坐标 `-64..64`，`Rect` 最大 `65` 且总格数 ≤ 256，必须含 `Offset(0,0)` |
-| `Footprint.Surfaces` | `Ground \| Water` 组合 | `Ground` | 多格或静态占位允许的地表 |
-| `Footprint.Adjacent` | `Ground \| Water` 组合 | 未设置 | 实际占格的八邻域外环至少需有一格满足该地表（例如船厂 `Ground` 要求临岸），预览、直接命令与落位共用此检查 |
+| `Footprint.Surfaces` | `Ground \| Water \| Beach` 组合 | `Ground` | 多格或静态占位允许的地表 |
+| `Footprint.Adjacent` | `Ground \| Water \| Beach` 组合 | 未设置 | 实际占格的八邻域外环至少需有一格满足该地表（例如船厂允许 `Ground\|Beach` 邻岸），预览、直接命令与落位共用此检查 |
 | `Blueprint` | `yes \| no` | 否 | 设为 `yes` 时须同时提供 `Footprint`；出生为待落位蓝图（默认半透明，客户端可配 `PendingBlueprint=Hide` 配合光标虚影预览），经 `Eff_PlaceBlueprint` / `Eff_PlaceBlueprintAt` 确认落地 |
 | `Container.Capacity` | `1..256` | 无 | 声明离图容器的总容量 |
 | `CargoSize` | `1..256` | 1 | 乘员装载时占用的容量，默认按此值计量。`Container.CountBySize=no` 按人数计量，单体尺寸检查仍生效 |
 | `Container.SizeLimit` | `1..256` | 无 | 需要 `Container.Capacity`。设置后额外限制单体尺寸，省略时只检查剩余容量 |
+| `Container.MaxDepth` | `1..3` | 2 | 需要 `Container.Capacity`。从该宿主到后代的每条容器或挂接关系算一层，装入时同时检查所有祖先。例见[研磨厂](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini)接收载有步兵战车的登陆艇 |
 | `ExitSurfaces` | 地表集合 | 不额外限制 | 生产者对出口候选的限制，与产物自身通行资格同时生效。船厂使用 `Water`，两栖产物也只能从水域出港 |
 | `Attachment.Offset` | `Offset3(x,y,z)` | 无 | 在图挂点相对宿主的局部 Q32.32 偏移，每轴 `-64..64` |
 | `Attachment.Foreign` | 布尔值 | `no` | 宿主带外吊位时允许异主挂接子体（寄生关系）；无外吊位宿主沿用异主挂接资格。需同时声明 `Attachment.Offset` |
@@ -127,9 +128,9 @@ AutoNameTag=no  ; 布尔值，默认 yes
 
 例如[遭遇战落位筛选](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)允许本方有效基地提供范围，开启盟友建造后也允许当前同盟的建造厂提供范围。盟友的普通电厂不提供范围。预览通过后若解盟，正式落位会重验并拒绝，蓝图保留。待放蓝图不揭雾，也不能扩展建造区。
 
-[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini)将 `Adjacent` 加一后传给范围，提供者挂 `BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
+[运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/buildings.ini)将 `Adjacent` 加一后传给范围，提供者挂 `Match_BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
 
-`OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；需要临岸的建筑同时声明 `Footprint.Adjacent=Ground`。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
+`OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；船厂用 `Footprint.Adjacent=Ground|Beach` 要求邻接陆地或沙滩，地基与出口仍限水面。详见[沙滩通行](03-movement-and-pathfinding.md#shore)。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
 
 ## 标签与计数器
 
@@ -214,8 +215,9 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | `Container.SlingRequireTags` | 被吊实体须具备列出的全部标签 |
 | `Container.SlingOffset` | 相对位置，前、侧、高以 lepton 为单位，默认 `0,0,0` |
 | `Container.NestedFire` | 设置嵌套成员的射击资格，与直接乘员的 `FireFromHost` 分开声明 |
+| `Container.PlatformFire` | 默认关闭。需启用 `FireFromHost`。允许直接入座的载具使用自身武器，包括受所载乘员影响的换装武器。车内乘员独立开火仍须每层允许 `NestedFire` |
 
-对照[直升机的外吊位](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/roster.ini)与[装卸技能](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。`Eff_VisitAttachments` 枚举挂点，`Eff_VisitContents` 枚举直接乘员。放下车辆不会同时卸掉车内乘员。
+对照[直升机的外吊位](../../crates/engine-client/scenarios/skirmish-pack/rules/units/soviet.ini)与[装卸技能](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)。`Eff_VisitAttachments` 枚举挂点，`Eff_VisitContents` 枚举直接乘员。放下车辆不会同时卸掉车内乘员。
 
 ### 宿主射击与离场
 
@@ -233,7 +235,7 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | `Counter=名称` | 继承一项指定的实体计数器，例如步兵部署时保留经验 |
 | `Inherit=标志` | 多个标志用竖线连接，不能重复。`HealthRatio` 保留生命比例，`Contents` 携带容器成员，`TargetCell` 将本次事件的目标格和表面传给出生事件，`InPlace` 保留实体身份并原位替换模板 |
 
-有乘员时须声明 `Contents`，新容器应能容纳原成员。成功携带不重新派发进入事件。对照[矿场收放](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/mining.ini)和[直升机原位部署](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/weapons.ini)。
+有乘员时须声明 `Contents`，新容器应能容纳原成员。成功携带不重新派发进入事件。对照[矿场收放](../../crates/engine-client/scenarios/skirmish-pack/rules/economy/mining.ini)和[直升机原位部署](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/soviet.ini)。
 
 ## 地图资源
 
@@ -271,7 +273,7 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 
 ### 具有连续强度的地格场
 
-按格倒计时用 `TileEffect`，合计多个来源的强度用 `CellField`，记录可采库存用 `TileResource`。对照[运行测试](../../crates/engine-sim/tests/status_and_events/cell_fields.rs)和[实战辐射场](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/fields.ini)。
+按格倒计时用 `TileEffect`，合计多个来源的强度用 `CellField`，记录可采库存用 `TileResource`。对照[运行测试](../../crates/engine-sim/tests/status_and_events/cell_fields.rs)和[实战辐射场](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/radiation.ini)。
 
 | [CellField:名称] 键 | 约束与用途 |
 |---|---|
@@ -309,7 +311,7 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 
 ### 按目标落位
 
-`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)。
+`CellPlacement.Order=NearTarget` 以效果上下文中的目标实体为中心，`NearSubject` 使用主体。两者都需要有效实体，且不能用作普通 `CellQuery` 的排序。通过 `MaxCandidates` 限制搜索量。放置模板在编译时确定，见 [YRCloneOnRelease](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)。
 
 ### 地格投放与区段
 
@@ -331,15 +333,15 @@ Cells=Cell(129,114,80),Cell(130,114,80)  ; Cell(X,Y,初始量) 列表
 [House:0]
 Side=0
 Alliance=0
-Counter.Money=50000
+Counter.Economy_Credits=50000
 
-[Spawn:GroundTank]
+[Spawn:Opening_GroundTank]
 Template=HTNK       ; 单位名称
 House=0             ; 玩家槽号，0 至 31
 Cell=84,54          ; X,Y
 SurfaceId=0         ; 表面编号，默认 0
 
-[Spawn:DeckTank]
+[Spawn:Opening_DeckTank]
 Template=HTNK       ; 单位名称
 House=0             ; 玩家槽号，0 至 31
 Cell=84,54          ; X,Y
@@ -353,7 +355,7 @@ SurfaceId=7         ; 表面编号，默认 0
   - `[RetailCrate:原名]`：`Template`、`House`、`Surface=Land|Water|Tile`。前两种严格检查箱址，`Tile` 服从实际地格。实体足迹也须允许对应表面，箱子不会把陆地改成水面。
   - `[RetailWall:原名]`、`[RetailTerrain:原名]`、`[RetailStructure:原名]`、`[RetailOwner:原名]`；建筑占地和玩法字段须在 Atomic 规则 INI 中显式配置。
 
-[YR-Core 地图预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/ecology.ini)复用单格足迹和生命绑定。`YRVegetation` 可传 `Strength`、`Armor`。`YRMineralSource` 绑定起始与释放事件。`YRSupplyBox` 以 `Reward` 指定接触事件。参见[实战事件与地格筛选原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)，更改金额时同步调整收款条件，避免超出计数器上限。矿柱完成动画后重新选格，失败不积存待产数量。地图转换时，若包声明了地形映射，未登记地形只计入离线诊断。
+[YR-Core 地图预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/terrain.ini)复用单格足迹和生命绑定。`YRTerrainDecoration` 可传 `Strength`、`Armor`。`YROreSource` 绑定起始与释放事件。`YRSupplyCrate` 以 `Reward` 指定接触事件。参见[实战事件与地格筛选原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)，更改金额时同步调整收款条件，避免超出计数器上限。矿柱完成动画后重新选格，失败不积存待产数量。地图转换时，若包声明了地形映射，未登记地形只计入离线诊断。
 
 ## 战争迷雾和雷达条件
 
@@ -376,16 +378,18 @@ Vision.Radius=6          ; 整数，单位为格
 | 字段 | 默认 | 用途 |
 | :--- | :--- | :--- |
 | `Enabled` | `no` | 设为 `yes` 启用格网视野、按格探索和敌方可见性限制 |
-| `Mode` | `ShroudAndFog` | 可选 `ShroudAndFog`、`ShroudOnly` 和 `FogOnly`。三种模式使用相同的敌方实时视野限制，并各自定义地形遮罩的显示方式 |
+| `Mode` | `ShroudAndFog` | `ShroudAndFog` 在侦察离场后保留地形，普通敌军退出当前视野。`ShroudOnly` 让已揭开且未受遮蔽的格持续可见，驶入该格的普通敌军也可观察和选取。`FogOnly` 初始全图已探索，仍需实时视野才能看到敌军 |
 | `ShareAllianceVision` | `yes` | 合并当前盟友的探索和实时视野。同盟改变后按当前成员计算，各自保留自己的探索记录 |
 | `RadarCondition` | 无 | 引用一个能在 House 上下文求值的 `[Condition:名称]`。缺省时雷达权限开启，可用 `Cond_OwnerHasEntityWithTag` 和房主计数器比较组合建筑存亡与电力 |
 
 `[Entity:名称]` 可填写 `Vision.Radius`。半径范围为 `0..64` 格，默认 `0` 表示该模板不产生视野。地图上的视野来源以所在格为中心覆盖整数圆盘。移动、归属变化和进出容器会更新贡献。多个来源重叠时，最后一个有效来源离开后才结束实时视野。
 
-`Eff_RevealArea` 可永久探索或限时提供实时视野。`Eff_ShroudArea` 可按施法方与其他 House 的关系重盖探索。同一事件桶同时提交两种效果时，先重盖再揭幕。重盖影响探索记录，活动视野仍提供观测。`Eff_SetMapSight` 按实体增删持续全图实时视野源，`Eff_SetMapShroud` 按实体增删局部遮蔽源；两类来源都按计数管理，来源实体销毁或易主时清理或转移，解除实时源不会抹掉探索记录。临时来源到期后，已有的探索记录可继续保留地形轮廓。敌方超出实时视野时，实体、弹体、计量条和配套提示会从该观察方的实时快照中移除。 [区域视野原语](04-combat-and-events.md#效果列表)
+遭遇战包在 [skirmish.ini](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini) 的 `[Skirmish]` 声明 `RoomFogOfWar=yes`，要求视野已启用。房间 `[Settings] FogOfWar=yes` 选择动态雾，`no` 选择经典黑幕。缺省采用[包内规则](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)的 `ShroudOnly`。该房间键不能同时映射为 `[RoomSwitches]` 的普通计数器。回放会保存本局相对规则默认值的覆盖。所有模式仍独立检查隐形、反隐与真实身份。
+
+`Eff_RevealArea` 可永久探索或限时提供实时视野，`Eff_ShroudArea` 按关系重盖探索。同一事件桶先重盖再揭幕，活动视野仍提供观测。`Eff_SetMapSight` 按实体增删全图实时视野，`Eff_SetMapShroud` 按实体增删局部遮蔽。两类来源在销毁或易主时清理或转移。解除全图实时视野只撤销该来源，失去观察资格的实体、弹体、计量条和提示从实时快照移除。[区域视野原语](04-combat-and-events.md#效果列表)
 
 ### 探索与实时视野
 
-`Eff_ExploreMap(角色,true)` 写入探索记忆，`false` 仅清除当前不可见格的探索记录。实时视野与遮蔽仍由各自的来源负责。
+`Eff_ExploreMap(角色,true)` 写入探索记忆，`false` 清除没有现存视野来源的格的探索记录。角色可以是实体或 House，实体按其所属方处理。实战包的[间谍卫星](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)短时缺电时保留已探索地形。最后一座曾提供全图视野的卫星卖出、被毁或易主时，原所属方会重新盖上黑幕，本方实际观察范围仍可见。
 
 [← 入门与配置文件](01-getting-started.md) · [说明书目录](README.md) · [移动与寻路 →](03-movement-and-pathfinding.md)

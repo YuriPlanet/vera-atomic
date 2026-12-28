@@ -18,6 +18,7 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LocalAction {
+    Setting(crate::window::settings::Setting),
     Diplomacy,
     EditKeys,
     Continue,
@@ -36,6 +37,9 @@ pub(super) enum LocalAction {
 
 impl LocalAction {
     pub fn parse(name: &str) -> Option<Self> {
+        if let Some(value) = crate::window::settings::Setting::parse(name) {
+            return Some(Self::Setting(value));
+        }
         [
             ("Diplomacy", Self::Diplomacy),
             ("EditKeys", Self::EditKeys),
@@ -202,12 +206,40 @@ impl CanvasState {
         })
     }
 
+    pub(in crate::window) fn close_modals(&mut self) {
+        let ids: Vec<_> = self
+            .open
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.config.node(*id).is_some_and(
+                    |node| matches!(&node.widget,Widget::Overlay(overlay) if overlay.modal),
+                )
+            })
+            .collect();
+        for id in ids {
+            if self.open.contains(&id) {
+                self.toggle(id);
+            }
+        }
+    }
+
     pub fn toggle(&mut self, id: NodeId) {
         if !self.open.remove(&id) {
             self.open.insert(id);
+        } else {
+            for child in self.descendants(id) {
+                self.open.remove(&child);
+            }
         }
         self.capture = None;
         self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub(in crate::window) fn invalidate_layout(&mut self) {
+        self.layout = None;
+        self.key = None;
+        self.invalidate_presented();
     }
 
     pub fn clear_capture(&mut self) {
@@ -369,6 +401,12 @@ impl CanvasState {
                         .is_some();
                 }
                 Action::Unavailable => return false,
+                Action::CommandAction(name)
+                    if self.config.display.borderless
+                        && name.eq_ignore_ascii_case("WindowSize") =>
+                {
+                    return false;
+                }
                 Action::SwitchPanel(panel) => return panel_available(panel, sidebar),
                 Action::ScrollSlotGrid { grid, delta } => {
                     return sidebar
@@ -567,6 +605,10 @@ impl CanvasState {
                         None => owned_selection(host, selection).next(),
                     };
                     if let Some(value) = caster
+                        .filter(|&entity| {
+                            host.sim()
+                                .status_visible_to(Some(LOCAL_HOUSE), entity, status)
+                        })
                         .and_then(|entity| host.sim().observe_status_remaining(entity, status))
                     {
                         timers.insert(id, value);
@@ -595,6 +637,12 @@ impl CanvasState {
                             !view.enabled
                         }),
                         Action::Unavailable => true,
+                        Action::CommandAction(name)
+                            if self.config.display.borderless
+                                && name.eq_ignore_ascii_case("WindowSize") =>
+                        {
+                            true
+                        }
                         Action::SwitchPanel(panel) => !panel_available(panel, sidebar),
                         Action::ScrollSlotGrid { grid, delta } => sidebar
                             .is_none_or(|sidebar| !sidebar.canvas_grid_can_scroll(*grid, *delta)),

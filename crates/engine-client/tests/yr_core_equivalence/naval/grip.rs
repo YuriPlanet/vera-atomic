@@ -44,7 +44,7 @@ fn attachment_weapons_follow_only_the_bound_hull_and_sonar_releases_it() {
             if attacker == "SQD" {
                 sim.step(&[spawn(&s, PLAYER, "DLPH", x - 2, 12)]).unwrap();
                 let rescuer = unit(&sim, &s, "DLPH");
-                request(&mut sim, &s, rescuer, "FreeShip");
+                request(&mut sim, &s, rescuer, "Ability_FreeShip");
                 sim.step(&[Command::SelectAbilityTarget {
                     house: PLAYER,
                     caster: rescuer.into(),
@@ -71,7 +71,7 @@ fn attachment_weapons_follow_only_the_bound_hull_and_sonar_releases_it() {
 #[test]
 fn grip_has_a_catch_phase_then_crushes_and_culls_at_the_rank_threshold() {
     let paths = inputs();
-    let xp = paths[0].symbols.counter("CombatXP").unwrap();
+    let xp = paths[0].symbols.counter("Rank_Experience").unwrap();
     for input in paths {
         // The elite weapon starts at 40 and keeps a single 1.1 firepower bonus.
         for (elite, damage, threshold) in [(false, 15, 75), (true, 44, 150)] {
@@ -88,7 +88,7 @@ fn grip_has_a_catch_phase_then_crushes_and_culls_at_the_rank_threshold() {
                     delta: 6000,
                 }])
                 .unwrap();
-                assert!(sim.has_tag(ScopeTarget::Entity(member), s.tag("Elite").unwrap()));
+                assert!(sim.has_tag(ScopeTarget::Entity(member), s.tag("Rank_Elite").unwrap()));
             }
             sim.step(&[spawn(&s, PLAYER, "LCRF", 28, 12)]).unwrap();
             let hull = unit(&sim, &s, "LCRF");
@@ -135,16 +135,16 @@ fn newly_opened_boarders_and_rescuer_use_their_own_factory_and_charge_once() {
         ] {
             let (mut sim, s) = coast_input(side, input.clone());
             let (mcv, deploy, base, power) = if side == 0 {
-                ("AMCV", "Deploy", "GACNST", "GAPOWR")
+                ("AMCV", "AMCV_Deploy", "GACNST", "GAPOWR")
             } else {
-                ("SMCV", "DeploySoviet", "NACNST", "NAPOWR")
+                ("SMCV", "SMCV_Deploy", "NACNST", "NAPOWR")
             };
             sim.step(&[spawn(&s, PLAYER, mcv, 11, 11)]).unwrap();
             let mobile = unit(&sim, &s, mcv);
             request(&mut sim, &s, mobile, deploy);
             let yard = unit(&sim, &s, base);
             build(&mut sim, &s, yard, power, 15, 10);
-            let action = format!("Train{product}");
+            let action = format!("{product}_Train");
             let host = if let Some(tech) = lab {
                 sim.step(&[spawn(&s, PLAYER, "SMIN", 4, 6)]).unwrap();
                 let dock = build(&mut sim, &s, yard, factory, 20, 10);

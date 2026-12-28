@@ -26,6 +26,7 @@ pub(crate) struct Clip {
     pub name: String,
     pub visual: VisualDef,
     pub palette_fallback: Option<String>,
+    pub smudge: Option<super::smudge::ClipMark>,
     ticks: u16,
     ticks_by_rate: Option<[u16; 6]>,
     loop_start: u32,
@@ -49,6 +50,7 @@ pub(crate) enum Trigger {
     Attached,
     FlightTrail,
     TagEntered,
+    Notice,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +64,7 @@ pub(crate) struct Binding {
     pub hit: hit::HitPattern,
     pub replaces_body: bool,
     pub by_facing: bool,
-    pub at_aim: bool,
+    origin: subjects::Origin,
     pub clips: Vec<usize>,
     pub flash_ticks: u16,
     pub follow: bool,
@@ -330,11 +332,13 @@ pub(super) fn compile(
                 Ok(name)
             })
             .transpose()?;
+        let smudge = super::smudge::clip(source, &mut section, visual.idle.frames, run.is_some())?;
         unknown(source, &section)?;
         names.insert(name.clone(), result.clips.len());
         result.clips.push(Clip {
             name,
             palette_fallback,
+            smudge,
             visual,
             ticks,
             ticks_by_rate,
@@ -383,6 +387,7 @@ pub(super) fn compile(
             "Attached" => Trigger::Attached,
             "FlightTrail" => Trigger::FlightTrail,
             "TagEntered" => Trigger::TagEntered,
+            "Notice" => Trigger::Notice,
             _ => {
                 return Err(error(
                     source,
@@ -440,15 +445,34 @@ pub(super) fn compile(
                     .ok_or_else(|| error(source, &section.name, line, "unknown warhead"))
             })
             .transpose()?;
-        let clip_names = required(
-            &mut section.fields,
-            source,
-            &section.name,
-            section.line,
-            "AnimList",
-        )?;
+        let flash_ticks = if trigger == Trigger::TagEntered {
+            super::effects::bounded(
+                &mut section.fields,
+                source,
+                &section.name,
+                "FlashTicks",
+                0,
+                0..=3600,
+            )?
+        } else {
+            0
+        };
+        // A tag edge can change an existing body's light without allocating a clip.
+        let clip_names = if flash_ticks > 0 && !section.fields.contains_key("AnimList") {
+            None
+        } else {
+            Some(required(
+                &mut section.fields,
+                source,
+                &section.name,
+                section.line,
+                "AnimList",
+            )?)
+        };
         let clips = clip_names
-            .split(',')
+            .as_deref()
+            .into_iter()
+            .flat_map(|list| list.split(','))
             .map(|name| {
                 names.get(name.trim()).copied().ok_or_else(|| {
                     error(
@@ -460,7 +484,7 @@ pub(super) fn compile(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if clips.is_empty() || clips.len() > 64 {
+        if clips.len() > 64 {
             return Err(error(
                 source,
                 &section.name,
@@ -512,22 +536,16 @@ pub(super) fn compile(
                 }
             }
         };
-        let at_aim = match section.fields.remove("Origin") {
-            None => false,
-            Some((_, value))
-                if value == "Aim" && trigger == Trigger::WeaponFired && !follow && !by_facing =>
-            {
-                true
-            }
-            Some((at, _)) => {
-                return Err(error(
-                    source,
-                    &section.name,
-                    at,
-                    "Origin=Aim requires WeaponFired without Follow or Selection=Facing",
-                ));
-            }
-        };
+        if follow && clips.is_empty() {
+            return Err(error(
+                source,
+                &section.name,
+                section.line,
+                "Follow=yes requires AnimList",
+            ));
+        }
+        let origin =
+            subjects::Origin::read(source, &mut section, symbols, trigger, follow, by_facing)?;
         let footprint = match section
             .fields
             .remove("Footprint")
@@ -602,18 +620,6 @@ pub(super) fn compile(
             None
         };
         let hit = hit::HitPattern::read(trigger, &mut section, source)?;
-        let flash_ticks = if trigger == Trigger::TagEntered {
-            super::effects::bounded(
-                &mut section.fields,
-                source,
-                &section.name,
-                "FlashTicks",
-                0,
-                0..=3600,
-            )?
-        } else {
-            0
-        };
         let contact_land = if trigger == Trigger::ProjectileArrived {
             section
                 .fields
@@ -658,7 +664,7 @@ pub(super) fn compile(
             hit,
             replaces_body,
             by_facing,
-            at_aim,
+            origin,
             clips,
             flash_ticks,
             follow,

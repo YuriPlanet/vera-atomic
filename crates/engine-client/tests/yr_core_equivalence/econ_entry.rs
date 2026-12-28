@@ -19,7 +19,7 @@ fn two_yards_share_building_capacity_and_return_the_single_active_bill_once() {
 
     let paths = inputs();
     let s = paths[0].symbols.clone();
-    let ability = s.ability("BuildGAPOWR").unwrap();
+    let ability = s.ability("GAPOWR_Build").unwrap();
     let manager = paths[0].rules.abilities[ability.0 as usize]
         .queue_manager
         .unwrap();
@@ -32,7 +32,7 @@ fn two_yards_share_building_capacity_and_return_the_single_active_bill_once() {
         spawn(&s, PLAYER, "GACNST", 24, 8),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 10_000,
         },
     ]);
@@ -100,7 +100,7 @@ fn economy_and_spy_entries_produce_from_real_queues_and_activate_satellite() {
         spawn(s, PLAYER, "NACNST", 24, 8),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 500_000,
         },
     ]);
@@ -124,10 +124,10 @@ fn economy_and_spy_entries_produce_from_real_queues_and_activate_satellite() {
     let barracks = place_blueprint(&mut m, s, "GAPILE");
     // Neither refinery nor lab present. Test the actual gates, including the spy.
     for (factory, ability) in [
-        (gacnst, "BuildGAOREP"),
-        (gacnst, "BuildGASPYSAT"),
-        (nacnst, "BuildNAINDP"),
-        (barracks, "TrainSPY"),
+        (gacnst, "GAOREP_Build"),
+        (gacnst, "GASPYSAT_Build"),
+        (nacnst, "NAINDP_Build"),
+        (barracks, "SPY_Train"),
     ] {
         let before = cash(&m.sims[0], s);
         m.step(&[Command::RequestAbility {
@@ -153,10 +153,10 @@ fn economy_and_spy_entries_produce_from_real_queues_and_activate_satellite() {
     }
 
     for (factory, ability) in [
-        (gacnst, "BuildGAOREP"),
-        (gacnst, "BuildGASPYSAT"),
-        (nacnst, "BuildNAINDP"),
-        (barracks, "TrainSPY"),
+        (gacnst, "GAOREP_Build"),
+        (gacnst, "GASPYSAT_Build"),
+        (nacnst, "NAINDP_Build"),
+        (barracks, "SPY_Train"),
     ] {
         let ab = s.ability(ability).unwrap();
         for sim in &m.sims {
@@ -169,14 +169,14 @@ fn economy_and_spy_entries_produce_from_real_queues_and_activate_satellite() {
     }
 
     // Real infantry production first, then each building queue serially.
-    let spy = produce(&mut m, s, barracks, "TrainSPY", "SPY", 1000);
+    let spy = produce(&mut m, s, barracks, "SPY_Train", "SPY", 1000);
     assert_eq!(m.sims[0].is_blueprint_pending(spy), Some(false));
-    let _rep = produce(&mut m, s, gacnst, "BuildGAOREP", "GAOREP", 2500);
-    let sat_bp = produce(&mut m, s, gacnst, "BuildGASPYSAT", "GASPYSAT", 1500);
+    let _rep = produce(&mut m, s, gacnst, "GAOREP_Build", "GAOREP", 2500);
+    let sat_bp = produce(&mut m, s, gacnst, "GASPYSAT_Build", "GASPYSAT", 1500);
     assert_eq!(m.sims[0].is_blueprint_pending(sat_bp), Some(true));
-    let _ind = produce(&mut m, s, nacnst, "BuildNAINDP", "NAINDP", 2500);
+    let _ind = produce(&mut m, s, nacnst, "NAINDP_Build", "NAINDP", 2500);
 
-    // Place the produced satellite through PlaceBuilding and verify map reveal.
+    // Place the produced satellite through Ability_PlaceBuilding and verify map reveal.
     let far = CellCoord { x: 36, y: 36 };
     for sim in &m.sims {
         assert_eq!(
@@ -187,7 +187,10 @@ fn economy_and_spy_entries_produce_from_real_queues_and_activate_satellite() {
     place_existing(&mut m, s, sat_bp);
     m.until(m.frame + 15);
     for sim in &m.sims {
-        assert!(sim.has_tag(ScopeTarget::Entity(sat_bp), s.tag("SatelliteFeed").unwrap()));
+        assert!(sim.has_tag(
+            ScopeTarget::Entity(sat_bp),
+            s.tag("Specialist_SatelliteFeed").unwrap()
+        ));
         assert_eq!(sim.fog_at(PLAYER, far), Some(engine_sim::FogCell::Visible));
         assert_eq!(
             sim.fog_at(HouseId(1), far),

@@ -21,7 +21,7 @@ fn yr_core_fields_deploy_and_fallout_on_three_paths() {
     let s = inputs[0].symbols.clone();
     let field = CellFieldId(
         s.iter()
-            .find(|i| i.kind == RuleKind::CellField && i.name == "Radiation")
+            .find(|i| i.kind == RuleKind::CellField && i.name == "Field_Radiation")
             .unwrap()
             .id,
     );
@@ -39,16 +39,16 @@ fn yr_core_fields_deploy_and_fallout_on_three_paths() {
     let worker = unit(&game.sims[0], &s, "HARV");
     let hp = game.sims[0].health(worker);
     let victim = unit(&game.sims[0], &s, "E2");
-    let xp = s.counter("CombatXP").unwrap();
+    let xp = s.counter("Rank_Experience").unwrap();
     game.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(soldier),
         counter: xp,
         delta: 3600,
     }]);
-    game.step(&[request(&s, soldier, "DesoDeploy")]);
-    let deployed = unit(&game.sims[0], &s, "DESO_Deployed");
+    game.step(&[request(&s, soldier, "DESO_Deploy")]);
+    let deployed = unit(&game.sims[0], &s, "DESO_FormDeployed");
     assert_eq!(game.sims[0].site_level(center, field), 500);
-    assert!(game.sims[0].has_tag(ScopeTarget::Entity(deployed), s.tag("Elite").unwrap()));
+    assert!(game.sims[0].has_tag(ScopeTarget::Entity(deployed), s.tag("Rank_Elite").unwrap()));
     game.until(16);
     assert_eq!(game.sims[0].health(worker), hp);
     assert_eq!(game.sims[0].health(victim), Some((35, 125)));
@@ -56,7 +56,7 @@ fn yr_core_fields_deploy_and_fallout_on_three_paths() {
     assert_eq!(game.sims[0].field_level(center, field), 200);
     game.until(363);
     assert_eq!(game.sims[0].site_level(center, field), 640);
-    game.step(&[request(&s, deployed, "DesoUndeploy")]);
+    game.step(&[request(&s, deployed, "DESO_Undeploy")]);
     let mobile = unit(&game.sims[0], &s, "DESO");
     assert_eq!(
         game.sims[0].counter(ScopeTarget::Entity(mobile), xp),
@@ -114,12 +114,12 @@ fn field_replay_roundtrips_an_active_site_without_recording_grid_samples() {
             0 => Some(request(
                 &plain.symbols,
                 unit(&sim, &plain.symbols, "DESO"),
-                "DesoDeploy",
+                "DESO_Deploy",
             )),
             45 => Some(request(
                 &plain.symbols,
-                unit(&sim, &plain.symbols, "DESO_Deployed"),
-                "DesoUndeploy",
+                unit(&sim, &plain.symbols, "DESO_FormDeployed"),
+                "DESO_Undeploy",
             )),
             _ => None,
         };

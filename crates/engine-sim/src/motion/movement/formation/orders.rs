@@ -176,8 +176,9 @@ impl Sim {
                 let locomotor = &self.rules.locomotors[id.0 as usize];
                 let shift = 9 * layout_class(accesses[actor]);
                 (0..9).fold(0_u32, |mask, land| {
-                    let surface = if land == 3 { 2 } else { 1 };
-                    if locomotor.surfaces.0 & surface != 0 && locomotor.speed_by_land[land] > 0 {
+                    if locomotor.surfaces.allows_land(land as u8)
+                        && locomotor.speed_by_land[land] > 0
+                    {
                         mask | (1 << (land + shift))
                     } else {
                         mask

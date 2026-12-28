@@ -143,6 +143,7 @@ impl Sim {
                     candidate.entity,
                     bound_event,
                     [ability_filter, step.target_filter],
+                    step.require_visible_status,
                     remaining,
                 )? {
                     return Ok(());

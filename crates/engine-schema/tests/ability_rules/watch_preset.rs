@@ -271,7 +271,7 @@ fn yr_core_watch_combinations_are_inert_until_a_map_mounts_them() {
     };
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../engine-client/scenarios/skirmish-pack");
-    let source = RuleSources::read(&root.join("yr-core/library.ini")).unwrap();
+    let source = RuleSources::read(&root.join("yr-core/rules.ini")).unwrap();
     let mut defs = source.layers().collect::<Vec<_>>();
     let idle = compile_layers(&defs).unwrap();
     assert!(idle.rules.events.is_empty());
@@ -291,7 +291,7 @@ fn yr_core_watch_combinations_are_inert_until_a_map_mounts_them() {
             .symbols
             .iter()
             .find(|s| s.kind == RuleKind::Event && s.name == name)
-            .unwrap()
+            .unwrap_or_else(|| panic!("watch-presets.ini is missing event {name}"))
             .id
     };
     let event = |name| &plain.rules.events[index(name) as usize];
@@ -301,18 +301,18 @@ fn yr_core_watch_combinations_are_inert_until_a_map_mounts_them() {
         };
         w
     };
-    let first = watch("First");
+    let first = watch("Test_First");
     assert_eq!(
         (first.scope, first.quota, first.limit, first.hold),
         (WatchScope::Visible, WatchQuota::House, 1, 1)
     );
-    let post = watch("Post");
+    let post = watch("Test_Post");
     assert_ne!(post.filter, first.filter);
     assert_eq!(
         (post.hold, post.surface, post.rect),
         (45, Some(7), Some([4, 3, 6, 5]))
     );
-    let order = watch("Respond");
+    let order = watch("Test_Respond");
     assert_eq!(
         (order.scope, order.house, order.until),
         (WatchScope::Identified, Some(1), WatchUntil::Released)
@@ -322,37 +322,37 @@ fn yr_core_watch_combinations_are_inert_until_a_map_mounts_them() {
         (first.filter, 2, 12, 2)
     );
     let [EffectOp::VisitOwned(ActorSelector::OwnerHouse, factory, submit)] =
-        event("Respond").effects[..]
+        event("Test_Respond").effects[..]
     else {
         panic!("missing factory request")
     };
-    assert_eq!(factory, plain.symbols.tag("Depot").unwrap());
+    assert_eq!(factory, plain.symbols.tag("Test_Depot").unwrap());
     assert_eq!(
         plain.rules.effects[submit.0 as usize].op,
         Some(EffectOp::EnqueueAbility(
             ActorSelector::Target,
-            plain.symbols.ability("Reinforce").unwrap()
+            plain.symbols.ability("Ability_Reinforce").unwrap()
         ))
     );
     assert_eq!(
-        event("Tally").event,
+        event("Test_Tally").event,
         EventOp::Receipt(
-            engine_schema::EventId(index("Respond")),
+            engine_schema::EventId(index("Test_Respond")),
             ReceiptStage::Released
         )
     );
-    let counter = plain.symbols.counter("Reserves").unwrap();
+    let counter = plain.symbols.counter("Test_Reserves").unwrap();
     assert_eq!(
-        event("Tally").effects,
+        event("Test_Tally").effects,
         [EffectOp::AddCounter {
             actor: ActorSelector::OwnerHouse,
             counter,
             delta: engine_schema::ValueInput::Integer(1)
         }]
     );
-    assert_eq!(watch("Done").hold, 8);
+    assert_eq!(watch("Test_Done").hold, 8);
     assert_eq!(
-        event("Done").watch_dependencies(&plain.rules).unwrap(),
+        event("Test_Done").watch_dependencies(&plain.rules).unwrap(),
         [WatchDependency::Counter(ActorSelector::OwnerHouse, counter)]
     );
 }

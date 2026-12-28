@@ -28,19 +28,19 @@ fn concurrent_holds_cross_the_shore_with_their_own_crew() {
         &rows()
             .flat_map(|y| {
                 [
-                    spawn(&s, PLAYER, "GI", 16, y),
+                    spawn(&s, PLAYER, "E1", 16, y),
                     spawn(&s, PLAYER, "YHVR", 17, y),
                 ]
             })
             .collect::<Vec<_>>(),
     );
-    let riders = ids(&m.sims[0], &s, "GI");
+    let riders = ids(&m.sims[0], &s, "E1");
     let ships = ids(&m.sims[0], &s, "YHVR");
     assert_eq!((riders.len(), ships.len()), (12, 12));
     m.step(
         &riders
             .iter()
-            .map(|&id| issue(id, "EmbarkCarrier"))
+            .map(|&id| issue(id, "Ability_EmbarkCarrier"))
             .collect::<Vec<_>>(),
     );
     let board = riders
@@ -82,7 +82,7 @@ fn concurrent_holds_cross_the_shore_with_their_own_crew() {
     m.step(
         &ships
             .iter()
-            .map(|&id| issue(id, "ExitCarrier"))
+            .map(|&id| issue(id, "Ability_ExitCarrier"))
             .collect::<Vec<_>>(),
     );
     m.until(m.frame + 5);
@@ -134,7 +134,7 @@ fn concurrent_pairs_release_and_rearm_without_budget_loss() {
             "{i} {:?}",
             sim.weapon_diagnostics()
         );
-        peak = peak.max(ids(&sim, &s, "RoundDREDPrimary").len());
+        peak = peak.max(ids(&sim, &s, "DredLauncher_Projectile").len());
         for event in sim.presentation_events() {
             match event {
                 engine_sim::PresentationEvent::ProjectileLaunched { source, .. } => {
@@ -146,7 +146,7 @@ fn concurrent_pairs_release_and_rearm_without_budget_loss() {
                     template,
                     warhead: Some(_),
                     ..
-                } if Some(*template) == s.template("RoundDREDPrimary") => kills += 1,
+                } if Some(*template) == s.template("DredLauncher_Projectile") => kills += 1,
                 _ => {}
             }
         }
@@ -174,14 +174,14 @@ fn mounted_pairs_keep_the_deck_axis_even_when_target_is_abeam() {
     }]);
     let sim = &m.sims[0];
     let base = sim.position(ship).unwrap();
-    let first = unit(sim, &s, "RoundDREDPrimary");
+    let first = unit(sim, &s, "DredLauncher_Projectile");
     let center = sim.position(first).unwrap();
     assert_eq!(center.x.to_bits() - base.x.to_bits(), 30 << 24);
     assert_eq!(center.y.to_bits() - base.y.to_bits(), -43 << 24);
     for age in 0..=80 {
         let sim = &m.sims[0];
         assert_eq!(sim.position(first), Some(center));
-        let rounds = ids(sim, &s, "RoundDREDPrimary");
+        let rounds = ids(sim, &s, "DredLauncher_Projectile");
         assert_eq!(rounds.len(), if age < 9 { 1 } else { 2 });
         for id in rounds {
             let [x, y, z] = sim.held_direction(id).unwrap();

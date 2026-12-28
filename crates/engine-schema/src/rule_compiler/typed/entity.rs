@@ -195,6 +195,8 @@ pub struct EntityDef {
     pub alternate_flh: Vec<(i64, i64, i64)>,
     pub cargo_size: u16,
     pub container_size_limit: Option<u16>,
+    /// Maximum descendant edges under this host, counting attachments as well.
+    pub container_max_depth: Option<u8>,
     pub exit_surfaces: Option<SurfaceMask>,
     /// Offset from attachment host in Q32.32 cells.
     pub attachment_offset: Option<(i64, i64, i64)>,
@@ -237,6 +239,12 @@ pub struct EntityDef {
 }
 
 impl EntityDef {
+    pub const MAX_CONTAINER_DEPTH: u8 = 3;
+
+    pub fn nesting_limit(&self) -> usize {
+        usize::from(self.container_max_depth.unwrap_or(2))
+    }
+
     /// Wire flags in the reserved high bits above the bounded Q32.32 height.
     pub(crate) const LINKED_CONTACT: i64 = 1 << 62;
 
@@ -595,6 +603,8 @@ pub struct FirePorts {
     pub blocked_by: Option<crate::StatusId>,
     pub range_bonus: u8,
     pub alternate: bool,
+    /// Let a direct passenger use its own weapons even if it can carry others.
+    pub platform_fire: bool,
     pub damage_multiplier: i64,
 }
 

@@ -36,6 +36,7 @@ pub(crate) fn counter_supported(rules: &Rules, actor: ActorSelector, counter: Co
                 ) | (
                     ActorSelector::OwnerHouse
                         | ActorSelector::CasterHouse
+                        | ActorSelector::SourceHouse
                         | ActorSelector::PreviousOwner
                         | ActorSelector::NewOwner,
                     Scope::House
@@ -86,11 +87,14 @@ pub(crate) fn value_supported_in_area(
     let mut count = 0usize;
     for op in &definition.ops {
         let operands = match *op {
-            ValueOp::OwnedCount(tag) | ValueOp::AllianceCount(tag)
-                if (tag.0 as usize) < rules.tag_count() =>
+            ValueOp::OwnedCount(actor, tag)
+                if (actor == ActorSelector::OwnerHouse || entity_actor(actor))
+                    && actor_ok(actor)
+                    && (tag.0 as usize) < rules.tag_count() =>
             {
                 0
             }
+            ValueOp::AllianceCount(tag) if (tag.0 as usize) < rules.tag_count() => 0,
             ValueOp::ActiveCount(_) => 0,
             ValueOp::Integer(_)
             | ValueOp::Constant(_)
@@ -123,7 +127,7 @@ pub(crate) fn value_supported_in_area(
             {
                 0
             }
-            ValueOp::Distance(first, second)
+            ValueOp::Distance(first, second) | ValueOp::Distance3D(first, second)
                 if entity_actor(first)
                     && entity_actor(second)
                     && actor_ok(first)
@@ -352,6 +356,14 @@ impl Sim {
         Ok(())
     }
 
+    fn value_owner(&self, event: Event, actor: ActorSelector) -> Option<crate::HouseId> {
+        match self.actor_target(event, actor)? {
+            SlotTarget::Entity(entity) => self.owner_slot(entity),
+            SlotTarget::House(house) => Some(house),
+            _ => None,
+        }
+    }
+
     fn eval_counter(&self, event: Event, actor: ActorSelector, id: CounterId) -> Option<i64> {
         let target = self.actor_target(event, actor)?;
         self.damage
@@ -448,8 +460,9 @@ impl Sim {
                     integer_bits(((u128::from(sample) * (u128::from(max) + 1)) >> 64) as i64)
                 }
                 ValueOp::ActiveCount(group) => integer_bits(i64::from(self.active_count(group))),
-                ValueOp::OwnedCount(tag) => {
-                    integer_bits(i64::from(self.house_tags.count(event.house(self)?, tag)))
+                ValueOp::OwnedCount(actor, tag) => {
+                    let owner = self.value_owner(event, actor)?;
+                    integer_bits(i64::from(self.house_tags.count(owner, tag)))
                 }
                 ValueOp::AllianceCount(tag) => {
                     // The alliance mask changes with diplomacy, independent of shared vision.
@@ -511,33 +524,50 @@ impl Sim {
                     integer_bits(hp)
                 }
                 ValueOp::Counter(actor, id) => integer_bits(self.eval_counter(event, actor, id)?),
-                ValueOp::Distance(first, second) => {
+                ValueOp::Distance(first, second) | ValueOp::Distance3D(first, second) => {
+                    let spatial = matches!(op, ValueOp::Distance3D(..));
                     // A point order supplies a target position even when no unit was picked.
                     // Entity-only operations (e.g. HP) still require a live actor.
                     let location = |actor| {
                         if actor == ActorSelector::Target && event.target.is_none() {
-                            return event.target_surface.map(|target| target.position).or_else(
-                                || event.target_cell.map(crate::Position::at_cell_center),
-                            );
+                            if let Some(target) = event.target_surface {
+                                let z = if spatial {
+                                    self.surface_target_pose(target)?.z.to_bits()
+                                } else {
+                                    0
+                                };
+                                return Some((target.position, z));
+                            }
+                            let point = crate::Position::at_cell_center(event.target_cell?);
+                            let z = if spatial {
+                                self.terrain_z(point)?.to_bits()
+                            } else {
+                                0
+                            };
+                            return Some((point, z));
                         }
                         let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
                             return None;
                         };
-                        self.position_slot(entity)
+                        // The acting gunner measures from its firing platform.
+                        // A suspended rider never becomes a spatial target.
+                        let pose = if actor == ActorSelector::Self_ {
+                            self.weapon_pose(entity)?
+                        } else {
+                            self.spatial_pose_slot(entity)?
+                        };
+                        Some((pose.position, if spatial { pose.z.to_bits() } else { 0 }))
                     };
-                    let a = location(first)?;
-                    let b = location(second)?;
+                    let (a, z1) = location(first)?;
+                    let (b, z2) = location(second)?;
                     let dx = (i128::from(a.x.to_bits()) - i128::from(b.x.to_bits())).unsigned_abs();
                     let dy = (i128::from(a.y.to_bits()) - i128::from(b.y.to_bits())).unsigned_abs();
-                    let squared = (dx * dx).saturating_add(dy * dy);
+                    let dz = (i128::from(z1) - i128::from(z2)).unsigned_abs();
+                    let squared = (dx * dx).saturating_add(dy * dy).saturating_add(dz * dz);
                     squared.isqrt() as i128
                 }
                 ValueOp::Side(actor) => {
-                    let owner = match self.actor_target(event, actor)? {
-                        SlotTarget::Entity(entity) => self.owner_slot(entity)?,
-                        SlotTarget::House(house) => house,
-                        _ => return None,
-                    };
+                    let owner = self.value_owner(event, actor)?;
                     integer_bits(i64::from(self.house_setup.get(owner.0 as usize)?.side))
                 }
                 ValueOp::TagDelta => {

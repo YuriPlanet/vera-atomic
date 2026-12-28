@@ -7,7 +7,7 @@ use super::*;
 fn schp_ownership_change_during_descent_commits_for_current_owner() {
     let extra = r#"
 [Entity:TestStealRound]
-Locomotor=MotionGGISecondary
+Locomotor=MissileLauncher_Flight
 Events=TestStealReach
 [Event:TestStealReach]
 Event=OnReachTarget
@@ -24,17 +24,17 @@ SearchArea=TestStealRange
 Cooldown=1
 Effects=Eff_SpawnEntity(TestStealRound)
 [Entity:TestStealer]
-@Preset=YRMotorUnit(Motion=Drive4Turn5)
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5)
 Vitality.MaxHP=1000
 Vision.Radius=8
-Tags=Combatant
+Tags=Combat_Unit
 Abilities=TestSteal
 "#;
     let (mut sim, symbols) = scenario_with_layer(&[], extra);
     let schp_template = symbols.template("SCHP").unwrap();
-    let ground_template = symbols.template("SCHPDEPL").unwrap();
+    let ground_template = symbols.template("SCHP_FormDeployed").unwrap();
     let stealer_template = symbols.template("TestStealer").unwrap();
-    let deploy = symbols.ability("SCHPDeploy").unwrap();
+    let deploy = symbols.ability("SCHP_Deploy").unwrap();
     let at = CellCoord { x: 10, y: 10 };
     spawn(&mut sim, schp_template, 0, at);
     let schp = owned_entity(&sim, schp_template, 0).unwrap();
@@ -108,14 +108,14 @@ Abilities=TestSteal
 fn schp_blocked_landing_keeps_one_entity_and_retries_after_clear() {
     let (mut sim, symbols) = scenario();
     let schp_template = symbols.template("SCHP").unwrap();
-    let ground_template = symbols.template("SCHPDEPL").unwrap();
+    let ground_template = symbols.template("SCHP_FormDeployed").unwrap();
     let blocker_template = symbols.template("HTNK").unwrap();
     let at = CellCoord { x: 10, y: 10 };
     spawn(&mut sim, schp_template, 0, at);
     let schp = owned_entity(&sim, schp_template, 0).unwrap();
     spawn(&mut sim, blocker_template, 1, at);
     let blocker = owned_entity(&sim, blocker_template, 1).unwrap();
-    let deploy = symbols.ability("SCHPDeploy").unwrap();
+    let deploy = symbols.ability("SCHP_Deploy").unwrap();
     // Duplicate deploy requests must not reserve more than one destination.
     sim.step(&[
         Command::RequestAbility {

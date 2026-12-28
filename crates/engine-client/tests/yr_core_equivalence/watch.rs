@@ -78,7 +78,12 @@ fn access(game: &Match, spy: EntityId) -> VisibilityAccess {
 
 fn check(game: &Match, s: &Symbols, stages: [i64; 3]) {
     for (h, expected) in [(DEFENDER, stages), (RAIDER, [0; 3]), (HouseId(2), [0; 3])] {
-        let actual = ["BridgeAccepted", "BridgeRejected", "BridgeReleased"].map(|n| {
+        let actual = [
+            "Test_BridgeAccepted",
+            "Test_BridgeRejected",
+            "Test_BridgeReleased",
+        ]
+        .map(|n| {
             game.sims[0]
                 .counter(ScopeTarget::House(h), s.counter(n).unwrap())
                 .unwrap()
@@ -105,16 +110,16 @@ fn contacts(surface: u16, cells: &[i32]) -> (Match, Symbols, EntityId) {
     };
     game.sims[0].set_presentation_enabled(true);
     let mut commands = vec![
-        add(&s, "PowerSupply", 500),
-        add(&s, "Money", 9000),
+        add(&s, "Power_Supply", 500),
+        add(&s, "Economy_Credits", 9000),
         spawn(&s, DEFENDER, "NACNST", 3, 19),
         spawn(&s, DEFENDER, "NAWEAP", 8, 19),
-        spawn(&s, DEFENDER, "MapNAPSIS", 9, 5),
+        spawn(&s, DEFENDER, "NAPSIS_OnMap", 9, 5),
     ];
     commands.extend(cells.iter().map(|&x| spy_at(&s, surface, x)));
     game.step(&commands);
     let factory = one(&game, &s, "NAWEAP");
-    game.step(&[command(&s, factory, "PlaceBuilding")]);
+    game.step(&[command(&s, factory, "Ability_PlaceBuilding")]);
     game.place(factory);
     assert_eq!(game.sims[0].is_blueprint_pending(factory), Some(false));
     let spies = all(&game, &s, "SPY");
@@ -188,10 +193,13 @@ fn simultaneous_contacts_reserve_one_house_quota_through_the_actual_bay_release(
     let tank = one(&game, &s, "HTNK");
     assert!(game.sims[0].has_tag(
         ScopeTarget::Entity(tank),
-        s.tag("BridgeReinforcement").unwrap()
+        s.tag("Test_BridgeReinforcement").unwrap()
     ));
     assert_eq!(
-        game.sims[0].counter(ScopeTarget::House(DEFENDER), s.counter("Money").unwrap()),
+        game.sims[0].counter(
+            ScopeTarget::House(DEFENDER),
+            s.counter("Economy_Credits").unwrap()
+        ),
         Some(8100)
     );
 }
@@ -225,10 +233,10 @@ fn loss_of_identification_at_144_or_before_dispatch_at_145_requires_a_fresh_hold
     for lost in [144, 145] {
         let (mut game, s, factory, contact) = checkpoint(7);
         game.until(lost - 1);
-        game.step(&[add(&s, "GridOutage", 1)]);
+        game.step(&[add(&s, "Match_GridOutage", 1)]);
         let view = access(&game, contact);
         assert!(view.visible && !view.identified);
-        game.step(&[add(&s, "GridOutage", -1)]);
+        game.step(&[add(&s, "Match_GridOutage", -1)]);
         assert!(access(&game, contact).identified);
         game.until(lost + 45);
         check(&game, &s, [0; 3]);
@@ -257,14 +265,14 @@ fn a_replacement_in_the_same_cell_cannot_inherit_an_expired_generation() {
 #[test]
 fn a_full_soviet_line_retries_admission_once_capacity_is_restored() {
     let (mut game, s, factory, _) = checkpoint(7);
-    let build = s.ability("TrainHTNK").unwrap();
+    let build = s.ability("HTNK_Train").unwrap();
     let manager = scenario()[0].rules.abilities[build.0 as usize]
         .queue_manager
         .unwrap();
     let capacity = scenario()[0].rules.queue_managers[manager.0 as usize].capacity;
     game.until(143);
     let commands: Vec<_> = (0..capacity)
-        .map(|_| command(&s, factory, "TrainHTNK"))
+        .map(|_| command(&s, factory, "HTNK_Train"))
         .collect();
     game.step(&commands);
     let full = game.sims[0].production_queue(factory);
@@ -291,7 +299,7 @@ fn a_full_soviet_line_retries_admission_once_capacity_is_restored() {
 #[test]
 fn recognition_at_100_orders_at_145_and_rewards_only_the_matching_bay_release() {
     let (mut game, s, factory, contact) = checkpoint(7);
-    game.step(&[command(&s, factory, "TrainHTNK")]);
+    game.step(&[command(&s, factory, "HTNK_Train")]);
     let first = game.sims[0].production_queue(factory)[0].id;
     game.until(119);
     let scouts = all(&game, &s, "SMCV");
@@ -315,7 +323,7 @@ fn recognition_at_100_orders_at_145_and_rewards_only_the_matching_bay_release() 
         game.step(&[]);
     }
     let tank = one(&game, &s, "HTNK");
-    let award = s.tag("BridgeReinforcement").unwrap();
+    let award = s.tag("Test_BridgeReinforcement").unwrap();
     assert!(!game.sims[0].has_tag(ScopeTarget::Entity(tank), award));
     check(&game, &s, [1, 0, 0]);
     // Occupy every actual configured exit. The order still owns the line
@@ -354,11 +362,14 @@ fn recognition_at_100_orders_at_145_and_rewards_only_the_matching_bay_release() 
     assert!(game.sims[0].has_tag(ScopeTarget::Entity(released), award));
     assert!(game.sims[0].has_tag(
         ScopeTarget::Entity(factory),
-        s.tag("BridgeSupplier").unwrap()
+        s.tag("Test_BridgeSupplier").unwrap()
     ));
     assert!(game.sims[0].production_queue_is_empty(factory));
     assert_eq!(
-        game.sims[0].counter(ScopeTarget::House(DEFENDER), s.counter("Money").unwrap()),
+        game.sims[0].counter(
+            ScopeTarget::House(DEFENDER),
+            s.counter("Economy_Credits").unwrap()
+        ),
         Some(7200)
     );
     check(&game, &s, [1, 0, 1]);

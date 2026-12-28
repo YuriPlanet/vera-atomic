@@ -6,6 +6,25 @@
 use super::parse::{Fixed, Index, Parse, Reader, call};
 use super::typed::ElevationModelDef;
 
+impl Parse for super::typed::RangeElevation {
+    fn parse(text: &str, index: &mut Index) -> Result<Self, String> {
+        let (name, args) = call(text)?;
+        let ("Planar" | "Spatial", [levels, increment, cap]) = (name, args.as_slice()) else {
+            return Err(
+                "expected Planar(levels,increment,cap) or Spatial(levels,increment,cap)".into(),
+            );
+        };
+        let profile = Self {
+            levels: u16::parse(levels, index)?,
+            increment: Fixed::parse(increment, index)?.0,
+            cap: Fixed::parse(cap, index)?.0,
+            spatial: name == "Spatial",
+        };
+        profile.validate()?;
+        Ok(profile)
+    }
+}
+
 #[derive(PartialEq)]
 struct Entry(i32, i64);
 

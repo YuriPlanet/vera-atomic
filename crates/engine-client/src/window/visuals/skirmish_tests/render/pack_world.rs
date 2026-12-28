@@ -8,19 +8,73 @@ use crate::{
     window::visuals::{SceneLighting, capture},
 };
 use engine_assets::ArchiveSource;
-use engine_render_proto::fog::FogCell;
+use engine_render_proto::{Entity, fog::FogCell};
+mod air_death;
 mod beams;
+mod bridge_retail;
+mod bridge_shadow;
+mod depot;
+mod factory;
 mod fields;
 mod impacts;
 mod lab_airstrike;
+mod lasher;
 mod motion;
 mod mounts;
+mod rearm;
 mod selection;
 mod sensors;
 mod showcase;
 mod strategic;
+mod strike;
 mod surfaces;
 mod tools;
+
+fn actor(w: &World, id: EntityId) -> Entity {
+    *w.frame
+        .entities
+        .iter()
+        .find(|e| e.handle == Handle(id.to_wire()))
+        .expect("observer has a real actor")
+}
+
+fn layer<'a>(
+    w: &'a mut World,
+    e: Entity,
+    name: &str,
+    age: u64,
+) -> Option<&'a sprite::SpriteInstance> {
+    use crate::visuals::VisualPose;
+    let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
+    let index = cfg
+        .layers(e.template_id)
+        .iter()
+        .position(|l| l.name == name)
+        .unwrap();
+    let pose = if cfg.layers(e.template_id)[index].state.sync_body {
+        VisualPose::Frame {
+            index: age.try_into().unwrap(),
+        }
+    } else {
+        VisualPose::Idle {
+            elapsed_frames: age,
+        }
+    };
+    let expected = assets.resolve_layer(cfg, &e, index, pose).unwrap().frame;
+    let mut drawn = w
+        .visuals
+        .sprites
+        .instances
+        .iter()
+        .filter(|s| s.entity == e.handle && std::sync::Arc::ptr_eq(&s.frame, &expected));
+    let sprite = drawn.next()?;
+    assert!(
+        drawn.next().is_none(),
+        "duplicate {name} at {}",
+        w.frame.frame
+    );
+    Some(sprite)
+}
 
 impl World {
     fn add_display(
@@ -66,6 +120,7 @@ struct World {
     terrain: StaticGeometry,
     lighting: SceneLighting,
     camera: Camera,
+    vxl_fxaa: bool,
 }
 
 impl World {
@@ -73,10 +128,24 @@ impl World {
         Self::match_view(
             "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
             "SMCV",
-            "DeploySoviet",
+            "SMCV_Deploy",
             "NACNST",
         )
     }
+    fn fog_match() -> Self {
+        let w = Self::match_view(
+            "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\nFogOfWar=Yes\n",
+            "SMCV",
+            "SMCV_Deploy",
+            "NACNST",
+        );
+        assert_eq!(
+            w.frame.fog.as_ref().unwrap().mode,
+            engine_render_proto::fog::FogMode::ShroudAndFog
+        );
+        w
+    }
+
     fn match_view(settings: &str, mobile: &str, deploy: &str, yard: &str) -> Self {
         Self::with_visuals(settings, mobile, deploy, yard, |_| {})
     }
@@ -119,8 +188,10 @@ impl World {
             player.start = Some(player.slot);
         }
         config.switches.push(("crates".into(), false));
-        let (_, session, art) =
+        let mode = config.mode;
+        let (config, session, art) =
             cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
+        let colors: Vec<_> = config.players.iter().map(|p| p.color).collect();
         crate::sidebar::bitmap::install_font(Some(art.source()));
         let mut host = session.host;
         let mcv = one(&host, PLAYER, mobile);
@@ -139,10 +210,15 @@ impl World {
         let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
         let mut visual_ini = VisualConfig::read(pack.join("visuals.ini")).unwrap();
         visual_ini.push('\n');
+        let original = visual_ini.clone();
         edit(&mut visual_ini);
         // The Allied canvas test already runs the isolated airfield pad probes.
-        let (terrain, visuals, _) =
-            super::canvas_world::scene(&host, &frame, &art, &index, &visual_ini);
+        let (terrain, mut visuals, _) =
+            super::canvas_world::scene(&host, &frame, &art, &index, &visual_ini, &colors);
+        if visual_ini == original {
+            visuals.audit =
+                crate::visuals::audit::Recorder::open(mode, &art.theater, entry, host.symbols());
+        }
         let lighting = SceneLighting::from_map(visuals.config(), art.lighting);
         let camera = Camera {
             center: project_cell(anchor.x + 1, anchor.y + 1, index.height(anchor.x, anchor.y)),
@@ -160,6 +236,7 @@ impl World {
             terrain,
             lighting,
             camera,
+            vxl_fxaa: true,
         }
     }
 
@@ -251,15 +328,24 @@ impl World {
             None,
             &[],
         );
+        geom.vxl_fxaa = self.vxl_fxaa;
         let style = visuals.config().unwrap().fog_visual();
         if let Some(view) = frame.fog.as_ref() {
             geom.set_fog(Some(geometry::FogRender {
                 view: view.clone(),
+                smooth_edges: style.smooth_edges,
                 shroud_color: style.shroud_color,
                 fog_opacity: style.fog_opacity,
                 shroud_mask: visuals.shroud_mask().cloned(),
                 fog_mask: visuals.fog_mask().cloned(),
             }));
+        }
+        let recording = visuals
+            .audit
+            .as_ref()
+            .is_some_and(|audit| audit.recording(frame));
+        if recording {
+            geom.audit_effects(camera);
         }
         if show_lights {
             visuals.append_light_stamps(&mut geom, camera, frame, Some(host));
@@ -283,11 +369,22 @@ impl World {
                 camera,
                 camera.size.map(|x| x * 0.5),
                 Some(state),
+                1.,
                 now
             ));
         }
-        self.gpu
-            .render_cycle(camera, terrain, &geom, visuals.surface_cycle(frame.frame))
+        let result = self.gpu.render_cycle_profile(
+            camera,
+            terrain,
+            &geom,
+            visuals.surface_cycle(frame.frame),
+        );
+        if let Some(audit) = visuals.audit.as_mut().filter(|_| recording) {
+            for (stage, count) in result.scene_refusals(&geom) {
+                audit.refused_stage(stage, count);
+            }
+        }
+        result.rgba
     }
 
     fn mask(&mut self, left: FogCell, right: FogCell) {
@@ -312,7 +409,7 @@ impl World {
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_skirmish_fog_sweep() {
     use FogCell::{Fog, Unexplored, Visible};
-    let mut w = World::alamo();
+    let mut w = World::fog_match();
     w.frame
         .entities
         .iter_mut()
@@ -357,7 +454,7 @@ fn retail_skirmish_fog_sweep() {
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_skirmish_world_two_visibility_boundaries() {
     use FogCell::{Fog, Unexplored, Visible};
-    let mut w = World::alamo();
+    let mut w = World::fog_match();
     // The deployed yard is real. Change only the display packet to test a
     // foreign yard straddling two different boundaries on the same frame.
     let yard = w

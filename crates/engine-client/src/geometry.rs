@@ -8,6 +8,9 @@ mod limit;
 mod markers;
 mod terrain_geometry;
 pub use markers::{UNOWNED_RGB, marker_offsets, marker_opacity, marker_rgb};
+use terrain_geometry::draw_terrain;
+#[cfg(feature = "window")]
+pub(crate) use terrain_geometry::{FOG_GUARD, fog_steps};
 #[cfg(feature = "window")]
 pub(crate) mod wave;
 use crate::terrain::TerrainIndex;
@@ -41,6 +44,8 @@ pub struct TextureVertex {
     pub uv: [f32; 2],
     pub depth: f32,
     pub lighting: [f32; 4],
+    pub light_corners: [u32; 4],
+    pub ramp_corners: u32,
 }
 
 pub struct TerrainTexture {
@@ -60,7 +65,7 @@ fn vertex(world: [f32; 2], color: [f32; 4]) -> Vertex {
     }
 }
 
-#[cfg(feature = "window")]
+#[cfg(feature = "app")]
 pub(crate) use lighting::linear_rgba;
 
 pub(crate) fn polygon(out: &mut Vec<Vertex>, points: &[[f32; 2]], color: [f32; 4]) {
@@ -149,6 +154,7 @@ pub struct StaticGeometry {
     texture: Option<TerrainTexture>,
     keys: Vec<(i64, u8, usize)>,
     light_buckets: HashMap<(i32, i32), Vec<usize>>,
+    light_centers: HashMap<(i32, i32), [f32; 4]>,
     bounds: Vec<([f32; 2], [f32; 2])>,
     depth_range: [f32; 2],
     #[cfg(feature = "window")]
@@ -210,6 +216,7 @@ pub struct Geometry<'a> {
     pub(crate) depth_mode: crate::sprite::DepthMode,
     highest_band: crate::sprite::DisplayBand,
     pub(crate) world_clip: Option<([f32; 4], usize)>,
+    pub vxl_fxaa: bool,
     pub(crate) fog: Option<FogRender>,
     #[cfg(feature = "window")]
     pub(crate) light_stamps: Vec<LightStamp>,
@@ -219,6 +226,8 @@ pub struct Geometry<'a> {
     pub(crate) fog_markers: Vec<[f32; 3]>,
     #[cfg(feature = "window")]
     pub(crate) world_effect_vertices: usize,
+    #[cfg(all(test, feature = "window", feature = "app"))]
+    effect_audit: Option<limit::EffectAudit>,
     #[cfg(feature = "window")]
     pub(crate) waves: Vec<wave::Sample>,
     #[cfg(feature = "window")]
@@ -232,6 +241,7 @@ pub(crate) const MAX_WORLD_EFFECT_VERTICES: usize = 65_532;
 /// Presentation-only observer grid and visual parameters.
 #[derive(Clone)]
 pub struct FogRender {
+    pub smooth_edges: bool,
     pub view: engine_render_proto::fog::FogView,
     pub shroud_color: [u8; 3],
     pub fog_opacity: f32,
@@ -248,6 +258,7 @@ impl FogRender {
         fog_opacity: f32,
     ) -> Self {
         Self {
+            smooth_edges: false,
             view,
             shroud_color,
             fog_opacity,
@@ -271,6 +282,7 @@ impl<'a> Geometry<'a> {
             depth_mode: crate::sprite::DepthMode::Placeholder,
             highest_band: Default::default(),
             world_clip: None,
+            vxl_fxaa: true,
             fog: None,
             #[cfg(feature = "window")]
             light_stamps: Vec::new(),
@@ -280,6 +292,8 @@ impl<'a> Geometry<'a> {
             fog_markers: Vec::new(),
             #[cfg(feature = "window")]
             world_effect_vertices: 0,
+            #[cfg(all(test, feature = "window", feature = "app"))]
+            effect_audit: None,
             #[cfg(feature = "window")]
             waves: Vec::new(),
             #[cfg(feature = "window")]
@@ -384,11 +398,6 @@ impl<'a> Geometry<'a> {
 
     /// Append a world effect with per-vertex world coordinates for fog sampling.
     #[cfg(feature = "window")]
-    pub(crate) fn world_effect_remaining(&self) -> usize {
-        MAX_WORLD_EFFECT_VERTICES.saturating_sub(self.world_effect_vertices)
-    }
-
-    #[cfg(feature = "window")]
     pub(crate) fn append_world_effect(&mut self, vertices: &[Vertex], fog: &[[f32; 2]]) {
         self.world_triangles(vertices, fog, Draw::WorldEffect, false);
     }
@@ -412,12 +421,7 @@ impl<'a> Geometry<'a> {
         draw: fn(std::ops::Range<u32>) -> Draw,
         emission: bool,
     ) {
-        if vertices.is_empty()
-            || vertices.len() > self.world_effect_remaining()
-            || vertices.len() != fog.len()
-            || vertices.iter().any(|v| !v.depth.is_finite())
-            || fog.iter().flatten().any(|v| !v.is_finite())
-        {
+        if !self.allow_world_batch(vertices, fog) {
             return;
         }
         let start = self.vertices.len();
@@ -470,30 +474,6 @@ fn push_draw(commands: &mut Vec<Draw>, draw: Draw) {
             a.end = b.end
         }
         _ => commands.push(draw),
-    }
-}
-fn draw_terrain(
-    commands: &mut Vec<Draw>,
-    terrain: &StaticGeometry,
-    camera: &Camera,
-    start: usize,
-    end: usize,
-) {
-    if start >= end {
-        return;
-    }
-    let lo = camera.world([0.0, 0.0]);
-    let hi = camera.world(camera.size);
-    let start_chunk = start / 128;
-    let end_chunk = (end - 1) / 128;
-    for (offset, &(min, max)) in terrain.bounds[start_chunk..=end_chunk].iter().enumerate() {
-        if max[0] < lo[0] || max[1] < lo[1] || min[0] > hi[0] || min[1] > hi[1] {
-            continue;
-        }
-        let chunk = start_chunk + offset;
-        let a = start.max(chunk * 128);
-        let b = end.min((chunk + 1) * 128);
-        push_draw(commands, Draw::Terrain((a * 6) as u32..(b * 6) as u32));
     }
 }
 /// Build dynamic world-space geometry and merge its draw ranges with static terrain.
@@ -659,6 +639,7 @@ fn build_inner<'a>(
         commands,
         textures: Vec::new(),
         world_clip: None,
+        vxl_fxaa: true,
         fog: None,
         #[cfg(feature = "window")]
         light_stamps: Vec::new(),
@@ -668,6 +649,8 @@ fn build_inner<'a>(
         fog_markers,
         #[cfg(feature = "window")]
         world_effect_vertices: 0,
+        #[cfg(all(test, feature = "window", feature = "app"))]
+        effect_audit: None,
         #[cfg(feature = "window")]
         waves: Vec::new(),
         #[cfg(feature = "window")]

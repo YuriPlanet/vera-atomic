@@ -11,7 +11,7 @@ fn skirmish_pack_pending_factory_cannot_take_a_paid_order() {
     spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
     place_building(&mut sim, s, "GAPILE", PLAYER, 15, 10);
     let pending = spawn_template(&mut sim, s, "GAPILE", PLAYER, 12, 16);
-    let money = s.counter("Money").unwrap();
+    let money = s.counter("Economy_Credits").unwrap();
     let target = ScopeTarget::House(PLAYER);
     sim.step(&[Command::AddCounter {
         target,
@@ -20,7 +20,7 @@ fn skirmish_pack_pending_factory_cannot_take_a_paid_order() {
     }])
     .unwrap();
     assert_eq!(sim.is_blueprint_pending(pending), Some(true));
-    let ability = s.ability("TrainGI").unwrap();
+    let ability = s.ability("E1_Train").unwrap();
     assert!(
         !sim.observe_production_admission(PLAYER, pending, ability, &mut 4096)
             .unwrap()
@@ -30,7 +30,7 @@ fn skirmish_pack_pending_factory_cannot_take_a_paid_order() {
         Ok(0)
     );
     let before = sim.counter(target, money);
-    sim.step(&[mechanics::request(s, pending, "TrainGI")])
+    sim.step(&[mechanics::request(s, pending, "E1_Train")])
         .unwrap();
     assert_eq!(sim.counter(target, money), before);
 }
@@ -44,7 +44,7 @@ fn skirmish_pack_engineer_follows_country_even_on_foreign_barracks() {
             let mut sim = skirmish_with_side(&compiled, 2, side);
             spawn_template(&mut sim, s, "GACNST", PLAYER, 10, 10);
             let host = place_building(&mut sim, s, barracks, PLAYER, 15, 10);
-            let money = s.counter("Money").unwrap();
+            let money = s.counter("Economy_Credits").unwrap();
             let target = ScopeTarget::House(PLAYER);
             sim.step(&[Command::AddCounter {
                 target,
@@ -58,7 +58,7 @@ fn skirmish_pack_engineer_follows_country_even_on_foreign_barracks() {
                 _ => "YENGINEER",
             };
             for name in ["ENGINEER", "SENGINEER", "YENGINEER"] {
-                let order = format!("Train{name}");
+                let order = format!("{name}_Train");
                 assert_eq!(
                     sim.observe_production_admission(
                         PLAYER,
@@ -107,10 +107,10 @@ fn skirmish_pack_defenses_charge_before_damage_and_recheck_power_and_target() {
             for elapsed in 1..=28 {
                 match (elapsed, interruption) {
                     (10, "manual") => sim
-                        .step(&[mechanics::request(s, shooter, "TogglePower")])
+                        .step(&[mechanics::request(s, shooter, "Structure_TogglePower")])
                         .unwrap(),
                     (10, "power") => sim
-                        .step(&[mechanics::request(s, plant, "SellBuilding")])
+                        .step(&[mechanics::request(s, plant, "Structure_Sell")])
                         .unwrap(),
                     (10, "target") => sim.step(&[Command::Despawn { entity: victim }]).unwrap(),
                     _ => sim.step(&[]).unwrap(),
@@ -140,8 +140,8 @@ Min=0
 Max=20
 Initial=0
 [Entity:CoverProbe]
-Locomotor=Foot
-@Preset=YRCrawl()
+Locomotor=Motion_Foot
+@Preset=YRProneInfantry()
 Vitality.MaxHP=200
 Vitality.Armor=None
 Counters=Hit
@@ -161,8 +161,8 @@ Effect=Eff_DealDamage(Self,20,Warhead=SA)
         counter: s.counter("Hit").unwrap(),
         delta: 1,
     };
-    let tag = s.tag("Prone").unwrap();
-    let fear = s.counter("Fear").unwrap();
+    let tag = s.tag("Rank_Prone").unwrap();
+    let fear = s.counter("Rank_Fear").unwrap();
     sim.step(std::slice::from_ref(&fire)).unwrap();
     assert_eq!(sim.health(id).unwrap().0, 180);
     assert!(sim.has_tag(target, tag));
@@ -240,7 +240,7 @@ Effect=Eff_DealDamage(Self,20,Warhead=SA)
     assert!(!sim.has_tag(subject, tag));
 
     let crawlers = [
-        "GI",
+        "E1",
         "E2",
         "ENGINEER",
         "SENGINEER",
@@ -254,8 +254,8 @@ Effect=Eff_DealDamage(Self,20,Warhead=SA)
         "VIRUS",
     ];
     let exempt = [
-        "GI_Deployed",
-        "GGI_Deployed",
+        "E1_FormDeployed",
+        "GGI_FormDeployed",
         "DESO",
         "JUMPJET",
         "BORIS",

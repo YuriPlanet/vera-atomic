@@ -183,28 +183,11 @@ pub(super) fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
             | ValueOp::Hp(actor)
             | ValueOp::MaxHp(actor)
             | ValueOp::Counter(actor, _) => available(actor),
-            ValueOp::Distance(a, b) => available(a) && available(b),
+            ValueOp::Distance(a, b) | ValueOp::Distance3D(a, b) => available(a) && available(b),
             _ => true,
         })
 }
 
-pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bool {
-    locomotor.valid_ground_policy()
-        // Invalid or missing SpeedPerTick is diagnosed separately by the caller.
-        && locomotor.speed_per_tick.is_none_or(|speed| {
-            !valid_speed(Some(speed))
-                || [locomotor.uphill_speed_factor, locomotor.downhill_speed_factor]
-                    .into_iter()
-                    .all(|factor| {
-                        engine_schema::slope_speed_resolves(
-                            speed,
-                            &locomotor.speed_by_land,
-                            locomotor.surfaces,
-                            factor,
-                        )
-                    })
-        })
-}
 pub(super) fn valid_speed(speed: Option<i64>) -> bool {
     speed.is_some_and(engine_schema::valid_speed_per_tick)
 }

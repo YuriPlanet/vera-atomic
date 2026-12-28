@@ -14,13 +14,13 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
     let rules = host.rules();
     let symbols = host.symbols();
     let ability = |name| symbols.ability(name).unwrap();
-    let gun = rules.abilities[ability("GTNKPrimary").0 as usize]
+    let gun = rules.abilities[ability("105mm").0 as usize]
         .search_area
         .unwrap();
-    let beam = rules.abilities[ability("PrismDefenseFire").0 as usize]
+    let beam = rules.abilities[ability("PrismShot").0 as usize]
         .search_area
         .unwrap();
-    let missile = rules.abilities[ability("FVPrimary").0 as usize]
+    let missile = rules.abilities[ability("HoverMissile").0 as usize]
         .search_area
         .unwrap();
     assert_ne!(gun, beam);
@@ -32,14 +32,14 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
     let named_id = |name: &str| symbols.iter().find(|s| s.name == name).unwrap().id;
     assert_eq!(
         rules.search_areas[gun.0 as usize].target_filter.unwrap().0,
-        named_id("GroundCombatants")
+        named_id("Filter_GroundCombatants")
     );
     assert_eq!(
         rules.search_areas[missile.0 as usize]
             .target_filter
             .unwrap()
             .0,
-        named_id("IFVTargets")
+        named_id("Filter_IFVTargets")
     );
 
     let visuals = VisualConfig::compile(
@@ -59,6 +59,7 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
         frame: 1,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: Handle(1),
             source_template: symbols.template(entity).unwrap().0,
@@ -69,7 +70,7 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
             aim: pose,
         },
     };
-    let beam_cue = cue("ATESLA", "PrismDefenseFire");
+    let beam_cue = cue("ATESLA", "PrismShot");
     #[cfg(feature = "window")]
     assert_eq!(
         visuals.beam(&beam_cue.kind).unwrap().kind,
@@ -79,9 +80,9 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
     #[cfg(feature = "window")]
     {
         use crate::visuals::AnimationTrigger;
-        let key = (AnimationTrigger::WeaponFired, ability("HTNKPrimary").0);
+        let key = (AnimationTrigger::WeaponFired, ability("120mm").0);
         assert!(visuals.animations.by_key.contains_key(&key));
-        let other = (AnimationTrigger::WeaponFired, ability("PrismDefenseFire").0);
+        let other = (AnimationTrigger::WeaponFired, ability("PrismShot").0);
         assert!(!visuals.animations.by_key.contains_key(&other));
     }
     for name in ["MagneticBeam", "MagneShake"] {
@@ -105,18 +106,26 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
             })
         );
     }
-    for (name, asset, limit) in [
-        ("RoundV3Primary", "vv3latt", 3),
-        ("RoundDREDPrimary", "vdreatt", 2),
-        ("RoundCMISL", "vbooat1a", 2),
+    for (rounds, asset, limit) in [
+        (
+            ["V3Launcher_Projectile", "V3_PrimaryElite_Projectile"],
+            "vv3latt",
+            3,
+        ),
+        (
+            ["DredLauncher_Projectile", "DRED_PrimaryElite_Projectile"],
+            "vdreatt",
+            2,
+        ),
+        (["CMISL_Projectile", "CMISLElite_Projectile"], "vbooat1a", 2),
     ] {
-        for suffix in ["", "Elite"] {
+        for round in rounds {
             let launch = Cue {
                 frame: 8,
                 sequence: 0,
                 kind: CueKind::ProjectileLaunched {
                     projectile: Handle(2),
-                    template: symbols.template(&format!("{name}{suffix}")).unwrap().0,
+                    template: symbols.template(round).unwrap().0,
                     source: Handle(1),
                     source_pose: pose,
                     source_facing: 0,
@@ -132,7 +141,7 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
             assert_eq!(sound.limit, limit);
         }
     }
-    let retail_cue = cue("HTNK", "HTNKPrimary");
+    let retail_cue = cue("HTNK", "120mm");
     assert!(!visuals.is_beam(&retail_cue.kind));
     assert_eq!(
         visuals.muzzle(&retail_cue.kind),
@@ -142,7 +151,7 @@ fn skirmish_weapon_abilities_bind_targeting_visuals_and_audio() {
             z: 100_i64 << 24
         })
     );
-    let tank_cue = cue("GTNK", "GTNKPrimary");
+    let tank_cue = cue("MTNK", "105mm");
     let sounds = audio.triggers(&[tank_cue, beam_cue, retail_cue]);
     assert_eq!(sounds.len(), 3);
     for (trigger, prefix) in sounds.iter().zip(["vgriatt", "bpriat1", "vrhiatt"]) {

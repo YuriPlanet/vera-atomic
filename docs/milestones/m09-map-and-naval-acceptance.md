@@ -87,7 +87,7 @@ Debug、Intel Arc 140T、Vulkan、1200×650，600 格、7 个实体，同镜头�
 
 ## M9-2 · 地图生态与覆盖物
 
-**入口** · [原生样图](../../crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap) · [YR-Core 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/ecology.ini) · [规则原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini) · [视觉绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/ecology.ini) · [素材索引](../reference/map-assets.csv) · [逐图记录](../reference/map-inventory.csv)
+**入口** · [原生样图](../../crates/engine-client/scenarios/skirmish-pack/examples/ecology.amap) · [YR-Core 预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/terrain.ini) · [规则原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini) · [视觉绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/ecology.ini) · [素材索引](../reference/map-assets.csv) · [逐图记录](../reference/map-inventory.csv)
 
 | 对象 | 组合方式 | 验收结果 |
 | --- | --- | --- |
@@ -237,4 +237,4 @@ Debug、Intel Arc 140T、Vulkan、1200×650，600 格、7 个实体，同镜头�
 
 - 在 VERA `src/sim/production/factory_lifecycle_tests.rs` 中，每次单位交付触发一次船厂生产动画并恢复待机。Atomic 使用 `When.Event=UnitProduced` 和共享 `Slot`，与蓝图落位分开。素材依据为 `artmd.ini` 的 `IdleAnim`、`ActiveAnimThree`、`ProductionAnim` 及受损区间。岸边船厂的 `YSort=543` 换算为 `YSortAdjust=17`。M9 的 `check-yr-roster.py` 沿清单核对 54 个建筑定义，覆盖 111 个动画、15 个地板、12 个门和 7 个体素挂载层。后续扩大到 219 个定义，统计见 [J39](m10-04-11-combat-and-production-audit.md#captures)。
 - 对照 `src/sim/movement/rocket_movement.rs`、`src/sim/spawn_manager.rs` 与 `rulesmd.ini`。无畏舰命中取 `DMislDamage=300`，V3 取 200。`Medusa` 与 `DredLauncher` 不绑定机炮火光，`SAMWH`、`DMISLWH`、`V3WH` 取各自命中动画表。M9 仅用普通弹体和范围伤害近似。M10-1 接通[真实挂载、分段运动与拦截](m10-01-architecture-acceptance.md#launch)。
-- 对照 `src/sim/bomb.rs` 和 `src/render/selection_overlay.rs`。定时状态配合 [BOMBCURS 与 MOUSEPAL](../../crates/engine-client/scenarios/skirmish-pack/visuals/soviet/roster.ini) 的首帧静态徽章。M10 的[拆弹用例](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)验证工程师技能、目标生还和维修入口恢复，徽章本身没有倒计时动画。
+- 对照 `src/sim/bomb.rs` 和 `src/render/selection_overlay.rs`。定时状态配合 [BOMBCURS 与 MOUSEPAL](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/soviet.ini) 的首帧静态徽章。M10 的[拆弹用例](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)验证工程师技能、目标生还和维修入口恢复，徽章本身没有倒计时动画。

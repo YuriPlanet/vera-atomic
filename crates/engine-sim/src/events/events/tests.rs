@@ -98,15 +98,21 @@ fn event_bindings_are_explicit_and_generation_checked() {
         Some(SlotTarget::Entity(source))
     );
     assert_eq!(
+        sim.actor_target(event, ActorSelector::SourceHouse),
+        Some(SlotTarget::House(HouseId(0)))
+    );
+    assert_eq!(
         sim.actor_target(event, ActorSelector::Target),
         Some(SlotTarget::Entity(target))
     );
     let counter = Event::counter(SlotTarget::Entity(target), CounterId(0), 1);
     assert_eq!(sim.actor_target(counter, ActorSelector::Source), None);
+    assert_eq!(sim.actor_target(counter, ActorSelector::SourceHouse), None);
     assert_eq!(sim.actor_target(counter, ActorSelector::Target), None);
     sim.step(&[Command::Despawn { entity: ids[0] }, spawn()])
         .unwrap();
     assert_eq!(sim.actor_target(event, ActorSelector::Source), None);
+    assert_eq!(sim.actor_target(event, ActorSelector::SourceHouse), None);
     assert_eq!(
         sim.actor_target(
             Event {

@@ -168,6 +168,16 @@ fn calculate(
     (required, interval_queries)
 }
 
+// A shadow anchor converts Q32.32 XYZ to f32 independently. Resampling the
+// ramp at the displayed XY can therefore put the same surface just below Z.
+// Every ramp varies by at most one level per axis per cell. Bound both XY
+// roundings and the Z conversion, without lifting an elevated bridge mask.
+fn follows_ground([x, y, z]: [f32; 3], ground: f32) -> bool {
+    const LEVEL: f32 = (engine_math::TERRAIN_LEVEL_Q32 as f64 / crate::Q32) as f32;
+    let bound = f32::EPSILON * (LEVEL * (x.abs() + y.abs()).max(1.) + ground.abs().max(z.abs()));
+    z - ground <= bound
+}
+
 impl Cache {
     /// Derive support only from connected TMP faces, never an unrelated cliff.
     pub(super) fn support_surface(&mut self, item: &mut SpriteInstance, terrain: &TerrainIndex) {
@@ -176,7 +186,11 @@ impl Cache {
         }
         let x = item.position[0].floor() as i32;
         let y = item.position[1].floor() as i32;
-        item.depth_offset = if on_slope(terrain, x, y) {
+        item.depth_offset = if on_slope(terrain, x, y)
+            && terrain
+                .ground_height([item.position[0], item.position[1]])
+                .is_none_or(|z| follows_ground(item.position, z))
+        {
             self.lift(item, crate::sprite::depth::bottom(item), terrain, x, y)
         } else {
             0.0
@@ -345,6 +359,31 @@ mod tests {
     };
 
     #[test]
+    fn ground_receivers_survive_coordinate_rounding_but_decks_stay_separate() {
+        let q = |v: f64| (v * crate::Q32) as i64;
+        let level = engine_math::TERRAIN_LEVEL_Q32;
+        let mut rounded_above = false;
+        for ramp in 0..=20 {
+            let z_at = |x, y| {
+                let sample = engine_map::sample_ramp(0, ramp, x, y, level).unwrap();
+                (sample.height as f64 / crate::Q32) as f32
+            };
+            for (cx, cy) in [(0., 1.), (178., 97.), (-512., -176.)] {
+                for (u, v) in [(0.5, 0.05_f32), (0.19, 0.69), (0.73, 0.95), (0.25, 0.5)] {
+                    let (x, y) = (cx + u, cy + v);
+                    let z = z_at(q(f64::from(u)), q(f64::from(v)));
+                    let ground = z_at(q(f64::from(x - cx)), q(f64::from(y - cy)));
+                    rounded_above |= z > ground;
+                    assert!(follows_ground([x, y, z], ground), "ramp {ramp} at {x},{y}");
+                    let deck = z + (level as f64 / crate::Q32) as f32;
+                    assert!(!follows_ground([x, y, deck], ground));
+                }
+            }
+        }
+        assert!(rounded_above, "exercise loss of low bits in the XY anchor");
+    }
+
+    #[test]
     fn support_region_uses_continuous_edges_and_rejects_disconnected_steps() {
         let terrain = TerrainPacket {
             cells: vec![
@@ -374,9 +413,9 @@ mod tests {
                 },
             ],
         };
-        let tile = |ramp| TileImage {
+        let tile = |ramp: Option<u8>| TileImage {
             indices: None,
-            ramp,
+            ramp: ramp.map(crate::app::retail::tile_ramp),
             width: 1,
             height: 1,
             offset_x: 0,

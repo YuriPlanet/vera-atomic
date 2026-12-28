@@ -7,7 +7,15 @@ use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
 use super::cell_query::{CellQueryDef, CellSelector};
 use super::navigation::OccupiedSurfacePolicy;
 use super::pathfinding::PathfindingDef;
-use super::terrain::{LandType, LandTypeMask, SurfaceMask};
+use super::terrain::{LandTypeMask, SurfaceMask};
+/// Authorized audience for a one-frame notification anchored to a real entity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoticeAudience {
+    AnchorOwner,
+    CasterHouse,
+    Observed,
+}
+
 /// Bound per-candidate collision matching work for one vector controller.
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
@@ -75,11 +83,14 @@ pub enum ActorSelector {
     PreviousOwner,
     NewOwner,
     FootprintCenter,
+    /// The live owner of the event source, independent of subject and issuer.
+    SourceHouse,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RelocationMode {
     Atomic,
     Available,
+    AvailableOnMismatch(EffectId),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
@@ -99,32 +110,8 @@ pub enum Relation {
     Enemy,
     Neutral,
 }
-/// The authority that owns a cast. A shared queue alone never grants an ability.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AbilitySubject {
-    #[default]
-    Entity,
-    House,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Activation {
-    /// Release only the ability ID on first committed effect of a player request.
-    pub public_activation: bool,
-    pub sustain: Option<SustainDef>,
-    pub dispatch: Option<Dispatch>,
-    pub subject: AbilitySubject,
-    pub grant_tag: Option<TagId>,
-    pub triggers: Option<TriggerMode>,
-}
-
-/// Arbitration of an explicit selection. No implicit broadcasts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Dispatch {
-    All,
-    Nearest,
-    LeastBusy,
-}
+mod activation;
+pub use activation::{AbilitySubject, Activation, Dispatch};
 
 /// Independently enabled sources of requests for an ability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -459,6 +446,7 @@ pub enum EffectOp {
     VisitAttachments(ActorSelector, EffectId),
     VisitOwned(ActorSelector, TagId, EffectId),
     ExploreMap(ActorSelector, bool),
+    Notify(NoticeAudience, ActorSelector, TagId),
     /// Persistent full-map visibility source controlled by an entity toggle.
     SetMapSight(ActorSelector, bool),
     /// Persistent area shroud source that suppresses map visibility for enemies.
@@ -555,7 +543,7 @@ pub enum ValueInput {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueOp {
     Draw(u32, u64),
-    OwnedCount(TagId),
+    OwnedCount(ActorSelector, TagId),
     AllianceCount(TagId),
     ActiveCount(HouseGroup),
     Constant(i64),
@@ -568,6 +556,7 @@ pub enum ValueOp {
     MaxHp(ActorSelector),
     Counter(ActorSelector, CounterId),
     Distance(ActorSelector, ActorSelector),
+    Distance3D(ActorSelector, ActorSelector),
     HealAmount,
     TagDelta,
     Side(ActorSelector),
@@ -597,7 +586,7 @@ pub struct ValueExprDef {
 mod source;
 pub use source::{SourceOp, UiBindingDef};
 mod status;
-pub use status::{AutoTargets, StatusDef, StatusPolicy};
+pub use status::{AutoTargets, StatusDef, StatusPolicy, StatusVisibility};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventDef {
     pub event: EventOp,
@@ -686,7 +675,8 @@ mod sustain;
 pub use sustain::SustainDef;
 mod area;
 pub use area::{
-    AreaLayer, AreaPriorityDef, AreaSample, AreaShape, AreaSort, AreaSurfaceSource, SearchAreaDef,
+    AreaLayer, AreaPriorityDef, AreaSample, AreaShape, AreaSort, AreaSurfaceSource, RangeElevation,
+    SearchAreaDef,
 };
 mod step;
 pub use step::{CapturePlan, CastStepDef, StepAdmission};

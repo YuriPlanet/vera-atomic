@@ -24,7 +24,7 @@ fn driver_changes_revoke_the_old_controller_and_allow_recovery() {
     for input in DRIVERS.iter() {
         let (mut sim, s) = match_with_houses(input.clone(), 0, 0, &[], true);
         sim.step(&[
-            spawn(&s, HouseId(2), "NeutralMarker", 1, 1),
+            spawn(&s, HouseId(2), "Terrain_NeutralMarker", 1, 1),
             spawn(&s, PLAYER, "AMCV", 40, 30),
             spawn(&s, HouseId(1), "SMCV", 40, 35),
             spawn(&s, HouseId(1), "HTNK", 10, 10),
@@ -36,15 +36,15 @@ fn driver_changes_revoke_the_old_controller_and_allow_recovery() {
             .find(|&e| sim.template(e) == s.template("HTNK"))
             .unwrap();
         let driver = unit(&sim, &s, "ENGINEER");
-        cast(&mut sim, &s, driver, "RemoveDriver", hull);
+        cast(&mut sim, &s, driver, "Ability_RemoveDriver", hull);
         tick(&mut sim, 3);
-        let empty = s.tag("Uncrewed").unwrap();
+        let empty = s.tag("Drivers_Uncrewed").unwrap();
         assert!(sim.has_tag(ScopeTarget::Entity(hull), empty));
         assert_eq!(sim.owner(hull), Some(HouseId(2)));
         let hp = sim.health(driver);
         tick(&mut sim, 100);
         assert_eq!(sim.health(driver), hp);
-        cast(&mut sim, &s, driver, "TakeControls", hull);
+        cast(&mut sim, &s, driver, "Ability_TakeControls", hull);
         tick(&mut sim, 3);
         assert_eq!(sim.owner(hull), Some(PLAYER));
         assert!(!sim.is_alive(driver));
@@ -62,10 +62,10 @@ fn driver_changes_revoke_the_old_controller_and_allow_recovery() {
 
 #[test]
 fn tagged_transfer_requires_one_receiver_and_two_thieves_cannot_claim_one_hull() {
-    for (n, tank) in [(0, "GTNK"), (2, "LTNK")] {
+    for (n, tank) in [(0, "MTNK"), (2, "LTNK")] {
         let (mut sim, s) = match_with_houses(DRIVERS[0].clone(), 0, 0, &[], true);
         for i in 0..n {
-            sim.step(&[spawn(&s, HouseId(i + 1), "NeutralMarker", 1, 1)])
+            sim.step(&[spawn(&s, HouseId(i + 1), "Terrain_NeutralMarker", 1, 1)])
                 .unwrap();
         }
         sim.step(&[
@@ -80,12 +80,15 @@ fn tagged_transfer_requires_one_receiver_and_two_thieves_cannot_claim_one_hull()
             .unwrap();
         let a = unit(&sim, &s, "ENGINEER");
         let b = unit(&sim, &s, "YENGINEER");
-        cast(&mut sim, &s, a, "RemoveDriver", hull);
+        cast(&mut sim, &s, a, "Ability_RemoveDriver", hull);
         tick(&mut sim, 2);
         assert_eq!(sim.owner(hull), Some(HouseId(1)));
-        assert!(!sim.has_tag(ScopeTarget::Entity(hull), s.tag("Uncrewed").unwrap()));
+        assert!(!sim.has_tag(
+            ScopeTarget::Entity(hull),
+            s.tag("Drivers_Uncrewed").unwrap()
+        ));
         for id in [a, b] {
-            request(&mut sim, &s, id, "TakeControls");
+            request(&mut sim, &s, id, "Ability_TakeControls");
         }
         let orders = [a, b].map(|caster| Command::SelectAbilityTarget {
             stage: 0,
@@ -105,20 +108,23 @@ fn tagged_transfer_requires_one_receiver_and_two_thieves_cannot_claim_one_hull()
 #[test]
 fn guest_pair_is_not_in_the_tech_tree_and_drives_two_distinct_guns() {
     for input in profile_inputs(&["ifv"]) {
-        for (crew, skill) in [("PRES", "FVCow"), ("GuestOfficer", "FVPulse")] {
+        for (crew, skill) in [
+            ("PRES", "CowShot"),
+            ("Ifv_GuestOfficer", "CRSuperMindBlast"),
+        ] {
             let (mut sim, s) = match_with_houses(input.clone(), 0, 0, &[], true);
             sim.step(&[spawn(&s, PLAYER, "FV", 10, 10)]).unwrap();
             tick(&mut sim, 12);
             let hull = unit(&sim, &s, "FV");
             let passenger = unit(&sim, &s, crew);
-            cast(&mut sim, &s, passenger, "EmbarkCarrier", hull);
+            cast(&mut sim, &s, passenger, "Ability_EmbarkCarrier", hull);
             tick(&mut sim, 8);
             assert_eq!(sim.container_templates(hull).count(), 1);
             let friend = unit(
                 &sim,
                 &s,
                 if crew == "PRES" {
-                    "GuestOfficer"
+                    "Ifv_GuestOfficer"
                 } else {
                     "PRES"
                 },
@@ -140,11 +146,11 @@ fn guest_pair_is_not_in_the_tech_tree_and_drives_two_distinct_guns() {
             assert_eq!(sim.health(friend), before);
             let due = sim.ability_cooldown_until(hull, gun).unwrap();
             assert!(due > sim.frame());
-            request(&mut sim, &s, hull, "ExitCarrier");
+            request(&mut sim, &s, hull, "Ability_ExitCarrier");
             tick(&mut sim, 3);
             assert_eq!(sim.container_templates(hull).count(), 0);
             assert_eq!(
-                sim.ability_cooldown_until(hull, s.ability("FVPrimary").unwrap()),
+                sim.ability_cooldown_until(hull, s.ability("HoverMissile").unwrap()),
                 Some(due)
             );
         }
@@ -158,40 +164,40 @@ fn powered_links_close_over_occupants_then_retract_and_rebuild() {
         sim.step(&[spawn(&s, PLAYER, "NACNST", 9, 9)]).unwrap();
         let yard = unit(&sim, &s, "NACNST");
         build(&mut sim, &s, yard, "NAPOWR", 6, 9);
-        let post = build(&mut sim, &s, yard, "RelayPost", 9, 15);
-        build(&mut sim, &s, yard, "RelayPost", 14, 15);
+        let post = build(&mut sim, &s, yard, "Fence_RelayPost", 9, 15);
+        build(&mut sim, &s, yard, "Fence_RelayPost", 14, 15);
         tick(&mut sim, 12);
         assert_eq!(
-            find(&sim, &s, "BarrierX").len(),
+            find(&sim, &s, "Fence_BarrierX").len(),
             4,
             "{:?}",
             sim.diagnostics()
         );
-        request(&mut sim, &s, post, "TogglePower");
+        request(&mut sim, &s, post, "Structure_TogglePower");
         tick(&mut sim, 12);
-        assert!(find(&sim, &s, "BarrierX").is_empty());
+        assert!(find(&sim, &s, "Fence_BarrierX").is_empty());
         sim.step(&[spawn(&s, PLAYER, "HTNK", 11, 15)]).unwrap();
         let tank = unit(&sim, &s, "HTNK");
         tick(&mut sim, 8);
         assert!(sim.is_alive(tank));
-        request(&mut sim, &s, post, "TogglePower");
+        request(&mut sim, &s, post, "Structure_TogglePower");
         tick(&mut sim, 12);
         assert!(!sim.is_alive(tank));
-        assert_eq!(find(&sim, &s, "BarrierX").len(), 4);
+        assert_eq!(find(&sim, &s, "Fence_BarrierX").len(), 4);
         let start = std::time::Instant::now();
         for cycle in 0..16 {
-            request(&mut sim, &s, post, "TogglePower");
+            request(&mut sim, &s, post, "Structure_TogglePower");
             tick(&mut sim, 8);
             assert_eq!(
-                find(&sim, &s, "BarrierX").len(),
+                find(&sim, &s, "Fence_BarrierX").len(),
                 if cycle % 2 == 0 { 0 } else { 4 }
             );
             assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
         }
         eprintln!("8 relay reconnects elapsed={:?}", start.elapsed());
-        request(&mut sim, &s, post, "SellBuilding");
+        request(&mut sim, &s, post, "Structure_Sell");
         tick(&mut sim, 12);
-        assert!(find(&sim, &s, "BarrierX").is_empty());
+        assert!(find(&sim, &s, "Fence_BarrierX").is_empty());
     }
 }
 
@@ -202,10 +208,10 @@ fn a_retracted_span_cannot_intercept_a_shell() {
         sim.step(&[spawn(&s, PLAYER, "NACNST", 9, 9)]).unwrap();
         let yard = unit(&sim, &s, "NACNST");
         build(&mut sim, &s, yard, "NAPOWR", 6, 9);
-        let post = build(&mut sim, &s, yard, "RelayPost", 9, 15);
-        build(&mut sim, &s, yard, "RelayPost", 14, 15);
+        let post = build(&mut sim, &s, yard, "Fence_RelayPost", 9, 15);
+        build(&mut sim, &s, yard, "Fence_RelayPost", 14, 15);
         if !closed {
-            request(&mut sim, &s, post, "TogglePower");
+            request(&mut sim, &s, post, "Structure_TogglePower");
         }
         tick(&mut sim, 12);
         sim.set_presentation_enabled(true);

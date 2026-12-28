@@ -97,6 +97,8 @@ pub(crate) struct TacticalStyle {
     pub duration_ms: u64,
     pub names: BTreeMap<u32, Name>,
     captures: BTreeMap<u32, Name>,
+    notices: BTreeMap<(u32, Option<u32>), Name>,
+    pub locate_notices: BTreeMap<u32, (u16, u64)>,
     pub limit: usize,
     pub message_ms: u64,
     pub ready: Option<String>,
@@ -117,6 +119,13 @@ impl TacticalStyle {
         self.captures.get(&template).map(|name| name.text.as_str())
     }
 
+    pub fn notice_message(&self, tag: u32, template: u32) -> Option<&str> {
+        self.notices
+            .get(&(tag, Some(template)))
+            .or_else(|| self.notices.get(&(tag, None)))
+            .map(|name| name.text.as_str())
+    }
+
     pub fn has_captures(&self) -> bool {
         !self.captures.is_empty()
     }
@@ -135,7 +144,12 @@ impl TacticalStyle {
     }
 
     pub(crate) fn localize(&mut self, strings: &crate::sidebar::StringTable) {
-        for name in self.names.values_mut().chain(self.captures.values_mut()) {
+        for name in self
+            .names
+            .values_mut()
+            .chain(self.captures.values_mut())
+            .chain(self.notices.values_mut())
+        {
             if let Some(key) = name.key.take() {
                 name.text = strings.text(&key, &name.text).to_owned();
             }
@@ -419,6 +433,8 @@ pub(super) fn parse(
         )?,
         names: BTreeMap::new(),
         captures: BTreeMap::new(),
+        notices: BTreeMap::new(),
+        locate_notices: BTreeMap::new(),
         limit: bounded(&mut fields, source, section, "MessageLines", 6, 1..=14)?,
         message_ms: bounded(
             &mut fields,
@@ -618,16 +634,17 @@ pub(super) fn parse(
                     events.push(template);
                 }
             }
+            location if location.starts_with("LocateNotice.") => {
+                let tag = resolve(&location["LocateNotice.".len()..], RuleKind::Tag)?;
+                let bad = || err("expected suppression radius and duration in ticks");
+                let (radius, duration) = value.split_once(',').ok_or_else(bad)?;
+                let radius = radius.trim().parse::<u16>().map_err(|_| bad())?;
+                let duration = duration.trim().parse::<u16>().map_err(|_| bad())?;
+                style
+                    .locate_notices
+                    .insert(tag, (radius, u64::from(duration)));
+            }
             _ => {
-                let (entries, symbol) =
-                    if let Some(name) = key.strip_prefix("Message.OwnershipGained.") {
-                        (&mut style.captures, Some(name))
-                    } else {
-                        (&mut style.names, key.strip_prefix("Name."))
-                    };
-                let template = symbol
-                    .and_then(|name| symbols.template(name))
-                    .ok_or_else(|| err("unknown option or entity template"))?;
                 let name = if let Some((key, fallback)) = value.split_once('|') {
                     if key.is_empty()
                         || key.chars().any(char::is_whitespace)
@@ -646,7 +663,25 @@ pub(super) fn parse(
                         text: value,
                     }
                 };
-                entries.insert(template.0, name);
+                if let Some(label) = key.strip_prefix("Message.Notice.") {
+                    let (tag, template) = label
+                        .split_once('.')
+                        .map_or((label, None), |(t, n)| (t, Some(n)));
+                    let tag = resolve(tag, RuleKind::Tag)?;
+                    let template = template.map(|s| resolve(s, RuleKind::Entity)).transpose()?;
+                    style.notices.insert((tag, template), name);
+                } else {
+                    let (entries, symbol) =
+                        if let Some(name) = key.strip_prefix("Message.OwnershipGained.") {
+                            (&mut style.captures, Some(name))
+                        } else {
+                            (&mut style.names, key.strip_prefix("Name."))
+                        };
+                    let template = symbol
+                        .and_then(|name| symbols.template(name))
+                        .ok_or_else(|| err("unknown option or entity template"))?;
+                    entries.insert(template.0, name);
+                }
             }
         }
     }

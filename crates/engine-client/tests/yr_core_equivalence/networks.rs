@@ -7,7 +7,7 @@ fn test_site(n: usize, powered: bool, x: i32) -> (Sim, Symbols, EntityId, Entity
     let (mut sim, s) = economy(10, 20000, &[]);
     sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
     let mcv = unit(&sim, &s, "SMCV");
-    request(&mut sim, &s, mcv, "DeploySoviet");
+    request(&mut sim, &s, mcv, "SMCV_Deploy");
     let yard = unit(&sim, &s, "NACNST");
     if powered {
         build(&mut sim, &s, yard, "NAPOWR", 15, 10);
@@ -43,7 +43,9 @@ fn tower_network_validates_supply_range_and_cancels_when_a_source_leaves() {
         assert_eq!(sim.contributors(tower), Some(n as u32));
         let enhanced = engine_schema::ConditionId(
             s.iter()
-                .find(|v| v.kind == engine_schema::RuleKind::Condition && v.name == "CoilEnhanced")
+                .find(|v| {
+                    v.kind == engine_schema::RuleKind::Condition && v.name == "Defense_CoilEnhanced"
+                })
                 .unwrap()
                 .id,
         );
@@ -79,7 +81,7 @@ fn tower_network_validates_supply_range_and_cancels_when_a_source_leaves() {
     }
     let (mut sim, s, tower, victim) = test_site(2, false, 17);
     tick(&mut sim, 14);
-    let ability = s.ability("TeslaDefenseFire").unwrap();
+    let ability = s.ability("Ability_TeslaDefenseFire").unwrap();
     assert!(sim.charge_elapsed(tower, ability).is_some());
     let source = unit(&sim, &s, "SHK");
     sim.step(&[Command::Despawn { entity: source }]).unwrap();
@@ -94,7 +96,7 @@ fn tower_network_supports_one_attack_and_releases_the_second_actor() {
     let (mut sim, s) = economy(10, 20000, &[]);
     sim.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]).unwrap();
     let mcv = unit(&sim, &s, "AMCV");
-    request(&mut sim, &s, mcv, "Deploy");
+    request(&mut sim, &s, mcv, "AMCV_Deploy");
     let yard = unit(&sim, &s, "GACNST");
     build(&mut sim, &s, yard, "GAPOWR", 15, 10);
     let a = build(&mut sim, &s, yard, "ATESLA", 10, 15);
@@ -106,7 +108,7 @@ fn tower_network_supports_one_attack_and_releases_the_second_actor() {
         .find(|&id| sim.owner(id) == Some(HouseId(1)))
         .unwrap();
     assert_eq!(sim.contributors(a), Some(1));
-    let ability = s.ability("PrismDefenseFire").unwrap();
+    let ability = s.ability("PrismShot").unwrap();
     tick(&mut sim, 27);
     assert_eq!(sim.charge_elapsed(b, ability), Some(27));
     assert_eq!(sim.health(victim).unwrap().0, 400);

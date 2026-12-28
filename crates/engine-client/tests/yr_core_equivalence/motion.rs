@@ -75,8 +75,8 @@ fn deck_fire_hover_and_overflight_match_on_all_three_paths() {
     };
     game.step(&[
         on_deck("HTNK", 13, 12),
-        on_deck("GTNK", 17, 12),
-        spawn(&symbols, house, "GTNK", 17, 12),
+        on_deck("MTNK", 17, 12),
+        spawn(&symbols, house, "MTNK", 17, 12),
         on_deck("LCRF", 12, 13),
         spawn(&symbols, house, "SHAD", 9, 11),
     ]);
@@ -89,7 +89,7 @@ fn deck_fire_hover_and_overflight_match_on_all_three_paths() {
             })
             .unwrap()
     };
-    let (shooter, hit, safe) = (find("HTNK", 7), find("GTNK", 7), find("GTNK", 0));
+    let (shooter, hit, safe) = (find("HTNK", 7), find("MTNK", 7), find("MTNK", 0));
     let (hover, lift) = (find("LCRF", 7), find("SHAD", 0));
     let position = game.sims[0].position(hit).unwrap();
     let target = AbilityTarget::Surface(SurfaceTarget {
@@ -203,12 +203,12 @@ fn landing_and_managed_strafe_share_the_same_clock_on_all_three_paths() {
         Command::RequestAbility {
             house: other,
             caster: gunship.into(),
-            ability: symbols.ability("SCHPDeploy").unwrap(),
+            ability: symbols.ability("SCHP_Deploy").unwrap(),
         },
     ]);
     let mut peak = 0;
     let mut launches = 0;
-    let bomb = symbols.template("HornetBombRound").unwrap();
+    let bomb = symbols.template("HornetBomb_Projectile").unwrap();
     while game.frame < 250 {
         game.step(&[]);
         let sim = &game.sims[1];
@@ -226,7 +226,7 @@ fn landing_and_managed_strafe_share_the_same_clock_on_all_three_paths() {
         )).count();
     }
     let sim = &game.sims[0];
-    assert_eq!(sim.template(gunship), symbols.template("SCHPDEPL"));
+    assert_eq!(sim.template(gunship), symbols.template("SCHP_FormDeployed"));
     assert_eq!(peak, 3);
     assert!(launches > 0);
     assert!(sim.health(target).unwrap().0 < hp);

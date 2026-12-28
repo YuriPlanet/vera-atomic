@@ -72,23 +72,23 @@ Arc.Frames=4  ; 逻辑帧
 
 ## YR-Core 遭遇战预设
 
-从[完整入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini)开始改包。[库入口](../../crates/engine-client/scenarios/skirmish-pack/yr-core/library.ini)定义预设和裸键，[宿主入口](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)组装实际规则。主仓保留两者的明文。分发时可把库或运行规则单独打包。
+从[完整入口](../../crates/engine-client/scenarios/skirmish-pack/rules.ini)开始改包。[库入口](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules.ini)定义预设和裸键，[宿主入口](../../crates/engine-client/scenarios/skirmish-pack/rules/rules.ini)组装实际规则。主仓保留两者的明文。分发时可把库或运行规则单独打包。
 
 | 从哪里开始 | 作者写法与约束 |
 | --- | --- |
-| [基地车](../../crates/engine-client/scenarios/skirmish-pack/rules/yards.ini)和[步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) | `YRTransform` 使用 `Transform.Into`，格偏移 `Transform.X` / `Transform.Y` 缺省为零。展开与收起独立给出目标和偏移，保留生命比例。 |
-| [建造与训练](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | `YRBuild` 和 `YRTrain` 分别以 `Build.*` 和 `Train.*` 声明产物、队列、价格、帧数。两者均绑定 `ChargeModifier=BuildSpeed`；`YRTrain` 另有 `Train.Scale` 可绑定 `CostScale` 表达式，车辆/舰船订单用它接入 `NAINDP` 的指数折扣。有出口的队列默认按出口放行。三阵营车厂在 `Train.*` 之外加 `@Preset=YRBay()`，统一[完工后等待 39 帧与易主交接](05-abilities-production-and-economy.md#product-handoff)，出厂后向集结点移动。`YRGrant` 用于免费赠车。科技前置及按钮顺序由宿主指定。 |
-| [建造厂](../../crates/engine-client/scenarios/skirmish-pack/yr-core/yards.ini)和[建筑](../../crates/engine-client/scenarios/skirmish-pack/yr-core/structures.ini) | `YRYard` 生成独立建筑与防御队列。`YRFactory` 生成训练队列和出口。`YRShipyard` 生成舰船队列，并同时绑定 `Footprint.Surfaces=Water`、`Footprint.Adjacent=Ground` 与 `ExitSurfaces=Water`；`Adjacent` 默认 12 且约束基地邻接。同名队列通过 `Ensure=yes` 复用，几何冲突会报错。`YRPlant` 计算受损发电量，产线用 `@Preset=YRLowPower()` 绑定[低电降速](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)。 |
-| [乘员](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) | `YRFootUnit` 已附带基础登乘绑定；未使用该预设的基础步兵用 `YRPassenger`（如 `GI`/`E2`）。可被运输的载具用 `YRVehiclePassenger(Size=...)`，默认尺寸 3；它把 `CargoSize` 设为占用容量并追加 `VehiclePassenger` 标签和登乘/卸载绑定。容器用 `Container.Capacity` 与可选的 `Container.SizeLimit` 同时限制总容量和单体尺寸。 |
-| [建筑实例](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)和[防御实例](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini) | `YRRefinery` 绑定并发起赠车技能，`YRRadar` 落地后提供雷达标签。[心灵探测器](../../crates/engine-client/scenarios/skirmish-pack/rules/yuri/base.ini)的普通视野为 10 格。用 [YRIdentitySensor](../../crates/engine-client/scenarios/skirmish-pack/yr-core/identity.ini) 分别设置反隐、识破和行动终点接收半径，实战均取 15 格且要求供电。`YRTrackedOrders` 挂在可被探测的行动方。主动揭幕用持续时间 0 只写探索记忆。`YRDefense` 与 `YRPoweredDefense` 区分耗电。`YRWall` 是可建造蓝图，`YRMapWall` 为预置墙提供几何、耐久、护甲和被动障碍标签。 |
-| [地图生态预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/ecology.ini)和[实战实例](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini) | `YRVegetation` 为可毁地形设置单格占地与木甲。与墙共用 `PassiveObstacle` 排除普通警戒索敌。`YRMineralSource` 把触发和产矿分为两个可替换事件。`YRSupplyBox` 绑定非排他接触事件，以 `Reward` 替换奖励。 |
-| [从属派工](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) | 在生产技能填写 `Dispatch.Product`、`Dispatch.Queue`、`Dispatch.Frames`、`Dispatch.Link`，或显式使用 `YRDispatch`。同一条链同时用于产物关联与返程绑定。产物须有同名标签和完整的采集路线，交货点仍须通过 `RouteCycle.DepotFilter`。自动补员用 `YRWorkforce`，填写 `Workforce.Product`、`Workforce.Queue`、`Workforce.Delay`。队列容量决定总人数，损失后等待 `Delay` 帧再生产，`Workforce.Frames` 缺省一帧，来源变形保留成员与等待时间。见[三种写法的静态等价测试](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
-| [采矿与油井](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) | `YRMiner` 用 `Miner.Capacity` 设置矿石与宝石共用的容量，另由 `RouteCycle.MixResources=yes` 允许续采其他矿种。默认每 19 帧采一份，续采 6 格，停靠 29 帧。用 `Miner.LoadTicks`、`Miner.ContinueRadius`、`Miner.UnloadTicks` 修改。入口相对偏移由 `Miner.DockX` 和 `Miner.DockY` 指定，默认分别为 4 和 1。`YRMiner` 与 `YRSortie` 的 `OreScale`/`GemScale` 和 `OreRemainder`/`GemRemainder` 控制按通道缩放及余数结转，默认接入 `GAOREP` 的 +25% 倍率。`YROil` 将 `Oil.Award`、`Oil.Income`、`Oil.Period` 分别用于首次占领奖励、周期收入和间隔。 |
-| [固定挂点与制导](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini) | 固定炮座在实体上用 `YRFixedMount` 的 `PixelX`、`PixelY` 声明等距屏幕偏移，展开为 `Muzzle.WorldOffset`。载具的车身偏移用 `Muzzle.FireFLH`，两者互斥。弹体运动器用 `YRSeeker` 指定 `Speed`、`TurnRate`、`Life`，炮管另填 `Forward`、`Left`、`Height`（leptons）。同一段位移只写一次。 |
-| [共享晋升](../../crates/engine-client/scenarios/skirmish-pack/yr-core/veterancy.ini) | `YRRank` 以 `Rank.Counter` 指定经验计数器，击败合格敌方对象时按对方标准造价乘军衔权重 1 / 2 / 3 计分，达到自身标准造价的 3 / 6 倍晋升。`Rank.BaseStatus` 在老兵和精英均生效，`Rank.BonusStatus` 只授予精英额外能力，`RankTransform.Counter` 指定变形继承的计数器。军衔标签及状态由[宿主](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)公开。 |
-| [姿态与协作](04-combat-and-events.md#协作与来源占用) | 可卧倒的单位挂 `@Preset=YRCrawl()`。移动单位用 `Turret.*`，固定阵位只需 `Emplacement.ROT`，协作接收者使用 `Relay.*`。三者独立选用，参见[实战防御配置](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini)。 |
-| [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) | 通过视觉入口单独装配，支持步兵、工程师、部署、载具、建筑与战机；水面舰船复用 `YRHull`，默认带每 8 帧的 `ArtWAKE1` 航迹，沉没裁剪由具体 `Visual` 的 `SinkFrames` 开启。见[视觉配置](06-battlefield-visuals.md)。 |
-| [移动器](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini) | `YRDrive` 提供紧弯和速度、转向裸键。`YRCannon` 用 `Calc` 将偏移和重力按每格 256 单位换算，仍由原生运动器求解。`Cannon.TimeScale`、`Cannon.Lead`、`Cannon.Pivot` 和 `Cannon.TerrainStep` 缺省为 0.70、1、0 和 4。转轴用 lepton，陡坎用地形级。裸键、显式调用和原语的等价示例见[测试原稿](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
+| [基地车](../../crates/engine-client/scenarios/skirmish-pack/rules/yards.ini)和[步兵](../../crates/engine-client/scenarios/skirmish-pack/rules/combat.ini) | `YRChangeForm` 使用 `ChangeForm.Into`，格偏移 `ChangeForm.X` / `ChangeForm.Y` 缺省为零。展开与收起独立给出目标和偏移，保留生命比例。 |
+| [建造与训练](../../crates/engine-client/scenarios/skirmish-pack/rules/production.ini) | `YRBuildStructure` 和 `YRTrainUnit` 分别以 `BuildStructure.*` 和 `TrainUnit.*` 声明产物、队列、价格、帧数。两者均绑定 `ChargeModifier=BuildSpeed`；`YRTrainUnit` 另有 `TrainUnit.Scale` 可绑定 `CostScale` 表达式，车辆/舰船订单用它接入 `NAINDP` 的指数折扣。有出口的队列默认按出口放行。三阵营车厂在 `TrainUnit.*` 之外加 `@Preset=YRDockingBay()`，统一[完工后等待 39 帧与易主交接](05-abilities-production-and-economy.md#product-handoff)，出厂后向集结点移动。`YRGrantProduct` 用于免费赠车。科技前置及按钮顺序由宿主指定。 |
+| [建造厂](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/construction.ini)和[建筑](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/buildings.ini) | `YRConstructionYard` 生成独立建筑与防御队列。`YRProductionFacility` 生成训练队列和出口。`YRNavalFactory` 生成舰船队列，并同时绑定 `Footprint.Surfaces=Water`、`Footprint.Adjacent=Ground\|Beach` 与 `ExitSurfaces=Water`；`Adjacent` 默认 12 且约束基地邻接。同名队列通过 `Ensure=yes` 复用，几何冲突会报错。`YRPowerGenerator` 计算受损发电量，产线用 `@Preset=YRPowerPenalty()` 绑定[低电降速](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/power.ini)。 |
+| [乘员](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/combat.ini) | `YRInfantry` 已附带基础登乘绑定；未使用该预设的基础步兵用 `YRPassengerSlot`（如 `E1`/`E2`）。可被运输的载具用 `YRVehicleSlot(Size=...)`，默认尺寸 3；它把 `CargoSize` 设为占用容量并追加 `Transport_VehiclePassenger` 标签和登乘/卸载绑定。容器用 `Container.Capacity` 与可选的 `Container.SizeLimit` 同时限制总容量和单体尺寸。 |
+| [建筑实例](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)和[防御实例](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini) | `YROreRefinery` 绑定并发起赠车技能，`YRRadarFacility` 落地后提供雷达标签。[心灵探测器](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini)的普通视野为 10 格。用 [YRRevealIdentity](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/identity.ini) 分别设置反隐、识破和行动终点接收半径，实战均取 15 格且要求供电。`YROrderTracking` 挂在可被探测的行动方。主动揭幕用持续时间 0 只写探索记忆。`YRStaticDefense` 与 `YRPoweredEmplacement` 区分耗电。`YRBarrierSegment` 是可建造蓝图，`YRPlacedBarrier` 为预置墙提供几何、耐久、护甲和被动障碍标签。 |
+| [地图生态预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/terrain.ini)和[实战实例](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini) | `YRTerrainDecoration` 为可毁地形设置单格占地与木甲。与墙共用 `Terrain_PassiveObstacle` 排除普通警戒索敌。`YROreSource` 把触发和产矿分为两个可替换事件。`YRSupplyCrate` 绑定非排他接触事件，以 `Reward` 替换奖励。 |
+| [从属派工](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini) | 在生产技能填写 `LaunchAircraft.Product`、`LaunchAircraft.Queue`、`LaunchAircraft.Frames`、`LaunchAircraft.Link`，或显式使用 `YRLaunchAircraft`。同一条链同时用于产物关联与返程绑定。产物须有同名标签和完整的采集路线，交货点仍须通过 `RouteCycle.DepotFilter`。自动补员用 `YRWorkerPool`，填写 `WorkerPool.Product`、`WorkerPool.Queue`、`WorkerPool.Delay`。队列容量决定总人数，损失后等待 `Delay` 帧再生产，`WorkerPool.Frames` 缺省一帧，来源变形保留成员与等待时间。见[三种写法的静态等价测试](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
+| [采矿与油井](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini) | `YRHarvestOre` 用 `HarvestOre.Capacity` 设置矿石与宝石共用的容量，另由 `RouteCycle.MixResources=yes` 允许续采其他矿种。默认每 19 帧采一份，续采 6 格，停靠 29 帧。用 `HarvestOre.LoadTicks`、`HarvestOre.ContinueRadius`、`HarvestOre.UnloadTicks` 修改。入口相对偏移由 `HarvestOre.DockX` 和 `HarvestOre.DockY` 指定，默认分别为 4 和 1。`YRHarvestOre` 与 `YRAircraftSortie` 的 `OreScale`/`GemScale` 和 `OreRemainder`/`GemRemainder` 控制按通道缩放及余数结转，默认接入 `GAOREP` 的 +25% 倍率。`YROilIncome` 将 `OilIncome.Award`、`OilIncome.Income`、`OilIncome.Period` 分别用于首次占领奖励、周期收入和间隔。 |
+| [固定挂点与制导](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini) | 固定炮座在实体上用 `YRFixedMuzzle` 的 `PixelX`、`PixelY` 声明等距屏幕偏移，展开为 `Muzzle.WorldOffset`。载具的车身偏移用 `Muzzle.FireFLH`，两者互斥。弹体运动器用 `YRGuidedMissile` 指定 `Speed`、`TurnRate`、`Life`，炮管另填 `Forward`、`Left`、`Height`（leptons）。同一段位移只写一次。 |
+| [共享晋升](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/veterancy.ini) | `YRRankProgression` 以 `RankProgression.Counter` 指定经验计数器，击败合格敌方对象时按对方标准造价乘军衔权重 1 / 2 / 3 计分，达到自身标准造价的 3 / 6 倍晋升。`RankProgression.BaseStatus` 在老兵和精英均生效，`RankProgression.BonusStatus` 只授予精英额外能力，`ChangeFormWithRank.Counter` 指定变形继承的计数器。军衔标签及状态由[宿主](../../crates/engine-client/scenarios/skirmish-pack/rules/veterancy.ini)公开。 |
+| [姿态与协作](04-combat-and-events.md#协作与来源占用) | 可卧倒的单位挂 `@Preset=YRProneInfantry()`。移动单位用 `TurretTracking.*`，固定阵位只需 `FixedTurret.ROT`，协作接收者使用 `WeaponRelay.*`。三者独立选用，参见[实战防御配置](../../crates/engine-client/scenarios/skirmish-pack/rules/defenses.ini)。 |
+| [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) | 通过视觉入口单独装配，支持步兵、工程师、部署、载具、建筑与战机；水面舰船复用 `YRHullStyle`，默认带每 8 帧的 `WAKE1` 航迹，沉没裁剪由具体 `Visual` 的 `SinkFrames` 开启。见[视觉配置](06-battlefield-visuals.md)。 |
+| [移动器](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini) | `YRGroundTravel` 提供紧弯和速度、转向裸键。`YRBallisticShell` 用 `Calc` 将偏移和重力按每格 256 单位换算，仍由原生运动器求解。`BallisticShell.TimeScale`、`BallisticShell.Lead`、`BallisticShell.Pivot` 和 `BallisticShell.TerrainStep` 缺省为 0.70、1、0 和 4。转轴用 lepton，陡坎用地形级。裸键、显式调用和原语的等价示例见[测试原稿](../../crates/engine-client/tests/yr_core_equivalence.rs)。 |
 
 库按需生成节。宿主负责声明引用的外部符号，如资金、电力计数器、建造条件、资源类型、目标过滤器、军衔状态和 UI 绑定。复用单个预设时一并核对它引用的宿主符号。若 `Name` 完全来自一个形参，则在展开时检查实际重名；带私有前后缀的模板仍须在打包前排除潜在碰撞。
 
@@ -97,43 +97,43 @@ Arc.Frames=4  ; 逻辑帧
 
 ### 机场与单位价值
 
-[生产库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini)的 `YRServiceTrain` 与普通训练共享造价、工时、费用和产物。通过 `ServiceTrain.Product`、`ServiceTrain.Queue`、`ServiceTrain.Cost`、`ServiceTrain.Frames` 指定服务产物与队列。生产预设按产物绑定出生计价事件，初始单位和赠送矿车也按标准价格计算。变形映射明确引用原型的计价事件，避免用实付费用作为价值。
+[生产库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)的 `YRTrainSupportUnit` 与普通训练共享造价、工时、费用和产物。通过 `TrainSupportUnit.Product`、`TrainSupportUnit.Queue`、`TrainSupportUnit.Cost`、`TrainSupportUnit.Frames` 指定服务产物与队列。生产预设按产物绑定出生计价事件，初始单位和赠送矿车也按标准价格计算。变形映射明确引用原型的计价事件，避免用实付费用作为价值。
 
-[遭遇战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/library.ini)中，三种工程师通过 `YRFieldService` 共享服务，招募条件独立。发电量由 `Plant.Supply` 指定，受损时按现有生命比例更新，`YRPlant` 接受 1–2,000。
+[遭遇战预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules.ini)中，三种工程师通过 `YREngineerActions` 共享服务，招募条件独立。发电量由 `PowerGenerator.Supply` 指定，受损时按现有生命比例更新，`YRPowerGenerator` 接受 1–2,000。
 
 ### YR-Core 换装、悬浮与发射
 
-`YRDrive` 显式指定 `BrakeFloor=0.3`。修改减速距离与制动下限可以独立调节接近终点的过程，不改变 `Drive.TurnRate` 对应的 `TurnSpeed` 和格内弧半径。`Drive.Speed=6` 得到 15 leptons/帧，即 `SpeedPerTick=0.05859375`，见[移动器刻度](03-movement-and-pathfinding.md#locomotor-scales)。直填 `SpeedPerTick` 的步兵、舰船、悬浮、Jumpjet 与固定翼运动器同样按零售 lepton 值校准。武器直线、追踪、竖直、上升与分段发射预设的 `Speed` 按每帧 1/64 格换算，超过 63.75 时按 63.75 封顶，即写入 255 leptons/帧。
+`YRGroundTravel` 显式指定 `BrakeFloor=0.3`。修改减速距离与制动下限可以独立调节接近终点的过程，不改变 `GroundTravel.TurnRate` 对应的 `TurnSpeed` 和格内弧半径。`GroundTravel.Speed=6` 得到 15 leptons/帧，即 `SpeedPerTick=0.05859375`，见[移动器刻度](03-movement-and-pathfinding.md#locomotor-scales)。直填 `SpeedPerTick` 的步兵、舰船、悬浮、Jumpjet 与固定翼运动器同样按零售 lepton 值校准。武器直线、追踪、竖直、上升与分段发射预设的 `Speed` 按每帧 1/64 格换算，超过 63.75 时按 63.75 封顶，即写入 255 leptons/帧。
 
 [等价原稿](../../crates/engine-client/tests/yr_core_equivalence/gunners.rs)中的 `compact_motion_and_gunner_fields_match_native_declarations` 直接编译三种写法并比较规则字节。每行两种调用方式选一种，同一宿主不得混用。引用的标签、条件和技能须先在规则库中定义。
 
 |宿主|显式预设|受检裸键与用法|
 |---|---|---|
-|技能|[YRGunner](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini)|`Gunner.When` 同时约束选敌和启动，`Gunner.Clock` 指定共用冷却键。具体武器自己声明冷却、伤害和射程|
-|地面运动器|[YRHover](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)|`Hover.Speed`、`Hover.TurnRate`。使用者可另行指定地表速度表，不附带供电业务|
-|弹道运动器|[YRStagedLaunch](../../crates/engine-client/scenarios/skirmish-pack/yr-core/motion.ini)|`Stage.Forward`、`Height`、`Speed`、`Accel`、`Turn`、`Pitch`、`Slots`、`Rearm` 均须带 Stage 前缀。可选 `Stage.Left`、`Stage.Pause`、`Stage.Tilt`、`Stage.Link`、`Stage.Pool`、`Stage.RaiseRate`、`Stage.BodyLength`、`Stage.LazyCurve` 和 `Stage.ClimbPitch`。第二个非镜像挂点可另用 [YRSecondMount](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini)。默认以节名生成队列和关联，依赖 AttachedToSource 标签|
+|技能|[YRPassengerWeapon](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/combat.ini)|`PassengerWeapon.When` 同时约束选敌和启动，`PassengerWeapon.Clock` 指定共用冷却键。具体武器自己声明冷却、伤害和射程|
+|地面运动器|[YRHoverTravel](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)|`HoverTravel.Speed`、`HoverTravel.TurnRate`。使用者可另行指定地表速度表，不附带供电业务|
+|弹道运动器|[YRRocketLaunch](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)|`RocketLaunch.Forward`、`Height`、`Speed`、`Accel`、`Turn`、`Pitch`、`Slots`、`Rearm` 均须带 Stage 前缀。可选 `RocketLaunch.Left`、`RocketLaunch.Pause`、`RocketLaunch.Tilt`、`RocketLaunch.Link`、`RocketLaunch.Pool`、`RocketLaunch.RaiseRate`、`RocketLaunch.BodyLength`、`RocketLaunch.LazyCurve` 和 `RocketLaunch.ClimbPitch`。第二个非镜像挂点可另用 [YRSecondaryMuzzle](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini)。默认以节名生成队列和关联，依赖 Match_AttachedToSource 标签|
 
-发射偏移按 256 leptons 一格换算，Height 填 ART 高度，预设另加 10 leptons 离架高度。Accel 用 leptons/帧²，Turn 用弧度/帧，Speed 按每帧 1/64 格换算并封顶 63.75（255 leptons/帧），最终写入 `Thrust`、`TurnSpeed` 与 `SpeedPerTick`。见[V3 显式调用](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/rockets.ini)与[双发裸键](../../crates/engine-client/scenarios/skirmish-pack/rules/naval/missiles.ini)。
+发射偏移按 256 leptons 一格换算，Height 填 ART 高度，预设另加 10 leptons 离架高度。Accel 用 leptons/帧²，Turn 用弧度/帧，Speed 按每帧 1/64 格换算并封顶 63.75（255 leptons/帧），最终写入 `Thrust`、`TurnSpeed` 与 `SpeedPerTick`。见[V3 显式调用](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini)与[双发裸键](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/missiles.ini)。
 
 ### 战损后遗留数值场
 
-在实体上组合 `YRResidue`。填写 `Residue.Field`、`Residue.Level`、`Residue.Radius` 三个裸键，或给显式预设传 `Field`、`Level`、`Radius`。预设追加 `OnDeath` 订阅，在足迹中心生成[地格场](02-entities-and-world.md#具有连续强度的地格场)。变形、直接移除和变卖不触发。独立的即时爆炸仍用 `SearchArea` 和伤害效果定义。对照[自毁单位](../../crates/engine-client/scenarios/skirmish-pack/rules/soviet/demolition-roster.ini)与[建筑](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)。
+在实体上组合 `YRTerminalField`。填写 `TerminalField.Field`、`TerminalField.Level`、`TerminalField.Radius` 三个裸键，或给显式预设传 `Field`、`Level`、`Radius`。预设追加 `OnDeath` 订阅，在足迹中心生成[地格场](02-entities-and-world.md#具有连续强度的地格场)。变形、直接移除和变卖不触发。独立的即时爆炸仍用 `SearchArea` 和伤害效果定义。对照[自毁单位](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/demolition.ini)与[建筑](../../crates/engine-client/scenarios/skirmish-pack/rules/buildings.ini)。
 
 ### 出厂派生、设施交互与挂接
 
 以下组合均由遭遇战包原稿编译，运行范围见[分项记录](../milestones/m10-04-11-combat-and-production-audit.md#evidence)。
 
-- [YRCloneable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) 挂在允许复制的产物上。成功出厂后依次访问所属方的 `Provider`，每处最多尝试 24 个候选格。副本走落位效果，不触发新的出厂事件。
-- [YRIngress](../../crates/engine-client/scenarios/skirmish-pack/yr-core/grid.ini) 将接收渗透的设施绑定至 `Reaction` 事件。通用趋近技能负责投递，具体设施决定扣款、停电、授予科技或中断自己的充能。
-- [YRBoardable](../../crates/engine-client/scenarios/skirmish-pack/yr-core/combat.ini) 在可挂接宿主上集中声明资格、排他与死亡清理。攻击者的动作和周期伤害由状态另行组合。
+- [YRCloneOnRelease](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini) 挂在允许复制的产物上。成功出厂后依次访问所属方的 `Provider`，每处最多尝试 24 个候选格。副本走落位效果，不触发新的出厂事件。
+- [YRInfiltrationResponse](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/infiltration.ini) 将接收渗透的设施绑定至 `Reaction` 事件。通用趋近技能负责投递，具体设施决定扣款、停电、授予科技或中断自己的充能。
+- [YRLoadPassengers](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/combat.ini) 在可挂接宿主上集中声明资格、排他与死亡清理。攻击者的动作和周期伤害由状态另行组合。
 
 <a id="lab-grant"></a>
 
 ### 按设施实例授予生产资格
 
-[秘密科技实验室](../../crates/engine-client/scenarios/skirmish-pack/rules/support.ini)在 `CASLAB` 上调用[预设库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/support.ini)的 `YRLabPool`。每座设施出生时独立抽取一次，允许重复。默认八个等权结果为 SNIPE、TERROR、DESO、YURI、TNKD、TTNK、DTRUCK 和 GTGCAN。夺回同一实例不重抽。奖励效果给设施挂实体标签，`Cond_OwnerHasEntityWithTag` 查询当前持有者是否仍有任一来源。常规资格与设施资格取并集。实验室可绕过常规分支的国家、雷达等门槛，仍需实际工厂。最后来源失效时，依赖授权的未放行订单按 [撤单规则](05-abilities-production-and-economy.md#order-revoke) 处理。
+[秘密科技实验室](../../crates/engine-client/scenarios/skirmish-pack/rules/support.ini)在 `CASLAB` 上调用[预设库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/support.ini)的 `YRRandomLabGrant`。每座设施出生时独立抽取一次，允许重复。默认八个等权结果为 SNIPE、TERROR、DESO、YURI、TNKD、TTNK、DTRUCK 和 GTGCAN。夺回同一实例不重抽。奖励效果给设施挂实体标签，`Cond_OwnerHasEntityWithTag` 查询当前持有者是否仍有任一来源。常规资格与设施资格取并集。实验室可绕过常规分支的国家、雷达等门槛，仍需实际工厂。最后来源失效时，依赖授权的未放行订单按 [撤单规则](05-abilities-production-and-economy.md#order-revoke) 处理。
 
-**地标授权也是同一条生产路径。** [地标条件](../../crates/engine-client/scenarios/skirmish-pack/rules/requirements.ini)把可替代的持有来源组合为一个条件，交给 [YRAdmission](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) 的 `Access.Grant`。普通国家与科技要求放在 `Access.Requires`。要在撤权时退单，把 `AbandonWhen` 绑定到最终许可条件的否定。不要仅检查其中一处地标。`YRShelter` 给宿主追加驻军事件，与 `Shatter` 等其他预设并用时保留双方监听。[纯 INI 实测](../../crates/engine-client/tests/yr_core_equivalence/econ_entry/landmarks.rs)覆盖两处授权重叠、最后一处撤离与已付退款。
+**地标授权也是同一条生产路径。** [地标条件](../../crates/engine-client/scenarios/skirmish-pack/rules/requirements.ini)把可替代的持有来源组合为一个条件，交给 [YRTechnologyGate](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini) 的 `TechnologyGate.Grant`。普通国家与科技要求放在 `TechnologyGate.Requires`。要在撤权时退单，把 `AbandonWhen` 绑定到最终许可条件的否定。不要仅检查其中一处地标。`YRUrbanGarrison` 给宿主追加驻军事件，与 `TerminalFragments` 等其他预设并用时保留双方监听。[纯 INI 实测](../../crates/engine-client/tests/yr_core_equivalence/econ_entry/landmarks.rs)覆盖两处授权重叠、最后一处撤离与已付退款。
 
 下面两份覆盖层来自[实验室运行回归](../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/secret_lab.rs)。二选一替换同一宿主的整个预设调用，保留被引用的奖励效果。`Grant` 是生成的事件名，在库内使用唯一名称。`Choice` 的首项为相对权重。
 
@@ -141,14 +141,14 @@ Arc.Frames=4  ; 逻辑帧
 <!-- ini:source ../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/secret_lab/grant-fixed.ini -->
 ```ini
 [Entity:CASLAB]
-@Preset=YRLabFixed(Fixed=LabRewardYURI,Grant=FixedLabGrant)
+@Preset=YRFixedLabGrant(Fixed=YURI_LabReward,Grant=FixedLabGrant)
 ```
 
 [加权奖励运行回归原稿](../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/secret_lab/grant-pool.ini)
 <!-- ini:source ../../crates/engine-client/src/app/skirmish/pack/skirmish_pack_tests/secret_lab/grant-pool.ini -->
 ```ini
 [Entity:CASLAB]
-@Preset=YRLabPool(Grant=WeightedGrant,Choices=(Choice(5,LabRewardSNIPE),Choice(1,LabRewardTNKD)))
+@Preset=YRRandomLabGrant(Grant=WeightedGrant,Choices=(Choice(5,SNIPE_LabReward),Choice(1,TNKD_LabReward)))
 ```
 
 固定项的 `Fixed` 和加权项引用已有效果。未知引用、漏填必要参数均应编译失败。永久取得的渗透科技使用独立来源，不能随着实验室易主一起清除。
@@ -163,7 +163,7 @@ $exe = './target/release/vera-headless'
 $pack = './crates/engine-client/scenarios/skirmish-pack'
 $out = './target/yr-core'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-& $exe export preset "$pack/yr-core/library.ini" "$out/yr-core.vrules"
+& $exe export preset "$pack/yr-core/rules.ini" "$out/yr-core.vrules"
 & $exe export skirmish $pack "$out/skirmish.vrules"
 & $exe export skirmish "$pack/rules" "$out/mounted.vrules" --presets "$out/yr-core.vrules"
 pwsh -File ./.github/scripts/test.ps1 -Tier ci

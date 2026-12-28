@@ -11,6 +11,7 @@ pub(super) enum Alert {
     Collector,
     AlliedBase,
     Detected,
+    Notice(u32),
 }
 
 pub(super) fn attack_class(
@@ -75,21 +76,6 @@ pub(super) fn sensed_contact(
 
 const PRESENTATION_HZ: f32 = 15.;
 
-pub(super) fn tactical_edge(
-    layout: &crate::ui_canvas::layout::CanvasLayout,
-    cursor: [f32; 2],
-    over_control: bool,
-) -> [f32; 2] {
-    if !crate::ui_canvas::layout::contains(layout.tactical, cursor) || over_control {
-        return [0.0, 0.0];
-    }
-    let rect = layout.tactical;
-    timing::edge_direction(
-        [cursor[0] - rect[0], cursor[1] - rect[1]],
-        [rect[2] - rect[0], rect[3] - rect[1]],
-    )
-}
-
 pub(super) fn center_on_tactical(camera: &Camera, rect: [f32; 4], point: [f32; 2]) -> [f32; 2] {
     [
         point[0] + (camera.size[0] - rect[0] - rect[2]) * 0.5 / camera.zoom,
@@ -136,18 +122,45 @@ impl ViewportShake {
     }
 }
 
-fn project_point(point: engine_render_proto::fx::Point) -> [f32; 2] {
+pub(super) fn notices<'a>(
+    host: &'a crate::session::SessionHost,
+    frame: &RenderFramePacket,
+) -> impl Iterator<Item = (u32, u32, engine_render_proto::fx::Point)> + 'a {
+    let allowed = frame.observer == Some(LOCAL_HOUSE.0)
+        && frame.frame == host.sim().frame()
+        && frame
+            .fog
+            .as_ref()
+            .is_none_or(|fog| fog.observer == LOCAL_HOUSE.0);
+    host.sim()
+        .notices(LOCAL_HOUSE)
+        .filter(move |_| allowed)
+        .map(|notice| {
+            let pose = notice.pose;
+            (
+                notice.tag.0,
+                notice.template.0,
+                engine_render_proto::fx::Point {
+                    x: pose.position.x.to_bits(),
+                    y: pose.position.y.to_bits(),
+                    z: pose.z.to_bits(),
+                },
+            )
+        })
+}
+
+pub(super) fn project_point(point: engine_render_proto::fx::Point) -> [f32; 2] {
     let fixed = |value| (value as f64 / 4_294_967_296.0) as f32;
     crate::project(fixed(point.x), fixed(point.y), fixed(point.z))
 }
 
 impl App {
     pub(super) fn clear_pointer_capture(&mut self) {
+        self.popups.invalidate();
         self.world_pressed = None;
         self.formation_key = None;
-        self.right_pressed = None;
-        self.right_dragged = false;
-        self.pan = None;
+        self.controls.pointer = None;
+        self.controls.type_key = Default::default();
         self.dragging_minimap = false;
         self.canvas.clear_capture();
     }
@@ -232,7 +245,7 @@ impl App {
             concat!(
                 "VERA Atomic ",
                 env!("VERA_GIT_HASH"),
-                "{} | frame {} | {} TPS (F6/F7) | selected {}{} | shortcuts in HUD | Ctrl+click: fire Alt+click: move | Ctrl+1..0: group | arrows: pan wheel: zoom{}{}"
+                "{} | frame {} | {} TPS ({}/{}) | selected {}{} | {} fire | {} move | {} scroll | {}/{} zoom{}{}"
             ),
             match outcome::label(self.session.host.sim().house_outcome(LOCAL_HOUSE)) {
                 Some("VICTORY") => " | VICTORY",
@@ -241,6 +254,8 @@ impl App {
             },
             self.frame.frame,
             self.tps,
+            self.hotkeys.label(controls::Action::Slower),
+            self.hotkeys.label(controls::Action::Faster),
             self.selected.len(),
             format_args!(
                 "{}{}",
@@ -251,6 +266,11 @@ impl App {
                     ""
                 }
             ),
+            self.hotkeys.label(controls::Action::ForceAttack),
+            self.hotkeys.label(controls::Action::ForceMove),
+            self.hotkeys.label(controls::Action::Scroll),
+            self.hotkeys.label(controls::Action::ZoomIn),
+            self.hotkeys.label(controls::Action::ZoomOut),
             sidebar_hint,
             self.target_mode.map_or("", |mode| mode.hint()),
         )
@@ -400,6 +420,17 @@ impl App {
             viewport,
             cues,
         );
+        if self.frame.observer == self.previous_frame.observer
+            && let Some(style) = style
+        {
+            self.controls.tactical.observe_notices(
+                style,
+                &mut self.controls.events,
+                &self.session.host,
+                &self.frame,
+                Instant::now(),
+            );
+        }
         if let Some(map) = &mut self.minimap {
             map.observe_events(self.frame.frame, &events, &self.frame, style);
             if self.frame.observer == self.previous_frame.observer
@@ -570,28 +601,6 @@ fn radar_drag_allowed(previously_disabled: bool, disabled_now: bool, radar_enabl
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn edge_scrolling_uses_tactical_viewport_and_excludes_controls() {
-        let layout = crate::ui_canvas::layout::CanvasLayout {
-            viewport: [800, 600],
-            scale: 1.0,
-            tactical: [0.0, 0.0, 560.0, 568.0],
-            nodes: Vec::new(),
-            layout_budget_exceeded: None,
-            slot_work: 0,
-        };
-        assert_eq!(
-            tactical_edge(&layout, [300.0, layout.tactical[3] - 1.0], false),
-            [0.0, 1.0]
-        );
-        assert_eq!(
-            tactical_edge(&layout, [300.0, layout.tactical[3] + 1.0], false),
-            [0.0, 0.0]
-        );
-        assert_eq!(tactical_edge(&layout, [799.0, 300.0], false), [0.0, 0.0]);
-        assert_eq!(tactical_edge(&layout, [300.0, 567.0], true), [0.0, 0.0]);
-    }
 
     #[test]
     fn camera_centers_map_point_in_visible_tactical_region() {

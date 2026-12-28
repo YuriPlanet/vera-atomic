@@ -37,7 +37,7 @@ pub(super) struct DrawContext<'a> {
     pub active: &'a BTreeSet<NodeId>,
     pub hover: Option<NodeId>,
     pub pressed: Option<NodeId>,
-    pub volumes: [u8; 3],
+    pub settings: crate::window::settings::PanelValues,
     pub extras: &'a BTreeMap<NodeId, Vec<SidebarDraw>>,
 }
 
@@ -100,6 +100,7 @@ fn add_clipped(
                 let text = if charge { budget.text(&text) } else { text };
                 if !text.is_empty() {
                     out.push(SidebarDraw::ClippedText {
+                        role: crate::ui_canvas::FontRole::Body,
                         origin,
                         text,
                         color,
@@ -109,6 +110,7 @@ fn add_clipped(
                 }
             }
             SidebarDraw::ClippedText {
+                role,
                 origin,
                 text,
                 color,
@@ -118,6 +120,7 @@ fn add_clipped(
                 let text = if charge { budget.text(&text) } else { text };
                 if !text.is_empty() {
                     out.push(SidebarDraw::ClippedText {
+                        role,
                         origin,
                         text,
                         color,
@@ -158,14 +161,25 @@ fn text(
     scale: f32,
     budget: &mut HudBudget,
 ) {
+    let width = crate::sidebar_render::measure_scaled_text(&value, 1.);
+    let height =
+        crate::sidebar_render::measure_height(crate::ui_canvas::FontRole::Body, &value, 1.);
+    let scale = scale
+        .min((rect[2] - rect[0]) / width.max(1.))
+        .min((rect[3] - rect[1]) / height);
+    let mut centered = rect;
+    if align == TextAlign::Center {
+        centered[1] += (rect[3] - rect[1] - height * scale).max(0.) * 0.5;
+    }
     text_colored(
         out,
-        rect,
+        centered,
         clip,
         value,
         align,
         scale,
         [0.95, 0.95, 0.86, 1.0],
+        crate::ui_canvas::FontRole::Body,
         budget,
     );
 }
@@ -179,20 +193,23 @@ fn text_colored(
     align: TextAlign,
     scale: f32,
     color: [f32; 4],
+    role: crate::ui_canvas::FontRole,
     budget: &mut HudBudget,
 ) {
     let value = budget.text(&value);
     if value.is_empty() {
         return;
     }
-    let width = crate::sidebar_render::measure_scaled_text(&value, scale);
+    let width = crate::sidebar_render::measure_role(role, &value, scale);
     let x = match align {
         TextAlign::Left => rect[0],
         TextAlign::Center => (rect[0] + rect[2] - width) / 2.0,
         TextAlign::Right => rect[2] - width,
     };
+    let top = rect[1];
     out.push(SidebarDraw::ClippedText {
-        origin: [x, rect[1]],
+        role,
+        origin: [x, top],
         text: value,
         color,
         scale,
@@ -224,6 +241,13 @@ pub(super) fn canvas_draws(
 ) -> Vec<SidebarDraw> {
     let mut out = Vec::new();
     let scale = context.layout.scale;
+    let theme = context
+        .host
+        .houses()
+        .get(LOCAL_HOUSE.0 as usize)
+        .and_then(|h| context.config.layout_for_side(h.side))
+        .map(|l| &l.dialog);
+    let text_scale = context.config.display.font_scale(scale);
     for placed in &context.layout.nodes {
         let Some(node) = context.config.node(placed.id) else {
             continue;
@@ -256,6 +280,7 @@ pub(super) fn canvas_draws(
                 let image = button
                     .image
                     .as_ref()
+                    .or_else(|| theme.filter(|_| button.dialog)?.button.as_ref())
                     .map(|spec| {
                         assets.draw_budgeted(spec, frame, placed.rect, placed.clip, scale, budget)
                     })
@@ -264,21 +289,51 @@ pub(super) fn canvas_draws(
                 if image.is_empty() && budget.take(1) == 1 {
                     out.push(SidebarDraw::Rect {
                         rect: area,
-                        color: fallback_button_color(disabled, active),
+                        color: if button.dialog && !disabled {
+                            super::dialog::accent(theme)
+                        } else {
+                            fallback_button_color(disabled, active)
+                        },
                     });
                 } else {
                     out.extend(image);
                 }
+                if disabled && button.dialog && budget.take(1) == 1 {
+                    out.push(SidebarDraw::Rect {
+                        rect: area,
+                        color: [0.01, 0.02, 0.025, 0.64],
+                    });
+                }
                 if show_label {
-                    text(
-                        &mut out,
-                        placed.rect,
-                        placed.clip,
-                        button.label.clone(),
-                        TextAlign::Center,
-                        scale,
-                        budget,
-                    );
+                    let title = context.settings.label(button, context.config.display);
+                    if button.dialog {
+                        let color = if disabled {
+                            [0.47, 0.49, 0.50, 1.]
+                        } else if context.hover == Some(node.id) {
+                            super::dialog::highlight(theme)
+                        } else {
+                            [0.98, 0.97, 0.86, 1.]
+                        };
+                        super::dialog::caption(
+                            &mut out,
+                            placed.rect,
+                            area,
+                            &title,
+                            text_scale * 1.38,
+                            color,
+                            budget,
+                        );
+                    } else {
+                        text(
+                            &mut out,
+                            placed.rect,
+                            placed.clip,
+                            title,
+                            TextAlign::Center,
+                            text_scale,
+                            budget,
+                        );
+                    }
                 }
             }
             Widget::CounterText(value) => {
@@ -289,12 +344,13 @@ pub(super) fn canvas_draws(
                     context.frame.frame,
                     context.motion,
                 );
-                let mut font_scale = scale * f32::from(value.scale_percent) / 100.0;
+                let mut font_scale = text_scale * f32::from(value.scale_percent) / 100.0;
                 if value.fit_width {
-                    let width = crate::sidebar_render::measure_scaled_text(&content, 1.0);
+                    let width = crate::sidebar_render::measure_role(value.font, &content, 1.0);
                     font_scale = font_scale.min((placed.rect[2] - placed.rect[0]) / width.max(1.0));
                 }
-                let height = if content.is_ascii() { 8.0 } else { 11.0 } * font_scale;
+                let height =
+                    crate::sidebar_render::measure_height(value.font, &content, font_scale);
                 let free = (placed.rect[3] - placed.rect[1] - height).max(0.0);
                 let mut rect = placed.rect;
                 rect[1] += match value.valign {
@@ -312,6 +368,7 @@ pub(super) fn canvas_draws(
                     color.map_or([0.95, 0.95, 0.86, 1.0], |c| {
                         c.map(|channel| f32::from(channel) / 255.0)
                     }),
+                    value.font,
                     budget,
                 );
             }
@@ -453,15 +510,30 @@ pub(super) fn canvas_draws(
                     ));
                 }
             }
-            Widget::Overlay(_) if budget.take(1) == 1 => out.push(SidebarDraw::Rect {
-                rect: area,
-                color: [0.05, 0.07, 0.07, 0.98],
-            }),
+            Widget::Overlay(overlay) if budget.take(1) == 1 => {
+                out.push(SidebarDraw::Rect {
+                    rect: area,
+                    color: [0.05, 0.07, 0.07, 0.98],
+                });
+                if !overlay.title.is_empty() {
+                    super::dialog::panel(&mut out, area, theme, assets, scale, budget);
+                    let [l, t, r, b] = area;
+                    super::dialog::caption(
+                        &mut out,
+                        [l, t + 0.055 * (b - t), r, t + 0.14 * (b - t)],
+                        area,
+                        &overlay.title,
+                        text_scale * 1.8,
+                        super::dialog::highlight(theme),
+                        budget,
+                    );
+                }
+            }
             Widget::Slider(slider) => {
                 let value = match slider.target {
-                    SliderTarget::Fx => context.volumes[0],
-                    SliderTarget::Eva => context.volumes[1],
-                    SliderTarget::Score => context.volumes[2],
+                    SliderTarget::Fx => context.settings.volumes[0],
+                    SliderTarget::Eva => context.settings.volumes[1],
+                    SliderTarget::Score => context.settings.volumes[2],
                 };
                 let ratio = f32::from(value.saturating_sub(slider.min))
                     / f32::from(slider.max - slider.min);
@@ -482,7 +554,7 @@ pub(super) fn canvas_draws(
                 {
                     out.push(SidebarDraw::Rect {
                         rect: fill,
-                        color: [0.4, 0.7, 0.45, 1.0],
+                        color: super::dialog::accent(theme),
                     });
                 }
                 if !slider.label.is_empty() {
@@ -492,7 +564,7 @@ pub(super) fn canvas_draws(
                         placed.clip,
                         format!("{}  {}%", slider.label, value),
                         TextAlign::Center,
-                        scale,
+                        text_scale,
                         budget,
                     );
                 }
@@ -509,7 +581,7 @@ pub(super) fn canvas_draws(
                         placed.clip,
                         format!("$ {value}"),
                         TextAlign::Left,
-                        scale,
+                        text_scale,
                         budget,
                     );
                 }
@@ -529,7 +601,7 @@ pub(super) fn canvas_draws(
                         placed.clip,
                         line,
                         TextAlign::Left,
-                        scale,
+                        text_scale,
                         budget,
                     );
                 }
@@ -562,7 +634,7 @@ pub(super) fn canvas_draws(
                     clip,
                     count.to_string(),
                     TextAlign::Right,
-                    scale,
+                    text_scale,
                     budget,
                 );
             }

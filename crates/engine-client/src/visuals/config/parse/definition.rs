@@ -4,6 +4,7 @@
 //! Compile primary and attached artwork definitions and bind their rules.
 mod bindings;
 mod depth;
+mod firing;
 mod motion;
 mod shadow;
 mod water;
@@ -289,7 +290,7 @@ pub(super) fn compile(
                 || (animation.infantry.is_some() && !directional_transition),
         )?;
     }
-    let (prone_tag, action_tags, inf_death_warheads) = bindings::actions(
+    let (prone_tag, action_tags, notice_actions, inf_death_warheads) = bindings::actions(
         fields,
         bindings::ActionInput {
             source,
@@ -318,42 +319,8 @@ pub(super) fn compile(
     let fire_ports = bindings::ports(fields, source, section, &rules.templates()[index])?;
     let (fire_flh, fire_beam, assist_fire) =
         bindings::weapons(fields, source, section, rules, symbols, index)?;
-    let mut charge_actions = Vec::new();
-    if let Some((at, names)) = fields.remove("ChargeAction") {
-        for name in names.split(',').map(str::trim) {
-            let id = symbols
-                .ability(name)
-                .filter(|id| rules.templates()[index].abilities.contains(id))
-                .filter(|id| !charge_actions.iter().any(|(a, _)| a == id))
-                .ok_or_else(|| {
-                    error(
-                        source,
-                        section,
-                        at,
-                        format!("ChargeAction requires a unique mounted ability {name}"),
-                    )
-                })?;
-            let ticks = rules.abilities[id.0 as usize]
-                .charge_time
-                .and_then(|n| u64::try_from(n).ok())
-                .unwrap_or_default();
-            if ticks == 0
-                || animation
-                    .infantry
-                    .as_ref()
-                    .and_then(|s| s.layout(4))
-                    .is_none_or(|l| ticks >= l.duration())
-            {
-                return Err(error(
-                    source,
-                    section,
-                    at,
-                    "ChargeAction requires a positive ChargeTime shorter than the FireUp strip",
-                ));
-            }
-            charge_actions.push((id, ticks));
-        }
-    }
+    let firing_actions =
+        firing::bindings(fields, source, section, rules, symbols, index, &animation)?;
     let link_ports = if let Some((at, raw)) = fields.remove("LinkFLH") {
         let ports = raw
             .split('|')
@@ -472,6 +439,10 @@ pub(super) fn compile(
         }
     };
     let airborne_motion = layer_name.is_none() && primary_flag(fields, "AirborneMotion", false)?;
+    let pause_opacity = fields
+        .contains_key("PauseOpacity")
+        .then(|| effects::bounded(fields, source, section, "PauseOpacity", 1., 0.0..=1.0))
+        .transpose()?;
     if airborne_motion && animation.moving.is_none() {
         return Err(error(
             source,
@@ -480,7 +451,8 @@ pub(super) fn compile(
             "AirborneMotion requires a Move clip",
         ));
     }
-    let fallback_flash = layer_name.is_none() && primary_flag(fields, "FallbackFlash", true)?;
+    let fallback_flash =
+        layer_name.is_none() && primary_flag(fields, "FallbackFlash", result.fallbacks.weapon)?;
     let (pickable, pick_through, hide_pending_blueprint) = if layer_name.is_none() {
         let hide_pending = match fields.remove("PendingBlueprint") {
             None => false,
@@ -633,6 +605,7 @@ pub(super) fn compile(
         infantry: animation.infantry,
         prone_tag,
         action_tags,
+        notice_actions,
         body_turn_per_tick,
         turret_spin_per_tick,
         charge_arcs,
@@ -646,6 +619,7 @@ pub(super) fn compile(
         debris,
         moving: animation.moving,
         airborne_motion,
+        pause_opacity,
         fire: animation.fire,
         inf_death: animation.inf_death,
         inf_death_warheads,
@@ -658,7 +632,7 @@ pub(super) fn compile(
         fire_ports,
         fire_flh,
         assist_fire,
-        charge_actions,
+        firing_actions,
         fire_beam,
         particle,
         smudge,
@@ -667,7 +641,7 @@ pub(super) fn compile(
         wake,
     };
     if let Some(layer_name) = layer_name {
-        if !visual.charge_actions.is_empty()
+        if !visual.firing_actions.is_empty()
             || !visual.assist_fire.is_empty()
             || visual.alpha.is_some()
             || !visual.fire_flh.is_empty()
@@ -677,7 +651,7 @@ pub(super) fn compile(
                 source,
                 section,
                 line,
-                "Layer inherits Alpha and cannot define FireFLH or FireBeam",
+                "Layer inherits Alpha and cannot define weapon actions, FireFLH or FireBeam",
             ));
         }
         if visual.inf_death.is_some() || visual.particle.is_some() || visual.smudge.is_some() {

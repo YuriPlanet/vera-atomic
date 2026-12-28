@@ -6,12 +6,8 @@
 use super::*;
 use crate::ui_canvas::NodeId;
 
-fn pan_on_press(right_orders: bool, right: bool, explicit: bool, actionable: bool) -> bool {
-    if right {
-        !right_orders
-    } else {
-        !explicit && (right_orders || !actionable)
-    }
+fn pan_on_press(right: bool, explicit: bool, actionable: bool) -> bool {
+    right || (!explicit && !actionable)
 }
 
 fn pick_camera(mut camera: Camera, cursor: [f32; 2], point: [f32; 2]) -> Camera {
@@ -29,14 +25,13 @@ impl crate::window::App {
     }
 
     pub(crate) fn radar_pan_on_press(&self, right: bool) -> bool {
-        let explicit = self.tool_armed() || self.control || self.alt;
+        let explicit = self.tool_armed() || self.pointer_chord().is_some();
         let actionable = !right
-            && !self.right_click_orders
             && !explicit
             && self
                 .movement_summary()
                 .is_some_and(|s| s.movable || s.factories_only || s.armed);
-        pan_on_press(self.right_click_orders, right, explicit, actionable)
+        pan_on_press(right, explicit, actionable)
     }
 
     pub(crate) fn release_radar(&mut self, id: NodeId, right: bool) {
@@ -44,10 +39,9 @@ impl crate::window::App {
             return;
         };
         if right {
-            if self.right_click_orders {
-                self.release_right(&camera, false);
-            }
-        } else if let Some(target) = self.canvas_cast.refresh_prompt(&self.session.host) {
+            return;
+        }
+        if let Some(target) = self.canvas_cast.refresh_prompt(&self.session.host) {
             self.pick_active_target(&camera, target);
         } else if let Some(role) = self.tactical_mode {
             self.issue_tactical(&camera, self.pick_entity(&camera), role);
@@ -58,7 +52,7 @@ impl crate::window::App {
         } else if !self.canvas_cast.active()
             && !self.sidebar.as_ref().is_some_and(|s| s.preview.is_some())
         {
-            self.issue_context_click(&camera, false);
+            self.issue_context_click(&camera);
         }
     }
 }
@@ -68,13 +62,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classic_radar_orders_left_and_centers_right_modern_reverses() {
-        for modern in [false, true] {
-            assert!(!pan_on_press(modern, modern, false, true));
-            assert!(pan_on_press(modern, !modern, false, true));
-            assert!(!pan_on_press(modern, false, true, true));
-            assert!(pan_on_press(modern, false, false, false));
-        }
+    fn classic_radar_orders_left_and_centers_right() {
+        assert!(!pan_on_press(false, false, true));
+        assert!(pan_on_press(true, false, true));
+        assert!(!pan_on_press(false, true, false));
+        assert!(pan_on_press(false, false, false));
     }
 
     #[test]

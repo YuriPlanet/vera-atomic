@@ -77,7 +77,7 @@
 
 - 对照 `src/sim/movement/hover.rs`、`src/sim/movement/hover_process.rs`、`src/sim/powered_unit.rs` 与原版 Hover 参数。本阶段的 `YRHover` 复用格网运动，0.02 与 0.03 分钟按 15 TPS 换算为 18 和 27 帧，视觉浮高 120 leptons、振幅 2、周期 36 帧。画面高度不改变航路、受击层或占格。后续已按[当前支承面校准悬浮](../reference/skirmish-parameters.md#m10-3-ab)，两轮数据分开比较。
 - `Cond_OnLand` 使用当前表面。实测水上控制失效、陆地停机、桥面与桥下隔离，以及 LCRF、SAPC、YHVR 不继承控制依赖。三路测试让 12 艘 YHVR 分别携带乘员跨岸、返航和卸载。供电恢复与易主另由控制中心测试覆盖。
-- `low_power_and_manual_switch_revoke_only_their_own_factor` 验证手动关机只撤销本来源，该阶段使用固定中档 0.65，[现行预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/power.ini)已改用供需比、停电与同组厂数。延时信号和状态到期共享索引实现，各自保留载荷与提交顺序。两个固定来源的限时属性通过来源键和撤销信号分开，到期或失效独立清理。相同状态 ID 依然刷新同一实例，未增加任意多来源状态栈。重搜区域撤销不能保证撤销已移出范围的对象。
+- `low_power_and_manual_switch_revoke_only_their_own_factor` 验证手动关机只撤销本来源，该阶段使用固定中档 0.65，[现行预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/power.ini)已改用供需比、停电与同组厂数。延时信号和状态到期共享索引实现，各自保留载荷与提交顺序。两个固定来源的限时属性通过来源键和撤销信号分开，到期或失效独立清理。相同状态 ID 依然刷新同一实例，未增加任意多来源状态栈。重搜区域撤销不能保证撤销已移出范围的对象。
 - 在 12 个双槽来源与防空单位的并发用例中，峰值至少 24 枚，每个平台两轮共离架四枚，未触发武器预算诊断。这个回归不代表 20,000 实体仿真吞吐。
 
 <a id="checks"></a>

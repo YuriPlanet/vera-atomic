@@ -48,6 +48,22 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
     );
 }
 
+const FLAK_AIR: [&str; 6] = [
+    "Combat_FlakAirShell",
+    "Combat_FlakAirShellElite",
+    "HYD_Secondary_Projectile",
+    "FlakWeaponE_Projectile",
+    "FlakGuyAAGun_Projectile",
+    "NAFLAK_Primary_Projectile",
+];
+const MACHINE_GUN: [&str; 2] = ["BlackHawkCannon_Projectile", "BlackHawkCannonE_Projectile"];
+const FLAK_GROUND: [&str; 4] = [
+    "Combat_FlakGroundShell",
+    "FlakGuyGun_Projectile",
+    "CRFlakGuyGun_Projectile",
+    "HYD_Primary_Projectile",
+];
+
 #[test]
 fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     use crate::visuals::config::beam::Binding;
@@ -75,42 +91,52 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
         );
         assert_eq!(
             cfg.definition(i).is_some(),
-            ![
-                "SupplySeed",
-                "SporeSeed",
-                "ASWBombLoss",
-                "HornetBombLoss",
-                "MaverickLoss",
-                "Maverick2Loss",
-                "ParaDropLoss",
-                "AirshipLoss",
-                "PlaneLoss",
-                "RotorLoss",
-                "DiscLoss",
-                "NeutralMarker",
-                "SectionAnchor",
-                "StormOrigin",
-                "NukeBurst",
-                "NuclearFlash",
-                "SurveySnapshot",
-                "NukeTargetSiren"
-            ]
-            .map(id)
-            .contains(&i),
+            !FLAK_AIR
+                .into_iter()
+                .chain(MACHINE_GUN)
+                .chain([
+                    "Crate_SupplySeed",
+                    "Gas_SporeSeed",
+                    "ASWBomb_Wreck",
+                    "HornetBomb_Wreck",
+                    "Maverick_Wreck",
+                    "Maverick2_Wreck",
+                    "ParaDrop_Wreck",
+                    "Airship_Wreck",
+                    "Plane_Wreck",
+                    "Rotor_Wreck",
+                    "Disc_Wreck",
+                    "Terrain_NeutralMarker",
+                    "Terrain_SectionAnchor",
+                    "Superweapon_StormOrigin",
+                    "Superweapon_NukeBurst",
+                    "Superweapon_NuclearFlash",
+                    "Support_SurveySnapshot",
+                    "Superweapon_NukeTargetSiren",
+                ])
+                .any(|name| id(name) == i),
             "template {i}"
         );
+    }
+    for name in FLAK_GROUND {
+        let def = cfg.definition(id(name)).unwrap();
+        assert_eq!(def.image, "120mm.shp", "{name}");
+        assert_eq!(def.anchor, [12, 12], "{name}");
+        assert_eq!(def.alpha.unwrap_or(1.0), 1.0, "{name}");
+        assert!(!def.pickable && def.pick_through && !def.shadow, "{name}");
+        assert!(def.shadow_image.is_none(), "{name}");
     }
     // A team link is live across ranks. Its ability selects the muzzle,
     // not a rank predicate. Two bindings would draw both rays every frame.
     let source = id("BORIS");
-    let primary = c.symbols.ability("BORISPrimary").unwrap().0;
-    let elite = c.symbols.ability("BORISPrimaryElite").unwrap().0;
+    let primary = c.symbols.ability("AKM").unwrap().0;
+    let elite = c.symbols.ability("AKME").unwrap().0;
     let mounts = &cfg.definition(source).unwrap().fire_flh;
     assert_eq!(mounts[&primary], mounts[&elite]);
     let team = c
         .symbols
         .iter()
-        .find(|s| s.kind == engine_schema::RuleKind::DataLink && s.name == "FlightGroupLink")
+        .find(|s| s.kind == engine_schema::RuleKind::DataLink && s.name == "Link_FlightGroupLink")
         .unwrap();
     let mut links = cfg.beam_bindings[source as usize]
         .keys()
@@ -120,7 +146,7 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     assert_eq!(links.next(), Some(primary));
     assert_eq!(links.next(), None, "duplicate designation for one team");
 
-    for name in ["ATESLA", "TESLA", "MapGAWALL", "MapNAWALL"] {
+    for name in ["ATESLA", "TESLA", "GAWALL_OnMap", "NAWALL_OnMap"] {
         assert!(
             cfg.tactical.as_ref().unwrap().names.contains_key(&id(name)),
             "{name}"
@@ -129,13 +155,29 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     #[cfg(feature = "window")]
     {
         use crate::visuals::AnimationTrigger as Trigger;
+        // FlakTProj is visible. FlakProj and QuadShell have no body.
+        // All three still play the warhead effect at the recorded impact.
+        for (names, image) in [
+            (&FLAK_GROUND[..], "htrkpuff.shp"),
+            (&FLAK_AIR[..], "smkpuff.shp"),
+            (&MACHINE_GUN[..], "piffpiff.shp"),
+        ] {
+            for &name in names {
+                let key = (Trigger::ProjectileArrived, id(name));
+                let indices = &cfg.animations.by_key[&key];
+                assert_eq!(indices.len(), 1, "{name}");
+                let clips = &cfg.animations.bindings[indices[0]].clips;
+                assert_eq!(clips.len(), 1, "{name}");
+                assert_eq!(cfg.animations.clips[clips[0]].visual.image, image, "{name}");
+            }
+        }
         for name in [
             "ORCA",
             "BEAG",
             "GAWALL",
             "NAWALL",
-            "MapGAWALL",
-            "MapNAWALL",
+            "GAWALL_OnMap",
+            "NAWALL_OnMap",
             "GAPOWR",
             "NAPOWR",
             "CAOILD",
@@ -155,36 +197,36 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
             );
         }
         for name in [
-            "MaverickRound",
-            "Maverick2Round",
-            "MigRound",
-            "ASWBombLoss",
-            "HornetBombLoss",
-            "MaverickLoss",
-            "Maverick2Loss",
-            "ParaDropLoss",
-            "AirshipLoss",
-            "PlaneLoss",
-            "RotorLoss",
-            "DiscLoss",
+            "Maverick_Projectile",
+            "Maverick2_Projectile",
+            "Mig_Projectile",
+            "ASWBomb_Wreck",
+            "HornetBomb_Wreck",
+            "Maverick_Wreck",
+            "Maverick2_Wreck",
+            "ParaDrop_Wreck",
+            "Airship_Wreck",
+            "Plane_Wreck",
+            "Rotor_Wreck",
+            "Disc_Wreck",
         ] {
             let key = (Trigger::ProjectileArrived, id(name));
             assert_eq!(cfg.animations.by_key[&key].len(), 1);
         }
         for name in [
-            "GIPrimary",
-            "GIDeployedPrimary",
-            "PillboxPrimary",
-            "SentryPrimary",
-            "E2Primary",
-            "HARVPrimary",
-            "TeslaDefenseFire",
+            "E1_Primary",
+            "Para",
+            "Vulcan2",
+            "Vulcan",
+            "M1Carbine",
+            "HARV_Primary",
+            "Ability_TeslaDefenseFire",
         ] {
             let key = (Trigger::WeaponFired, c.symbols.ability(name).unwrap().0);
             assert_eq!(
                 cfg.animations.by_key[&key]
                     .iter()
-                    .filter(|&&i| cfg.animations.bindings[i].at_aim)
+                    .filter(|&&i| cfg.animations.bindings[i].at_aim())
                     .count(),
                 1,
                 "{name}"

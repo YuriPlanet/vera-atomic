@@ -138,3 +138,33 @@ fn moves_batch_steps_once_and_recording_replays_each_frame() {
         Err(ReplayError::Diverged { frame: 1, .. })
     ));
 }
+
+#[test]
+fn split_movement_feedback_retains_both_outcomes_independently_of_order() {
+    for reject_first in [true, false] {
+        let (mut host, [a, b]) = session();
+        let mut commands = [
+            Command::Move {
+                house: HouseId(0),
+                entities: vec![a],
+                target: CellCoord { x: 4, y: 1 },
+                append: false,
+            },
+            Command::Move {
+                house: HouseId(0),
+                entities: vec![b],
+                target: CellCoord { x: -4, y: 3 },
+                append: false,
+            },
+        ];
+        if reject_first {
+            commands.reverse();
+        }
+        let receipts = host.step_with_ability_receipts(&commands).unwrap();
+        let outcomes = submission_feedback(&commands, &receipts)
+            .map(|(_, reason)| reason.is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(outcomes, [reject_first, !reject_first]);
+        assert_eq!(host.sim().movement_work().orders_accepted, 1);
+    }
+}

@@ -27,10 +27,10 @@ fn short_game_counts_real_bases_but_not_pending_blueprints_and_uses_final_owners
         for (long, no_bases) in [(false, false), (true, false), (false, true)] {
             let (mut sim, s) = match_roster(input.clone(), 0, 10000, &[], 2);
             sim.step(&[
-                setting(&s, "ShortGame", -i64::from(long)),
-                setting(&s, "WithBases", -i64::from(no_bases)),
+                setting(&s, "Match_ShortGame", -i64::from(long)),
+                setting(&s, "Crate_WithBases", -i64::from(no_bases)),
                 spawn(&s, PLAYER, "GACNST", 10, 10),
-                spawn(&s, PLAYER, "GTNK", 4, 4),
+                spawn(&s, PLAYER, "MTNK", 4, 4),
                 spawn(&s, PLAYER, "GAPOWR", 3, 3),
                 spawn(&s, OTHER, "SMCV", 40, 24),
             ])
@@ -41,19 +41,19 @@ fn short_game_counts_real_bases_but_not_pending_blueprints_and_uses_final_owners
             );
             // Repacking and re-deploying replace the provider at one frame barrier.
             let plan = unit(&sim, &s, "GAPOWR");
-            let tank = unit(&sim, &s, "GTNK");
+            let tank = unit(&sim, &s, "MTNK");
             let yard = unit(&sim, &s, "GACNST");
-            request(&mut sim, &s, yard, "RepackAllied");
+            request(&mut sim, &s, yard, "GACNST_Repack");
             let base = unit(&sim, &s, "AMCV");
             assert_eq!(sim.house_outcome(PLAYER), Some(Active));
-            request(&mut sim, &s, base, "Deploy");
+            request(&mut sim, &s, base, "AMCV_Deploy");
             let yard = unit(&sim, &s, "GACNST");
             assert_eq!(sim.house_outcome(PLAYER), Some(Active));
             enter(&mut sim, &s, OTHER, yard, (9, 10));
             assert_eq!(sim.owner(yard), Some(OTHER));
             if long || no_bases {
                 assert_eq!(sim.house_outcome(PLAYER), Some(Active));
-                sim.step(&[remove(&sim, &s, PLAYER, "GTNK")]).unwrap();
+                sim.step(&[remove(&sim, &s, PLAYER, "MTNK")]).unwrap();
             }
             assert_eq!(sim.house_outcome(PLAYER), Some(Defeated));
             assert!(!sim.is_alive(tank));
@@ -77,12 +77,12 @@ fn a_defeated_side_returns_held_map_sites_and_rearms_them_for_later_occupations(
         spawn(&s, PLAYER, "GACNST", 3, 3),
         spawn(&s, OTHER, "NACNST", 3, 27),
         spawn(&s, THIRD, "YACNST", 42, 27),
-        spawn(&s, neutral, "NeutralMarker", 1, 1),
+        spawn(&s, neutral, "Terrain_NeutralMarker", 1, 1),
         spawn(&s, neutral, "CAOILD", 12, 10),
         spawn(&s, neutral, "CAAIRP", 20, 10),
         spawn(&s, neutral, "CAPOWR", 26, 10),
         spawn(&s, neutral, "CASLAB", 32, 10),
-        spawn(&s, neutral, "MapNAPSIS", 42, 10),
+        spawn(&s, neutral, "NAPSIS_OnMap", 42, 10),
     ]);
     let target = |name: &str| {
         m.sims[0]
@@ -91,16 +91,16 @@ fn a_defeated_side_returns_held_map_sites_and_rearms_them_for_later_occupations(
             .unwrap()
     };
     let [oil, airport, power, lab, radar] =
-        ["CAOILD", "CAAIRP", "CAPOWR", "CASLAB", "MapNAPSIS"].map(target);
+        ["CAOILD", "CAAIRP", "CAPOWR", "CASLAB", "NAPSIS_OnMap"].map(target);
     let rewards = [
-        "LabTNKD",
-        "LabTTNK",
-        "LabGTGCAN",
-        "LabTERROR",
-        "LabYURI",
-        "LabDTRUCK",
-        "LabSNIPE",
-        "LabDESO",
+        "Support_LabTNKD",
+        "Support_LabTTNK",
+        "Support_LabGTGCAN",
+        "Support_LabTERROR",
+        "Support_LabYURI",
+        "Support_LabDTRUCK",
+        "Support_LabSNIPE",
+        "Support_LabDESO",
     ];
     let reward = rewards
         .iter()
@@ -108,11 +108,11 @@ fn a_defeated_side_returns_held_map_sites_and_rearms_them_for_later_occupations(
         .find(|&tag| m.sims[0].has_tag(ScopeTarget::Entity(lab), tag))
         .unwrap();
     let power_gain = |sim: &Sim, h| {
-        sim.counter(ScopeTarget::House(h), s.counter("PowerSupply").unwrap())
+        sim.counter(ScopeTarget::House(h), s.counter("Power_Supply").unwrap())
             .unwrap()
     };
     let grants =
-        |sim: &Sim, h| sim.has_tag(ScopeTarget::House(h), s.tag("ParaDropAccess").unwrap());
+        |sim: &Sim, h| sim.has_tag(ScopeTarget::House(h), s.tag("ParaDrop_Access").unwrap());
     for (house, yard) in [(PLAYER, "GACNST"), (OTHER, "NACNST")] {
         let sites = [
             (oil, 12),
@@ -175,7 +175,7 @@ fn simultaneous_losses_have_no_winner_and_a_joint_win_is_terminal() {
                 spawn(&s, PLAYER, "AMCV", 10, 10),
                 spawn(&s, OTHER, "SMCV", 20, 20),
                 spawn(&s, THIRD, "PCV", 30, 30),
-                spawn(&s, HouseId(3), "NeutralMarker", 1, 1),
+                spawn(&s, HouseId(3), "Terrain_NeutralMarker", 1, 1),
             ])
             .unwrap();
             stream.push(sim.state_hash());
@@ -225,7 +225,7 @@ fn linked_yards_require_approval_and_lost_alliances_revoke_the_preview_and_commi
     for input in inputs() {
         let (mut sim, s) = match_roster(input, 0, 10000, &[], 3);
         sim.step(&[
-            setting(&s, "AlliedPlacement", -1),
+            setting(&s, "Match_AlliedPlacement", -1),
             spawn(&s, OTHER, "NACNST", 10, 10),
             spawn(&s, PLAYER, "GAPOWR", 2, 2),
             spawn(&s, PLAYER, "AMCV", 34, 18),
@@ -239,9 +239,10 @@ fn linked_yards_require_approval_and_lost_alliances_revoke_the_preview_and_commi
         sim.step(&[ally(OTHER, 0)]).unwrap();
         assert_eq!(sim.houses_are_allied(PLAYER, OTHER), Some(true));
         assert!(!valid(&sim));
-        sim.step(&[setting(&s, "AlliedPlacement", 1)]).unwrap();
+        sim.step(&[setting(&s, "Match_AlliedPlacement", 1)])
+            .unwrap();
         assert!(valid(&sim));
-        request(&mut sim, &s, plan, "PlaceBuilding");
+        request(&mut sim, &s, plan, "Ability_PlaceBuilding");
         let cast = sim.cast_sessions(plan)[0].id;
         sim.step(&[
             ally(OTHER, 1),
@@ -305,15 +306,15 @@ fn a_placed_plant_keeps_the_house_active_until_its_last_real_site_disappears() {
         let mut orders = vec![remove(&sim, &s, PLAYER, "GACNST")];
         for y in 30..42 {
             for x in 1..26 {
-                orders.push(spawn(&s, PLAYER, "GTNK", x, y));
+                orders.push(spawn(&s, PLAYER, "MTNK", x, y));
             }
         }
         sim.step(&orders).unwrap();
-        assert_eq!(find(&sim, &s, "GTNK").len(), 300);
+        assert_eq!(find(&sim, &s, "MTNK").len(), 300);
         assert_eq!(sim.house_outcome(PLAYER), Some(Active));
         sim.step(&[Command::Despawn { entity: plant }]).unwrap();
         assert_eq!(sim.house_outcome(PLAYER), Some(Defeated));
-        assert!(find(&sim, &s, "GTNK").is_empty());
+        assert!(find(&sim, &s, "MTNK").is_empty());
         assert!(
             sim.entities()
                 .any(|id| sim.owner(id) == Some(OTHER) && sim.template(id) == s.template("HTNK"))

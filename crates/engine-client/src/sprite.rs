@@ -53,6 +53,8 @@ pub struct SpriteFrame {
     /// Standalone art may follow an entity position without sharing its depth plane.
     pub(crate) independent_depth: bool,
     pub(crate) depth_only: bool,
+    // Retained after CPU picking, clipping and upload of an already resident VXL.
+    pub(crate) voxel: bool,
     writes_depth: bool,
     /// Keep semantic palette colours independent of world and owner tint.
     pub(crate) unlit: bool,
@@ -92,6 +94,7 @@ impl SpriteFrame {
             vertical_depth: false,
             independent_depth: false,
             depth_only: false,
+            voxel: false,
             writes_depth: true,
             unlit: false,
             width,

@@ -123,6 +123,13 @@ pub(crate) struct SearchProfile<'a> {
     pub nav_clearance: u8,
 }
 
+impl SearchProfile<'_> {
+    /// Air permission does not affect connectivity between terrain cells.
+    fn contact_surfaces(&self) -> u8 {
+        self.surfaces & engine_schema::SurfaceMask::CONTACT.0
+    }
+}
+
 /// Surface-zero clearance check; the default needs no map lookup.
 pub(crate) fn clearance_ok(map: &StaticMap, cell: CellCoord, required: u8) -> bool {
     required <= 1

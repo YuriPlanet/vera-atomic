@@ -14,6 +14,14 @@ const MAX_TMP_PIXELS: usize = 4 * 1024 * 1024;
 const MAX_TERRAIN_PIXELS: usize = 4096 * 4096;
 type TerrainWithRadar = (TerrainArt, Vec<[[u8; 3]; 2]>);
 
+/// Sample each art tile once, while the map sampler is still available.
+pub(crate) fn tile_ramp(kind: u8) -> engine_render_proto::terrain_art::TileRamp {
+    let one = 1_i64 << 32;
+    let half_levels = [(0, 0), (one, 0), (one, one), (0, one)]
+        .map(|(x, y)| engine_map::sample_ramp(0, kind, x, y, 2).map_or(0, |s| s.height as u8));
+    engine_render_proto::terrain_art::TileRamp { kind, half_levels }
+}
+
 fn surface_kind(code: u8) -> Option<SurfaceKind> {
     match code {
         9 => Some(SurfaceKind::Water),
@@ -257,7 +265,7 @@ fn material(
     Ok((
         TileImage {
             indices: surface_indices(image.terrain_type, &image.pixels, palette_row),
-            ramp: cell.ramp,
+            ramp: cell.ramp.map(tile_ramp),
             width: image.pixel_width,
             height: image.pixel_height,
             offset_x: image.offset_x,

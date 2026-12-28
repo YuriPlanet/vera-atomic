@@ -34,7 +34,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 ./scripts/play.ps1
 ```
 
-- 关闭窗口。在 `scene.ini` 的 `[House:0]` 下，将 `Counter.Money=10000` 改成 `Counter.Money=15000`。这是该玩家的初值，允许范围由阵营计数器定义。
+- 关闭窗口。在 `scene.ini` 的 `[House:0]` 下，将 `Counter.Economy_Credits=10000` 改成 `Counter.Economy_Credits=15000`。这是该玩家的初值，允许范围由阵营计数器定义。
 - 重新运行 `./scripts/play.ps1`，确认资金为 15,000，其他玩家仍从 10,000 起步。练习结束后恢复原值。CnCNet 开局仍使用房间配置。
 - 要让某个单位拥有独立的计数器，请参阅[计数器](02-entities-and-world.md#计数器)。
 
@@ -75,7 +75,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/rules.ini -->
 ```ini
 [#include]
-core=yr-core/library.ini  ; 预设库
+core=yr-core/rules.ini  ; 预设库
 host=rules/rules.ini      ; 使用这些预设的规则
 ```
 
@@ -122,7 +122,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 | 规则和 AI | `--rules PATH`、`--presets PATH`（可重复）、`--ai PATH` |
 | 美术和声音 | `--visuals PATH`、`--audio PATH`、`--mute` |
 | 侧栏和文本 | `--sidebar PATH`、`--ui-layout PATH`、`--strings PATH`、`--csf PATH` |
-| 操作 | `--hotkeys PATH`、`--right-click-orders` |
+| 操作 | `--hotkeys PATH` |
 | 录制 | `--record PATH`、`--frames N` |
 | 速度 | `--tps` 可选 10、12、15、20、30、60。`--subframe-interpolation` 在两帧之间插值，默认关闭，不改变重绘频率。 |
 
@@ -139,7 +139,7 @@ host=rules/rules.ini      ; 使用这些预设的规则
 
 ```powershell
 $pack = 'crates/engine-client/scenarios/skirmish-pack'
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export preset "$pack/yr-core/library.ini" target/yr-core.vrules
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export preset "$pack/yr-core/rules.ini" target/yr-core.vrules
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- export skirmish $pack target/skirmish.vrules
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record --scenario skirmish-pack --rules target/skirmish.vrules target/example.vareplay 40
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify --scenario skirmish-pack --rules target/skirmish.vrules target/example.vareplay

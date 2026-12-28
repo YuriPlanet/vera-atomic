@@ -101,6 +101,7 @@ impl CanvasLayout {
             ScaleMode::Fit => fit,
             ScaleMode::Fixed => f32::from(config.fixed_scale_percent) / 100.0,
         };
+        let scale = scale * (f32::from(config.display.ui) / 100.0);
         if !scale.is_finite() || scale <= 0.0 {
             return None;
         }

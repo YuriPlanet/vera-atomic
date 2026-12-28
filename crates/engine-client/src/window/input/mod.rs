@@ -14,6 +14,23 @@ mod tests;
 type TargetSubmission = (WaitingTarget, AbilityTarget);
 type ResolvedInput = (Vec<Command>, Option<TargetSubmission>);
 
+/// One voice/notice per outcome of a pointer gesture. Multiple surfaces can
+/// succeed and fail independently, while target casts are always singletons.
+pub(super) fn submission_feedback<'a>(
+    commands: &'a [Command],
+    receipts: &'a engine_sim::AbilityReceipts,
+) -> impl Iterator<Item = (&'a Command, Option<engine_sim::CommandRejection>)> {
+    let mut seen = [false; 2];
+    commands
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, command)| {
+            let rejection = receipts.rejection(index);
+            let duplicate = std::mem::replace(&mut seen[usize::from(rejection.is_some())], true);
+            (!duplicate).then_some((command, rejection))
+        })
+}
+
 pub(super) enum PendingInput {
     Map(Order),
     Moves(Vec<Command>),

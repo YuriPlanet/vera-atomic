@@ -30,15 +30,15 @@ fn open() -> (Match, Symbols, EntityId) {
     };
     game.step(&[
         spawn(&s, PLAYER, "GACNST", 12, 12),
-        spawn(&s, NEUTRAL, "NeutralMarker", 3, 3),
+        spawn(&s, NEUTRAL, "Terrain_NeutralMarker", 3, 3),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("Money").unwrap(),
+            counter: s.counter("Economy_Credits").unwrap(),
             delta: 20_000,
         },
         Command::AddCounter {
             target: ScopeTarget::Global,
-            counter: s.counter("RoomTechLevel").unwrap(),
+            counter: s.counter("Technology_RoomTechLevel").unwrap(),
             delta: -9,
         },
     ]);
@@ -47,7 +47,10 @@ fn open() -> (Match, Symbols, EntityId) {
     game.until(game.frame + 3);
     for sim in &game.sims {
         assert_eq!(
-            sim.counter(ScopeTarget::Global, s.counter("RoomTechLevel").unwrap()),
+            sim.counter(
+                ScopeTarget::Global,
+                s.counter("Technology_RoomTechLevel").unwrap()
+            ),
             Some(1)
         );
     }
@@ -74,14 +77,14 @@ fn occupy(game: &mut Match, s: &Symbols, landmark: &str, x: i32) -> EntityId {
     game.step(&[spawn(s, NEUTRAL, landmark, x, 44)]);
     game.until(game.frame + 3);
     let original: BTreeSet<_> = game.sims[0].entities().collect();
-    game.step(&[spawn(s, PLAYER, "GI", x - 1, 45)]);
+    game.step(&[spawn(s, PLAYER, "E1", x - 1, 45)]);
     let host = lookup(game, s, landmark);
     let soldier = game.sims[0]
         .entities()
-        .find(|&id| game.sims[0].template(id) == s.template("GI") && !original.contains(&id))
+        .find(|&id| game.sims[0].template(id) == s.template("E1") && !original.contains(&id))
         .unwrap();
     game.until(game.frame + 3);
-    game.step(&[request(s, soldier, "EmbarkCarrier")]);
+    game.step(&[request(s, soldier, "Ability_EmbarkCarrier")]);
     game.step(&[Command::SelectAbilityTarget {
         house: PLAYER,
         caster: soldier.into(),
@@ -113,7 +116,7 @@ fn occupy(game: &mut Match, s: &Symbols, landmark: &str, x: i32) -> EntityId {
 #[test]
 fn occupied_landmarks_grant_access_until_the_last_provider_leaves() {
     let (mut game, s, allied) = open();
-    let action = "TrainGHOST";
+    let action = "GHOST_Train";
     let balance = cash(&game.sims[0], &s);
     check(&game, &s, allied, action, false);
     game.step(&[request(&s, allied, action)]);
@@ -125,12 +128,12 @@ fn occupied_landmarks_grant_access_until_the_last_provider_leaves() {
     game.until(game.frame + 35);
     let paid = balance - cash(&game.sims[0], &s);
     assert!((1..1000).contains(&paid));
-    game.step(&[request(&s, c, "ExitCarrier")]);
+    game.step(&[request(&s, c, "Ability_ExitCarrier")]);
     game.until(game.frame + 10);
     assert_eq!(game.sims[0].owner(c), Some(NEUTRAL));
     check(&game, &s, allied, action, true);
     assert!(balance - cash(&game.sims[0], &s) >= paid);
-    game.step(&[request(&s, d, "ExitCarrier")]);
+    game.step(&[request(&s, d, "Ability_ExitCarrier")]);
     game.until(game.frame + 10);
     check(&game, &s, allied, action, false);
     for sim in &game.sims {
@@ -146,29 +149,29 @@ fn occupied_landmarks_grant_access_until_the_last_provider_leaves() {
 fn alternative_sites_bypass_research_but_still_need_a_real_factory() {
     let (mut game, s, allied) = open();
     let soviet = place_blueprint(&mut game, &s, "NAHAND");
-    for action in ["TrainGHOST", "TrainYURI", "TrainCLEG"] {
+    for action in ["GHOST_Train", "YURI_Train", "CLEG_Train"] {
         check(&game, &s, allied, action, false);
     }
     occupy(&mut game, &s, "CAWA2A", 36);
-    check(&game, &s, allied, "TrainGHOST", true);
-    check(&game, &s, soviet, "TrainGHOST", false);
-    produce(&mut game, &s, allied, "TrainGHOST", "GHOST", 1000);
+    check(&game, &s, allied, "GHOST_Train", true);
+    check(&game, &s, soviet, "GHOST_Train", false);
+    produce(&mut game, &s, allied, "GHOST_Train", "GHOST", 1000);
     let a = lookup(&game, &s, "CAWA2A");
-    game.step(&[request(&s, a, "ExitCarrier")]);
+    game.step(&[request(&s, a, "Ability_ExitCarrier")]);
     game.until(game.frame + 10);
-    check(&game, &s, allied, "TrainGHOST", false);
+    check(&game, &s, allied, "GHOST_Train", false);
     occupy(&mut game, &s, "CAWA2B", 48);
-    check(&game, &s, allied, "TrainGHOST", true);
+    check(&game, &s, allied, "GHOST_Train", true);
     occupy(&mut game, &s, "CARUS03", 60);
-    check(&game, &s, soviet, "TrainYURI", true);
-    produce(&mut game, &s, soviet, "TrainYURI", "YURI", 800);
+    check(&game, &s, soviet, "YURI_Train", true);
+    produce(&mut game, &s, soviet, "YURI_Train", "YURI", 800);
     // The museum is an ownership condition. The stock definition does not allow entry.
     game.step(&[spawn(&s, NEUTRAL, "CAWASH16", 10, 55)]);
-    check(&game, &s, allied, "TrainCLEG", false);
+    check(&game, &s, allied, "CLEG_Train", false);
     game.step(&[spawn(&s, PLAYER, "CAWASH16", 18, 55)]);
-    check(&game, &s, allied, "TrainCLEG", true);
-    check(&game, &s, soviet, "TrainCLEG", false);
-    produce(&mut game, &s, allied, "TrainCLEG", "CLEG", 1500);
+    check(&game, &s, allied, "CLEG_Train", true);
+    check(&game, &s, soviet, "CLEG_Train", false);
+    produce(&mut game, &s, allied, "CLEG_Train", "CLEG", 1500);
 }
 
 #[test]
@@ -187,7 +190,7 @@ fn all_official_shelters_can_be_entered_and_vacated_with_their_other_events() {
         sims: paths.map(wide_match),
         frame: 0,
     };
-    game.step(&[spawn(&s, NEUTRAL, "NeutralMarker", 1, 94)]);
+    game.step(&[spawn(&s, NEUTRAL, "Terrain_NeutralMarker", 1, 94)]);
     let mut sites = Vec::new();
     let mut soldiers = Vec::new();
     // Keep every group on the same open map, with independent approach/egress cells.
@@ -195,12 +198,12 @@ fn all_official_shelters_can_be_entered_and_vacated_with_their_other_events() {
         let x = 2 + 7 * (i % 13) as i32;
         let y = 2 + 7 * (i / 13) as i32;
         sites.push(spawn(&s, NEUTRAL, name, x, y));
-        soldiers.push(spawn(&s, PLAYER, "GI", x - 1, y));
+        soldiers.push(spawn(&s, PLAYER, "E1", x - 1, y));
     }
     game.step(&sites);
     game.until(game.frame + 3);
     let hosts: Vec<_> = names.iter().map(|name| lookup(&game, &s, name)).collect();
-    let vacant = s.tag("VacantShelter").unwrap();
+    let vacant = s.tag("Garrison_VacantShelter").unwrap();
     for (name, &host) in names.iter().zip(&hosts) {
         assert!(
             game.sims[0].has_tag(ScopeTarget::Entity(host), vacant),
@@ -210,13 +213,13 @@ fn all_official_shelters_can_be_entered_and_vacated_with_their_other_events() {
     game.step(&soldiers);
     let bodies: Vec<_> = game.sims[0]
         .entities()
-        .filter(|&e| game.sims[0].template(e) == s.template("GI"))
+        .filter(|&e| game.sims[0].template(e) == s.template("E1"))
         .collect();
     assert_eq!(bodies.len(), hosts.len());
     game.until(game.frame + 4);
     let requests: Vec<_> = bodies
         .iter()
-        .map(|&id| request(&s, id, "EmbarkCarrier"))
+        .map(|&id| request(&s, id, "Ability_EmbarkCarrier"))
         .collect();
     game.step(&requests);
     let targets: Vec<_> = bodies
@@ -241,7 +244,7 @@ fn all_official_shelters_can_be_entered_and_vacated_with_their_other_events() {
     }
     let exits: Vec<_> = hosts
         .iter()
-        .map(|&id| request(&s, id, "ExitCarrier"))
+        .map(|&id| request(&s, id, "Ability_ExitCarrier"))
         .collect();
     game.step(&exits);
     game.until(game.frame + 12);

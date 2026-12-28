@@ -43,22 +43,6 @@ pub fn alpha(now: std::time::Instant, next_tick: std::time::Instant, period: Dur
         .clamp(0.0, 1.0) as f32
 }
 
-/// Scroll only while the pointer is inside the drawable viewport.
-pub fn edge_direction(pointer: [f32; 2], size: [f32; 2]) -> [f32; 2] {
-    if pointer[0] < 0.0 || pointer[1] < 0.0 || pointer[0] >= size[0] || pointer[1] >= size[1] {
-        return [0.0, 0.0];
-    }
-    std::array::from_fn(|i| {
-        if pointer[i] < 12.0 {
-            -1.0
-        } else if pointer[i] >= size[i] - 12.0 {
-            1.0
-        } else {
-            0.0
-        }
-    })
-}
-
 /// Nonfinite display fractions snap to the current observation.
 pub fn display_alpha(alpha: f32) -> f32 {
     if alpha.is_finite() {
@@ -473,13 +457,6 @@ mod tests {
         assert_eq!(alpha(base + period, base + period, period), 1.0);
         assert!(tick_interval(25).is_none());
         assert_eq!(alpha(base, base, Duration::ZERO), 1.0);
-    }
-
-    #[test]
-    fn edge_scroll_ignores_outside_and_center() {
-        assert_eq!(edge_direction([0.0, 50.0], [100.0, 100.0]), [-1.0, 0.0]);
-        assert_eq!(edge_direction([50.0, 50.0], [100.0, 100.0]), [0.0, 0.0]);
-        assert_eq!(edge_direction([-1.0, 50.0], [100.0, 100.0]), [0.0, 0.0]);
     }
 
     #[test]

@@ -100,16 +100,13 @@ pub(super) fn problem(
             Some(l) if movement::is_ground_mode(l.mode) && l.nav_clearance == 0 => {
                 return Some(Field("Locomotor.NavClearance (requires at least 1)"));
             }
-            Some(l) if movement::is_ground_mode(l.mode) && !super::valid_ground_motion(l) => {
+            Some(l) if movement::is_ground_mode(l.mode) && !l.valid_ground_policy() => {
                 return Some(Field("Locomotor ground turning configuration"));
             }
             Some(l) if movement::is_ground_mode(l.mode) && !valid_speed(l.speed_per_tick) => {
                 return Some(Field("Locomotor.SpeedPerTick for ground movement"));
             }
-            Some(l)
-                if movement::is_ground_mode(l.mode)
-                    && !super::valid_ground_surfaces(l.surfaces) =>
-            {
+            Some(l) if movement::is_ground_mode(l.mode) && !l.surfaces.is_valid_motion() => {
                 return Some(Field("Locomotor.Surfaces for ground movement"));
             }
             Some(l)

@@ -57,12 +57,12 @@ struct Batch {
 
 pub(super) struct Sprites {
     layout: wgpu::BindGroupLayout,
-    mask: wgpu::RenderPipeline,
-    opaque: wgpu::RenderPipeline,
-    opaque_mobile: wgpu::RenderPipeline,
-    transparent: wgpu::RenderPipeline,
-    darken: wgpu::RenderPipeline,
-    overlay: wgpu::RenderPipeline,
+    mask: super::fxaa::Pipeline,
+    opaque: super::fxaa::Pipeline,
+    opaque_mobile: super::fxaa::Pipeline,
+    transparent: super::fxaa::Pipeline,
+    darken: super::fxaa::Pipeline,
+    overlay: super::fxaa::Pipeline,
     materials: Materials,
     #[cfg(feature = "app")]
     voxels: voxel::Cache,
@@ -208,34 +208,45 @@ impl Sprites {
             } else {
                 wgpu::BlendState::ALPHA_BLENDING
             };
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("sprite"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(if overlay { "vs_overlay" } else { "vs_instance" }),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(vertex_layout)],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(if darken { "fs_darken" } else { "fs_main" }),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: if replace { None } else { Some(blend) },
-                        write_mask: if color {
-                            wgpu::ColorWrites::ALL
-                        } else {
-                            wgpu::ColorWrites::empty()
-                        },
-                    })],
-                }),
-                primitive: Default::default(),
-                depth_stencil: Some(depth_state(write, compare)),
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
+            let buffers = [Some(vertex_layout)];
+            super::fxaa::Pipeline::new(!overlay, |masked| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("sprite"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(if overlay { "vs_overlay" } else { "vs_instance" }),
+                        compilation_options: Default::default(),
+                        buffers: &buffers,
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(match (darken, masked) {
+                            (true, true) => "fs_shadow_masked",
+                            (true, false) => "fs_darken",
+                            (false, true) => "fs_masked",
+                            (false, false) => "fs_main",
+                        }),
+                        compilation_options: Default::default(),
+                        targets: &super::fxaa::targets(
+                            wgpu::ColorTargetState {
+                                format,
+                                blend: if replace { None } else { Some(blend) },
+                                write_mask: if color {
+                                    wgpu::ColorWrites::ALL
+                                } else {
+                                    wgpu::ColorWrites::empty()
+                                },
+                            },
+                            masked,
+                        ),
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: Some(depth_state(write, compare)),
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
             })
         };
         let capacity = 256;
@@ -449,7 +460,18 @@ impl Sprites {
                 layer: if item.frame.terrain_darken() {
                     0
                 } else {
-                    u16::from_be_bytes([item.band as u8, if writes { 1 } else { 2 }])
+                    // A multi-piece vehicle submits its turret projection after
+                    // the hull. Movers share a painter key and never write scene
+                    // depth. Project onto depth-tested receivers first, so no
+                    // attachment can subsequently darken an assembled vehicle.
+                    let pass = if writes {
+                        1
+                    } else if item.frame.projected_shadow() {
+                        2
+                    } else {
+                        3
+                    };
+                    u16::from_be_bytes([item.band as u8, pass])
                 },
                 order: sort_key,
                 facing_order: item.frame.facing_order,
@@ -496,7 +518,7 @@ impl Sprites {
                     item.opacity,
                 ],
                 color_mask: item.color_mask,
-                apply_fog: u8::from(!item.ignore_fog),
+                apply_fog: u8::from(!item.ignore_fog) | (u8::from(item.frame.voxel) << 1),
                 tint: if item.frame.unlit { [1.; 3] } else { item.tint },
                 lighting: if item.frame.unlit {
                     [1.; 4]
@@ -662,18 +684,35 @@ impl Sprites {
         Material { frame, bind_group }
     }
 
-    pub(super) fn draw_ground(&self, pass: &mut wgpu::RenderPass<'_>, camera: &wgpu::BindGroup) {
-        self.draw_phase(pass, camera, &self.batches[..self.ground_batches]);
+    pub(super) fn has_voxels(&self) -> bool {
+        self.batches.iter().any(|batch| {
+            let frame = &self.materials.entries[&batch.material].frame;
+            frame.voxel && !frame.depth_only && !frame.darken()
+        })
+    }
+    pub(super) fn draw_ground(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: &wgpu::BindGroup,
+        masked: bool,
+    ) {
+        self.draw_phase(pass, camera, masked, &self.batches[..self.ground_batches]);
     }
 
-    pub(super) fn draw_upper(&self, pass: &mut wgpu::RenderPass<'_>, camera: &wgpu::BindGroup) {
-        self.draw_phase(pass, camera, &self.batches[self.ground_batches..]);
+    pub(super) fn draw_upper(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: &wgpu::BindGroup,
+        masked: bool,
+    ) {
+        self.draw_phase(pass, camera, masked, &self.batches[self.ground_batches..]);
     }
 
     fn draw_phase(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         camera: &wgpu::BindGroup,
+        masked: bool,
         batches: &[Batch],
     ) {
         if batches.is_empty() {
@@ -684,7 +723,7 @@ impl Sprites {
         for batch in batches {
             let material = &self.materials.entries[&batch.material];
             let _keep_frame_alive = &material.frame;
-            pass.set_pipeline(if material.frame.depth_only {
+            let pipeline = if material.frame.depth_only {
                 &self.mask
             } else if material.frame.darken() {
                 &self.darken
@@ -694,7 +733,8 @@ impl Sprites {
                 &self.transparent
             } else {
                 &self.opaque
-            });
+            };
+            pass.set_pipeline(pipeline.get(masked));
             pass.set_bind_group(1, &material.bind_group, &[]);
             pass.draw(0..6, batch.range.clone());
         }

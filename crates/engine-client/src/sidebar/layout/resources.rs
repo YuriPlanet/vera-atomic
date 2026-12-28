@@ -35,6 +35,7 @@ impl Sidebar {
             let text = budget.text(&text);
             if !text.is_empty() {
                 draws.push(SidebarDraw::ClippedText {
+                    role: crate::ui_canvas::FontRole::Body,
                     origin: [rect[0], y],
                     text,
                     color,

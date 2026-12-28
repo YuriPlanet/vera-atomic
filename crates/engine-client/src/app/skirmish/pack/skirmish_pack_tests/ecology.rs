@@ -8,12 +8,12 @@ use engine_sim::ScopeTarget;
 fn ecology_supply_contact_is_atomic_and_rejects_a_full_account() {
     let (compiled, _) = compile_skirmish_pack();
     let symbols = &compiled.symbols;
-    let money = symbols.counter("Money").unwrap();
+    let money = symbols.counter("Economy_Credits").unwrap();
     let mut sim = flat_skirmish_sim(&compiled, 3);
     let wallet = ScopeTarget::House(PLAYER);
     let other = ScopeTarget::House(HouseId(1));
     let original = sim.counter(other, money).unwrap();
-    for (id, name) in ["MapCRATE", "MapWCRATE"].into_iter().enumerate() {
+    for (id, name) in ["CRATE", "WCRATE"].into_iter().enumerate() {
         let x = 6 + id as i32 * 12;
         let y = 8;
         let supply = spawn_template(&mut sim, symbols, name, HouseId(2), x, y);
@@ -43,14 +43,14 @@ fn ecology_supply_contact_is_atomic_and_rejects_a_full_account() {
                 assert_eq!(sim.position(unit).unwrap().cell_floor(), CellCoord { x, y });
             }
         };
-        let first = spawn_template(&mut sim, symbols, "GI", PLAYER, x - 1, y);
+        let first = spawn_template(&mut sim, symbols, "E1", PLAYER, x - 1, y);
         approach(&mut sim, vec![first]);
         assert!(sim.is_alive(supply));
         assert_eq!(sim.counter(wallet, money), Some(max));
         sim.step(&[change(before - max), Command::Despawn { entity: first }])
             .unwrap();
-        let a = spawn_template(&mut sim, symbols, "GI", PLAYER, x - 1, y);
-        let b = spawn_template(&mut sim, symbols, "GI", PLAYER, x + 1, y);
+        let a = spawn_template(&mut sim, symbols, "E1", PLAYER, x - 1, y);
+        let b = spawn_template(&mut sim, symbols, "E1", PLAYER, x + 1, y);
         approach(&mut sim, vec![a, b]);
         assert!(!sim.is_alive(supply), "{name}");
         assert_eq!(sim.counter(wallet, money), Some(before + 2000));
@@ -82,7 +82,7 @@ fn ecology_emission_waits_for_the_clip_and_an_empty_neighbor() {
     let active = |s: &engine_sim::Sim| {
         s.has_tag(
             ScopeTarget::Entity(source),
-            symbols.tag("EmittingOre").unwrap(),
+            symbols.tag("Terrain_EmittingOre").unwrap(),
         )
     };
     let amounts = |s: &engine_sim::Sim| {
@@ -137,7 +137,7 @@ fn ecology_emission_waits_for_the_clip_and_an_empty_neighbor() {
     assert_eq!(
         sim.counter(
             ScopeTarget::Entity(miner),
-            symbols.counter("ChronoOre").unwrap()
+            symbols.counter("Counter_ChronoOre").unwrap()
         ),
         // This single deposit is guaranteed one unit on every global growth tick.
         Some(4 + (sim.frame() / 660 - seeded_at / 660) as i64)
@@ -156,7 +156,7 @@ fn ecology_emission_waits_for_the_clip_and_an_empty_neighbor() {
 fn ecology_destroying_a_fixture_reopens_the_cell() {
     let (compiled, _) = compile_skirmish_pack();
     let symbols = &compiled.symbols;
-    for name in ["TREE27", "SIGN01", "MapCAKRMW", "MapGAFWLL"] {
+    for name in ["TREE27", "SIGN01", "CAKRMW", "GAFWLL_OnMap"] {
         let mut sim = flat_skirmish_sim(&compiled, 3);
         let tank = spawn_template(&mut sim, symbols, "HTNK", PLAYER, 7, 8);
         let obstacle = spawn_template(&mut sim, symbols, name, HouseId(2), 10, 8);
@@ -202,7 +202,9 @@ fn ecology_source_skips_water_rock_and_existing_resources() {
     let gem = engine_schema::TileResourceId(
         symbols
             .iter()
-            .find(|s| s.kind == engine_schema::RuleKind::TileResource && s.name == "GemField")
+            .find(|s| {
+                s.kind == engine_schema::RuleKind::TileResource && s.name == "TileResource_GemField"
+            })
             .unwrap()
             .id,
     );
@@ -244,7 +246,7 @@ fn ecology_source_skips_water_rock_and_existing_resources() {
         )
         .unwrap();
         let id = spawn_template(&mut sim, symbols, "TIBTRE02", PLAYER, 0, 0);
-        let tag = symbols.tag("EmittingOre").unwrap();
+        let tag = symbols.tag("Terrain_EmittingOre").unwrap();
         let mut started = false;
         for _ in 0..5000 {
             sim.step(&[]).unwrap();

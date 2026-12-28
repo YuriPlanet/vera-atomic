@@ -188,7 +188,8 @@ impl Sim {
         self.remove_expired_statuses::<TRACE>();
         let mut receipt = AbilityReceipts::default();
         for (command_index, command) in commands.iter().enumerate() {
-            let start = (TRACE || RECEIPT).then(|| CommandDiagnostics::start(self));
+            let start = (TRACE || RECEIPT)
+                .then(|| CommandDiagnostics::start(self, RECEIPT.then_some(command)));
             let root = match *command {
                 Command::Spawn {
                     template,

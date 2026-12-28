@@ -160,3 +160,23 @@ fn status_ids_are_not_affected_by_other_section_kinds() {
         extra.rules.entities[0].statuses
     );
 }
+
+#[test]
+fn clear_orders_on_activate_is_opt_in_independent_of_order_blocking() {
+    let parse = |v: &str| {
+        compile_ini(
+            "status.ini",
+            &format!("[Status:Outage]\nBlockOrders=yes\n{v}"),
+        )
+    };
+    let default = parse("").unwrap();
+    let explicit = parse("ClearOrdersOnActivate=no").unwrap();
+    assert_eq!(default.rules, explicit.rules);
+    let opted = parse("ClearOrdersOnActivate=yes").unwrap();
+    assert_ne!(default.rules.to_bytes(), opted.rules.to_bytes());
+    assert!(opted.rules.statuses[0].policy.clear_orders_on_activate);
+    assert!(parse("ClearOrdersOnActivate=sometimes").is_err());
+    let independent =
+        compile_ini("status.ini", "[Status:Disarm]\nClearOrdersOnActivate=yes\n").unwrap();
+    assert!(!independent.rules.statuses[0].policy.block_orders);
+}

@@ -4,6 +4,15 @@
 //! Cached static terrain mesh construction.
 use super::*;
 
+// Leave room for eight paired filter samples, one bilinear interpolation
+// and the sub-cell alignment of the projected observer mask.
+pub(crate) const FOG_GUARD: u32 = 10;
+pub(crate) fn fog_steps(camera: &Camera, limit: u32) -> [f32; 2] {
+    let normal = [4.0f32, 2.0];
+    let capacity = (limit - 2 * FOG_GUARD) as f32;
+    std::array::from_fn(|i| normal[i].max((camera.size[i] / camera.zoom / capacity).ceil()))
+}
+
 fn depth_range(depths: impl Iterator<Item = f32>) -> [f32; 2] {
     let mut range = [f32::INFINITY, f32::NEG_INFINITY];
     for z in depths {
@@ -74,30 +83,39 @@ impl StaticGeometry {
                 (x + tile.width) as f32 / atlas.width as f32,
                 (y + tile.height) as f32 / atlas.height as f32,
             ];
+            let ramp_corners = tile.ramp.map_or(0, |r| u32::from_le_bytes(r.half_levels));
             let corners = [
                 TextureVertex {
                     position: min,
                     uv: uv_min,
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
                 TextureVertex {
                     position: [max[0], min[1]],
                     uv: [uv_max[0], uv_min[1]],
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
                 TextureVertex {
                     position: max,
                     uv: uv_max,
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
                 TextureVertex {
                     position: [min[0], max[1]],
                     uv: [uv_min[0], uv_max[1]],
                     depth,
                     lighting: [1.0; 4],
+                    light_corners: [0; 4],
+                    ramp_corners,
                 },
             ];
             vertices.extend_from_slice(&[
@@ -126,6 +144,7 @@ impl StaticGeometry {
             vertices: Vec::new(),
             unlit_colors: Vec::new(),
             light_buckets: lighting::buckets(terrain, &keys),
+            light_centers: Default::default(),
             texture_vertices: vertices,
             texture: Some(TerrainTexture {
                 width: atlas.width,
@@ -214,6 +233,7 @@ impl StaticGeometry {
             vertices,
             unlit_colors,
             light_buckets: lighting::buckets(terrain, &keys),
+            light_centers: Default::default(),
             texture_vertices: Vec::new(),
             texture: None,
             keys,
@@ -251,4 +271,38 @@ fn terrain_fog_coordinates(
             ]
         })
         .collect()
+}
+
+pub(super) fn draw_terrain(
+    commands: &mut Vec<Draw>,
+    terrain: &StaticGeometry,
+    camera: &Camera,
+    start: usize,
+    end: usize,
+) {
+    if start >= end {
+        return;
+    }
+    // Fog is attached after geometry assembly. Retain a narrow guard band
+    // so a whole off-screen cliff chunk can still soften the viewport edge.
+    let pad = if terrain.texture.is_some() {
+        fog_steps(camera, 2048).map(|s| s * FOG_GUARD as f32)
+    } else {
+        [0.; 2]
+    };
+    let [x, y] = camera.world([0.0, 0.0]);
+    let lo = [x - pad[0], y - pad[1]];
+    let [x, y] = camera.world(camera.size);
+    let hi = [x + pad[0], y + pad[1]];
+    let start_chunk = start / 128;
+    let end_chunk = (end - 1) / 128;
+    for (offset, &(min, max)) in terrain.bounds[start_chunk..=end_chunk].iter().enumerate() {
+        if max[0] < lo[0] || max[1] < lo[1] || min[0] > hi[0] || min[1] > hi[1] {
+            continue;
+        }
+        let chunk = start_chunk + offset;
+        let a = start.max(chunk * 128);
+        let b = end.min((chunk + 1) * 128);
+        push_draw(commands, Draw::Terrain((a * 6) as u32..(b * 6) as u32));
+    }
 }

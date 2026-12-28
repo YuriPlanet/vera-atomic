@@ -8,7 +8,7 @@ fn promotion_events(w: &mut World) -> Vec<bool> {
         .animation_pool
         .take_sounds()
         .into_iter()
-        .filter(|e| e.name.eq_ignore_ascii_case("RankRise"))
+        .filter(|e| e.name.eq_ignore_ascii_case("Anim_RankRise"))
         .map(|e| e.start)
         .collect()
 }
@@ -21,8 +21,8 @@ fn retail_promotion_requires_an_observed_transition_and_follows_once() {
     let member = Handle(unit.to_wire());
     frame_for(&mut w, member);
     assert!(promotion_events(&mut w).is_empty());
-    for rank in ["Veteran", "Elite"] {
-        prepare(&mut w, unit, &[("CombatXP", 300)]);
+    for rank in ["Rank_Veteran", "Rank_Elite"] {
+        prepare(&mut w, unit, &[("Rank_Experience", 300)]);
         frame_for(&mut w, member);
         assert!(w.host.sim().has_tag(
             ScopeTarget::Entity(unit),
@@ -41,7 +41,10 @@ fn retail_promotion_requires_an_observed_transition_and_follows_once() {
                 .unwrap()
                 .lighting[3]
         };
-        assert_eq!(base(&sprites) != base(&w.visuals.sprites), rank == "Elite");
+        assert_eq!(
+            base(&sprites) != base(&w.visuals.sprites),
+            rank == "Rank_Elite"
+        );
         for age in 1..=23 {
             w.host.step(&[]).unwrap();
             frame_for(&mut w, member);
@@ -58,7 +61,7 @@ fn retail_promotion_requires_an_observed_transition_and_follows_once() {
                     .animations
                     .clips
                     .iter()
-                    .position(|c| c.name == "RankRise")
+                    .position(|c| c.name == "Anim_RankRise")
                     .unwrap();
                 let expected = assets.resolve_animation(config, index, age).unwrap().frame;
                 let instances = &mut w.visuals.sprites.instances;
@@ -78,7 +81,7 @@ fn retail_promotion_requires_an_observed_transition_and_follows_once() {
     w.host.step(&[Command::Despawn { entity: unit }]).unwrap();
     let other = beams::spawn(&mut w, "E2", PLAYER, [5, 4]);
     assert_ne!(unit, other);
-    prepare(&mut w, other, &[("CombatXP", 600)]);
+    prepare(&mut w, other, &[("Rank_Experience", 600)]);
     frame_for(&mut w, Handle(other.to_wire()));
     assert!(
         promotion_events(&mut w).is_empty(),

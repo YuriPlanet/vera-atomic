@@ -17,11 +17,13 @@ fn label(
     text: &str,
     [x, y]: [f32; 2],
     clip: Rect,
-    color: [f32; 4],
+    color: [u8; 3],
     scale: f32,
 ) {
+    let color = super::super::tactical::text_rgba(color);
     for (delta, tint) in [(scale, [0., 0., 0., 1.]), (0., color)] {
         out.push(SidebarDraw::ClippedText {
+            role: crate::ui_canvas::FontRole::Body,
             origin: [x.round() + delta, y.round() + delta],
             text: text.into(),
             color: tint,
@@ -50,7 +52,7 @@ fn beacon_frame(count: usize, frame: u64, active: Option<bool>) -> Option<u32> {
 struct MarkerArt<'a> {
     assets: &'a mut CanvasAssets,
     out: &'a mut Vec<SidebarDraw>,
-    color: [f32; 4],
+    color: [u8; 3],
     frame: u64,
 }
 impl MarkerArt<'_> {
@@ -110,7 +112,7 @@ impl App {
             .visuals
             .config()
             .and_then(|v| v.representative_color(LOCAL_HOUSE.0))
-            .map_or([1., 1., 1., 1.], crate::geometry::linear_rgba);
+            .unwrap_or([255; 3]);
         let mut art = MarkerArt {
             assets: &mut self.canvas.assets,
             out,
@@ -188,12 +190,35 @@ impl App {
                 &format!("{prefix}: {}{}_", edit.text, edit.preedit),
                 [x, bottom],
                 clip,
-                [1.; 4],
+                [255; 3],
                 s,
             );
         }
     }
 }
+
+#[test]
+fn comms_labels_keep_house_ink_and_an_opaque_shadow() {
+    let mut draws = Vec::new();
+    label(
+        &mut draws,
+        "Local",
+        [1., 2.],
+        [0., 0., 120., 80.],
+        [147, 89, 211],
+        1.,
+    );
+    let [
+        SidebarDraw::ClippedText { color: shadow, .. },
+        SidebarDraw::ClippedText { color: ink, .. },
+    ] = draws.as_slice()
+    else {
+        panic!("expected a shadow and local label");
+    };
+    assert_eq!(*shadow, [0., 0., 0., 1.]);
+    assert_eq!(ink.map(|v| (v * 255.).round() as u8), [147, 89, 211, 255]);
+}
+
 #[test]
 fn beacon_halves_and_radar_pulse_period() {
     assert_eq!(beacon_frame(0, 1, None), None);

@@ -76,13 +76,12 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
             )
             .unwrap(),
         );
-        for (id, group) in [
-            ("MYTNK", "Vehicles"),
-            ("RECRUIT", "Infantry"),
-            ("TECH", "Infantry"),
-            ("GUARD", "Infantry"),
+        for (id, group, action) in [
+            ("MYTNK", "Panel_Vehicles", "MYTNK_Train"),
+            ("RECRUIT", "Panel_Infantry", "RECRUIT_Train"),
+            ("TECH", "Panel_Infantry", "TECH_Train"),
+            ("GUARD", "Panel_Infantry", "GUARD_Train"),
         ] {
-            let action = format!("Train{id}");
             let button = UiButtonId(
                 symbols
                     .iter()
@@ -93,7 +92,7 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
             let panel = sidebar.panel_id(group).unwrap();
             assert_eq!(
                 sidebar.canvas_button_ability(panel, button),
-                symbols.ability(&action)
+                symbols.ability(action)
             );
             assert_eq!(
                 sidebar.canvas_button_output(panel, button),
@@ -101,6 +100,20 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
             );
         }
     }
+    let generated = fs::read_to_string(out.0.join("ini/rules.ini")).unwrap();
+    let deployed = generated
+        .split_once("[Entity:GUARD_FormDeployed]")
+        .unwrap()
+        .1
+        .split('[')
+        .next()
+        .unwrap();
+    assert!(
+        deployed
+            .lines()
+            .filter_map(|line| line.strip_prefix("Events="))
+            .any(|events| events.split(',').any(|event| event.trim() == "GUARD_Price"))
+    );
     let audio = AudioConfig::compile(
         "audio.ini",
         &engine_client::ini::read_bundle(&out.0.join("ini/audio.ini"), 1024 * 1024).unwrap(),
@@ -110,7 +123,7 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     for (id, event, expected) in [
         ("RECRUIT", AudioEvent::Select, Some("igisea")),
         ("RECRUIT", AudioEvent::Move, Some("igimoa")),
-        ("GUARD_Deployed", AudioEvent::Select, None),
+        ("GUARD_FormDeployed", AudioEvent::Select, None),
         ("TECH", AudioEvent::Select, None),
         ("MYTNK", AudioEvent::Move, None),
     ] {
@@ -163,7 +176,7 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     };
     m.step(&[a, b].map(|h| Command::AddCounter {
         target: ScopeTarget::House(h),
-        counter: sy.counter("Money").unwrap(),
+        counter: sy.counter("Economy_Credits").unwrap(),
         delta: 10000,
     }));
     m.step(&[
@@ -180,17 +193,17 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     ] {
         m.step(&[spawn(&sy, h, name, x, y)]);
         let id = find(&m, name, h);
-        m.step(&[cast(h, id, "PlaceBuilding")]);
+        m.step(&[cast(h, id, "Ability_PlaceBuilding")]);
         m.place(id);
     }
-    assert_eq!(balance(&m, a, "PowerSupply"), 300);
-    assert_eq!(balance(&m, a, "PowerDemand"), 35);
+    assert_eq!(balance(&m, a, "Power_Supply"), 300);
+    assert_eq!(balance(&m, a, "Power_Demand"), 35);
     for h in [a, b] {
         for (name, expected) in [
-            ("TrainMYTNK", h == b),
-            ("TrainRECRUIT", true),
-            ("TrainTECH", true),
-            ("TrainGUARD", h == a),
+            ("MYTNK_Train", h == b),
+            ("RECRUIT_Train", true),
+            ("TECH_Train", true),
+            ("GUARD_Train", h == a),
         ] {
             assert_eq!(
                 visible(&m, h, UiButtonContext::House, name),
@@ -201,41 +214,37 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     }
     let barracks = find(&m, "GAPILE", a);
     m.step(&[
-        cast(a, find(&m, "GAWEAP", a), "TrainMYTNK"),
-        cast(b, find(&m, "NAWEAP", b), "TrainMYTNK"),
-        cast(a, barracks, "TrainGUARD"),
-        cast(b, find(&m, "NAHAND", b), "TrainRECRUIT"),
+        cast(a, find(&m, "GAWEAP", a), "MYTNK_Train"),
+        cast(b, find(&m, "NAWEAP", b), "MYTNK_Train"),
+        cast(a, barracks, "GUARD_Train"),
+        cast(b, find(&m, "NAHAND", b), "RECRUIT_Train"),
     ]);
     m.until(180);
     let guard = find(&m, "GUARD", a);
     find(&m, "RECRUIT", b);
-    assert_eq!(balance(&m, a, "Money"), 9800);
+    assert_eq!(balance(&m, a, "Economy_Credits"), 9800);
     assert!(visible(
         &m,
         a,
         UiButtonContext::Entity(guard),
-        "Yr_GUARD_GIDeploy"
+        "GUARD_Deploy"
     ));
     m.step(&[
-        cast(a, guard, "Yr_GUARD_GIDeploy"),
-        cast(a, barracks, "TrainTECH"),
+        cast(a, guard, "GUARD_Deploy"),
+        cast(a, barracks, "TECH_Train"),
     ]);
-    m.step(&[cast(
-        a,
-        find(&m, "GUARD_Deployed", a),
-        "Yr_GUARD_GIUndeploy",
-    )]);
+    m.step(&[cast(a, find(&m, "GUARD_FormDeployed", a), "GUARD_Undeploy")]);
     find(&m, "GUARD", a);
     m.until(360);
     let engineer = find(&m, "TECH", a);
-    for name in ["CaptureBuilding", "EngineerRepair"] {
+    for name in ["Engineer_Capture", "Engineer_Repair"] {
         assert!(visible(&m, a, UiButtonContext::Entity(engineer), name))
     }
     let cell = m.sims[0].position(engineer).unwrap().cell_floor();
     let neutral = HouseId(2);
     m.step(&[
         spawn(&sy, neutral, "CAOILD", cell.x + 1, cell.y),
-        cast(a, engineer, "CaptureBuilding"),
+        cast(a, engineer, "Engineer_Capture"),
     ]);
     let oil = find(&m, "CAOILD", neutral);
     m.step(&[Command::SelectAbilityTarget {
@@ -255,24 +264,24 @@ fn train_both_sides_deploy_capture_sell_and_compare_formats() {
     }
     assert!(!m.sims[0].is_alive(engineer));
     assert_eq!(m.sims[0].owner(oil), Some(a));
-    let money = balance(&m, a, "Money");
-    m.step(&[cast(a, find(&m, "GAPOWR", a), "SellBuilding")]);
-    assert_eq!(balance(&m, a, "Money"), money + 500);
-    assert_eq!(balance(&m, a, "PowerSupply"), 0);
+    let money = balance(&m, a, "Economy_Credits");
+    m.step(&[cast(a, find(&m, "GAPOWR", a), "Structure_Sell")]);
+    assert_eq!(balance(&m, a, "Economy_Credits"), money + 500);
+    assert_eq!(balance(&m, a, "Power_Supply"), 0);
     m.until(750);
     m.until(1200);
     let clone = find(&m, "MYTNK", b);
     assert_eq!(
         m.sims[0].counter(
             ScopeTarget::Entity(clone),
-            sy.counter("StandardPrice").unwrap()
+            sy.counter("Economy_StandardPrice").unwrap()
         ),
         Some(1200)
     );
-    assert_eq!(balance(&m, b, "Money"), 8700);
+    assert_eq!(balance(&m, b, "Economy_Credits"), 8700);
     let production = fs::read_to_string(out.0.join("ini/rules/production.ini")).unwrap();
-    assert!(production.contains("Build.Cost=1000\nBuild.Frames=594"));
-    assert!(production.contains("Train.Cost=850\nTrain.Frames=756"));
+    assert!(production.contains("BuildStructure.Cost=1000\nBuildStructure.Frames=594"));
+    assert!(production.contains("TrainUnit.Cost=850\nTrainUnit.Frames=756"));
 }
 
 #[test]
@@ -285,7 +294,7 @@ fn diagnostics_strict_patches_and_safe_replacement() {
     fs::create_dir(src.join("atomic")).unwrap();
     fs::write(
         src.join("atomic/rules.ini"),
-        "[Entity:GTNK]\nVitality.MaxHP=520",
+        "[Entity:MTNK]\nVitality.MaxHP=520",
     )
     .unwrap();
     fs::create_dir(src.join("assets")).unwrap();
@@ -306,8 +315,8 @@ fn diagnostics_strict_patches_and_safe_replacement() {
     let rules = fs::read_to_string(dest.join("rules/combat.ini")).unwrap();
     assert!(rules.contains("Vitality.MaxHP=520"));
     let yards = fs::read_to_string(dest.join("rules/yards.ini")).unwrap();
-    assert!(yards.contains("Locomotor=YrMove_AMCV"));
-    assert!(yards.contains("Locomotor=Track"));
+    assert!(yards.contains("Locomotor=AMCV_Movement"));
+    assert!(yards.contains("Locomotor=Motion_Track"));
     assert_eq!(fs::read(dest.join("assets/custom.wav")).unwrap(), b"test");
     expect(cli(&src, &dest).arg("--strict"), false);
     expect(&mut cli(&src, &src.join("out")), false);
@@ -324,7 +333,7 @@ fn diagnostics_strict_patches_and_safe_replacement() {
         assert_eq!(fs::read(dest.join("report.json")).unwrap(), snapshot);
     }
     fs::write(&input, "[MTNK]\nCost=400").unwrap();
-    fs::write(src.join("atomic/rules.ini"), "[Entity:GTNK]\nUnknown=bad").unwrap();
+    fs::write(src.join("atomic/rules.ini"), "[Entity:MTNK]\nUnknown=bad").unwrap();
     expect(&mut cli(&src, &dest), false);
     fs::remove_file(src.join("atomic/rules.ini")).unwrap();
     expect(cli(&src, &dest).args(["--format", "vrules"]), true);
@@ -459,20 +468,24 @@ fn dual_vehicle_production_native_media_and_power_limits() {
     fs::write(native.join("visuals.ini"), "[Visual:NEWCAR]\nFirePivot=-40").unwrap();
     fs::write(
         native.join("sidebar.ini"),
-        "[Button:TrainNEWCAR]\nLabel=Override",
+        "[Button:NEWCAR_Train]\nLabel=Override",
     )
     .unwrap();
     fs::write(native.join("audio.ini"), "[Sound:GISelect]\nDuration=42").unwrap();
-    fs::write(native.join("ui-layout.ini"), "[UiLayouts]\nDefault=Soviet").unwrap();
+    fs::write(
+        native.join("ui-layout.ini"),
+        "[UiLayouts]\nDefault=HUD_Soviet",
+    )
+    .unwrap();
     expect(cli(&src, &path).arg("--strict"), true);
     for (file, key) in [
         ("visuals.ini", "FirePivot=-40"),
         ("sidebar.ini", "Label=Override"),
         ("audio.ini", "Duration=42"),
-        ("ui-layout.ini", "Default=Soviet"),
-        ("rules/buildings.ini", "Factory.Demand=150"),
-        ("rules/buildings.ini", "Plant.Supply=0"),
-        ("rules/buildings.ini", "Wall.Strength=123"),
+        ("ui-layout.ini", "Default=HUD_Soviet"),
+        ("rules/buildings.ini", "ProductionFacility.Demand=150"),
+        ("rules/buildings.ini", "PowerGenerator.Supply=0"),
+        ("rules/buildings.ini", "BarrierSegment.Strength=123"),
     ] {
         assert!(
             engine_client::ini::read_bundle(&path.join(file), 1024 * 1024)
@@ -482,7 +495,7 @@ fn dual_vehicle_production_native_media_and_power_limits() {
         );
     }
     let buildings = fs::read_to_string(path.join("rules/buildings.ini")).unwrap();
-    assert_eq!(buildings.matches("TrainNEWCAR").count(), 2);
+    assert_eq!(buildings.matches("NEWCAR_Train").count(), 2);
     fs::write(
         src.join("rulesmd.ini"),
         "[VehicleTypes]\n+=MTNK\n[MTNK]\nImage=HTNK",
@@ -503,13 +516,32 @@ ForbiddenHouses=Alliance
 ROT=3
 [BEAG]
 RequiredHouses=Alliance
-Cost=1200
+Cost=1300
 ",
     )
     .unwrap();
     let [ini, bin] = build_pair(&root.0, &src);
+    let generated =
+        engine_client::ini::read_bundle(&root.0.join("ini/rules.ini"), 1024 * 1024).unwrap();
+    let aircraft = generated
+        .split_once("[Ability:BEAG_Train]")
+        .unwrap()
+        .1
+        .split('[')
+        .next()
+        .unwrap();
+    assert!(
+        aircraft
+            .lines()
+            .any(|line| line == "TrainSupportUnit.Cost=1300")
+    );
+    assert!(
+        aircraft
+            .lines()
+            .any(|line| line == "TrainSupportUnit.Frames=810")
+    );
     let reference = read_pack_rules(&pack()).unwrap();
-    for name in ["TrainBEAG", "TrainORCA"] {
+    for name in ["BEAG_Train", "ORCA_Train"] {
         let idx = reference.symbols.ability(name).unwrap().0 as usize;
         let conditions = &reference.rules.abilities[idx].start_conditions;
         assert!(!conditions.is_empty());

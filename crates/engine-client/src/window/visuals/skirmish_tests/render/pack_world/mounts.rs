@@ -4,10 +4,15 @@
 use super::*;
 use engine_render_proto::Layer;
 
+mod fxaa;
+
 #[test]
 #[ignore = "requires retail skirmish assets and a GPU adapter"]
 fn retail_building_mounts_share_the_host_without_crossing_parts() {
     let mut w = World::alamo();
+    // Isolate depth writes from the intentional FXAA sampling of adjacent
+    // shaded ground. The masked post-process has its own mount test.
+    w.vxl_fxaa = false;
     w.mask(FogCell::Visible, FogCell::Visible);
     w.frame.entities.clear();
     w.frame.transient_fx.cues.clear();

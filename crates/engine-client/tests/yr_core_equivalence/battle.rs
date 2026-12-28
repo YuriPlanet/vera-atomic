@@ -9,7 +9,8 @@ fn committed_disclosure_uses_only_the_victim_and_the_configured_attacks() {
     let inputs = inputs();
     let symbols = inputs[0].symbols.clone();
     let mut game = Match {
-        sims: inputs.map(new_match),
+        sims: inputs
+            .map(|input| new_match_with_fog(input, Some(engine_schema::FogMode::ShroudAndFog))),
         frame: 0,
     };
     // The two other inputs also act as twins with capture switched off.
@@ -91,23 +92,23 @@ fn relay_windup_loses_power_before_commit_and_restarts_without_phantom_damage() 
     let add = |m: &mut Match, name: &str, x: i32, y: i32| {
         m.step(&[spawn(&s, PLAYER, name, x, y)]);
         let id = *find(&m.sims[0], &s, name).last().unwrap();
-        m.step(&[cast(id, "PlaceBuilding")]);
+        m.step(&[cast(id, "Ability_PlaceBuilding")]);
         m.place(id);
         assert_eq!(m.sims[0].is_blueprint_pending(id), Some(false));
         id
     };
     m.step(&[spawn(&s, PLAYER, "AMCV", 11, 11)]);
-    m.step(&[cast(unit(&m.sims[0], &s, "AMCV"), "Deploy")]);
+    m.step(&[cast(unit(&m.sims[0], &s, "AMCV"), "AMCV_Deploy")]);
     let plant = add(&mut m, "GAPOWR", 15, 10);
     let main = add(&mut m, "ATESLA", 10, 15);
     let relay = add(&mut m, "ATESLA", 10, 16);
     let salute = engine_schema::UiSlotId(
         s.iter()
-            .find(|f| f.kind == RuleKind::UiSlot && f.name == "Salute")
+            .find(|f| f.kind == RuleKind::UiSlot && f.name == "Slot_Salute")
             .unwrap()
             .id,
     );
-    let shot = s.ability("PrismDefenseFire").unwrap();
+    let shot = s.ability("PrismShot").unwrap();
     let phase = |m: &Match, expected| {
         let events = m.sims[0].presentation_events();
         assert!(
@@ -139,11 +140,11 @@ fn relay_windup_loses_power_before_commit_and_restarts_without_phantom_damage() 
         assert_eq!(m.sims[0].charge_elapsed(relay, shot), Some(t));
         m.step(&[]);
     }
-    m.step(&[cast(plant, "SellBuilding")]);
+    m.step(&[cast(plant, "Structure_Sell")]);
     assert_eq!(
         m.sims[0].counter(
             ScopeTarget::House(PLAYER),
-            s.counter("PowerSupply").unwrap()
+            s.counter("Power_Supply").unwrap()
         ),
         Some(0)
     );
@@ -191,12 +192,12 @@ fn mobile_axis_and_cover_follow_the_same_hits_on_every_rule_path() {
     };
     m.sims[0].set_presentation_enabled(true);
     m.step(&[
-        spawn(&s, PLAYER, "GTNK", 20, 25),
+        spawn(&s, PLAYER, "MTNK", 20, 25),
         spawn(&s, HouseId(1), "E2", 17, 25),
     ]);
-    let source = unit(&m.sims[0], &s, "GTNK");
+    let source = unit(&m.sims[0], &s, "MTNK");
     let victim = only(&m, &s, "E2");
-    let prone = s.tag("Prone").unwrap();
+    let prone = s.tag("Rank_Prone").unwrap();
     let mut facing = 0u16;
     let mut fired = Vec::new();
     let mut hits = Vec::new();
@@ -245,7 +246,7 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
     };
     m.sims[0].set_presentation_enabled(true);
     let rival = HouseId(1);
-    let money = s.counter("Money").unwrap();
+    let money = s.counter("Economy_Credits").unwrap();
     let cast = |house, caster: engine_sim::EntityId, name: &str| Command::RequestAbility {
         house,
         caster: caster.into(),
@@ -259,11 +260,11 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
         },
         spawn(&s, PLAYER, "AMCV", 11, 11),
     ]);
-    m.step(&[cast(PLAYER, unit(&m.sims[0], &s, "AMCV"), "Deploy")]);
+    m.step(&[cast(PLAYER, unit(&m.sims[0], &s, "AMCV"), "AMCV_Deploy")]);
     for (name, x, y) in [("GAPOWR", 15, 10), ("GAWEAP", 10, 5)] {
         m.step(&[spawn(&s, PLAYER, name, x, y)]);
         let id = unit(&m.sims[0], &s, name);
-        m.step(&[cast(PLAYER, id, "PlaceBuilding")]);
+        m.step(&[cast(PLAYER, id, "Ability_PlaceBuilding")]);
         m.place(id);
         assert_eq!(m.sims[0].is_blueprint_pending(id), Some(false));
     }
@@ -272,16 +273,16 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
         [PLAYER, rival].map(|h| m.sims[0].counter(ScopeTarget::House(h), money).unwrap())
     };
     let [before, other] = balances(&m);
-    m.step(&[cast(PLAYER, factory, "TrainGTNK")]);
+    m.step(&[cast(PLAYER, factory, "MTNK_Train")]);
     let finish = m.sims[0].production_queue(factory)[0].due_frame.unwrap();
     while m.sims[0].frame() < finish {
         m.step(&[]);
     }
-    let product = s.template("GTNK");
+    let product = s.template("MTNK");
     assert_eq!(m.sims[0].releasing_product(factory), product);
     m.step(&[spawn(&s, rival, "SENGINEER", 9, 6)]);
     let engineer = only(&m, &s, "SENGINEER");
-    m.step(&[cast(rival, engineer, "CaptureBuilding")]);
+    m.step(&[cast(rival, engineer, "Engineer_Capture")]);
     m.step(&[Command::SelectAbilityTarget {
         stage: 0,
         attempt: 0,
@@ -308,7 +309,7 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
         );
         m.step(&[]);
     }
-    let id = only(&m, &s, "GTNK");
+    let id = only(&m, &s, "MTNK");
     assert_eq!(m.sims[0].owner(id), Some(rival));
     assert_eq!(balances(&m), [before - 700, other]);
     assert!(m.sims[0].production_queue(factory).is_empty());

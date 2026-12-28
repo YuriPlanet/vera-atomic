@@ -16,9 +16,13 @@ mod lighting_tests;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OffscreenDrawCalls {
     pub terrain: usize,
+    /// Projected terrain visibility and the two separable filter passes.
+    pub fog_projection: usize,
     pub opaque_sprites: usize,
     pub transparent_sprites: usize,
     pub effects: usize,
+    /// Full-screen VXL edge resolve, only when admitted world batches contain a voxel.
+    pub vxl_fxaa: usize,
     /// `Draw::Dynamic` includes overlays and other dynamic colored geometry.
     pub dynamic: usize,
     pub textures: usize,
@@ -69,7 +73,8 @@ pub struct OffscreenSpriteCounts {
 }
 
 /// Render the given scene once and return tightly packed, top-to-bottom RGBA8 pixels.
-/// The camera size must be an integral, nonzero resolution up to 4096 pixels per axis.
+/// Integral, nonzero dimensions. Width is device-limited, height is at most
+/// 4096, and the target cannot exceed the original 4096 × 4096 pixel budget.
 pub async fn render_offscreen(
     camera: &Camera,
     terrain: &StaticGeometry,
@@ -206,6 +211,12 @@ impl ProfileStyle<'_> {
 type Context = (wgpu::AdapterInfo, wgpu::Device, wgpu::Queue);
 
 async fn request_context() -> Result<Context, Box<dyn Error>> {
+    request_context_with(device_descriptor()).await
+}
+
+async fn request_context_with(
+    descriptor: wgpu::DeviceDescriptor<'static>,
+) -> Result<Context, Box<dyn Error>> {
     let instance = wgpu::Instance::default();
     #[cfg(test)]
     let adapter = if std::env::var_os("VERA_M54_GPU_PROFILE").is_some()
@@ -222,8 +233,24 @@ async fn request_context() -> Result<Context, Box<dyn Error>> {
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
     let adapter_info = adapter.get_info();
-    let (device, queue) = adapter.request_device(&device_descriptor()).await?;
+    let (device, queue) = adapter.request_device(&descriptor).await?;
     Ok((adapter_info, device, queue))
+}
+
+fn offscreen_size([w, h]: [f32; 2], device_max: u32) -> Result<[u32; 2], &'static str> {
+    const LIMIT: u32 = 4096;
+    if !(1.0..=device_max as f32).contains(&w)
+        || !(1.0..=device_max.min(LIMIT) as f32).contains(&h)
+        || w.fract() != 0.0
+        || h.fract() != 0.0
+    {
+        return Err("offscreen camera size must be integral and within device and height limits");
+    }
+    let size = [w as u32, h as u32];
+    if u64::from(size[0]) * u64::from(size[1]) > u64::from(LIMIT).pow(2) {
+        return Err("offscreen camera exceeds the 4096 × 4096 pixel budget");
+    }
+    Ok(size)
 }
 
 async fn render_profile(
@@ -239,18 +266,10 @@ async fn render_profile(
         return Err("offscreen samples must be in 1..=10000".into());
     }
     let format = style.format;
-    let [width, height] = camera.size;
-    if !width.is_finite()
-        || !height.is_finite()
-        || !(1.0..=4096.0).contains(&width)
-        || !(1.0..=4096.0).contains(&height)
-        || width.fract() != 0.0
-        || height.fract() != 0.0
-    {
-        return Err("offscreen camera must have an integral size from 1 to 4096".into());
-    }
-    let width = width as u32;
-    let height = height as u32;
+    // Reject malformed requests before adapter creation. A caller may also
+    // supply a device with tighter limits than the default request.
+    let max_side = device_descriptor().required_limits.max_texture_dimension_2d;
+    let [width, height] = offscreen_size(camera.size, max_side)?;
     #[cfg(test)]
     let (adapter_info, device, queue) = match style.context {
         Some(c) => c.clone(),
@@ -258,6 +277,9 @@ async fn render_profile(
     };
     #[cfg(not(test))]
     let (adapter_info, device, queue) = request_context().await?;
+    if width.max(height) > device.limits().max_texture_dimension_2d {
+        return Err("offscreen camera exceeds the active device texture limit".into());
+    }
     let (camera_buffer, camera_layout, camera_bind_group) = camera_bindings(&device);
     let mut fog = fog::FogGpu::new(&device, &queue, format);
     let pipeline = colored_pipeline(
@@ -407,7 +429,13 @@ async fn render_profile(
         };
         #[cfg(test)]
         let fog_started = Instant::now();
-        fog.update(&device, &queue, current_fog, &geometry.light_stamps)?;
+        fog.update(
+            &device,
+            &queue,
+            current_fog,
+            &geometry.light_stamps,
+            textured.as_ref().map(|_| camera),
+        )?;
         #[cfg(test)]
         if let Some(start) = mark {
             segment.fog = start.elapsed();
@@ -474,6 +502,7 @@ async fn render_profile(
                     terrain_buffer: &static_buffer,
                     terrain_fog_buffer: &terrain_fog_buffer,
                     fog: &fog.bind,
+                    projection: &mut fog.projection,
                     terrain_texture: textured.as_ref(),
                     dynamic_buffer: &dynamic_buffer,
                     sprites: &sprites,
@@ -520,9 +549,17 @@ async fn render_profile(
         materials,
     };
     let mut draw_calls = OffscreenDrawCalls {
+        fog_projection: fog.projection.draw_calls,
         opaque_sprites,
         transparent_sprites,
         dynamic: usize::from(draw::backdrop(geometry).is_some()),
+        vxl_fxaa: usize::from(
+            geometry.vxl_fxaa
+                && sprites.has_voxels()
+                && geometry
+                    .world_clip
+                    .is_none_or(|(r, _)| draw::scissor(r, [width, height]).is_some()),
+        ),
         effects: usize::from(
             !geometry.waves.is_empty()
                 && geometry
@@ -639,6 +676,16 @@ impl TestRenderer {
         geometry: &Geometry,
         cycle: Option<TerrainPhase>,
     ) -> Vec<u8> {
+        self.render_cycle_profile(camera, terrain, geometry, cycle)
+            .rgba
+    }
+    pub(crate) fn render_cycle_profile(
+        &self,
+        camera: &Camera,
+        terrain: &StaticGeometry,
+        geometry: &Geometry,
+        cycle: Option<TerrainPhase>,
+    ) -> OffscreenProfile {
         let style = ProfileStyle {
             context: Some(&self.0),
             cycle,
@@ -648,7 +695,6 @@ impl TestRenderer {
             camera, terrain, geometry, 1, false, 1., style,
         ))
         .unwrap()
-        .rgba
     }
     pub(crate) fn sprites(
         &self,
@@ -657,8 +703,20 @@ impl TestRenderer {
         terrain: &StaticGeometry,
         sprites: &crate::sprite::SpriteScene,
     ) -> Vec<u8> {
+        self.sprites_with_fxaa(camera, index, terrain, sprites, true)
+    }
+
+    // Exact depth/coverage checks compare source texels before edge filtering.
+    pub(crate) fn sprites_with_fxaa(
+        &self,
+        camera: &Camera,
+        index: &crate::terrain::TerrainIndex,
+        terrain: &StaticGeometry,
+        sprites: &crate::sprite::SpriteScene,
+        enabled: bool,
+    ) -> Vec<u8> {
         let frame = engine_render_proto::RenderFramePacket::default();
-        let geometry = crate::geometry::build_with_sprites(
+        let mut geometry = crate::geometry::build_with_sprites(
             camera,
             index,
             terrain,
@@ -667,7 +725,37 @@ impl TestRenderer {
             None,
             &[],
         );
+        geometry.vxl_fxaa = enabled;
         self.render(camera, terrain, &geometry)
+    }
+}
+
+#[cfg(all(test, feature = "app"))]
+mod capacity_tests;
+
+#[cfg(all(test, feature = "app"))]
+impl OffscreenProfile {
+    // One result from the same submit and readback as the pixel witness.
+    // Remaining sprite omissions may include invalid materials or device limits.
+    pub(crate) fn scene_refusals(&self, geometry: &Geometry<'_>) -> [(&'static str, usize); 5] {
+        let (world, beams) = geometry.effect_refusals();
+        let mut omitted = self.sprite_counts.omitted;
+        if omitted != 0 {
+            let invisible = geometry
+                .sprites
+                .instances
+                .iter()
+                .filter(|item| item.opacity <= 0.)
+                .count();
+            omitted = omitted.saturating_sub(invisible);
+        }
+        [
+            ("WorldEffectLimit", world),
+            ("BeamLimit", beams),
+            ("WaveLimit", geometry.dropped_waves),
+            ("LightStampLimit", geometry.dropped_stamps),
+            ("WorldSpriteOmitted", omitted),
+        ]
     }
 }
 
@@ -680,8 +768,14 @@ mod animation_tests;
 #[cfg(test)]
 mod darken_tests;
 
+#[cfg(all(test, feature = "app"))]
+mod display_tests;
 #[cfg(test)]
 mod fog_tests;
+#[cfg(test)]
+mod fxaa_tests;
+#[cfg(test)]
+mod smooth_tests;
 
 #[cfg(test)]
 mod water_tests;

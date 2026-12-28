@@ -9,6 +9,7 @@ use engine_sim::{
 };
 
 pub(super) fn write(out: &mut Vec<u8>, scene: &InitialScene) -> io::Result<()> {
+    out.push(scene.fog_mode.map_or(0, |mode| 1 + mode.wire()));
     count_to(
         out,
         scene.replace_resource_cells.len(),
@@ -44,6 +45,13 @@ pub(super) fn write(out: &mut Vec<u8>, scene: &InitialScene) -> io::Result<()> {
 }
 
 pub(super) fn read(input: &mut Input<'_>) -> io::Result<InitialScene> {
+    let fog_mode = match input.take::<1>()?[0] {
+        0 => None,
+        code => Some(
+            engine_schema::FogMode::from_wire(code - 1)
+                .ok_or_else(|| invalid("invalid scene fog mode"))?,
+        ),
+    };
     let replace_resource_cells =
         input.list(MAX_ACTIVE_TILE_RESOURCES, |r| Ok(TileResourceId(r.u32()?)))?;
     let resources = input.list(MAX_ACTIVE_TILE_RESOURCES, |r| {
@@ -64,6 +72,7 @@ pub(super) fn read(input: &mut Input<'_>) -> io::Result<InitialScene> {
         })
     })?;
     Ok(InitialScene {
+        fog_mode,
         replace_resource_cells,
         resources,
         spawns,

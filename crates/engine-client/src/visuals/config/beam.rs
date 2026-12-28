@@ -14,6 +14,7 @@ pub(crate) struct FireMount {
     pub flh: [i32; 3],
     pub origin: [i32; 2],
     pub aim: bool,
+    pub mirror_burst: bool,
 }
 
 impl super::VisualConfig {
@@ -44,6 +45,7 @@ impl super::VisualConfig {
             })
     }
 
+    #[cfg(feature = "window")]
     pub(crate) fn firing_point(
         &self,
         template: u32,
@@ -52,12 +54,24 @@ impl super::VisualConfig {
         facing: u16,
         facing_override: Option<u16>,
     ) -> Option<Point> {
+        self.shot_point(template, ability, position, facing, facing_override, 0)
+    }
+
+    pub(crate) fn shot_point(
+        &self,
+        template: u32,
+        ability: u32,
+        position: Point,
+        facing: u16,
+        facing_override: Option<u16>,
+        burst_index: u16,
+    ) -> Option<Point> {
         let def = self.definition(template)?;
-        Some(
-            def.fire_flh
-                .get(&ability)?
-                .point(def.fire_pivot, position, facing, facing_override),
-        )
+        let mut mount = *def.fire_flh.get(&ability)?;
+        if mount.mirror_burst && burst_index % 2 == 1 {
+            mount.flh[1] = mount.flh[1].saturating_neg();
+        }
+        Some(mount.point(def.fire_pivot, position, facing, facing_override))
     }
 
     #[cfg(feature = "window")]
@@ -76,6 +90,7 @@ impl super::VisualConfig {
             flh: def.link_ports[index % def.link_ports.len()],
             origin: [0, 0],
             aim: false,
+            mirror_burst: false,
         };
         let p = mount.point(
             def.fire_pivot,
@@ -152,6 +167,7 @@ pub(crate) struct BeamStyle {
     pub spread: [u8; 3],
     pub strands: u8,
     pub spacing: u16,
+    pub wavelength: u16,
     pub displacement: u8,
     pub coupling: u8,
     pub fork: [u8; 3],
@@ -228,7 +244,7 @@ pub(super) fn compile(
             ));
         }
         if kind != BeamKind::Refraction
-            && ["Tapered", "Cycles", "Tint"]
+            && ["Tapered", "Tint"]
                 .iter()
                 .any(|key| fields.contains_key(*key))
         {
@@ -236,7 +252,30 @@ pub(super) fn compile(
                 source,
                 section,
                 entry.line,
-                "Tapered, Cycles and Tint require Refraction",
+                "Tapered and Tint require Refraction",
+            ));
+        }
+        if kind != BeamKind::Radiation && fields.contains_key("WavelengthLeptons")
+            || !matches!(kind, BeamKind::Radiation | BeamKind::Refraction)
+                && fields.contains_key("Cycles")
+        {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "WavelengthLeptons requires Radiation and Cycles requires Radiation or Refraction",
+            ));
+        }
+        let spacing = fields.contains_key("SpacingLeptons");
+        if spacing
+            && (!matches!(kind, BeamKind::Radiation | BeamKind::Electric)
+                || fields.contains_key("Segments"))
+        {
+            return Err(diagnostic(
+                source,
+                section,
+                entry.line,
+                "SpacingLeptons requires Radiation or Electric without a fixed Segments count",
             ));
         }
         if kind == BeamKind::Refraction
@@ -287,7 +326,6 @@ pub(super) fn compile(
         if kind != BeamKind::Electric
             && [
                 "Strands",
-                "SpacingLeptons",
                 "Displacement",
                 "Coupling",
                 "ForkColor",
@@ -360,9 +398,15 @@ pub(super) fn compile(
                 effects::color(fields, source, section, "OuterSpread", [0; 3])?,
             )
         } else {
+            let color = effects::color(fields, source, section, "Color", [80, 200, 255])?;
+            let fallback = if kind == BeamKind::Radiation {
+                color
+            } else {
+                [255; 3]
+            };
             (
-                effects::color(fields, source, section, "Color", [80, 200, 255])?,
-                effects::color(fields, source, section, "CoreColor", [255; 3])?,
+                color,
+                effects::color(fields, source, section, "CoreColor", fallback)?,
                 [0; 3],
             )
         };
@@ -456,7 +500,14 @@ pub(super) fn compile(
             follow,
             house_color,
             tapered: effects::flag(fields, source, section, "Tapered")?,
-            cycles: effects::bounded(fields, source, section, "Cycles", 3, 1..=32)?,
+            cycles: effects::bounded(
+                fields,
+                source,
+                section,
+                "Cycles",
+                if kind == BeamKind::Radiation { 2 } else { 3 },
+                1..=32,
+            )?,
             tint: effects::bounded(fields, source, section, "Tint", 0, 0..=100)?,
             color,
             core,
@@ -464,7 +515,26 @@ pub(super) fn compile(
             strands: effects::bounded(fields, source, section, "Strands", 3, 1..=8)?,
             ticks,
             contact,
-            spacing: effects::bounded(fields, source, section, "SpacingLeptons", 64, 8..=1024)?,
+            spacing: if kind == BeamKind::Radiation && fields.contains_key("Segments") {
+                0
+            } else {
+                effects::bounded(
+                    fields,
+                    source,
+                    section,
+                    "SpacingLeptons",
+                    if kind == BeamKind::Radiation { 10 } else { 64 },
+                    8..=1024,
+                )?
+            },
+            wavelength: effects::bounded(
+                fields,
+                source,
+                section,
+                "WavelengthLeptons",
+                180,
+                16..=4096,
+            )?,
             displacement: effects::bounded(fields, source, section, "Displacement", 23, 0..=128)?,
             coupling: effects::bounded(fields, source, section, "Coupling", 102, 0..=255)?,
             fork: effects::color(fields, source, section, "ForkColor", color)?,

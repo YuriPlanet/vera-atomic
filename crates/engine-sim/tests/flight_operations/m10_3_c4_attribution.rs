@@ -21,9 +21,9 @@ const LAYER: &str = r#"
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=32
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
 Tags=C4AirHunter
 Events=C4ExecuteAir
 
@@ -38,15 +38,15 @@ TargetFilter=C4AirFilter
 
 [Filter:C4AirFilter]
 AllowRelation=Enemy
-RequireTags=AirTarget
+RequireTags=Combat_AirTarget
 
 [Entity:C4GroundExecutioner]
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=32
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
 Tags=C4GroundHunter
 Events=C4ExecuteGround
 
@@ -61,7 +61,7 @@ TargetFilter=C4GroundFilter
 
 [Filter:C4GroundFilter]
 AllowRelation=Self,Ally,Enemy
-RequireTags=TroopCarrier
+RequireTags=Transport_TroopCarrier
 
 [Effect:C4ExecuteHit]
 Op=Eff_DealDamage(Target,10000)
@@ -70,16 +70,16 @@ Op=Eff_DealDamage(Target,10000)
 Vitality.MaxHP=10
 Vitality.Armor=None
 Vision.Radius=1
-Tags=Combatant,MatchAsset,C4PreyTarget
+Tags=Combat_Unit,Match_Asset,C4PreyTarget
 Events=C4PreyPrice
 
 [Event:C4PreyPrice]
 Event=OnSpawn
-Effect=Eff_SetCounter(Self,StandardPrice,200)
+Effect=Eff_SetCounter(Self,Economy_StandardPrice,200)
 
 [Filter:C4OpenCarrierFilter]
 AllowRelation=Self,Ally,Enemy
-RequireTags=OpenCarrier
+RequireTags=Garrison_OpenCarrier
 
 [CastStep:C4SeizeHostTarget]
 Input=Entity
@@ -96,19 +96,19 @@ CastSteps=C4SeizeHostTarget
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 Abilities=C4SeizeHost
 
 [Entity:C4PlainCarrier]
 Vitality.MaxHP=1000
 Vitality.Armor=Heavy
 Vision.Radius=12
-@Preset=YRMotorUnit(Motion=Drive4Turn5),YRVehiclePassenger(Size=6)
+@Preset=YRGroundVehicle(Motion=Motion_Drive4Turn5),YRVehicleSlot(Size=6)
 Container.Capacity=5
 Container.SizeLimit=2
 Container.FireFromHost=yes
 Container.RangeBonus=2
-Tags=Machine,TroopCarrier,OpenCarrier
+Tags=Combat_Machine,Transport_TroopCarrier,Garrison_OpenCarrier
 
 [Locomotor:C4DroneArc]
 Mode=Ballistic
@@ -119,10 +119,10 @@ Arc.Height=1
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=12
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice
-Tags=Combatant,MatchAsset
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
+Tags=Combat_Unit,Match_Asset
 Abilities=C4DroneLaunch
 
 [SearchArea:C4PlatformRange]
@@ -131,7 +131,7 @@ TargetFilter=C4PreyEnemy
 
 [Filter:C4PreyEnemy]
 AllowRelation=Enemy
-RequireTags=Combatant,MatchAsset,C4PreyTarget
+RequireTags=Combat_Unit,Match_Asset,C4PreyTarget
 
 [Ability:C4DroneLaunch]
 TriggerMode=Auto
@@ -344,14 +344,14 @@ fn ring(center: CellCoord) -> Vec<CellCoord> {
 fn xp(sim: &Sim, symbols: &engine_schema::Symbols, entity: EntityId) -> Option<i64> {
     sim.counter(
         ScopeTarget::Entity(entity),
-        symbols.counter("CombatXP").unwrap(),
+        symbols.counter("Rank_Experience").unwrap(),
     )
 }
 
 fn price(sim: &Sim, symbols: &engine_schema::Symbols, entity: EntityId) -> Option<i64> {
     sim.counter(
         ScopeTarget::Entity(entity),
-        symbols.counter("StandardPrice").unwrap(),
+        symbols.counter("Economy_StandardPrice").unwrap(),
     )
 }
 
@@ -371,7 +371,7 @@ fn counter_add(
 }
 
 /// Build HIND + ten GI, sling a BFRT carrying five GI, and land the stack on a
-/// one-cell island so RescueContents cannot release any passenger.
+/// one-cell island so Transport_RescueContents cannot release any passenger.
 fn nested_hind_stack(
     sim: &mut Sim,
     symbols: &engine_schema::Symbols,
@@ -379,7 +379,7 @@ fn nested_hind_stack(
 ) -> (EntityId, Vec<EntityId>, EntityId, Vec<EntityId>) {
     let house = HouseId(0);
     let hind_t = symbols.template("HIND").unwrap();
-    let gi_t = symbols.template("GI").unwrap();
+    let gi_t = symbols.template("E1").unwrap();
     let bfrt_t = symbols.template("BFRT").unwrap();
     let hind = spawn(sim, hind_t, 0, CellCoord { x: 4, y: 16 });
     let mut crew = Vec::new();
@@ -487,13 +487,16 @@ fn pack_nested_17_loss_sum_and_safe_sling_detach_11() {
         sim.step(&[Command::RequestAbility {
             house,
             caster: hind.into(),
-            ability: symbols.ability("ExitSling").unwrap(),
+            ability: symbols.ability("Ability_ExitSling").unwrap(),
         }])
         .unwrap();
         for _ in 0..10 {
             sim.step(&[]).unwrap();
         }
-        assert!(!slung(&sim, hind, bfrt), "ExitSling must release BFRT");
+        assert!(
+            !slung(&sim, hind, bfrt),
+            "Ability_ExitSling must release BFRT"
+        );
         assert!(sim.is_alive(bfrt));
         assert_eq!(sim.container_templates(bfrt).count(), 5);
 
@@ -532,7 +535,7 @@ fn pack_nested_17_loss_sum_and_safe_sling_detach_11() {
 
 #[test]
 fn pack_rescue_survivor_excluded_and_host_alliance_checked_per_loss() {
-    // Open ground: RescueContents releases the GI before retirement; the dead
+    // Open ground: Transport_RescueContents releases the GI before retirement; the dead
     // BFRT alone is credited (no synthetic death for the survivor).
     {
         let (mut sim, symbols) = scenario(&[]);
@@ -545,7 +548,7 @@ fn pack_rescue_survivor_excluded_and_host_alliance_checked_per_loss() {
         );
         let crew = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             CellCoord { x: 11, y: 10 },
         );
@@ -561,7 +564,10 @@ fn pack_rescue_survivor_excluded_and_host_alliance_checked_per_loss() {
             sim.step(&[]).unwrap();
         }
         assert!(!sim.is_alive(bfrt));
-        assert!(sim.is_alive(crew), "RescueContents must save the crew");
+        assert!(
+            sim.is_alive(crew),
+            "Transport_RescueContents must save the crew"
+        );
         assert!(sim.position(crew).is_some());
         assert_eq!(
             xp(&sim, &symbols, executioner),
@@ -580,7 +586,7 @@ fn pack_rescue_survivor_excluded_and_host_alliance_checked_per_loss() {
         let (mut sim, symbols) = scenario_with(&blocked, [0, 1, 1]);
         let house0 = HouseId(0);
         let bfrt = spawn(&mut sim, symbols.template("BFRT").unwrap(), 0, host_at);
-        let crew = spawn(&mut sim, symbols.template("GI").unwrap(), 0, open_neighbor);
+        let crew = spawn(&mut sim, symbols.template("E1").unwrap(), 0, open_neighbor);
         assert!(load(&mut sim, house0, bfrt, crew));
         let captor = spawn(
             &mut sim,
@@ -621,7 +627,7 @@ fn pack_rescue_survivor_excluded_and_host_alliance_checked_per_loss() {
 
 #[test]
 fn port_gunner_prefers_trainable_open_carrier_and_falls_back_to_gunner() {
-    // Real BFRT is trainable (Rank.Counter=CombatXP): GI's kill is credited to
+    // Real BFRT is trainable (RankProgression.Counter=Rank_Experience): GI's kill is credited to
     // the open carrier, not the gunner.
     {
         let (mut sim, symbols) = scenario(&[]);
@@ -634,7 +640,7 @@ fn port_gunner_prefers_trainable_open_carrier_and_falls_back_to_gunner() {
         );
         let gi = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             CellCoord { x: 11, y: 10 },
         );
@@ -664,7 +670,7 @@ fn port_gunner_prefers_trainable_open_carrier_and_falls_back_to_gunner() {
         );
         let gi = spawn(
             &mut sim,
-            symbols.template("GI").unwrap(),
+            symbols.template("E1").unwrap(),
             0,
             CellCoord { x: 11, y: 10 },
         );
@@ -692,11 +698,11 @@ fn untrainable_missile_child_falls_back_to_trainable_launch_platform() {
         0,
         CellCoord { x: 10, y: 10 },
     );
-    counter_add(&mut sim, &symbols, platform, "StandardPrice", 50);
+    counter_add(&mut sim, &symbols, platform, "Economy_StandardPrice", 50);
     let rare = |sim: &Sim| {
         sim.counter(
             ScopeTarget::Entity(platform),
-            symbols.counter("CombatXP").unwrap(),
+            symbols.counter("Rank_Experience").unwrap(),
         )
     };
     assert_eq!(rare(&sim), Some(0));
@@ -719,6 +725,6 @@ fn untrainable_missile_child_falls_back_to_trainable_launch_platform() {
     );
     assert!(sim.has_tag(
         ScopeTarget::Entity(platform),
-        symbols.tag("Veteran").unwrap()
+        symbols.tag("Rank_Veteran").unwrap()
     ));
 }

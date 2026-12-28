@@ -45,11 +45,47 @@ fn number(s: &ScenarioSession, house: u32, name: &str) -> usize {
 }
 
 fn money(s: &ScenarioSession, house: u32) -> i64 {
-    let counter = s.host.symbols().counter("Money").unwrap();
+    let counter = s.host.symbols().counter("Economy_Credits").unwrap();
     s.host
         .sim()
         .counter(ScopeTarget::House(HouseId(house)), counter)
         .unwrap()
+}
+
+#[test]
+fn room_fog_is_authoritative_and_absent_means_classic_shroud() {
+    use engine_schema::FogMode;
+    let pack = stock(1);
+    assert_eq!(pack.compiled.rules.fog_of_war().mode, FogMode::ShroudOnly);
+    assert!(cncnet::parse("[Settings]\nFogOfWar=maybe", "").is_err());
+    for game in ["Battle", "FreeForAll"] {
+        let mut hashes = Vec::new();
+        for (flag, expected) in [
+            ("", FogMode::ShroudOnly),
+            ("FogOfWar=no", FogMode::ShroudOnly),
+            ("FogOfWar=yes", FogMode::ShroudAndFog),
+        ] {
+            let settings = format!("GameMode={game}\nUnitCount=0\nCrates=no\n{flag}");
+            let mut session = launch(&pack, &settings, "0=5005", 25);
+            assert_eq!(session.host.sim().fog_mode(), Some(expected));
+            hashes.push(session.host.sim().state_hash());
+            session.host.start_persistent_recording().unwrap();
+            session.host.step(&[]).unwrap();
+            let saved = session.host.snapshot_recording().unwrap();
+            assert_eq!(
+                session.host.verify(&saved).unwrap(),
+                vec![session.host.sim().state_hash()]
+            );
+            session.host.step(&[]).unwrap();
+            let replay = session.host.finish_recording().unwrap();
+            assert_eq!(
+                session.host.verify(&replay).unwrap().last().copied(),
+                Some(session.host.sim().state_hash())
+            );
+        }
+        assert_eq!(hashes[0], hashes[1]);
+        assert_ne!(hashes[1], hashes[2]);
+    }
 }
 
 #[test]
@@ -58,7 +94,7 @@ fn both_modes_grant_only_eligible_products_in_all_ten_countries() {
     for mode in ["Battle", "FreeForAll"] {
         for side in 0..=9 {
             let (base, unit, foot, units, infantry) = match side {
-                0..=4 => ("AMCV", "GTNK", "GI", 5, 5),
+                0..=4 => ("AMCV", "MTNK", "E1", 5, 5),
                 5..=8 => ("SMCV", "HTNK", "E2", 4, 14),
                 _ => ("PCV", "LTNK", "INIT", 5, 5),
             };
@@ -104,8 +140,8 @@ fn average_is_per_distinct_type_and_stalled_budget_is_refunded() {
     );
     assert_eq!(
         (
-            number(&s, 0, "GTNK"),
-            number(&s, 1, "GTNK"),
+            number(&s, 0, "MTNK"),
+            number(&s, 1, "MTNK"),
             number(&s, 2, "HTNK")
         ),
         (2, 2, 2)
@@ -118,7 +154,7 @@ fn average_is_per_distinct_type_and_stalled_budget_is_refunded() {
     assert_eq!(number(&s, 0, "AMCV"), 1);
     assert_eq!(money(&s, 0), 47 + 900);
     let s = launch(&p, "Credits=47\nUnitCount=2\nBases=No", "0=1001", 1);
-    assert_eq!(number(&s, 0, "GTNK"), 1);
+    assert_eq!(number(&s, 0, "MTNK"), 1);
     assert_eq!(money(&s, 0), 47 + 200);
 }
 
@@ -135,23 +171,23 @@ fn setting(session: &ScenarioSession, name: &str) -> i64 {
 fn opening_uses_counter_defaults_and_explicit_zero_values() {
     let mut pack = layered(
         1,
-        "[Counter:WithBases]\nInitial=0\n[Counter:RoomTechLevel]\nInitial=1\n",
+        "[Counter:Crate_WithBases]\nInitial=0\n[Counter:Technology_RoomTechLevel]\nInitial=1\n",
     );
     pack.forces.default_credits = Some(888);
     let low = launch(&pack, "UnitCount=2", "0=6006", 12);
     assert_eq!(
         (
             money(&low, 0),
-            setting(&low, "WithBases"),
-            setting(&low, "RoomTechLevel")
+            setting(&low, "Crate_WithBases"),
+            setting(&low, "Technology_RoomTechLevel")
         ),
         (888, 0, 1)
     );
     assert_eq!(
         (
             number(&low, 0, "AMCV"),
-            number(&low, 0, "GI"),
-            number(&low, 0, "GTNK")
+            number(&low, 0, "E1"),
+            number(&low, 0, "MTNK")
         ),
         (0, 2, 0)
     );
@@ -164,21 +200,21 @@ fn opening_uses_counter_defaults_and_explicit_zero_values() {
     assert_eq!(
         (
             money(&high, 0),
-            setting(&high, "WithBases"),
-            setting(&high, "RoomTechLevel")
+            setting(&high, "Crate_WithBases"),
+            setting(&high, "Technology_RoomTechLevel")
         ),
         (0, 1, 2)
     );
     assert_eq!(
         (
             number(&high, 0, "AMCV"),
-            number(&high, 0, "GI"),
-            number(&high, 0, "GTNK")
+            number(&high, 0, "E1"),
+            number(&high, 0, "MTNK")
         ),
         (1, 1, 1)
     );
     let none = launch(&pack, "Credits=0\nUnitCount=0", "0=6006", 12);
-    assert_eq!((number(&none, 0, "GI"), money(&none, 0)), (0, 0));
+    assert_eq!((number(&none, 0, "E1"), money(&none, 0)), (0, 0));
 }
 
 #[test]
@@ -190,7 +226,7 @@ fn centered_starts_honor_shared_subcells_and_refund_only_the_excess() {
         "0=1001",
         1,
     );
-    assert_eq!((number(&s, 0, "GI"), money(&s, 0)), (3, 211));
+    assert_eq!((number(&s, 0, "E1"), money(&s, 0)), (3, 211));
     let slots = s
         .host
         .sim()
@@ -204,7 +240,7 @@ fn centered_starts_honor_shared_subcells_and_refund_only_the_excess() {
         "0=1001",
         1,
     );
-    assert_eq!((number(&mixed, 0, "GI"), money(&mixed, 0)), (0, 811));
+    assert_eq!((number(&mixed, 0, "E1"), money(&mixed, 0)), (0, 811));
 }
 
 #[test]
@@ -219,9 +255,12 @@ fn independent_teams_block_alliance_changes_only_in_free_for_all_and_replay_the_
             "GameMode={mode}\nAIPlayers=2\nUnitCount=0\nCrates=no\nShortGame=no\nBuildOffAlly=no\n[SpawnLocations]\nMulti1=0\nMulti2=1\nMulti3=2\n[HouseHandicaps]\nMulti2=1\nMulti3=1"
         );
         let mut s = launch(&pack, &setup, "0=4004\n1=4021\n2=21004", 25);
-        assert_eq!(setting(&s, "DiplomacyEnabled"), i64::from(allies));
+        assert_eq!(setting(&s, "Match_DiplomacyEnabled"), i64::from(allies));
         assert_eq!(
-            (setting(&s, "ShortGame"), setting(&s, "AlliedPlacement")),
+            (
+                setting(&s, "Match_ShortGame"),
+                setting(&s, "Match_AlliedPlacement")
+            ),
             (0, 0)
         );
         let group = s.host.houses()[0].alliance;
@@ -289,7 +328,7 @@ fn main_products_search_from_authored_radius_and_expand_after_blocked_rings() {
         let sim = session.host.sim();
         let unit = sim
             .entities()
-            .find(|&e| sim.template(e) == session.host.symbols().template("GTNK"))
+            .find(|&e| sim.template(e) == session.host.symbols().template("MTNK"))
             .unwrap();
         let radius = distance(sim.position(unit).unwrap().cell_floor());
         assert_eq!(radius, if barrier == 0 { 4 } else { 6 });
@@ -316,8 +355,10 @@ fn free_for_all_refuses_unbound_or_misdirected_diplomacy_even_for_two_players() 
         "{missing}"
     );
     pack.room_counters.remove("buildoffally");
-    pack.room_counters
-        .insert("alliesallowed".to_owned(), "AlliedPlacement".to_owned());
+    pack.room_counters.insert(
+        "alliesallowed".to_owned(),
+        "Match_AlliedPlacement".to_owned(),
+    );
     let ineffective = try_load(pack).err().unwrap().to_string();
     assert!(ineffective.contains("disabled diplomacy"), "{ineffective}");
     let demo = ScenarioSession::from_match_parts(imported().map, &config, &parts)
@@ -368,7 +409,7 @@ fn startup_manifest_rejects_invalid_offers_and_colliding_settings_before_launch(
             "conflicts",
         ),
         (
-            "CrateSeedTemplate=SupplySeed",
+            "CrateSeedTemplate=Crate_SupplySeed",
             "",
             "requires CrateSeedTemplate",
         ),
@@ -383,25 +424,29 @@ fn startup_manifest_rejects_invalid_offers_and_colliding_settings_before_launch(
         ("ReserveDivisor=3", "ReserveDivisor=0", "ReserveDivisor"),
         ("RetryLimit=20", "RetryLimit=257", "RetryLimit"),
         (
-            "Forces=Allied",
-            "Forces=Allied,Allied",
+            "Forces=Forces_Allied",
+            "Forces=Forces_Allied,Forces_Allied",
             "duplicate starting product",
         ),
-        ("Forces=Allied", "Forces=Undeclared", "unknown StartGroup"),
+        (
+            "Forces=Forces_Allied",
+            "Forces=Undeclared",
+            "unknown StartGroup",
+        ),
         ("Base=AMCV", "Base=AMCV,AMCV", "duplicate base"),
-        ("Base=AMCV", "Base=GTNK", "base offered"),
+        ("Base=AMCV", "Base=MTNK", "base offered"),
         ("Base=AMCV", "Base=GAPOWR", "ground occupant"),
         (
-            "Main=TrainGTNK:2",
-            "Main=TrainGTNK:2,TrainGTNK:2",
+            "Main=MTNK_Train:2",
+            "Main=MTNK_Train:2,MTNK_Train:2",
             "duplicate starting product",
         ),
         (
-            "Main=TrainGTNK:2",
+            "Main=MTNK_Train:2",
             "Main=Unknown:3",
             "unknown starting ability",
         ),
-        ("Main=TrainGTNK:2", "Main=TrainGTNK:0", "TechLevel"),
+        ("Main=MTNK_Train:2", "Main=MTNK_Train:0", "TechLevel"),
     ] {
         assert!(stock.contains(old), "{old}");
         let problem = profile(&stock.replacen(old, new, 1))
@@ -410,7 +455,7 @@ fn startup_manifest_rejects_invalid_offers_and_colliding_settings_before_launch(
             .to_string();
         assert!(problem.contains(expected), "{new}: {problem}");
     }
-    let duplicate = format!("{stock}\n[StartGroup:Unused]\nMain=TrainGTNK:2,TrainGTNK:2");
+    let duplicate = format!("{stock}\n[StartGroup:Unused]\nMain=MTNK_Train:2,MTNK_Train:2");
     assert!(
         profile(&duplicate)
             .err()

@@ -12,6 +12,8 @@ use crate::ui_view::{
 pub struct ProductionOperationView {
     pub ability: AbilityId,
     pub held: bool,
+    /// A suspended first order still owns the lane. A queued tail does not.
+    pub at_head: bool,
     pub cast: Option<(EntityId, CastId)>,
 }
 
@@ -119,7 +121,7 @@ impl Sim {
             OperationId::Cast { .. } => return None,
         };
         let lane = self.lane(index)?;
-        let (_, handle) = self.lane_order(lane, order_id)?;
+        let (position, handle) = self.lane_order(lane, order_id)?;
         let order = handle.queue(&self.operation_store);
         let executor = handle.executor(&self.operation_store);
         let record = self.operation_store.record(handle);
@@ -132,6 +134,7 @@ impl Sim {
         Some(ProductionOperationView {
             ability: record.ability,
             held: record.held,
+            at_head: position == 0,
             cast,
         })
     }

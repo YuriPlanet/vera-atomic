@@ -7,7 +7,7 @@ use engine_schema::{IniLayer, RuleSources, compile_layers};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Sim};
 use std::sync::Arc;
 
-// Exercise the actual authored Track profile through the public INI compiler.
+// Exercise the actual authored Motion_Track profile through the public INI compiler.
 fn setup(zero_deceleration: bool) -> (Sim, EntityId, engine_schema::LocomotorDef) {
     setup_profile(zero_deceleration, map(), (0, 1))
 }
@@ -18,7 +18,7 @@ fn setup_profile(
     start: (i32, i32),
 ) -> (Sim, EntityId, engine_schema::LocomotorDef) {
     let overlay = if zero_deceleration {
-        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:Track]\nBrakeFraction=0\n"
+        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:Motion_Track]\nBrakeFraction=0\n"
     } else {
         "[Pathfinding]\nPathSmoothing=Octile\n"
     };
@@ -39,7 +39,7 @@ fn setup_with_overlay(
             name: "drive-feel-profile.ini",
             // Preserve the original 0.06-cell/frame physical profile under
             // the /64 speed scale independently of the product tank presets.
-            text: "[Locomotor:Track]\nSpeedPerTick=0.06\nCornerArc=CellArc\nCornerArcRadius=0.38\nTurnSpeed=0.02734375\nMoveWhileTurningAngle=0\nCornerSpeedFactor=0.95\nAccelFraction=0.15\nBrakeFraction=0.035\nSlowdownDistance=1.75\n[Entity:HTNK]\nLocomotor=Track\n",
+            text: "[Locomotor:Motion_Track]\nSpeedPerTick=0.06\nCornerArc=CellArc\nCornerArcRadius=0.38\nTurnSpeed=0.02734375\nMoveWhileTurningAngle=0\nCornerSpeedFactor=0.95\nAccelFraction=0.15\nBrakeFraction=0.035\nSlowdownDistance=1.75\n[Entity:HTNK]\nLocomotor=Motion_Track\n",
         },
         IniLayer {
             name: "drive-feel-overlay.ini",
@@ -73,8 +73,11 @@ fn setup_with_overlay(
 
 #[test]
 fn positive_deceleration_clamps_at_floor_until_arrival() {
-    let (mut sim, unit, locomotor) =
-        setup_with_overlay("[Locomotor:Track]\nBrakeFraction=0.04\n", map(), (0, 1));
+    let (mut sim, unit, locomotor) = setup_with_overlay(
+        "[Locomotor:Motion_Track]\nBrakeFraction=0.04\n",
+        map(),
+        (0, 1),
+    );
     assert!(locomotor.brake_fraction > 0);
     order(&mut sim, unit, 6, 1);
     let floor = (1_i64 << 32) * 3 / 10;
@@ -372,7 +375,7 @@ fn starts_inside_braking_zone_ramp_then_stop_and_restart() {
         ("AccelFraction=0\nBrakeFraction=0.035", 1_288_490_188),
         ("AccelFraction=0.15\nBrakeFraction=0", 1_288_490_188),
     ] {
-        let overlay = format!("[Locomotor:Track]\n{settings}\n");
+        let overlay = format!("[Locomotor:Motion_Track]\n{settings}\n");
         let (mut sim, unit, _) = setup_with_overlay(&overlay, map(), (0, 1));
         order(&mut sim, unit, 1, 1);
         assert_eq!(
@@ -412,7 +415,7 @@ fn starts_inside_braking_zone_ramp_then_stop_and_restart() {
 #[test]
 fn smallest_radius_rounding_falls_back_to_a_safe_grid_turn() {
     let (mut sim, unit, locomotor) = setup_with_overlay(
-        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:Track]\nCornerArcRadius=0.0000000003\n",
+        "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:Motion_Track]\nCornerArcRadius=0.0000000003\n",
         map(),
         (0, 1),
     );
@@ -554,7 +557,7 @@ fn tiny_cardinal_radius_turns_complete_without_losing_the_lease() {
         ("0.000000002", 8),
     ] {
         let overlay = format!(
-            "[Pathfinding]\nCornerMode=Strict\nPathSmoothing=Octile\n[Locomotor:Track]\nCornerArcRadius={radius}\n"
+            "[Pathfinding]\nCornerMode=Strict\nPathSmoothing=Octile\n[Locomotor:Motion_Track]\nCornerArcRadius={radius}\n"
         );
         let (mut sim, unit, locomotor) = setup_with_overlay(&overlay, Arc::clone(&terrain), (0, 1));
         assert_eq!(locomotor.corner_arc_radius, expected);

@@ -60,12 +60,12 @@ fn check_line(game: &Match, id: EntityId, x: i32) {
 fn only_the_last_order_and_only_the_receiving_house_get_the_grant() {
     let (mut game, s) = session();
     game.step(&[
-        spawn(&s, RED, "MapNAPSIS", 9, 5),
-        counter(&s, "PowerSupply", 200),
+        spawn(&s, RED, "NAPSIS_OnMap", 9, 5),
+        counter(&s, "Power_Supply", 200),
         spawn(&s, BLUE, "AMCV", 30, 6),
         spawn(&s, THIRD, "SMCV", 30, 29),
     ]);
-    let sensor = actor(&game, &s, "MapNAPSIS");
+    let sensor = actor(&game, &s, "NAPSIS_OnMap");
     let unit = actor(&game, &s, "AMCV");
     game.step(&[orders(unit, 27, false)]);
     assert!(game.contacts(RED).is_empty());
@@ -92,13 +92,13 @@ fn only_the_last_order_and_only_the_receiving_house_get_the_grant() {
     );
     game.step(&[orders(unit, 23, false)]);
     check_line(&game, unit, 23);
-    request(&mut game, &s, sensor, "TogglePower");
+    request(&mut game, &s, sensor, "Structure_TogglePower");
     assert!(game.contacts(RED).is_empty());
-    request(&mut game, &s, sensor, "TogglePower");
+    request(&mut game, &s, sensor, "Structure_TogglePower");
     check_line(&game, unit, 23);
-    game.step(&[counter(&s, "GridOutage", 1)]);
+    game.step(&[counter(&s, "Match_GridOutage", 1)]);
     assert!(game.contacts(RED).is_empty());
-    game.step(&[counter(&s, "GridOutage", -1)]);
+    game.step(&[counter(&s, "Match_GridOutage", -1)]);
     check_line(&game, unit, 23);
     game.step(&[Command::SetAlliance {
         house: BLUE,
@@ -123,8 +123,8 @@ fn only_the_last_order_and_only_the_receiving_house_get_the_grant() {
 fn a_covered_attack_exposes_neither_the_attacker_nor_a_disguised_mover() {
     let (mut game, s) = session();
     game.step(&[
-        spawn(&s, RED, "MapNAPSIS", 9, 5),
-        counter(&s, "PowerSupply", 200),
+        spawn(&s, RED, "NAPSIS_OnMap", 9, 5),
+        counter(&s, "Power_Supply", 200),
         spawn(&s, BLUE, "HTNK", 28, 6),
         spawn(&s, BLUE, "SPY", 30, 8),
     ]);

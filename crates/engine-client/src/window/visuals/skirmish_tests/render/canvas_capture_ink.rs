@@ -1,9 +1,11 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Verify visible funds and the two noninteractive top chrome images.
+//! Verify visible funds and the two top-bar buttons against their resolved art.
 use super::*;
+use crate::ui_canvas::Widget;
 use crate::window::hud::CanvasState;
+use crate::window::pack_hud::hud_id;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assert_counter_ink(
@@ -17,13 +19,13 @@ pub(super) fn assert_counter_ink(
     draws: &[SidebarDraw],
     sidebar: &WindowSidebar,
     state: &mut CanvasState,
-    theme: &str,
+    side: u32,
     rendered: &[u8],
 ) {
     let layout = state.layout.as_ref().unwrap();
-    let targets = ["Funds"];
     let mut rectangles = Vec::new();
-    for name in targets {
+    {
+        let name = "Widget_Funds";
         let node = state
             .config
             .nodes
@@ -31,7 +33,7 @@ pub(super) fn assert_counter_ink(
             .find(|node| node.name == name)
             .unwrap();
         let rect = layout.node(node.id).unwrap().rect;
-        let crate::ui_canvas::Widget::CounterText(spec) = &node.widget else {
+        let Widget::CounterText(spec) = &node.widget else {
             panic!("{name} must be a counter");
         };
         assert_eq!(spec.format, "{value}");
@@ -45,10 +47,10 @@ pub(super) fn assert_counter_ink(
                 )
             })
             .unwrap_or_else(|| panic!("{name} text missing"));
-        rectangles.push((name.to_owned(), rect, index));
+        rectangles.push((name, rect, index));
     }
-    for suffix in ["Diplomacy", "Options"] {
-        let name = format!("{theme}{suffix}");
+    for role in ["diplomacy", "options"] {
+        let name = hud_id(side, role);
         let node = state
             .config
             .nodes
@@ -56,7 +58,13 @@ pub(super) fn assert_counter_ink(
             .find(|node| node.name == name)
             .unwrap();
         let placed = layout.node(node.id).unwrap();
-        let spec = state.config.images.get(&format!("{name}Art")).unwrap();
+        let Widget::Button(button) = &node.widget else {
+            panic!("{name} must be a button");
+        };
+        let spec = button
+            .image
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name} has no image"));
         let expected = state
             .assets
             .draw(spec, None, placed.rect, placed.clip, layout.scale);

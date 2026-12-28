@@ -14,12 +14,7 @@ impl Encode for crate::IntentSignal {
 
 impl Encode for FogMode {
     fn encode(&self, out: &mut Vec<u8>) {
-        match self {
-            Self::ShroudAndFog => 0u8,
-            Self::ShroudOnly => 1u8,
-            Self::FogOnly => 2u8,
-        }
-        .encode(out);
+        self.wire().encode(out);
     }
 }
 impl Encode for FogOfWarDef {

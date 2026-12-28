@@ -202,6 +202,18 @@ impl Sim {
         self.support_at(pose.position, Some(pose.z), Some(budget))
     }
 
+    /// Highest enabled support at this exact point, no higher than the probe.
+    /// The caller must restrict dynamic terrain queries to observed cells.
+    pub fn surface_below(
+        &self,
+        position: Position,
+        ceiling: SimFixed,
+    ) -> Option<(SurfaceNode, SimFixed)> {
+        self.support_at(position, Some(ceiling), None)
+            .ok()
+            .flatten()
+    }
+
     /// No passability or occupancy lookup here. At equal height the explicit
     /// surface wins both for exact XY descent and for alternative cell centers.
     fn support_at(

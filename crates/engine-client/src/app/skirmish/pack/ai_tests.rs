@@ -17,8 +17,8 @@ fn optional_ai_produces_from_operating_factories() {
             })
             .count()
     };
-    let before = (count(host, "GI"), count(host, "GTNK"));
-    let money = house_counter(host, "Money");
+    let before = (count(host, "E1"), count(host, "MTNK"));
+    let money = house_counter(host, "Economy_Credits");
     let plan = AiPlan::compile(
         "ai-production.ini",
         &read("testing/ai-production.ini"),
@@ -28,7 +28,7 @@ fn optional_ai_produces_from_operating_factories() {
     )
     .unwrap();
     host.configure_ai(Some(plan)).unwrap();
-    host.step(&[request(host, entity(host, "AMCV"), "Deploy")])
+    host.step(&[request(host, entity(host, "AMCV"), "AMCV_Deploy")])
         .unwrap();
     place_at(host, "GAPOWR", 8, 1);
     place_at(host, "GAPILE", 11, 1);
@@ -36,9 +36,9 @@ fn optional_ai_produces_from_operating_factories() {
     for _ in 0..750 {
         host.step(&[]).unwrap();
     }
-    assert!(count(host, "GI") > before.0);
-    assert!(count(host, "GTNK") > before.1);
-    assert!(house_counter(host, "Money") < money);
+    assert!(count(host, "E1") > before.0);
+    assert!(count(host, "MTNK") > before.1);
+    assert!(house_counter(host, "Economy_Credits") < money);
     assert_eq!(host.ai_work().exhausted_commanders, 0);
     assert!(host.sim().diagnostics().is_empty());
 }

@@ -71,6 +71,7 @@ GapLength=3
 ";
 
 mod feedback;
+mod seat;
 
 fn fixture() -> (SessionHost, SceneVisuals, Camera) {
     fixture_with(RULES, VISUAL)
@@ -457,7 +458,7 @@ fn retail_tactical_cursor_and_status_sheet() {
             (i % 6) as f32 * 128. + 64. - (w / 2) as f32 + dx,
             (i / 6) as f32 * 96. + 48. - (h / 2) as f32 + dy,
         ];
-        assert!(scene.append_pointer(&mut geo, &camera, point, Some(state), now));
+        assert!(scene.append_pointer(&mut geo, &camera, point, Some(state), 1., now));
     }
     let config = scene.config().unwrap();
     let layout = &config.insignia;

@@ -13,7 +13,7 @@ fn battlefield() -> World {
     let mut w = World::match_view(
         "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
     );
     w.host.enable_presentation();
@@ -38,7 +38,7 @@ fn cash_of(w: &World) -> i64 {
         .sim()
         .counter(
             engine_sim::ScopeTarget::House(PLAYER),
-            w.host.symbols().counter("Money").unwrap(),
+            w.host.symbols().counter("Economy_Credits").unwrap(),
         )
         .unwrap()
 }
@@ -47,9 +47,9 @@ fn cash_of(w: &World) -> i64 {
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
     let mut w = battlefield();
-    let snipe_tag = w.host.symbols().tag("LabSNIPE").unwrap();
-    let snipe_ab = w.host.symbols().ability("TrainSNIPE").unwrap();
-    let capture_ab = w.host.symbols().ability("CaptureBuilding").unwrap();
+    let snipe_tag = w.host.symbols().tag("Support_LabSNIPE").unwrap();
+    let snipe_ab = w.host.symbols().ability("SNIPE_Train").unwrap();
+    let capture_ab = w.host.symbols().ability("Engineer_Capture").unwrap();
 
     let barracks = place(&mut w, "NAHAND", [4, 3]);
     // Reuse one clear pad on The Alamo. Discard only successful draws.
@@ -168,7 +168,10 @@ fn retail_secret_lab_capture_grant_and_loss_capture_frames() {
         w.host.step(&[]).unwrap();
         lab_frame(&mut w, seq, false);
     }
-    assert!(cash_of(&w) < cash_before, "SNIPE charge debited Money");
+    assert!(
+        cash_of(&w) < cash_before,
+        "SNIPE charge debited Economy_Credits"
+    );
     let loss_seq = base_seq + 20;
     w.host
         .step(&[Command::Despawn { entity: snipe_lab }])
@@ -210,7 +213,7 @@ fn retail_boris_airstrike_sortie_frames() {
         .sim()
         .preview_order_weapon(OPPONENT, boris, aim, true)
         .unwrap();
-    assert_eq!(Some(preview), w.host.symbols().ability("MarkSite"));
+    assert_eq!(Some(preview), w.host.symbols().ability("Ability_MarkSite"));
     let cfg = w.visuals.config().unwrap();
     assert_eq!(
         cfg.cursors.clips[&cfg.ability_cursor(preview).unwrap()].start,
@@ -230,7 +233,7 @@ fn retail_boris_airstrike_sortie_frames() {
         .unwrap();
 
     let plane_t = w.host.symbols().template("BPLN").unwrap();
-    let round_t = w.host.symbols().template("MigRound").unwrap();
+    let round_t = w.host.symbols().template("Mig_Projectile").unwrap();
     let mut first_plane = None;
     let mut first_round = None;
     let mut last_plane = 0_u32;

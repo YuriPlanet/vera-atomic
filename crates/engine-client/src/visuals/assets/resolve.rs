@@ -46,6 +46,16 @@ impl VisualAssets {
         else {
             return Ok(None);
         };
+        self.resolve_mark(config, name, depth)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn resolve_mark(
+        &mut self,
+        config: &VisualConfig,
+        name: &str,
+        depth: u32,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
         let Some(range) = config.smudge_catalog.get(name) else {
             return Ok(None);
         };
@@ -81,9 +91,9 @@ impl VisualAssets {
         .map(Some)
     }
 
-    /// Resolve a native map overlay's data-selected frame without creating an entity.
+    /// Resolve both source planes, including fully transparent paired masks.
     #[cfg(feature = "window")]
-    pub(crate) fn resolve_map_overlay(
+    pub(in crate::visuals) fn resolve_overlay_frames(
         &mut self,
         config: &VisualConfig,
         name: &str,
@@ -130,6 +140,26 @@ impl VisualAssets {
             },
         )
         .map(Some)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn resolve_map_overlay(
+        &mut self,
+        config: &VisualConfig,
+        name: &str,
+        data: u8,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
+        let Some(mut visual) = self.resolve_overlay_frames(config, name, data)? else {
+            return Ok(None);
+        };
+        // Empty paired SHP frames share a transparent cache sentinel. It has
+        // ordinary colour/depth defaults, so never publish it as a map shadow.
+        if let (Some(shadow), Some(blank)) = (&visual.shadow, &self.blank)
+            && Arc::ptr_eq(shadow, blank)
+        {
+            visual.shadow = None;
+        }
+        Ok(Some(visual))
     }
     /// Resolve a positive resource amount to its authored SHP stage.
     pub fn resolve_resource(

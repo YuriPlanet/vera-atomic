@@ -68,6 +68,8 @@ pub enum CueKind {
         aim: Pose,
     },
     WeaponFired {
+        /// Zero-based index of this committed shot in its operation.
+        burst_index: u16,
         port: Option<u8>,
         source: Handle,
         source_template: u32,
@@ -96,6 +98,8 @@ pub enum CueKind {
         target: Option<Handle>,
     },
     EntityDestroyed {
+        /// Present only for an observed direct contact and an identified mover.
+        contact_source: Option<Handle>,
         ability: Option<u32>,
         entity: Handle,
         template: u32,

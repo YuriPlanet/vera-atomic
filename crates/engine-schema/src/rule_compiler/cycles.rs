@@ -53,6 +53,7 @@ fn graph(t: &TypedTables) -> Graph {
             | EffectOp::VisitAttachments(_, x)
             | EffectOp::VisitLinks(_, _, x)
             | EffectOp::Distribute(_, _, _, _, x)
+            | EffectOp::Relocate(_, _, super::typed::RelocationMode::AvailableOnMismatch(x))
             | EffectOp::SearchArea(_, _, x)
             | EffectOp::SearchCells(_, _, x),
         ) = e.op

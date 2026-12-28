@@ -157,6 +157,7 @@ fn event_pulses_are_bounded_and_expire() {
         frame: 10,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability: None,
             entity: Handle(1),
             template: 0,

@@ -366,7 +366,7 @@ mod tests {
                 offset_y: 0,
                 rgba: [200, 120, 40, 255].repeat(1800),
                 depth: vec![15; 1800],
-                ramp: Some(0),
+                ramp: Some(crate::app::retail::tile_ramp(0)),
             }],
         };
         let index = TerrainIndex::with_art(&packet, &art).unwrap();

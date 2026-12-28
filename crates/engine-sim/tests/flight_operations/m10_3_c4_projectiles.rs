@@ -40,19 +40,19 @@ Arc.Height=1
 Vitality.MaxHP=20
 Vitality.Armor=None
 Vision.Radius=1
-Tags=Combatant,MatchAsset,C4Targetable
+Tags=Combat_Unit,Match_Asset,C4Targetable
 Events=C4PreyPrice
 
 [Entity:C4ToughPrey]
 Vitality.MaxHP=100
 Vitality.Armor=None
 Vision.Radius=1
-Tags=Combatant,MatchAsset,C4Targetable
+Tags=Combat_Unit,Match_Asset,C4Targetable
 Events=C4PreyPrice
 
 [Event:C4PreyPrice]
 Event=OnSpawn
-Effect=Eff_SetCounter(Self,StandardPrice,200)
+Effect=Eff_SetCounter(Self,Economy_StandardPrice,200)
 
 [Entity:C4Round]
 Locomotor=C4Arc4
@@ -122,9 +122,9 @@ Effects=Eff_SpawnEntity(C4SlowRound)
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=12
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
 Tags=C4ShooterTag
 Abilities=C4DirectCannon
 
@@ -132,9 +132,9 @@ Abilities=C4DirectCannon
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=12
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
 Tags=C4ShooterTag
 Abilities=C4AreaCannon
 
@@ -142,9 +142,9 @@ Abilities=C4AreaCannon
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=12
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice,BuffSwitch
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice,BuffSwitch
 Statuses=C4Double
 Tags=C4ShooterTag
 Events=RemoveDouble
@@ -159,9 +159,9 @@ Effect=Eff_RemoveStatus(Self,C4Double)
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=12
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
 Tags=C4ShooterTag
 Abilities=C4SlowCannon
 
@@ -169,9 +169,9 @@ Abilities=C4SlowCannon
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=12
-@Preset=YRFootUnit(Motion=Foot)
-Rank.Counter=CombatXP
-Counters=StandardPrice
+@Preset=YRInfantry(Motion=Motion_Foot)
+RankProgression.Counter=Rank_Experience
+Counters=Economy_StandardPrice
 Tags=C4ShooterTag
 
 [Filter:C4ShooterFilter]
@@ -193,14 +193,14 @@ CastSteps=C4TakeShooterTarget
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=8
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 Abilities=C4TakeShooter
 
 [Entity:C4KillerExecutioner]
 Vitality.MaxHP=1000
 Vitality.Armor=None
 Vision.Radius=32
-@Preset=YRFootUnit(Motion=Foot)
+@Preset=YRInfantry(Motion=Motion_Foot)
 Events=C4KillShooterEvent
 
 [Event:C4KillShooterEvent]
@@ -308,7 +308,7 @@ fn counter_add(
 fn xp(sim: &Sim, symbols: &engine_schema::Symbols, entity: EntityId) -> Option<i64> {
     sim.counter(
         ScopeTarget::Entity(entity),
-        symbols.counter("CombatXP").unwrap(),
+        symbols.counter("Rank_Experience").unwrap(),
     )
 }
 
@@ -391,7 +391,7 @@ fn four_frame_old_projectile_direct_and_legal_area_each_award_200() {
             0,
             CellCoord { x: 8, y: 10 },
         );
-        counter_add(&mut sim, &symbols, shooter, "StandardPrice", 50);
+        counter_add(&mut sim, &symbols, shooter, "Economy_StandardPrice", 50);
         let ability = symbols.ability(ability_name).unwrap();
         let target = spawn(
             &mut sim,
@@ -426,7 +426,7 @@ fn four_frame_old_projectile_direct_and_legal_area_each_award_200() {
         assert!(
             sim.has_tag(
                 ScopeTarget::Entity(shooter),
-                symbols.tag("Veteran").unwrap()
+                symbols.tag("Rank_Veteran").unwrap()
             ),
             "{shooter_name}: price 50 shooter promotes after a 200 kill"
         );
@@ -518,7 +518,7 @@ fn despawn_and_slot_reuse_keeps_old_damage_but_skips_replacement_reward() {
         0,
         CellCoord { x: 8, y: 10 },
     );
-    counter_add(&mut sim, &symbols, shooter, "StandardPrice", 50);
+    counter_add(&mut sim, &symbols, shooter, "Economy_StandardPrice", 50);
     let ability = symbols.ability("C4DirectCannon").unwrap();
     let target = spawn(
         &mut sim,
@@ -600,7 +600,7 @@ fn captured_shooter_reward_follows_current_owner_and_recapture() {
             0,
             CellCoord { x: 10, y: 10 },
         );
-        counter_add(&mut sim, &symbols, shooter, "StandardPrice", 50);
+        counter_add(&mut sim, &symbols, shooter, "Economy_StandardPrice", 50);
         let captor2 = spawn(
             &mut sim,
             symbols.template("C4Captor").unwrap(),

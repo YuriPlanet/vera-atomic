@@ -5,6 +5,14 @@
 use crate::ini::{Fields, IniError, diagnostic, number};
 use engine_schema::{CounterId, Rules, Scope, Symbols, TagId, TemplateId};
 
+mod activity;
+mod placement;
+mod playback;
+mod rearm;
+pub(crate) use activity::ActivitySource;
+pub(crate) use placement::Placement;
+pub(crate) use playback::Playback;
+
 const MAX_LAYERS: usize = 64;
 const MAX_DEPTH_OFFSET: u32 = 256;
 
@@ -81,15 +89,6 @@ pub(super) fn check_limit(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum Playback {
-    #[default]
-    Loop,
-    Once,
-    OnceThenHide,
-    Reverse,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Audience {
     #[default]
@@ -127,9 +126,11 @@ pub(crate) struct LayerState {
     pub variant: Option<[u8; 3]>,
     pub cycles: Option<[u16; 6]>,
     pub charging: Option<engine_schema::AbilityId>,
+    pub rearm: Option<rearm::Stage>,
     pub producing: Option<bool>,
     pub unloading: Option<ExitFilter>,
     pub servicing: Option<bool>,
+    pub activity: Option<activity::Trigger>,
     pub ticks_by_rate: Option<[u16; 6]>,
     pub delivery: Option<bool>,
     pub pause_tag: Option<TagId>,
@@ -185,11 +186,7 @@ pub(super) fn validate_replacement(
             }
         }
     }
-    if fields
-        .get("Playback")
-        .is_some_and(|(_, value)| matches!(value.as_str(), "Once" | "OnceThenHide" | "Reverse"))
-        || fields.keys().any(|key| key.starts_with("Pause."))
-    {
+    if Playback::idle_only(fields) || fields.keys().any(|key| key.starts_with("Pause.")) {
         for (key, (line, _)) in fields {
             if key.starts_with("Move.") || key.starts_with("Fire.") {
                 return Err(diagnostic(
@@ -232,9 +229,8 @@ pub(super) fn validate_clips(
     motion: bool,
 ) -> Result<(), IniError> {
     if motion
-        && (fields.get("Playback").is_some_and(|(_, value)| {
-            matches!(value.as_str(), "Once" | "OnceThenHide" | "Reverse")
-        }) || fields.contains_key("Idle.TicksByRate")
+        && (Playback::idle_only(fields)
+            || fields.contains_key("Idle.TicksByRate")
             || fields.keys().any(|key| key.starts_with("Pause.")))
     {
         return Err(diagnostic(
@@ -473,35 +469,8 @@ pub(super) fn compile(
                 .ok_or_else(|| diagnostic(source, section, at, "unknown When.Replaces template"))
         })
         .transpose()?;
-    let event = match fields.remove("When.Event") {
-        None => None,
-        Some((_, value)) if value == "BlueprintPlaced" => Some(Placement::Blueprint),
-        Some((_, value)) if value == "ProductPlaced" => Some(Placement::Producer),
-        Some((_, value)) if value == "UnitProduced" => Some(Placement::Delivery),
-        Some((at, _)) => {
-            return Err(diagnostic(
-                source,
-                section,
-                at,
-                "When.Event must be BlueprintPlaced, ProductPlaced or UnitProduced",
-            ));
-        }
-    };
-    let playback = match fields.remove("Playback") {
-        None => Playback::Loop,
-        Some((_, value)) if value == "Loop" => Playback::Loop,
-        Some((_, value)) if value == "Once" => Playback::Once,
-        Some((_, value)) if value == "OnceThenHide" => Playback::OnceThenHide,
-        Some((_, value)) if value == "Reverse" => Playback::Reverse,
-        Some((at, _)) => {
-            return Err(diagnostic(
-                source,
-                section,
-                at,
-                "Playback must be Loop, Once, OnceThenHide or Reverse",
-            ));
-        }
-    };
+    let event = placement::parse(fields, source, section, symbols)?;
+    let playback = Playback::read(fields, source, section)?;
     if replaces.is_some() && event.is_some() {
         return Err(diagnostic(
             source,
@@ -510,12 +479,23 @@ pub(super) fn compile(
             "When.Event and When.Replaces are mutually exclusive",
         ));
     }
-    if (playback == Playback::OnceThenHide) != (replaces.is_some() || event.is_some()) {
+    let activity = activity::read(fields, source, section, symbols, rules, playback)?;
+    if activity.is_some() && (replaces.is_some() || event.is_some() || sync_body) {
         return Err(diagnostic(
             source,
             section,
             line,
-            "OnceThenHide requires When.Replaces or When.Event; either requires OnceThenHide",
+            "When.ServiceClient and When.PublicTimer require an independent clock without another trigger",
+        ));
+    }
+    if playback.hides_on_end()
+        != (replaces.is_some() || event.is_some() || activity.is_some_and(|c| c.edge.is_some()))
+    {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "OnceThenHide or ReverseThenHide requires When.Replaces, When.Event or an activity edge and vice versa",
         ));
     }
     let flag = |fields: &mut Fields, key: &str| {
@@ -725,9 +705,11 @@ pub(super) fn compile(
         variant,
         cycles,
         charging,
+        rearm: rearm::read(fields, source, section, symbols, rules)?,
         producing,
         unloading,
         servicing: flag(fields, "When.Servicing")?,
+        activity,
         ticks_by_rate: super::animations::frame_delays(
             fields,
             source,
@@ -779,11 +761,4 @@ pub(super) fn compile(
         sync_body,
         playback,
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Placement {
-    Blueprint,
-    Producer,
-    Delivery,
 }

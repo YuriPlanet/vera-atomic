@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Stage every changed configuration before replacing a running scenario.
+mod preflight;
 mod tools;
 mod visual_bindings;
 use super::*;
@@ -81,32 +82,6 @@ impl IniFile {
         })
         .transpose()
     }
-
-    fn locate_asset_error(&self, error: VisualError) -> VisualError {
-        if error.line != 0 || error.section != "visual asset" {
-            return error;
-        }
-        let mut section = "";
-        for line in ini::lines(&self.text) {
-            if let Some(name) = line.section() {
-                section = name.trim();
-            } else if let Some((field, value)) = line.pair()
-                && (section.starts_with("Visual:")
-                    || section.starts_with("OptionalVisual:")
-                    || section.starts_with("Layer:"))
-                && matches!(field.trim(), "Image" | "Palette" | "HVA" | "VPL")
-                && value.trim().eq_ignore_ascii_case(&error.source)
-            {
-                return ini::diagnostic(
-                    &self.name,
-                    section,
-                    line.number,
-                    format!("{}={}: {}", field.trim(), error.source, error.message),
-                );
-            }
-        }
-        error
-    }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -115,6 +90,7 @@ pub(super) struct ConfigFiles {
     sidebar: Option<IniFile>,
     ui_layout: Option<IniFile>,
     visuals: Option<IniFile>,
+    visual_sources: ini::BundleSources,
     hotkeys: Option<IniFile>,
     strings: Option<IniFile>,
     csf: Option<Arc<CsfFile>>,
@@ -127,6 +103,19 @@ impl ConfigPaths {
         if !self.presets.is_empty() && self.rules.is_none() {
             return Err(io::Error::other("--presets requires a rules INI"));
         }
+        let (visuals, visual_sources) = match self.visuals.as_deref() {
+            Some(path) => {
+                let (text, sources) = VisualConfig::read_with_sources(path)?;
+                (
+                    Some(IniFile {
+                        name: path.display().to_string(),
+                        text,
+                    }),
+                    sources,
+                )
+            }
+            None => Default::default(),
+        };
         Ok(ConfigFiles {
             rules: self
                 .rules
@@ -135,16 +124,8 @@ impl ConfigPaths {
                 .transpose()?,
             sidebar: IniFile::bundle(self.sidebar.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
             ui_layout: IniFile::bundle(self.ui_layout.as_deref(), sidebar::MAX_LAYOUT_BYTES)?,
-            visuals: self
-                .visuals
-                .as_deref()
-                .map(|path| {
-                    crate::visuals::VisualConfig::read(path).map(|text| IniFile {
-                        name: path.display().to_string(),
-                        text,
-                    })
-                })
-                .transpose()?,
+            visuals,
+            visual_sources,
             hotkeys: IniFile::read(self.hotkeys.as_deref(), Hotkeys::MAX_BYTES)?,
             strings: IniFile::read(self.strings.as_deref(), MAX_STRING_INI_BYTES)?,
             csf: self.csf.as_deref().map(csf).transpose()?,
@@ -250,13 +231,6 @@ impl ConfigFiles {
             .as_ref()
             .map(|file| AudioConfig::compile_bound(&file.name, &file.text, symbols, rules))
             .transpose()
-    }
-
-    fn locate_asset_error(&self, error: VisualError) -> VisualError {
-        match &self.visuals {
-            Some(visuals) => visuals.locate_asset_error(error),
-            None => error,
-        }
     }
 }
 
@@ -430,22 +404,22 @@ impl ScenarioReload {
             || files.strings != self.accepted.strings
             || files.csf != self.accepted.csf
         {
-            let config = files.visual_config_for_theater(
+            let mut config = files.visual_config_for_theater(
                 host.rules(),
                 names,
                 self.theater.as_deref(),
                 sidebar.as_ref().or(current.sidebar),
             )?;
-            if let (Some(config), Some(plan)) = (&config, &self.retail_plan) {
+            if let (Some(config), Some(plan)) = (&mut config, &self.retail_plan) {
                 config.validate_damage_stages(&plan.damage_stages(names)?)?;
+                config.require_map_bodies(names, plan.object_templates());
             }
             if reload_media || config.as_ref() != current.visuals.config() {
                 let bounds = host.map().playable_bounds();
                 let mut next = match config {
                     Some(config) => {
                         let source = load_assets()?;
-                        SceneVisuals::load(config, &source, bounds)
-                            .map_err(|error| files.locate_asset_error(error))?
+                        files.load_visuals(config, &source, bounds, self.theater.as_deref())?
                     }
                     None => SceneVisuals::new(bounds),
                 };
@@ -462,7 +436,7 @@ impl ScenarioReload {
                     &[]
                 };
                 next.update_with_terrain(frame, cues, &alpha, current.terrain, Some(host))
-                    .map_err(|error| files.locate_asset_error(error))?;
+                    .map_err(|error| files.locate_asset_error(error, self.theater.as_deref()))?;
                 Some(next)
             } else {
                 None
@@ -581,7 +555,7 @@ impl App {
             next_host,
             source,
         )?;
-        let canvas_config = next
+        let mut canvas_config = next
             .files
             .canvas(next.symbols.as_ref().unwrap_or_else(|| next_host.symbols()))?;
         let candidate_sidebar = next.sidebar.as_ref().or_else(|| {
@@ -590,6 +564,7 @@ impl App {
                 .then_some(self.sidebar.as_ref())
                 .flatten()
         });
+        canvas_config.display = super::viewport::load_preferences(canvas_config.display);
         canvas_config.validate_sidebar(next_host.rules(), candidate_sidebar.map(|s| s.model()))?;
         next.files.validate_tools(
             next.hotkeys.as_ref().unwrap_or(&self.hotkeys),
@@ -629,6 +604,11 @@ impl App {
             gpu.replace_sprite_materials(&visuals.sprites)?;
         }
         crate::sidebar::bitmap::install_font(Some(source));
+        crate::sidebar_render::install_fonts(
+            &canvas.config.fonts,
+            reload.paths.ui_layout.as_deref(),
+            candidate_sidebar.and_then(|s| s.font_path()),
+        );
         self.clear_pointer_capture();
         if let Some(sidebar) = &mut self.sidebar {
             sidebar.reset_canvas_configuration();
@@ -641,6 +621,16 @@ impl App {
         if let Some(world) = next.world {
             self.lighting.invalidate();
             self.session = world.session;
+            self.popups = super::popups::Popups::roster(
+                self.session.host.houses().len(),
+                self.reload
+                    .as_ref()
+                    .and_then(|r| r.scene.as_ref())
+                    .and_then(|s| s.retail())
+                    .map(|r| r.neutral_house),
+                None,
+                None,
+            );
             self.frame = world.frame;
             self.previous_frame = self.frame.clone();
             self.presentation = Handoff::new(PRESENTATION_QUEUE_CAPACITY);
@@ -652,9 +642,6 @@ impl App {
             self.dragging_minimap = false;
             self.controls = Default::default();
             self.shake = Default::default();
-            self.right_pressed = None;
-            self.right_dragged = false;
-            self.pan = None;
             self.target_mode = None;
             self.tactical_mode = None;
             self.groups = ControlGroups::default();
@@ -747,6 +734,8 @@ mod fog_tests;
 mod lighting_tests;
 #[cfg(test)]
 mod oil_tests;
+#[cfg(test)]
+mod preflight_tests;
 #[cfg(test)]
 mod shadow_tests;
 #[cfg(test)]

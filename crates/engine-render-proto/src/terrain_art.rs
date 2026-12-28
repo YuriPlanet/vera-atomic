@@ -18,12 +18,26 @@ pub struct SurfaceIndices {
     pub pixels: Vec<u8>,
 }
 
+/// The application supplies both the authored type (for picking and poses)
+/// and NW, NE, SE, SW samples in half-levels for the projected lighting mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileRamp {
+    pub kind: u8,
+    pub half_levels: [u8; 4],
+}
+
+impl TileImage {
+    pub fn ramp_id(&self) -> Option<u8> {
+        self.ramp.map(|s| s.kind)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileImage {
     /// Optional original palette index per pixel, used only for presentation.
     pub indices: Option<SurfaceIndices>,
-    /// Source TMP ramp type, when available for this terrain artwork.
-    pub ramp: Option<u8>,
+    /// Decoded TMP slope when available.
+    pub ramp: Option<TileRamp>,
     pub width: u32,
     pub height: u32,
     /// Image origin relative to the upper-left of the 60x30 tile diamond.

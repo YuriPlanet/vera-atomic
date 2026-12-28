@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Strict, bounded parsing for presentation-only INI layouts.
+mod display;
+mod fonts;
 mod geometry;
 mod images;
 mod rail;
@@ -14,7 +16,7 @@ mod variants;
 mod widgets;
 
 use self::values::*;
-use crate::ini::{self, IniError, Section};
+use crate::ini::{self, Fields, IniError, Section};
 use crate::ui_canvas::*;
 use engine_schema::Symbols;
 use std::collections::BTreeMap;
@@ -116,12 +118,21 @@ impl CanvasConfig {
         let mut after_grid_lines = Vec::with_capacity(count);
         let mut selection = None;
         let mut comms = LocalComms::default();
+        let mut display = DisplayPreferences::default();
+        let mut fonts = FontStyles::default();
+        let mut match_end = None;
+        let mut flags = BTreeMap::new();
+        let mut world_height = 720;
         let mut edges = 0usize;
         for section in sections {
             let mut fields = section.fields.clone();
             if section.name == "UiLayouts" {
                 let at = section.line;
                 let key = section.name.as_str();
+                display = display.parse(source, key, &mut fields)?;
+                fonts = fonts::parse(&mut fields, source, key)?;
+                match_end = display::parse_outcome(&mut fields, &images_map, source, key, at)?;
+                world_height = display::world_height(&mut fields, source, key, at)?;
                 comms = LocalComms {
                     chat: boolean(&mut fields, source, key, "LocalChat", false)?,
                     beacon_limit: integer(&mut fields, source, key, "BeaconLimit", 0u8)?,
@@ -204,6 +215,32 @@ impl CanvasConfig {
                 let mut faction_members = BTreeMap::new();
                 let mut side_layouts = BTreeMap::new();
                 for (key, (line, layout)) in fields {
+                    if let Some(raw) = key.strip_prefix("Flag.") {
+                        let side = raw
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|_| raw.bytes().all(|b| b.is_ascii_digit()))
+                            .ok_or_else(|| {
+                                fail(source, &section.name, line, "expected Flag.<side>")
+                            })?;
+                        let flag = images_map.get(&layout).ok_or_else(|| {
+                            fail(
+                                source,
+                                &section.name,
+                                line,
+                                format!("unknown flag image {layout}"),
+                            )
+                        })?;
+                        if flags.insert(side, flag.clone()).is_some() {
+                            return Err(fail(
+                                source,
+                                &section.name,
+                                line,
+                                "duplicate flag for side",
+                            ));
+                        }
+                        continue;
+                    }
                     if let Some(group) = key.strip_prefix("Faction.") {
                         if group.is_empty() {
                             return Err(fail(
@@ -291,11 +328,40 @@ impl CanvasConfig {
                         "invalid layout size",
                     ));
                 }
+                let mut color = |key: &str| {
+                    field(&mut fields, key)
+                        .map(|(line, raw)| tuple(&raw, source, &section.name, line, key))
+                        .transpose()
+                };
+                let accent = color("DialogAccent")?;
+                let highlight = color("DialogHighlight")?;
+                let mut dialog = DialogTheme {
+                    accent,
+                    highlight,
+                    panel: images::image_ref(
+                        &mut fields,
+                        "DialogPanel",
+                        &images_map,
+                        source,
+                        &section.name,
+                    )?,
+                    button: images::image_ref(
+                        &mut fields,
+                        "DialogButton",
+                        &images_map,
+                        source,
+                        &section.name,
+                    )?,
+                };
+                if let Some(button) = &mut dialog.button {
+                    button.accent = button.accent.or(accent);
+                }
                 finish(fields, source, &section.name)?;
                 layout_locations.insert(name.clone(), section.line);
                 layouts.insert(
                     name,
                     Layout {
+                        dialog,
                         roots,
                         base_size: [width, height],
                     },
@@ -491,6 +557,11 @@ impl CanvasConfig {
             .collect();
         let default_layout = default_layout.map(|(_, name)| name);
         let result = CanvasConfig {
+            match_end,
+            flags,
+            fonts,
+            display,
+            world_height,
             comms,
             source: source.to_owned(),
             node_locations,

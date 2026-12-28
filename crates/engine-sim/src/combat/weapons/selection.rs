@@ -212,7 +212,10 @@ impl Sim {
         };
         let discovery_event = event;
         let exact_area = area;
-        area.radius = elevation_radius(base_range, self.weapons.maximum_elevation_range);
+        area.radius = self.weapon_scan_radius(ability, base_range, source_pose);
+        if ability.activation.elevation.is_some() {
+            area.shape = engine_schema::AreaShape::Cylinder;
+        }
         let owner = self.entities.owners[shooter.slot as usize];
         let mut best = None;
         self.visit_area_matches_at(
@@ -229,15 +232,8 @@ impl Sim {
                 if !self.identity_permits_attack(owner, shooter, target, false, budget)? {
                     return Ok(());
                 }
-                let mut target_area = exact_area;
-                target_area.radius = elevation_radius(
-                    base_range,
-                    elevation_factor(
-                        &self.rules.elevation_model.range_by_delta,
-                        source_pose.z,
-                        contact.z,
-                    ),
-                );
+                let target_area =
+                    self.weapon_target_area(ability, exact_area, base_range, source_pose, contact);
                 let geometry =
                     self.area_geometry(shooter, source_pose, discovery_event, target_area)?;
                 // The existing contact is already the nearest footprint

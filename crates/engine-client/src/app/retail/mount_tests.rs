@@ -225,13 +225,13 @@ fn retail_pack_generation_uses_real_archives_and_reports_the_winning_layer() {
     Palette::from_bytes(&pal).unwrap();
     if present {
         let explicit = source
-            .open_mix("@ExpansionArt", 128 << 20)
+            .open_mix("@Archive_ExpansionArt", 128 << 20)
             .unwrap()
             .unwrap();
-        assert_eq!(origin, "ExpansionArt");
+        assert_eq!(origin, "Archive_ExpansionArt");
         for name in ["digits.shp", "FLHAEANIM.SHP"] {
             let (layer, bytes) = probe(name);
-            assert_eq!(layer, "ExpansionArt");
+            assert_eq!(layer, "Archive_ExpansionArt");
             assert_eq!(
                 bytes.as_ptr(),
                 explicit.read(name, 32 << 20).unwrap().unwrap().as_ptr()
@@ -248,7 +248,12 @@ fn retail_pack_generation_uses_real_archives_and_reports_the_winning_layer() {
     }
     if !present {
         assert_eq!(origin, "installation");
-        assert!(source.open_mix("@ExpansionArt", 1 << 30).unwrap().is_none());
+        assert!(
+            source
+                .open_mix("@Archive_ExpansionArt", 1 << 30)
+                .unwrap()
+                .is_none()
+        );
     }
     let (_, font) = probe("game.fnt");
     assert!(engine_assets::hud::BitmapFont::parse(&font).is_some());

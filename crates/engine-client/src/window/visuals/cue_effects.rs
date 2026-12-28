@@ -355,15 +355,21 @@ impl SceneVisuals {
                 }
             }
             CueKind::ProjectileArrived { pose, .. } => {
+                if config.is_some_and(|cfg| !cfg.fallbacks.arrival) {
+                    return None;
+                }
                 flare(pose.position, 9.0, [1.0, 0.63, 0.26], ARRIVAL_TICKS)
             }
             CueKind::DamageApplied { pose, .. } => {
-                if config.is_some_and(|cfg| !cfg.damage_flash) {
+                if config.is_some_and(|cfg| !cfg.fallbacks.damage) {
                     return None;
                 }
                 flare(pose?.position, 5.0, [1.0, 0.7, 0.33], DAMAGE_TICKS)
             }
             CueKind::EntityDestroyed { pose, .. } => {
+                if config.is_some_and(|cfg| !cfg.fallbacks.death) {
+                    return None;
+                }
                 flare(pose?.position, 15.0, [1.0, 0.38, 0.1], DEATH_TICKS)
             }
             CueKind::Emitted { .. }

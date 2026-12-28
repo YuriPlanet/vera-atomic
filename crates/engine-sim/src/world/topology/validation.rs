@@ -12,18 +12,18 @@ pub(crate) fn template_unsupported_field(
     }
     if def
         .footprint_surfaces
-        .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
+        .is_some_and(|mask| !mask.is_valid_contact())
     {
-        return Some("Footprint.Surfaces (requires Ground and/or Water)");
+        return Some("Footprint.Surfaces (requires Ground, Water or Beach)");
     }
     if def.footprint_surfaces.is_some() && (!has_map || ballistic || def.locomotor.is_some()) {
         return Some("Footprint.Surfaces (requires a mapped stationary ground template)");
     }
     if def
         .footprint_adjacent
-        .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
+        .is_some_and(|mask| !mask.is_valid_contact())
     {
-        return Some("Footprint.Adjacent (requires Ground and/or Water)");
+        return Some("Footprint.Adjacent (requires Ground, Water or Beach)");
     }
     if def.footprint_adjacent.is_some()
         && (!has_map || ballistic || def.locomotor.is_some() || !def.blueprint)
@@ -32,9 +32,15 @@ pub(crate) fn template_unsupported_field(
     }
     if def
         .exit_surfaces
-        .is_some_and(|m| !has_map || ballistic || m.0 == 0 || m.0 & !3 != 0)
+        .is_some_and(|m| !has_map || ballistic || !m.is_valid_contact())
     {
         return Some("ExitSurfaces (requires mapped factory with valid surfaces)");
+    }
+    if def.container_max_depth.is_some_and(|n| {
+        def.container_capacity.is_none()
+            || !(1..=engine_schema::EntityDef::MAX_CONTAINER_DEPTH).contains(&n)
+    }) {
+        return Some("Container.MaxDepth");
     }
     if (def.count_members && def.container_capacity.is_none())
         || !(1..=256).contains(&def.cargo_size)

@@ -20,6 +20,28 @@ fn mask_shp() -> Vec<u8> {
 }
 
 #[test]
+fn ini_smooth_fog_and_terrain_light_are_independent() {
+    let base = config("").unwrap();
+    assert!(!base.fog_visual().smooth_edges && !base.light_detail.smooth_terrain);
+    for (fog, planned_fog) in [("yes", true), ("no", false)] {
+        for (light, planned_light) in [("yes", true), ("no", false)] {
+            let visual = config(&format!(
+                "[FogOfWar]\nSmoothEdges={fog}\n[LightDetail]\nSmoothTerrain={light}\n"
+            ))
+            .unwrap();
+            assert_eq!(visual.fog_visual().smooth_edges, planned_fog);
+            assert_eq!(visual.light_detail.smooth_terrain, planned_light);
+        }
+    }
+    for ini in [
+        "[FogOfWar]\nSmoothEdges=1",
+        "[LightDetail]\nSmoothTerrain=maybe",
+    ] {
+        assert!(config(ini).is_err());
+    }
+}
+
+#[test]
 fn fog_visual_configuration_has_strict_defaults_and_ranges() {
     let default = config("").unwrap();
     assert_eq!(default.fog_visual().shroud_color, [0, 0, 0]);

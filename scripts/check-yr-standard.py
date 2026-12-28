@@ -534,7 +534,8 @@ def write_reports(files, tables, summary, registry, units, edges, labels):
                                             + "\n", encoding="utf-8")
 
 
-def audit(root, notes=None, require_coverage=False, *, require_resolved=False):
+def load_tables(root):
+    """Validate the pinned sources and apply the formal extensions without writing reports."""
     files = load_inputs(root)
     pattern = test_pattern(files)
     order = load_order(files, pattern)
@@ -544,6 +545,11 @@ def audit(root, notes=None, require_coverage=False, *, require_resolved=False):
             raise AuditError(f"{file} extension declaration counts differ")
     tables = {domain: Ledger(r for name in names for r in files[name] if r.section != INCLUDE)
               for domain, names in order.items()}
+    return files, order, tables
+
+
+def audit(root, notes=None, require_coverage=False, *, require_resolved=False):
+    files, order, tables = load_tables(root)
     registry = registrations(tables)
     units = roster(tables["rules"], read_roster())
     edges = dependencies(tables, units)

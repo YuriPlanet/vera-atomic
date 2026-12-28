@@ -137,14 +137,14 @@ impl Pack {
                     .or_else(|| index.lookup("SequenceAliases", alias));
                 let name = if referenced {
                     identifier(alias)?;
-                    let name = format!("YrSequence_{alias}");
+                    let name = format!("Motion_{alias}");
                     if let std::collections::btree_map::Entry::Vacant(entry) =
                         sequences.entry(alias.to_ascii_uppercase())
                     {
                         let visual = self.visuals.section(&self.visual(&obj.id))?;
                         let source = existing
                             .or_else(|| visual.get("Sequence"))
-                            .unwrap_or("YRStandard");
+                            .unwrap_or("Motion_YRStandard");
                         let copy = self.visuals.section(&format!("Sequence:{source}"))?.clone();
                         self.visuals.insert(&format!("Sequence:{name}"), copy)?;
                         entry.insert(name);
@@ -239,7 +239,7 @@ impl Pack {
         let value = &f.value;
         let key = f.key.to_ascii_lowercase();
         Ok(Some(match key.as_str() {
-            "cameo" if obj.product.is_some() => {
+            "cameo" if obj.production.is_some() => {
                 let button = obj.button().unwrap();
                 let file = if value.to_ascii_lowercase().ends_with(".shp") {
                     value.clone()

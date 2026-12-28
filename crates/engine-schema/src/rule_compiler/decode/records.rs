@@ -28,11 +28,11 @@ impl Decode for LandTypeMask {
 }
 impl Decode for SurfaceMask {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        let value = u8::decode(r)?;
-        if value & !7 != 0 {
+        let mask = Self(u8::decode(r)?);
+        if !mask.is_valid() {
             return Err("invalid surface mask");
         }
-        Ok(Self(value))
+        Ok(mask)
     }
 }
 impl Decode for TransformInherit {
@@ -108,16 +108,23 @@ impl Decode for EntityDef {
         let fire_from_host = capacity
             .filter(|n| n & 0x8000 != 0)
             .map(|_| -> Result<_, &'static str> {
+                let range_bonus = u8::decode(r)?;
+                let flags = u8::decode(r)?;
+                if flags & !3 != 0 {
+                    return Err("invalid firing port flags");
+                }
                 Ok(crate::FirePorts {
-                    range_bonus: u8::decode(r)?,
-                    alternate: bool::decode(r)?,
+                    range_bonus,
+                    alternate: flags & 1 != 0,
+                    platform_fire: flags & 2 != 0,
                     blocked_by: Decode::decode(r)?,
                     damage_multiplier: i64::decode(r)?,
                 })
             })
             .transpose()?;
         let nested_fire = capacity.is_some_and(|n| n & 0x0800 != 0);
-        let container_capacity = capacity.filter(|n| n & 0x07ff != 0).map(|n| n & 0x07ff);
+        let container_max_depth = capacity.map(|n| ((n >> 9) & 3) as u8).filter(|&n| n != 0);
+        let container_capacity = capacity.map(|n| n & 0x01ff).filter(|&n| n != 0);
         let attachment_tag = u8::decode(r)?;
         if attachment_tag > 7 || attachment_tag & 3 == 2 {
             return Err("invalid attachment record tag");
@@ -282,6 +289,7 @@ impl Decode for EntityDef {
             alternate_flh,
             cargo_size,
             container_size_limit,
+            container_max_depth,
             exit_surfaces,
             attachment_offset,
             attachment_foreign,
@@ -366,12 +374,7 @@ impl Decode for SurfaceSpanDef {
 }
 impl Decode for FogMode {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        match u8::decode(r)? {
-            0 => Ok(Self::ShroudAndFog),
-            1 => Ok(Self::ShroudOnly),
-            2 => Ok(Self::FogOnly),
-            _ => Err("invalid fog mode"),
-        }
+        Self::from_wire(u8::decode(r)?).ok_or("invalid fog mode")
     }
 }
 impl Decode for FogOfWarDef {

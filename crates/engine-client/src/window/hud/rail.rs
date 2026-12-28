@@ -73,6 +73,7 @@ pub(super) fn chrome(
             color: [0.08, 0.13, 0.17, 0.9],
         });
         draws.push(SidebarDraw::ClippedText {
+            role: crate::ui_canvas::FontRole::Body,
             origin: [
                 ((x + r) * 0.5 - 3. * scale).round(),
                 ((y + b) * 0.5 - 4. * scale).round(),

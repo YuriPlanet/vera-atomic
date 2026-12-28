@@ -580,6 +580,7 @@ mod tests {
                 frame: 2,
                 sequence: 1,
                 kind: CueKind::EntityDestroyed {
+                    contact_source: None,
                     ability: None,
                     entity: hidden,
                     template: 0,
@@ -608,6 +609,7 @@ mod tests {
                 frame: 2,
                 sequence: 3,
                 kind: CueKind::EntityDestroyed {
+                    contact_source: None,
                     ability: None,
                     entity: formerly_seen,
                     template: 0,

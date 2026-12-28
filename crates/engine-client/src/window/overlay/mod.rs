@@ -130,11 +130,7 @@ impl super::App {
                 .is_some_and(|sidebar| sidebar.has_active_tool())
     }
 
-    pub(super) fn overlay_action(
-        &mut self,
-        action: Action,
-        event_loop: &winit::event_loop::ActiveEventLoop,
-    ) {
+    pub(super) fn local_overlay_action(&mut self, action: Action) {
         let was_paused = self.overlay.paused;
         if !self.overlay.apply(action) {
             return;
@@ -147,16 +143,26 @@ impl super::App {
         match action {
             Action::Slower => self.change_speed(false),
             Action::Faster => self.change_speed(true),
+            _ => {}
+        }
+    }
+
+    pub(super) fn overlay_action(
+        &mut self,
+        action: Action,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+    ) {
+        match action {
             Action::Inspector if self.reload.is_some() => {
-                self.overlay_action(Action::Continue, event_loop);
+                self.local_overlay_action(Action::Continue);
                 self.toggle_inspector();
             }
             Action::Reload if self.reload.is_some() => {
-                self.overlay_action(Action::Continue, event_loop);
+                self.local_overlay_action(Action::Continue);
                 self.reload_scenario();
             }
             Action::Exit => event_loop.exit(),
-            _ => {}
+            _ => self.local_overlay_action(action),
         }
     }
 

@@ -77,9 +77,9 @@ terrain,TRFF02,1,TRFF02,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 terrain,TRFF03,1,TRFF03,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 terrain,TRFF04,1,TRFF04,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 terrain,VEINTREE,0,,0,0,0,0,0,0,0,
-overlay,GASAND,1,MapGASAND,0,0,0,0,0,0,1,shp
+overlay,GASAND,1,GASAND,0,0,0,0,0,0,1,shp
 overlay,CYCL,0,,0,0,0,0,0,0,0,
-overlay,GAWALL,1,MapGAWALL,0,0,0,0,0,0,1,shp
+overlay,GAWALL,1,GAWALL_OnMap,0,0,0,0,0,0,1,shp
 overlay,BARB,0,,0,0,0,0,0,0,0,
 overlay,WOOD,0,,0,0,0,0,0,0,0,
 overlay,DUMMY,0,,0,0,0,0,0,0,0,
@@ -103,7 +103,7 @@ overlay,FENC,0,,0,0,0,0,0,0,0,
 overlay,DUMMY15,0,,0,0,0,0,0,0,0,
 overlay,BRIDGE1,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,BRIDGE2,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
-overlay,NAWALL,1,MapNAWALL,0,0,0,0,0,0,1,shp
+overlay,NAWALL,1,NAWALL_OnMap,0,0,0,0,0,0,1,shp
 overlay,GEM01,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,GEM02,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,GEM03,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
@@ -256,7 +256,7 @@ overlay,TROCK03,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,TROCK04,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,TROCK05,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,VEINHOLEDUMMY,0,,0,0,0,0,0,0,0,
-overlay,CRATE,1,MapCRATE,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
+overlay,CRATE,1,CRATE,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,FENCE01,0,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,FENCE02,0,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,FENCE03,0,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
@@ -280,8 +280,8 @@ overlay,FENCE20,0,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,FENCE21,0,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,FENCE22,0,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,GAWRONG,0,,0,0,0,0,0,0,0,
-overlay,CAFNCB,1,MapCAFNCB,0,0,0,0,0,0,1,shp
-overlay,CAFNCW,1,MapCAFNCW,0,0,0,0,0,0,1,shp
+overlay,CAFNCB,1,CAFNCB,0,0,0,0,0,0,1,shp
+overlay,CAFNCW,1,CAFNCW,0,0,0,0,0,0,1,shp
 overlay,LOBRDB01,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,LOBRDB02,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,LOBRDB03,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
@@ -317,10 +317,10 @@ overlay,LOBRDGB4,0,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,BRIDGEB1,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,BRIDGEB2,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
 overlay,RUBBLE_OVERLAY,1,,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
-overlay,CAKRMW,1,MapCAKRMW,0,0,0,0,0,0,1,shp
-overlay,CAFNCP,1,MapCAFNCP,0,0,0,0,0,0,1,shp
-overlay,WCRATE,1,MapWCRATE,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
-overlay,GAFWLL,1,MapGAFWLL,0,0,0,0,0,0,1,shp
+overlay,CAKRMW,1,CAKRMW,0,0,0,0,0,0,1,shp
+overlay,CAFNCP,1,CAFNCP,0,0,0,0,0,0,1,shp
+overlay,WCRATE,1,WCRATE,1,1,1,1,1,1,0,tem|sno|urb|ubn|des|lun
+overlay,GAFWLL,1,GAFWLL_OnMap,0,0,0,0,0,0,1,shp
 overlay,LUNRK1,0,,0,0,0,1,1,1,0,ubn|des|lun
 overlay,LUNRK2,0,,0,0,0,1,1,1,1,ubn|des|lun|shp
 overlay,LUNRK3,0,,0,0,0,1,1,1,0,ubn|des|lun

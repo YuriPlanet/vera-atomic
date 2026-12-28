@@ -43,8 +43,8 @@ fn skirmish_guided_and_timed_projectiles_compile() {
     let symbol = compiled
         .symbols
         .iter()
-        .find(|symbol| symbol.kind == RuleKind::Locomotor && symbol.name == "TestSteer")
-        .expect("TestSteer locomotor");
+        .find(|symbol| symbol.kind == RuleKind::Locomotor && symbol.name == "Motion_TestSteer")
+        .expect("Motion_TestSteer locomotor");
     let missile = &compiled.rules.locomotors[symbol.id as usize];
     assert_eq!(missile.speed_per_tick, Some(1_i64 << 31));
     assert_eq!(missile.turn_speed, 0);

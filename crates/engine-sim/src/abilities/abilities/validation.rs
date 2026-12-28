@@ -105,6 +105,18 @@ fn validate_cast_fields_for(
     {
         return Err("StartCondition requires a target unavailable at admission");
     }
+    if ability
+        .activation
+        .charge_condition
+        .is_some_and(|condition| {
+            !conditions::supported_list(rules, &[condition], &|op| {
+                target_filter::condition_supported(rules, op)
+                    && (context.has_trigger_binding() || admission_condition_available(rules, op))
+            })
+        })
+    {
+        return Err("ChargeCondition requires supported inputs available at admission");
+    }
     if ability.abandon_when.is_some_and(|condition| {
         ability.queue_manager.is_none()
             || !conditions::supported_list(rules, &[condition], &|c| {
@@ -137,6 +149,12 @@ fn validate_cast_fields_for(
             || (step.input != Some(CastInput::Entity) && step.target_filter.is_some())
         {
             return Err("CastStep.TargetFilter for its Input");
+        }
+        if let Some(status) = step.require_visible_status
+            && (step.input != Some(CastInput::Entity)
+                || rules.statuses.get(status.0 as usize).is_none())
+        {
+            return Err("CastStep.RequireVisibleStatus for its Input");
         }
         if step.requires_previous() && !previous {
             return Err("CastStep origin requires previous input");

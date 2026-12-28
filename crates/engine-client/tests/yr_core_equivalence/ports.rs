@@ -4,16 +4,19 @@
 use super::naval::embark;
 use super::*;
 
+#[path = "ports/facilities.rs"]
+mod facilities;
+
 #[test]
 fn mixed_bunker_uses_each_occupants_weapon_and_releases_them() {
     for input in inputs() {
         let (mut sim, s) = match_with(input, 5, 5000, &[]);
         sim.step(&[spawn(&s, PLAYER, "SMCV", 11, 11)]).unwrap();
         let mcv = unit(&sim, &s, "SMCV");
-        request(&mut sim, &s, mcv, "DeploySoviet");
+        request(&mut sim, &s, mcv, "SMCV_Deploy");
         let yard = unit(&sim, &s, "NACNST");
         let bunker = build(&mut sim, &s, yard, "NABNKR", 15, 11);
-        for (n, name) in ["E2", "GI", "INIT", "ENGINEER"].iter().enumerate() {
+        for (n, name) in ["E2", "E1", "INIT", "ENGINEER"].iter().enumerate() {
             sim.step(&[spawn(&s, PLAYER, name, 16, 13)]).unwrap();
             let id = unit(&sim, &s, name);
             embark(&mut sim, &s, id, bunker);
@@ -47,7 +50,7 @@ fn mixed_bunker_uses_each_occupants_weapon_and_releases_them() {
             "{shots:?}"
         );
         assert!(shots.windows(2).all(|x| x[0].0 < x[1].0));
-        for (i, key) in ["E2Port", "GIPort", "INITPort"].iter().enumerate() {
+        for (i, key) in ["UCM1Carbine", "UCPara", "UCPsychicJab"].iter().enumerate() {
             assert_eq!(shots[i].2, s.ability(key).unwrap());
         }
         let victim = sim
@@ -61,12 +64,12 @@ fn mixed_bunker_uses_each_occupants_weapon_and_releases_them() {
             "{left}/{max} {:?}",
             sim.weapon_diagnostics()
         );
-        request(&mut sim, &s, bunker, "ExitCarrier");
+        request(&mut sim, &s, bunker, "Ability_ExitCarrier");
         tick(&mut sim, 3);
         assert_eq!(sim.container_templates(bunker).count(), 0);
-        for id in ["GI", "E2", "INIT"].map(|name| unit(&sim, &s, name)) {
+        for id in ["E1", "E2", "INIT"].map(|name| unit(&sim, &s, name)) {
             assert!(sim.spatial_pose(id).is_some());
-            assert!(!sim.has_tag(ScopeTarget::Entity(id), s.tag("InPort").unwrap()));
+            assert!(!sim.has_tag(ScopeTarget::Entity(id), s.tag("Garrison_InPort").unwrap()));
         }
     }
 }
@@ -77,7 +80,7 @@ fn neutral_structures_change_owner_only_while_occupied() {
     let neutral = HouseId(1);
     sim.step(&[
         spawn(&s, neutral, "CAARMY01", 10, 10),
-        spawn(&s, neutral, "NeutralMarker", 2, 2),
+        spawn(&s, neutral, "Terrain_NeutralMarker", 2, 2),
     ])
     .unwrap();
     tick(&mut sim, 3);
@@ -85,13 +88,13 @@ fn neutral_structures_change_owner_only_while_occupied() {
         .entities()
         .find(|&e| sim.template(e) == s.template("CAARMY01"))
         .unwrap();
-    for name in ["GI", "INIT"] {
+    for name in ["E1", "INIT"] {
         sim.step(&[spawn(&s, PLAYER, name, 11, 12)]).unwrap();
         let id = unit(&sim, &s, name);
         embark(&mut sim, &s, id, host);
         assert_eq!(sim.owner(host), Some(PLAYER), "{name}");
         assert_eq!(sim.container_templates(host).count(), 1);
-        request(&mut sim, &s, host, "ExitCarrier");
+        request(&mut sim, &s, host, "Ability_ExitCarrier");
         tick(&mut sim, 5);
         assert_eq!(sim.owner(host), Some(neutral));
         assert_eq!(sim.container_templates(host).count(), 0);
@@ -106,7 +109,7 @@ fn passive_occupancy_never_stops_forced_fire_or_protects_a_hostile_tenant() {
         let attacker = HouseId(1);
         let neutral = HouseId(2);
         sim.step(&[
-            spawn(&s, neutral, "NeutralMarker", 2, 2),
+            spawn(&s, neutral, "Terrain_NeutralMarker", 2, 2),
             spawn(&s, neutral, "CAARMY01", 10, 10),
             spawn(&s, PLAYER, "AMCV", 40, 40),
             spawn(&s, attacker, "SMCV", 50, 40),
@@ -171,7 +174,7 @@ fn passive_occupancy_never_stops_forced_fire_or_protects_a_hostile_tenant() {
         }
         assert!(locked);
         assert!(hp(&sim) < damaged, "occupied site has an enemy owner");
-        request(&mut sim, &s, host, "ExitCarrier");
+        request(&mut sim, &s, host, "Ability_ExitCarrier");
         tick(&mut sim, 5);
         assert_eq!(sim.owner(host), Some(neutral));
         sim.step(&[Command::Despawn { entity: rider }]).unwrap();
@@ -187,12 +190,12 @@ fn red_health_forces_evacuation_and_blocks_reoccupation() {
     let (mut sim, s) = economy(5, 5000, &[]);
     sim.step(&[
         spawn(&s, PLAYER, "CAARMY01", 10, 10),
-        spawn(&s, PLAYER, "GI", 11, 12),
+        spawn(&s, PLAYER, "E1", 11, 12),
         spawn(&s, PLAYER, "HTNK", 15, 10),
     ])
     .unwrap();
     let host = unit(&sim, &s, "CAARMY01");
-    let id = unit(&sim, &s, "GI");
+    let id = unit(&sim, &s, "E1");
     embark(&mut sim, &s, id, host);
     assert!(sim.spatial_pose(id).is_none());
     sim.step(&[Command::ForceAttack {
@@ -230,10 +233,10 @@ fn armored_port_counts_vehicles_and_keeps_their_real_weapons() {
         let (mut sim, s) = match_with(input, 9, 5000, &[]);
         sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
         let pcv = unit(&sim, &s, "PCV");
-        request(&mut sim, &s, pcv, "DeployYard");
+        request(&mut sim, &s, pcv, "PCV_Deploy");
         let yard = unit(&sim, &s, "YACNST");
         let host = build(&mut sim, &s, yard, "NATBNK", 15, 11);
-        for name in ["GI", "ROBO", "HTNK", "GTNK"] {
+        for name in ["E1", "ROBO", "HTNK", "MTNK"] {
             sim.step(&[spawn(&s, PLAYER, name, 16, 13)]).unwrap();
             let passenger = unit(&sim, &s, name);
             embark(&mut sim, &s, passenger, host);
@@ -261,7 +264,7 @@ fn armored_port_counts_vehicles_and_keeps_their_real_weapons() {
         let id = sim.seat_handle(host, 0).unwrap();
         let drive = engine_schema::StatusId(
             s.iter()
-                .find(|x| x.kind == RuleKind::Status && x.name == "DrivingIn")
+                .find(|x| x.kind == RuleKind::Status && x.name == "State_DrivingIn")
                 .unwrap()
                 .id,
         );
@@ -280,13 +283,13 @@ fn armored_port_counts_vehicles_and_keeps_their_real_weapons() {
             if sim.observe_status_remaining(host, blocked).is_some() {
                 assert!(!sim.presentation_events().iter().any(|cue|matches!(cue,engine_sim::PresentationEvent::WeaponFired{source,..} if *source==host)));
             }
-            fired|=sim.presentation_events().iter().any(|cue|matches!(cue,engine_sim::PresentationEvent::WeaponFired{source,ability,..} if *source==host && Some(*ability)==s.ability("HTNKPrimary")));
+            fired|=sim.presentation_events().iter().any(|cue|matches!(cue,engine_sim::PresentationEvent::WeaponFired{source,ability,..} if *source==host && Some(*ability)==s.ability("120mm")));
             sim.step(&[]).unwrap();
         }
         assert!(fired, "{:?}", sim.weapon_diagnostics());
         assert!(sim.observe_status_remaining(host, blocked).is_none());
         assert_eq!(sim.seat_handle(host, 0), Some(id));
-        request(&mut sim, &s, host, "ExitCarrier");
+        request(&mut sim, &s, host, "Ability_ExitCarrier");
         tick(&mut sim, 4);
         assert!(sim.seat_pose(host, 0).is_none());
         assert!(sim.position(unit(&sim, &s, "HTNK")).is_some());
@@ -299,10 +302,10 @@ fn mobile_carrier_fires_passenger_weapons_from_current_position() {
     sim.step(&[spawn(&s, PLAYER, "BFRT", 10, 10)]).unwrap();
     let host = unit(&sim, &s, "BFRT");
     for _ in 0..5 {
-        sim.step(&[spawn(&s, PLAYER, "GI", 11, 10)]).unwrap();
+        sim.step(&[spawn(&s, PLAYER, "E1", 11, 10)]).unwrap();
         let id = sim
             .entities()
-            .find(|&e| sim.template(e) == s.template("GI") && sim.position(e).is_some())
+            .find(|&e| sim.template(e) == s.template("E1") && sim.position(e).is_some())
             .unwrap();
         embark(&mut sim, &s, id, host);
     }
@@ -350,10 +353,10 @@ fn full_garrisons_rotate_every_port_under_concurrent_fire() {
         sim.step(&[spawn(&s, PLAYER, "CAARMY01", x, y)]).unwrap();
         let host = *find(&sim, &s, "CAARMY01").last().unwrap();
         for _ in 0..8 {
-            sim.step(&[spawn(&s, PLAYER, "GI", x + 1, y + 2)]).unwrap();
+            sim.step(&[spawn(&s, PLAYER, "E1", x + 1, y + 2)]).unwrap();
             let passenger = sim
                 .entities()
-                .find(|&id| sim.template(id) == s.template("GI") && sim.position(id).is_some())
+                .find(|&id| sim.template(id) == s.template("E1") && sim.position(id).is_some())
                 .unwrap();
             embark(&mut sim, &s, passenger, host);
         }

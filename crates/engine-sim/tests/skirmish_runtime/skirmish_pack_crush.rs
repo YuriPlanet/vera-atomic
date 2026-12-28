@@ -89,7 +89,7 @@ fn encounter(
     let vehicle = sim.entities().next().unwrap();
     if turning {
         sim.step(&[Command::Spawn {
-            template: compiled.symbols.template("GI").unwrap(),
+            template: compiled.symbols.template("E1").unwrap(),
             house: victim_house,
             position: center(3, 2),
         }])
@@ -105,7 +105,7 @@ fn encounter(
     if !turning {
         // A previously clear route becomes occupied while the vehicle approaches.
         sim.step(&[Command::Spawn {
-            template: compiled.symbols.template("GI").unwrap(),
+            template: compiled.symbols.template("E1").unwrap(),
             house: victim_house,
             position: center(4, 2),
         }])
@@ -122,7 +122,7 @@ fn sample_pack_tanks_prescatter_and_crush_only_enemies() {
         compiled
             .symbols
             .iter()
-            .find(|symbol| symbol.kind == RuleKind::Event && symbol.name == "CrushInfantry")
+            .find(|symbol| symbol.kind == RuleKind::Event && symbol.name == "Combat_CrushInfantry")
             .expect("the pack defines the crush event")
             .id,
     );
@@ -147,7 +147,7 @@ fn sample_pack_tanks_prescatter_and_crush_only_enemies() {
     }
     assert!(scattered, "no enemy prescatter");
 
-    for crusher in ["AMCV", "HTNK", "GTNK"] {
+    for crusher in ["AMCV", "HTNK", "MTNK"] {
         let (mut sim, vehicle, infantry) = encounter(&compiled, crusher, HouseId(1), false);
         let mut crushed_at_contact = false;
         for _ in 0..150 {

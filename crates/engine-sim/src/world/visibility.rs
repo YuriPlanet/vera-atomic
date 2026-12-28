@@ -95,6 +95,7 @@ enum Detection {
     Concealment(u32),
     Identity(HouseId),
     Intent(HouseId),
+    Status(HouseId, u16),
 }
 
 fn sensor_within(center: SpatialPose, target: SpatialPose, radius: u16) -> bool {
@@ -269,6 +270,21 @@ impl Sim {
         )
     }
 
+    pub(crate) fn status_detected(
+        &self,
+        observer: HouseId,
+        center: SpatialPose,
+        visibility: engine_schema::StatusVisibility,
+        work: &mut usize,
+    ) -> Result<bool, ()> {
+        self.detected(
+            Detection::Status(observer, visibility.radius),
+            center,
+            visibility.detector_tag,
+            work,
+        )
+    }
+
     fn detected(
         &self,
         channel: Detection,
@@ -280,6 +296,12 @@ impl Sim {
             Detection::Concealment(_) => self.detection_bounds.concealment,
             Detection::Identity(_) => self.detection_bounds.identity,
             Detection::Intent(_) => self.detection_bounds.intent,
+            // Lookup stores anchors. An offset sensor can be within the sphere
+            // even when the anchor is outside it along both horizontal axes.
+            Detection::Status(_, radius) => Some(
+                (i64::from(radius) << 32)
+                    .saturating_add(self.spatial.center_margin.saturating_mul(2)),
+            ),
         };
         let Some(radius) = bound else {
             return Ok(false);
@@ -303,6 +325,7 @@ impl Sim {
                     Detection::Intent(observer) if house == observer => {
                         (def.identity.intent_radius, None)
                     }
+                    Detection::Status(observer, radius) if house == observer => (radius, None),
                     Detection::Identity(observer) if house == observer => {
                         (def.identity.radius, None)
                     }
@@ -335,13 +358,15 @@ impl Sim {
                 let sensor_inside = range > 0 && {
                     let center = self.spatial.center(id, pose).ok_or(())?;
                     match channel {
-                        Detection::Intent(_) => spatial::SearchArea::world(
-                            center,
-                            i64::from(range) << 32,
-                            AreaShape::Sphere,
-                        )?
-                        .distance_squared(target_pose)
-                        .is_some(),
+                        Detection::Intent(_) | Detection::Status(..) => {
+                            let radius = i64::from(range) << 32;
+                            spatial::SearchArea::world(center, radius, AreaShape::Sphere)?
+                                .distance_squared(target_pose)
+                                .is_some_and(|d| {
+                                    !matches!(channel, Detection::Status(..))
+                                        || d < i128::from(radius).pow(2)
+                                })
+                        }
                         _ => sensor_within(center, target_pose, range),
                     }
                 };

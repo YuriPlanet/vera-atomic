@@ -72,11 +72,34 @@ pub fn read(path: &Path, max_bytes: usize) -> io::Result<String> {
 /// Read an authored pack entry and its relative [#include] graph in declaration order.
 /// Keep the single-file reader for settings, protocol files and user overrides.
 pub fn read_bundle(path: &Path, max_bytes: usize) -> io::Result<String> {
+    read_bundle_with_sources(path, max_bytes).map(|(text, _)| text)
+}
+
+/// Preserve file boundaries without duplicating the text of the included INIs.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BundleSources(Vec<(usize, String)>);
+
+impl BundleSources {
+    pub fn location<'a>(&'a self, entry: &'a str, line: usize) -> (&'a str, usize) {
+        let end = self.0.partition_point(|(start, _)| *start <= line);
+        match self.0[..end].last() {
+            Some((start, name)) => (name, line - start + 1),
+            None => (entry, line),
+        }
+    }
+}
+
+pub fn read_bundle_with_sources(
+    path: &Path,
+    max_bytes: usize,
+) -> io::Result<(String, BundleSources)> {
     let files = engine_schema::RuleSources::read(path).map_err(|errors| {
         let first = &errors[0];
         diagnostic(&first.source, &first.section, first.line, &first.message)
     })?;
     let mut text = String::new();
+    let mut sources = BundleSources::default();
+    let mut first = 1;
     for layer in files.layers() {
         if text.len() + layer.text.len() + usize::from(!text.is_empty()) > max_bytes {
             return Err(
@@ -85,10 +108,13 @@ pub fn read_bundle(path: &Path, max_bytes: usize) -> io::Result<String> {
         }
         if !text.is_empty() {
             text.push('\n');
+            first += 1;
         }
+        sources.0.push((first, layer.name.to_owned()));
+        first += layer.text.bytes().filter(|&c| c == b'\n').count();
         text.push_str(layer.text);
     }
-    Ok(text)
+    Ok((text, sources))
 }
 
 pub fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {

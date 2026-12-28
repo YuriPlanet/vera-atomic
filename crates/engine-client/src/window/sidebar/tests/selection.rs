@@ -21,7 +21,7 @@ fn priority_applies_to_the_new_drag_and_only_to_owned_objects() {
     let low1 = spawn_new(&mut host, "HARV", 0, 9, 8);
     let low2 = spawn_new(&mut host, "CMIN", 0, 12, 8);
     let enemy = spawn_new(&mut host, "HTNK", 1, 31, 32);
-    let normal = spawn_new(&mut host, "GTNK", 0, 14, 8);
+    let normal = spawn_new(&mut host, "MTNK", 0, 14, 8);
     let mut view = input(&host, &sidebar);
     let mut just_miners = set([low1, low2, enemy]);
     view.filter_box(&mut just_miners);
@@ -48,9 +48,9 @@ fn class_selection_includes_all_seeds_and_only_unseen_matches_on_the_second_tap(
     let mobile = spawn_new(&mut host, "AMCV", 0, 10, 8);
     let yard = spawn_new(&mut host, "GACNST", 0, 12, 12);
     let soviet = spawn_new(&mut host, "SMCV", 0, 15, 8);
-    let other = spawn_new(&mut host, "GI", 0, 11, 8);
-    let far = spawn_new(&mut host, "GI_Deployed", 0, 26, 8);
-    let enemy = spawn_new(&mut host, "GI", 1, 33, 8);
+    let other = spawn_new(&mut host, "E1", 0, 11, 8);
+    let far = spawn_new(&mut host, "E1_FormDeployed", 0, 26, 8);
+    let enemy = spawn_new(&mut host, "E1", 1, 33, 8);
     let view = input(&host, &sidebar);
     let frame = host.snapshot_for(LOCAL_HOUSE, None);
     let select = |ids: &BTreeSet<Handle>| {
@@ -91,7 +91,7 @@ fn transport_classes_use_live_passenger_weapon_conditions_not_turret_art() {
     let (mut host, sidebar, _) = session(0);
     let mut hulls = Vec::new();
     for (i, crew) in [
-        Some("GI"),
+        Some("E1"),
         Some("E2"),
         Some("ENGINEER"),
         Some("GHOST"),
@@ -108,7 +108,7 @@ fn transport_classes_use_live_passenger_weapon_conditions_not_turret_art() {
             host.step(&[Command::RequestAbility {
                 house: LOCAL_HOUSE,
                 caster: id.into(),
-                ability: host.symbols().ability("EmbarkCarrier").unwrap(),
+                ability: host.symbols().ability("Ability_EmbarkCarrier").unwrap(),
             }])
             .unwrap();
             host.step(&[Command::SelectAbilityTarget {
@@ -139,7 +139,7 @@ fn transport_classes_use_live_passenger_weapon_conditions_not_turret_art() {
     // A mod can bind the same public predicate directly to a screen filter.
     let config=crate::sidebar::SidebarConfig::compile(
         "pick.ini",
-        "[Sidebar]\n[Panel:Commands]\nContext=House\nLabel=Commands\n[Selection]\nSelect.Rifle=Condition.SeatRifle",
+        "[Sidebar]\n[Panel:Commands]\nContext=House\nLabel=Commands\n[Selection]\nSelect.Rifle=Condition.Transport_SeatRifle",
         host.rules(), host.symbols()
     ).unwrap();
     let configured = crate::sidebar::Sidebar::new(config);
@@ -166,7 +166,7 @@ fn transport_classes_use_live_passenger_weapon_conditions_not_turret_art() {
     host.step(&[Command::RequestAbility {
         house: LOCAL_HOUSE,
         caster: repair.into(),
-        ability: host.symbols().ability("ExitCarrier").unwrap(),
+        ability: host.symbols().ability("Ability_ExitCarrier").unwrap(),
     }])
     .unwrap();
     for _ in 0..5 {
@@ -182,7 +182,7 @@ fn screen_selectors_apply_visibility_control_type_and_live_ownership() {
     let picker = sidebar
         .model()
         .selection_rules()
-        .selector(ToolName::new("Controlled").unwrap())
+        .selector(ToolName::new("TemporaryControl").unwrap())
         .unwrap();
     assert_eq!(picker.predicate, SelectionPredicate::Temporary);
     assert_eq!(picker.messages.as_ref().unwrap()[1], "Nothing selected");
@@ -233,7 +233,7 @@ fn permanent_control_is_unavailable_to_the_temporary_filter() {
     spawn_new(&mut host, "SMCV", 1, 32, 32);
     host.step(&[Command::AddCounter {
         target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
-        counter: host.symbols().counter("PowerSupply").unwrap(),
+        counter: host.symbols().counter("Power_Supply").unwrap(),
         delta: 900,
     }])
     .unwrap();
@@ -241,7 +241,7 @@ fn permanent_control_is_unavailable_to_the_temporary_filter() {
     let target = spawn_new(&mut host, "AMCV", 1, 18, 10);
     host.step(&[Command::AddCounter {
         target: engine_sim::ScopeTarget::Entity(site),
-        counter: host.symbols().counter("YAPPETCharge").unwrap(),
+        counter: host.symbols().counter("YAPPET_Charge").unwrap(),
         delta: 2,
     }])
     .unwrap();
@@ -298,15 +298,33 @@ fn rejects_unknown_templates_modes_duplicate_group_and_invalid_deploy_eligibilit
     for (a, b) in [
         ("AMCV,GACNST", "AMCV,Nothing"),
         ("SMCV,NACNST", "AMCV,NACNST"),
-        ("Stances.Rifle=GI,GI_Deployed", "Stances.Rifle=GI"),
-        ("Stances.Rifle=GI,GI_Deployed", "Stances.Rifle=GI,HTNK"),
-        ("Modes.FV=SeatRifle", "Modes.FV=NotACondition"),
-        ("Modes.FV=SeatRifle", "Modes.FV=SeatRepair"),
+        (
+            "Stances.Form_Rifle=E1,E1_FormDeployed",
+            "Stances.Form_Rifle=E1",
+        ),
+        (
+            "Stances.Form_Rifle=E1,E1_FormDeployed",
+            "Stances.Form_Rifle=E1,HTNK",
+        ),
+        ("Modes.FV=Transport_SeatRifle", "Modes.FV=NotACondition"),
+        (
+            "Modes.FV=Transport_SeatRifle",
+            "Modes.FV=Transport_SeatRepair",
+        ),
         ("LowBoxPriority=HORNET", "LowBoxPriority=HARV"),
+        (
+            "PreferredProducer=Factory_ChosenProducer",
+            "PreferredProducer=Undefined",
+        ),
+        (
+            "Factory_ChosenProducer,TXT_PRIMARY,主厂",
+            "Factory_ChosenProducer,TXT_PRIMARY",
+        ),
+        ("TacticalAction=ClickSelf", "TacticalAction=ClickOthers"),
         ("Binding.Temporary", "Binding.Persistent"),
         ("Binding.Temporary", "Condition.Unregistered"),
         ("Binding.Temporary", "Binding.Temporary,NotAName"),
-        ("Select.Controlled", "Select.**"),
+        ("Select.TemporaryControl", "Select.**"),
     ] {
         assert!(input.contains(a));
         assert!(

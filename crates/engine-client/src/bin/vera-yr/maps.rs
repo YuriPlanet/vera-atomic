@@ -141,17 +141,18 @@ impl Converter {
                     &mut receipt,
                 )?;
             }
+            let registry = self.registry()?;
             let mut report = audit::report(
                 bytes,
                 original.unwrap(),
                 &loaded,
                 &self.mapping,
-                self.registry()?,
+                registry,
                 &mut receipt,
                 out.is_some(),
             )?;
             let mut routes = std::mem::take(&mut report.routes);
-            routes.project(&mut loaded, &self.mapping)?;
+            routes.project(&mut loaded, &self.mapping, registry, &mut receipt)?;
             if self.mapping.structures.contains_key("cabhut") {
                 // A preplaced single-cell control may stand on a cliff. Keep
                 // the substrate blocked even if the controller is removed.

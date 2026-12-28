@@ -66,6 +66,31 @@ pub(crate) enum PipSource {
     },
 }
 
+// The body height is already in world units. Resolve once at load time,
+// including when one bar is shared between templates of different heights.
+// See builtype.cpp:1265,1449 and techno.cpp:1149-1172.
+#[derive(Clone, Copy)]
+enum BracketHeight {
+    Levels(i16),
+    Collider,
+}
+
+impl BracketHeight {
+    const MAX: i16 = 64;
+
+    fn pixels(self, height: i64) -> Option<i16> {
+        let level = engine_math::TERRAIN_LEVEL_Q32;
+        let step = crate::HEIGHT_STEP as i16;
+        match self {
+            Self::Levels(levels) => Some(levels * step),
+            Self::Collider if (level..=i64::from(Self::MAX) * level).contains(&height) => {
+                i16::try_from((height * i64::from(step) + level / 2) / level).ok()
+            }
+            Self::Collider => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HealthBar {
     pub art: OverlayArt,
@@ -250,17 +275,26 @@ impl Insignia {
         if kind == "HealthBar" {
             let templates = ini::required(fields, source, section, line, "Templates")?;
             let spacing = point(ini::required(fields, source, section, line, "Spacing")?)?;
-            let rise = if fields.contains_key("BracketLevels") {
-                bounded(fields, source, section, "BracketLevels", 1i16, 1..=64)?
-                    * crate::HEIGHT_STEP as i16
-            } else {
-                0
+            let height = match fields.get("BracketLevels") {
+                None => None,
+                Some((_, value)) if value == "Collider" => {
+                    fields.remove("BracketLevels");
+                    Some(BracketHeight::Collider)
+                }
+                Some(_) => Some(BracketHeight::Levels(bounded(
+                    fields,
+                    source,
+                    section,
+                    "BracketLevels",
+                    1i16,
+                    1..=BracketHeight::MAX,
+                )?)),
             };
             let shift = bounded(fields, source, section, "ShiftY", 0i16, -512..=512)?;
             let edge = fields.get("Slots").is_some_and(|(_, v)| v == "Edge");
             let slots = if edge {
                 fields.remove("Slots");
-                if rise == 0 {
+                if height.is_none() {
                     return Err(error("Slots=Edge requires BracketLevels"));
                 }
                 1
@@ -311,7 +345,7 @@ impl Insignia {
                 spacing,
                 slots,
                 bracket: None,
-                rise,
+                rise: 0,
                 shift,
                 group_offset: fields
                     .remove("GroupOffset")
@@ -327,9 +361,16 @@ impl Insignia {
                     .template(name.trim())
                     .ok_or_else(|| error("unknown health template"))?;
                 let mut style = bar.clone();
-                if rise > 0 {
+                if let Some(height) = height {
+                    let def = &rules.templates()[id.0 as usize];
+                    style.rise = height.pixels(def.collision_height).ok_or_else(|| {
+                        diagnostic(source, section, line, format!(
+                            "BracketLevels=Collider requires Collider.Height in 1..=64 terrain levels for {}",
+                            name.trim()
+                        ))
+                    })?;
                     style
-                        .project_bounds(&rules.templates()[id.0 as usize].footprint, edge)
+                        .project_bounds(&def.footprint, edge)
                         .ok_or_else(|| error("invalid bracket footprint or edge spacing"))?;
                 }
                 if self.health.insert(id.0, style).is_some() {
@@ -601,6 +642,44 @@ fn projected_bar_uses_template_bounds_and_checks_geometry() {
         ("GroupOffset=0,7", "ShiftY=513"),
     ] {
         assert!(parse(&ini.replace(old, new)).is_err(), "{new}");
+    }
+}
+
+#[test]
+fn bracket_height_uses_each_templates_collider_or_an_explicit_visual_override() {
+    let rules = engine_schema::compile_ini(
+        "r",
+        "[Entity:A]\nFootprint=Rect(2,2)\nCollider.Height=0.8125\n\
+         [Entity:B]\nFootprint=Rect(2,2)\nCollider.Height=2.03125\n\
+         [Entity:C]\nFootprint=Rect(2,2)\nCollider.Height=1\n\
+         [Entity:D]\nFootprint=Rect(2,2)\n\
+         [Entity:E]\nFootprint=Rect(2,2)\nCollider.Height=26.1\n\
+         [Entity:F]\nFootprint=Rect(2,2)\nCollider.Height=26\n\
+         [Entity:G]\nFootprint=Rect(2,2)\nCollider.Height=0.40625\n",
+    )
+    .unwrap();
+    let input = "[HealthBar:Box]\nTemplates=A,B,C,F,G\nImage=p.shp\nPalette=p.pal\nSlots=Edge\n\
+                 Offset=3,4\nSpacing=-4,2\nBracketLevels=Collider\nGreenFrame=1\nYellowFrame=2\nRedFrame=4\n";
+    let parse =
+        |s: &str| crate::visuals::VisualConfig::compile("v", s, &rules.rules, &rules.symbols);
+    let config = parse(input).unwrap();
+    for (name, rise) in [("A", 30), ("B", 75), ("C", 37), ("F", 960), ("G", 15)] {
+        let style = &config.insignia.health[&rules.symbols.template(name).unwrap().0];
+        assert_eq!(style.rise, rise);
+        assert_eq!(style.slots, 15);
+    }
+    for name in ["D", "E"] {
+        let bad = input.replace("A,B,C,F,G", &format!("A,{name}"));
+        let err = parse(&bad).unwrap_err();
+        assert!(err.message.contains("Collider.Height") && err.message.ends_with(name));
+        let explicit = parse(&bad.replace("BracketLevels=Collider", "BracketLevels=3")).unwrap();
+        assert!(
+            explicit
+                .insignia
+                .health
+                .values()
+                .all(|style| style.rise == 45)
+        );
     }
 }
 

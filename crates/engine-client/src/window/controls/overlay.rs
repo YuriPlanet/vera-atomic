@@ -143,8 +143,13 @@ pub fn append_formation_preview(geometry: &mut Geometry<'_>, camera: &Camera, po
 }
 
 /// Persistent original shortcut hints; this overlay does not capture input.
-pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &Hotkeys) {
-    use crate::{sidebar::SidebarDraw, sidebar_render::append_sidebar};
+pub fn append_shortcuts(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    hotkeys: &Hotkeys,
+    sidebar: Option<&crate::sidebar::Sidebar>,
+) {
+    use crate::{sidebar::SidebarDraw, sidebar_render::append_sidebar_with_font};
     let color = [0.88, 0.94, 0.88, 1.0];
     let draws = [
         SidebarDraw::Rect {
@@ -155,28 +160,44 @@ pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &
             origin: [4.0, 2.0],
             text: format!(
                 "{} STOP  {} SCATTER  {} GUARD  {} DEPLOY{}  {} ROUTE",
-                hotkeys.letter(Action::Stop),
-                hotkeys.letter(Action::Scatter),
-                hotkeys.letter(Action::Guard),
-                hotkeys.letter(Action::Deploy),
+                hotkeys.label(Action::Stop),
+                hotkeys.label(Action::Scatter),
+                hotkeys.label(Action::Guard),
+                hotkeys.label(Action::Deploy),
                 hotkeys
                     .tools()
-                    .map(|(tool, key)| format!("  {key} {}", tool.as_str()))
+                    .filter_map(|(tool, key)| {
+                        let key = key?;
+                        let caption = Hotkeys::tool_label(sidebar, tool).unwrap_or(tool.as_str());
+                        Some(format!("  {key} {caption}"))
+                    })
                     .collect::<String>(),
-                hotkeys.letter(Action::Route)
+                hotkeys.label(Action::Route)
             ),
             color,
             scale: 1,
         },
         SidebarDraw::Text {
             origin: [4.0, 11.0],
-            text: "CTRL CLICK FORCE  ALT CLICK MOVE  CTRL+SHIFT CLICK ATTACK MOVE  CTRL 1-0 GROUP"
-                .into(),
+            text: format!(
+                "{} FORCE  {} MOVE  {} ATTACK MOVE  {} SCROLL  {}/{} ZOOM",
+                hotkeys.label(Action::ForceAttack),
+                hotkeys.label(Action::ForceMove),
+                hotkeys.label(Action::AttackMoveTarget),
+                hotkeys.label(Action::Scroll),
+                hotkeys.label(Action::ZoomIn),
+                hotkeys.label(Action::ZoomOut)
+            ),
             color,
             scale: 1,
         },
     ];
-    append_sidebar(geometry, camera, &draws);
+    append_sidebar_with_font(
+        geometry,
+        camera,
+        &draws,
+        sidebar.and_then(|s| s.font_path()),
+    );
 }
 
 #[cfg(test)]

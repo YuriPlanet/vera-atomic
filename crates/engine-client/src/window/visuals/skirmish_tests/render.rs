@@ -317,7 +317,17 @@ fn draw(
     );
     append_footprint(&mut geometry, &capture.preview);
     append_sidebar(&mut geometry, &camera, &capture.sidebar);
-    outcome::append(&mut geometry, &camera, capture.outcome, false, false);
+    if let Some(result) = capture.outcome {
+        let caption = outcome::result_draws(
+            result,
+            None,
+            &mut Default::default(),
+            [0., 0., camera.size[0], camera.size[1]],
+            1.,
+            1.,
+        );
+        append_sidebar(&mut geometry, &camera, &caption);
+    }
     let prepare_ms = sample.elapsed().as_secs_f64() * 1000.0;
     let mut profile =
         pollster::block_on(profile_offscreen(&camera, terrain, &geometry, 30)).unwrap();
@@ -359,7 +369,7 @@ fn retail_anytown_complete_match_with_gpu_profile() {
     let log_dir = artifact_dir("retail-anytown-skirmish");
     let (loaded, art) =
         retail::load_retail_map_with_art(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
-    assert_eq!(loaded.map.fingerprint(), 0xc271b0d83be996da);
+    assert_eq!(loaded.map.fingerprint(), retail::fixtures::ANYTOWN_MAP);
     let Match {
         host,
         replay,

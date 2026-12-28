@@ -16,7 +16,7 @@ fn gpu_twenty_thousand_cold_slope_support_cpu() {
     const COUNT: usize = 20_000;
     let tile = |ramp| TileImage {
         indices: None,
-        ramp: Some(ramp),
+        ramp: Some(crate::app::retail::tile_ramp(ramp)),
         width: 60,
         height: 30,
         offset_x: 0,

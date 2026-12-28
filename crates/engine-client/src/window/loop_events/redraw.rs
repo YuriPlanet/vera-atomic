@@ -79,7 +79,6 @@ impl App {
             bounds.clamp(camera, layout.tactical);
         }
         self.refresh_audio_view();
-        let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
         let now = Instant::now();
         self.refresh_comms(now);
         self.shake.advance(now);
@@ -103,6 +102,11 @@ impl App {
             alpha,
         );
         if alpha < 1.0 {
+            self.visuals.reanchor_air_shadows(
+                &mut display_sprites,
+                &self.terrain_index,
+                Some((&self.session.host, &display_frame)),
+            );
             if let Err(error) =
                 self.visuals
                     .interpolate_facing_with_snaps(&mut display_sprites, alpha, &snapped)
@@ -112,8 +116,6 @@ impl App {
             }
             self.visuals
                 .interpolate_markers(&mut display_sprites, &display_frame);
-            self.visuals
-                .reanchor_air_shadows(&mut display_sprites, &self.terrain_index);
             self.visuals.update_interpolated_depth(
                 &mut display_sprites,
                 &self.frame,
@@ -168,7 +170,8 @@ impl App {
         let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical) else {
             return;
         };
-        let over_world = self.cursor_inside
+        let over_world = !self.input_dialog()
+            && self.cursor_inside
             && crate::ui_canvas::layout::contains(tactical, self.cursor)
             && self.canvas.hit(self.cursor).is_none();
         let picked = self
@@ -189,6 +192,8 @@ impl App {
             })
             .map(|camera| self.pointer_state(camera, picked, over_world));
         let hovered = picked.map(|id| Handle(id.to_wire()));
+        let settings = self.panel_values();
+        let input_dialog = self.input_dialog();
         let mut canvas_draws = if let Some(camera) = &self.camera {
             let side = self
                 .session
@@ -210,7 +215,7 @@ impl App {
                     minimap: self.minimap.as_mut(),
                     visuals: Some(&self.visuals),
                     cursor: self.cursor,
-                    volumes: [self.overlay.fx, self.overlay.eva, self.overlay.music],
+                    settings,
                     side,
                     target: self.canvas_cast.prompt(&self.session.host),
                     tactical: self.tactical_mode,
@@ -227,6 +232,16 @@ impl App {
         };
         if let Some(camera) = world_camera.as_ref() {
             self.append_comms(&mut canvas_draws, camera);
+        }
+        let front = self.popup_draws();
+        if !self.popups.result.finished()
+            && let Some(camera) = self.camera
+        {
+            canvas_draws.extend(outcome::status(
+                camera.size,
+                self.overlay.paused,
+                self.recording,
+            ));
         }
         let placement_preview = self
             .sidebar
@@ -285,20 +300,23 @@ impl App {
                 &generic_selection,
                 self.world_pressed
                     .as_ref()
-                    .filter(|press| !matches!(press, WorldPress::Formation { .. }))
-                    .and_then(WorldPress::selection_origin)
+                    .and_then(|press| press.drag_origin(self.cursor))
                     .and_then(|start| controls::clipped_drag(tactical, start, self.cursor)),
                 self.patrol.as_deref().unwrap_or(&[]),
             );
+            draws.vxl_fxaa = self.canvas.config.display.vxl_fxaa;
             if let Some(view) = display_frame.fog.as_ref() {
-                let (shroud_color, fog_opacity) =
-                    self.visuals.config().map_or(([0; 3], 0.5), |config| {
-                        let style = config.fog_visual();
-                        (style.shroud_color, style.fog_opacity)
-                    });
+                let (shroud_color, fog_opacity, smooth_edges) =
+                    self.visuals
+                        .config()
+                        .map_or(([0; 3], 0.5, false), |config| {
+                            let style = config.fog_visual();
+                            (style.shroud_color, style.fog_opacity, style.smooth_edges)
+                        });
                 draws.set_fog(Some(geometry::FogRender {
                     view: view.clone(),
                     shroud_color,
+                    smooth_edges,
                     fog_opacity,
                     shroud_mask: self.visuals.shroud_mask().cloned(),
                     fog_mask: self.visuals.fog_mask().cloned(),
@@ -327,20 +345,32 @@ impl App {
             );
             self.visuals
                 .append_impact_flash(&mut draws, camera, tactical, &self.frame);
-            let mut feedback = self
-                .visuals
-                .config()
-                .and_then(|cfg| cfg.tactical.as_ref())
-                .map(|style| controls::tactical::Hud {
-                    health_numbers: self.selection_preferences.health_numbers,
-                    style,
-                    frame: &display_frame,
-                    groups: &self.groups,
-                    hidden: self.visuals.hidden_entities(),
-                    clip: tactical,
-                    draws: Vec::new(),
-                });
-            if let Some(hud) = &feedback {
+            let mut feedback =
+                self.visuals
+                    .config()
+                    .and_then(|cfg| cfg.tactical.as_ref())
+                    .map(|style| controls::tactical::Hud {
+                        producer: self.sidebar.as_ref().and_then(|sidebar| {
+                            controls::tactical::ProducerLabel::new(
+                                sidebar.model().selection_rules(),
+                                self.session.host.sim(),
+                                self.visuals.config()?,
+                                self.canvas.config.display.font_scale(
+                                    self.canvas.layout.as_ref().map_or(1., |l| l.scale),
+                                ),
+                            )
+                        }),
+                        health_numbers: self.selection_preferences.health_numbers,
+                        style,
+                        frame: &display_frame,
+                        groups: &self.groups,
+                        hidden: self.visuals.hidden_entities(),
+                        clip: tactical,
+                        draws: Vec::new(),
+                    });
+            if self.canvas.config.display.action_lines
+                && let Some(hud) = &feedback
+            {
                 self.controls.tactical.append_lines(
                     &mut draws,
                     camera,
@@ -390,7 +420,12 @@ impl App {
                 &self.controls,
                 now,
             );
-            append_shortcuts(&mut draws, camera, &self.hotkeys);
+            append_shortcuts(
+                &mut draws,
+                camera,
+                &self.hotkeys,
+                self.sidebar.as_ref().map(|s| s.model()),
+            );
             if let Some(sidebar) = &self.sidebar {
                 if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                     append_target_indicator(&mut draws, &display_frame, entity);
@@ -422,10 +457,21 @@ impl App {
                     );
                 }
                 let target = hovered.filter(|_| {
-                    self.focused && self.world_pressed.is_none() && !self.canvas.modal()
+                    self.canvas.config.display.tooltips
+                        && self.focused
+                        && self.world_pressed.is_none()
+                        && !self.canvas.modal()
+                        && !input_dialog
                 });
                 if let Some(config) = self.visuals.config() {
-                    hud.append_clocks(self.session.host.sim(), config);
+                    hud.append_clocks(
+                        self.session.host.sim(),
+                        config,
+                        self.canvas
+                            .config
+                            .display
+                            .font_scale(self.canvas.layout.as_ref().map_or(1., |l| l.scale)),
+                    );
                 }
                 self.controls
                     .tactical
@@ -438,13 +484,6 @@ impl App {
                 );
             }
             draws.set_world_clip(tactical);
-            outcome::append(
-                &mut draws,
-                camera,
-                outcome,
-                self.overlay.paused,
-                self.recording,
-            );
             append_sidebar_with_font(
                 &mut draws,
                 camera,
@@ -454,55 +493,18 @@ impl App {
                     .and_then(|sidebar| sidebar.font_path()),
             );
             if self.overlay.help && self.canvas.modal() {
+                let speed = format!(
+                    "Alt+F3 Inspector   F5 Reload   {}/{} Speed",
+                    self.hotkeys.label(controls::Action::Slower),
+                    self.hotkeys.label(controls::Action::Faster)
+                );
                 inspector::append_lines(
                     &mut draws,
                     camera,
                     "MATCH CONTROLS",
-                    [
-                        "Alt+F3 Inspector   F5 Reload   F6/F7 Speed",
-                        "Esc closes or cancels the active tool",
-                    ],
+                    [speed.as_str(), "Esc closes or cancels the active tool"],
                     false,
                 );
-            }
-            if let Some(lines) = self.hotkeys.instructions() {
-                inspector::append_lines(&mut draws, camera, "HOTKEYS", lines, false);
-            } else if self.controls.confirm_exit {
-                inspector::append_lines(
-                    &mut draws,
-                    camera,
-                    "LEAVE MATCH?",
-                    ["Enter: leave     Esc: cancel"],
-                    false,
-                );
-            } else if self.controls.diplomacy {
-                let lines = self
-                    .session
-                    .host
-                    .houses()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, house)| {
-                        let allied = self
-                            .session
-                            .host
-                            .sim()
-                            .houses_are_allied(LOCAL_HOUSE, engine_sim::HouseId(i as u32))
-                            == Some(true);
-                        format!(
-                            "Player {}   Side {}    {}",
-                            i + 1,
-                            house.side,
-                            if LOCAL_HOUSE.0 == i as u32 {
-                                "Local"
-                            } else if allied {
-                                "Ally"
-                            } else {
-                                "Opponent"
-                            }
-                        )
-                    });
-                inspector::append_lines(&mut draws, camera, "DIPLOMACY   Tab / Esc", lines, false);
             }
             if let Some(notice) = &self.reload_notice {
                 let title = if notice.failed {
@@ -525,9 +527,24 @@ impl App {
                     self.selected.first().copied(),
                 );
             }
-            let software_pointer =
-                self.visuals
-                    .append_pointer(&mut draws, camera, self.cursor, pointer, now);
+            if !front.draws.is_empty() {
+                append_sidebar_with_font(
+                    &mut draws,
+                    camera,
+                    &front.draws,
+                    self.sidebar
+                        .as_ref()
+                        .and_then(|sidebar| sidebar.font_path()),
+                );
+            }
+            let software_pointer = self.visuals.append_pointer(
+                &mut draws,
+                camera,
+                self.cursor,
+                pointer,
+                self.canvas.config.display.pointer_scale(camera.size[1]),
+                now,
+            );
             gpu.update_terrain_animation(self.visuals.surface_cycle(display_frame.frame));
             if self.bug_report_pending {
                 self.bug_report_pending = false;
@@ -569,6 +586,11 @@ impl App {
                 Ok(true) => {
                     gpu.window
                         .set_cursor_visible(!software_pointer || gpu.presentation_degraded());
+                    if gpu.presentation_degraded() {
+                        self.popups.invalidate();
+                    } else {
+                        self.popups.presented = front.buttons;
+                    }
                     self.canvas.commit_presented(gpu.presentation_degraded());
                     if let Some(sidebar) = &mut self.sidebar {
                         sidebar.commit_canvas_presented(&self.selected);

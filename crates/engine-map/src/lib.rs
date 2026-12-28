@@ -70,9 +70,20 @@ pub struct TerrainCell {
     pub land_type: u8,
 }
 impl TerrainCell {
-    /// Surface bits are Ground=1 and Water=2. Obstacles always remain impassable.
+    /// Material codes and contact bits are shared with engine_schema::SurfaceMask.
+    /// An invalid material never selects a surface. Air is not a map substrate.
+    pub const fn surface_bit(land_type: u8) -> u8 {
+        match land_type {
+            3 => 2,             // Water
+            4 => 8,             // Beach
+            0..=2 | 5..=8 => 1, // Ground
+            _ => 0,
+        }
+    }
+
+    /// Contact permissions never remove a hard obstacle.
     pub fn allows_surface(self, surfaces: u8) -> bool {
-        !self.blocked && surfaces & if self.land_type == 3 { 2 } else { 1 } != 0
+        !self.blocked && surfaces & Self::surface_bit(self.land_type) != 0
     }
 }
 
@@ -165,7 +176,7 @@ impl StaticMap {
     pub fn replace_base(&mut self, coord: CellCoord, cell: TerrainCell) -> Result<(), MapError> {
         if cell.ramp > 20
             || cell.edges > 15
-            || cell.land_type > 8
+            || TerrainCell::surface_bit(cell.land_type) == 0
             || self.cell(coord).is_none()
             || (self.fixture_anchor(coord) && !cell.blocked)
         {
@@ -259,7 +270,7 @@ impl StaticMap {
                     "invalid ramp",
                 ));
             }
-            if cell.land_type > 8 {
+            if TerrainCell::surface_bit(cell.land_type) == 0 {
                 return Err(MapError::new(
                     "cells",
                     "terrain",
@@ -577,6 +588,66 @@ pub mod theater;
 #[cfg(test)]
 mod corner_tests {
     use super::*;
+
+    #[test]
+    fn shore_clearance_respects_each_surface_and_each_corner() {
+        let cells = [
+            CellCoord { x: 0, y: 0 },
+            CellCoord { x: 1, y: 0 },
+            CellCoord { x: 0, y: 1 },
+            CellCoord { x: 1, y: 1 },
+        ];
+        let beach = TerrainCell {
+            height: 0,
+            ramp: 0,
+            blocked: false,
+            edges: 15,
+            land_type: 4,
+        };
+        let base = cells.map(|cell| (cell, beach));
+        let map = StaticMap::from_cells(base.to_vec()).unwrap();
+        let origin = SurfaceNode {
+            surface: SurfaceId(0),
+            cell: cells[0],
+        };
+        assert_eq!(map.clearance(origin), 2);
+        assert!(map.can_cross_surfaces(cells[0], cells[3], 8));
+        assert!(!map.can_cross_surfaces_with_corner(cells[0], cells[3], 7, true));
+        for land_type in [0, 3] {
+            for pos in 1..=3 {
+                let mut mixed = base;
+                mixed[pos].1.land_type = land_type;
+                let map = StaticMap::from_cells(mixed.to_vec()).unwrap();
+                assert_eq!(map.clearance(origin), 1);
+                assert!(!map.can_cross_surfaces(cells[0], cells[3], 8));
+                assert!(map.can_cross_surfaces(cells[0], cells[3], 11));
+                let extra = base.map(|(cell, terrain)| SurfaceCell {
+                    node: SurfaceNode {
+                        surface: SurfaceId(1),
+                        cell,
+                    },
+                    terrain,
+                });
+                let map = map.with_topology(extra.to_vec(), vec![]).unwrap();
+                assert_eq!(map.clearance(origin), 1);
+                assert_eq!(map.clearance(extra[0].node), 2);
+            }
+        }
+        for land_type in [9, u8::MAX] {
+            let terrain = TerrainCell { land_type, ..beach };
+            assert!(!terrain.allows_surface(u8::MAX));
+            assert!(StaticMap::from_cells(vec![(origin.cell, terrain)]).is_err());
+            assert!(map.clone().replace_base(origin.cell, terrain).is_err());
+            let extra = SurfaceCell {
+                node: SurfaceNode {
+                    surface: SurfaceId(1),
+                    ..origin
+                },
+                terrain,
+            };
+            assert!(map.clone().with_topology(vec![extra], vec![]).is_err());
+        }
+    }
 
     #[test]
     fn loose_diagonal_preserves_endpoints_and_directional_edges() {

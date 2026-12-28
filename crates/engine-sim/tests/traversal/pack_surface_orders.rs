@@ -160,8 +160,8 @@ fn rhino_round_stays_on_the_struck_surface() {
             } else {
                 spawn(&mut sim, &syms, "HTNK", cell(8, 10))
             };
-            let above = deck(&mut sim, &syms, "GTNK", pos);
-            let below = spawn(&mut sim, &syms, "GTNK", pos);
+            let above = deck(&mut sim, &syms, "MTNK", pos);
+            let below = spawn(&mut sim, &syms, "MTNK", pos);
             let (hit, safe) = if upper {
                 (above, below)
             } else {
@@ -198,7 +198,7 @@ fn rhino_normal_arrival_deals_damage_on_base_ground() {
         let (mut sim, syms) = scenario();
         let pos = cell(26, 10);
         let shooter = spawn(&mut sim, &syms, "HTNK", cell(22, 10));
-        let victim = spawn(&mut sim, &syms, "GTNK", pos);
+        let victim = spawn(&mut sim, &syms, "MTNK", pos);
         fire(
             &mut sim,
             shooter,
@@ -304,7 +304,7 @@ fn suspension_is_relative_to_the_leased_surface_and_restores_after_stopping() {
 fn timed_shift_locks_only_after_commit_and_default_return_is_untimed() {
     for (distance, delay) in [(2, 16), (9, 48)] {
         let (mut sim, symbols) = with_layer(
-            "[Locomotor:Shift]\n@Preset=YRTimedShift()\n[Entity:Probe]\nLocomotor=Shift\n",
+            "[Locomotor:Shift]\n@Preset=YRTimedDisplacement()\n[Entity:Probe]\nLocomotor=Shift\n",
         );
         let id = spawn(&mut sim, &symbols, "Probe", cell(20, 20));
         let first = cell(20 + distance, 20);
@@ -327,7 +327,7 @@ fn timed_shift_locks_only_after_commit_and_default_return_is_untimed() {
     let shift = base
         .symbols
         .iter()
-        .find(|s| s.kind == engine_schema::RuleKind::Locomotor && s.name == "ReturnShift")
+        .find(|s| s.kind == engine_schema::RuleKind::Locomotor && s.name == "Motion_ReturnShift")
         .unwrap();
     assert!(
         base.rules.locomotors[shift.id as usize]
@@ -339,10 +339,13 @@ fn timed_shift_locks_only_after_commit_and_default_return_is_untimed() {
 
 #[test]
 fn guided_air_hits_keep_altitude_and_leave_the_ground_occupant_alive() {
-    for (name, round, x) in [("AEGIS", "RoundAEGISPrimary", 20), ("FV", "IFVMissile", 18)] {
+    for (name, round, x) in [
+        ("AEGIS", "Medusa_Projectile", 20),
+        ("FV", "HoverMissile_Projectile", 18),
+    ] {
         let (mut sim, symbols) = scenario();
         let gun = spawn(&mut sim, &symbols, name, cell(x, 45));
-        let tank = symbols.template("GTNK").unwrap();
+        let tank = symbols.template("MTNK").unwrap();
         sim.step(&[Command::Spawn {
             house: HouseId(1),
             template: tank,

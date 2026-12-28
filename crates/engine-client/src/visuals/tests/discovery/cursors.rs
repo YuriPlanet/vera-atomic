@@ -33,22 +33,6 @@ pub(super) fn check(config: &VisualConfig, symbols: &Symbols, theater: &str) {
         NoSell,
         Gather,
         Rally,
-        ScrollN,
-        ScrollNE,
-        ScrollE,
-        ScrollSE,
-        ScrollS,
-        ScrollSW,
-        ScrollW,
-        ScrollNW,
-        BlockedN,
-        BlockedNE,
-        BlockedE,
-        BlockedSE,
-        BlockedS,
-        BlockedSW,
-        BlockedW,
-        BlockedNW,
         Beacon,
         MiniDefault,
         MiniMove,
@@ -57,6 +41,17 @@ pub(super) fn check(config: &VisualConfig, symbols: &Symbols, theater: &str) {
         MiniGuard,
         MiniBlocked,
     ]);
+    for (i, state) in [
+        Coast, CoastESW, CoastSW, CoastNSW, CoastNW, CoastNEW, CoastNE, CoastNES, CoastES,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(expected.insert(state));
+        let clip = &cursors.clips[&state];
+        assert_eq!((clip.start, clip.frames), (385 + i as u16, 1));
+        assert_eq!(clip.hotspot([41, 33]), Some([20., 16.]));
+    }
     for (state, start, frames, radar) in [
         (allowed("AmericanParaDropSpecial"), 259, 10, 516),
         (allowed("LightningStormSpecial"), 279, 20, 514),
@@ -69,13 +64,13 @@ pub(super) fn check(config: &VisualConfig, symbols: &Symbols, theater: &str) {
         (allowed("PsychicDominatorSpecial"), 488, 8, 516),
         (allowed("PsychicRevealSpecial"), 496, 8, 515),
         (allowed("SpyPlaneSpecial"), 504, 8, 512),
-        (allowed("IVANBomber"), 204, 5, 0),
-        (allowed("PlantC4"), 309, 10, 0),
-        (allowed("MarkSite"), 480, 8, 0),
-        (allowed("YURIControl"), 209, 1, 0),
-        (allowed("PickUpSling"), 329, 10, 0),
-        (allowed("DesoDeploy"), 78, 10, 0),
-        (allowed("GIDeploy"), 239, 1, 0),
+        (allowed("IVAN_Bomber"), 204, 5, 0),
+        (allowed("Ability_PlantC4"), 309, 10, 0),
+        (allowed("Ability_MarkSite"), 480, 8, 0),
+        (allowed("MindControl"), 209, 1, 0),
+        (allowed("Ability_PickUpSling"), 329, 10, 0),
+        (allowed("DESO_Deploy"), 78, 10, 0),
+        (allowed("E1_Deploy"), 239, 1, 0),
     ] {
         assert!(expected.insert(state));
         let clip = &cursors.clips[&state];
@@ -89,14 +84,17 @@ pub(super) fn check(config: &VisualConfig, symbols: &Symbols, theater: &str) {
             assert!(!cursors.radar.contains_key(&state));
         }
     }
-    assert_eq!(allowed("CaptureBuilding"), Capture);
-    assert_eq!(allowed("RepairBuilding"), Repair);
-    assert_eq!(denied("RepairBuilding"), NoRepair);
+    assert_eq!(allowed("Engineer_Capture"), Capture);
+    assert_eq!(allowed("Structure_Repair"), Repair);
+    assert_eq!(denied("Structure_Repair"), NoRepair);
     assert_eq!(cursors.clips[&NoRepair].start, 190);
-    assert_eq!(allowed("SellBuilding"), Sell);
-    assert_eq!(denied("SellBuilding"), NoSell);
-    assert_eq!(allowed("RestorePassage"), allowed("EngineerRepair"));
-    for (name, start) in [("RepairBuilding", 170), ("EngineerRepair", 150)] {
+    assert_eq!(allowed("Structure_Sell"), Sell);
+    assert_eq!(denied("Structure_Sell"), NoSell);
+    assert_eq!(
+        allowed("Engineer_RestoreBridge"),
+        allowed("Engineer_Repair")
+    );
+    for (name, start) in [("Structure_Repair", 170), ("Engineer_Repair", 150)] {
         let clip = &cursors.clips[&allowed(name)];
         assert_eq!((clip.start, clip.frames), (start, 20));
         assert_eq!(
@@ -104,16 +102,16 @@ pub(super) fn check(config: &VisualConfig, symbols: &Symbols, theater: &str) {
             [start, start, start + 1, start + 19, start]
         );
     }
-    let engineer = allowed("EngineerRepair");
+    let engineer = allowed("Engineer_Repair");
     assert!(matches!(engineer, Bound(_)) && expected.insert(engineer));
 
     // The standardized extenginerules.ini [MouseCursors] Disguise row has
     // five images, but src/mouse.cpp only advances a non-zero animation rate.
     for (state, start) in [
         (allowed("MakeupKit"), 199),
-        (allowed("DefuseBomb"), 369),
-        (allowed("TogglePower"), 339),
-        (denied("TogglePower"), 384),
+        (allowed("Engineer_Defuse"), 369),
+        (allowed("Structure_TogglePower"), 339),
+        (denied("Structure_TogglePower"), 384),
     ] {
         assert!(
             matches!(state, Bound(_)) && expected.insert(state),

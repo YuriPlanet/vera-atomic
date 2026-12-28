@@ -3,6 +3,63 @@
 
 use super::*;
 impl SceneVisuals {
+    #[cfg(test)]
+    pub(super) fn begin_audit(
+        &mut self,
+        frame: &RenderFramePacket,
+        host: Option<&crate::session::SessionHost>,
+        cues: &[Cue],
+    ) {
+        self.animation_pool.audit_enabled = self.audit.is_some();
+        let Some(audit) = self.audit.as_mut() else {
+            return;
+        };
+        audit.begin(frame, host.map(|h| h.sim()), cues);
+        if let (Some(matches), Some((config, _)), Some(host)) =
+            (&self.state_tints.audit, &self.assets, host)
+        {
+            for (entity, index) in matches {
+                audit.material_gate(config, host.sim(), entity, *index);
+            }
+        }
+    }
+
+    // Redraws can include the previous packet, with additional late cues.
+    // The session assigns one sequence per event, across all cue kinds.
+    pub(super) fn unseen_cues<'a>(
+        &mut self,
+        frame: &RenderFramePacket,
+        cues: &'a [Cue],
+    ) -> std::borrow::Cow<'a, [Cue]> {
+        if self.last_effect_observation != Some((frame.observer, frame.frame)) {
+            self.observed_cues.clear();
+        }
+        let mut fresh = None;
+        for (i, cue) in cues.iter().enumerate() {
+            if !self.observed_cues.insert((cue.frame, cue.sequence)) {
+                fresh.get_or_insert_with(|| cues[..i].to_vec());
+            } else if let Some(output) = &mut fresh {
+                output.push(*cue);
+            }
+        }
+        fresh.map_or(std::borrow::Cow::Borrowed(cues), std::borrow::Cow::Owned)
+    }
+
+    pub(super) fn effect_cues<'a>(&self, cues: &'a [Cue]) -> std::borrow::Cow<'a, [Cue]> {
+        if let Some(config) = self.config()
+            && cues.iter().any(|c| !config.death_effects.accepts(&c.kind))
+        {
+            std::borrow::Cow::Owned(
+                cues.iter()
+                    .copied()
+                    .filter(|c| config.death_effects.accepts(&c.kind))
+                    .collect(),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(cues)
+        }
+    }
+
     pub(super) fn fallback_marker(
         &mut self,
         entity: &Entity,
@@ -68,19 +125,32 @@ impl SceneVisuals {
             .is_some_and(|(observer, previous)| observer != frame.observer || now < previous);
         self.last_effect_observation = Some((frame.observer, now));
         if discontinuity {
+            self.state_tints = Default::default();
             self.map_overlay_cache = None;
+            self.overlay_history = None;
             self.effects.clear();
             self.emitters = Default::default();
             self.impact.reset();
             self.flashes = Default::default();
             self.animation = Default::default();
             self.animation_pool = Default::default();
+            self.smudges = Default::default();
             self.debris = Default::default();
             self.environment.reset_view();
             self.sinking.reset();
             self.wake.reset();
         } else {
             self.effects.retain(|effect| effect.opacity(now) > 0.0);
+        }
+        if let Some(host) = host {
+            #[cfg(test)]
+            if self.audit.is_some() {
+                self.state_tints.audit.get_or_insert_default();
+            }
+            self.state_tints
+                .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
+        } else {
+            self.state_tints = Default::default();
         }
         self.flashes.observe(frame);
         self.observe_gestures(host, frame);
@@ -116,6 +186,7 @@ pub(super) fn occupied_seat(
         .is_none_or(|viewer| parent.identity.controlled_by(viewer))
         && let Some(id) = engine_sim::EntityId::from_wire(parent.handle.0)
         && let Some(status) = seat.entry_status
+        && sim.status_visible_to(assets.observer.map(engine_sim::HouseId), id, status)
         && let Some((left, duration)) = sim.observe_status_remaining(id, status)
         && let Some(pose) = sim.seat_origin(id, 0)
     {
@@ -146,6 +217,7 @@ pub(super) fn occupied_seat(
         ..*parent
     };
     let layers = config.layers(template.0);
+    let public = assets.seat_layers(template.0);
     let mut append = |resolved: crate::visuals::ResolvedVisual| {
         instances.push(SpriteInstance {
             position,
@@ -167,12 +239,9 @@ pub(super) fn occupied_seat(
             )?);
         }
         for (index, layer) in layers.iter().enumerate() {
-            if layer.behind != behind || !assets.has_layer(template.0, index) {
-                continue;
-            }
-            // A seat only exposes public geometry. Do not evaluate predicates
-            // against the host, or recover the guest's private handle.
-            if layer.state != Default::default() {
+            // The mask already excludes missing materials and private state.
+            // Never evaluate guest conditions on the host's handle.
+            if layer.behind != behind || public & (1 << index) == 0 {
                 continue;
             }
             let pose = layer.pose(now, None);

@@ -5,6 +5,8 @@ use super::*;
 use engine_assets::{AssetError, SharedBytes};
 use std::{cell::RefCell, sync::Arc};
 
+mod shore;
+
 const MAP: &str = "[Map]\nTheater=TEMPERATE\nSize=0,0,20,20\nLocalSize=0,0,20,20\n\
 [IsoMapPack5]\n1=MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEADycAAAAAABEAAA==\n";
 // Physical record order: (14,14,-1,7), (13,14,2,1), (12,14,2,2),

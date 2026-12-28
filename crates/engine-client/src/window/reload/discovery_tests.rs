@@ -4,7 +4,7 @@
 use super::*;
 use engine_assets::{AssetError, SharedBytes};
 
-struct Source;
+pub(super) struct Source;
 struct MissingAlternate;
 impl ArchiveSource for MissingAlternate {
     fn read(&self, name: &str, max: usize) -> Result<Option<SharedBytes>, AssetError> {

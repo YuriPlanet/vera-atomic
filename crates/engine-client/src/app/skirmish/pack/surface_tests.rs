@@ -264,20 +264,20 @@ fn surface_authored_ini_spawns_two_layers_and_repeats_transactions() {
         host.sim().movement_diagnostics()
     );
     assert!(host.sim().frame() < 150);
-    assert_eq!(house_counter(host, "Money"), 50_000);
+    assert_eq!(house_counter(host, "Economy_Credits"), 50_000);
     while host.sim().frame() < 156 {
         host.step(&[]).unwrap();
     }
     assert!(host.sim().is_alive(ground));
     assert!(!host.sim().is_alive(upper));
-    assert_eq!(house_counter(host, "Money"), 49_999);
+    assert_eq!(house_counter(host, "Economy_Credits"), 49_999);
     for _ in 0..150 {
         host.step(&[]).unwrap();
     }
-    assert_eq!(house_counter(host, "Money"), 50_000);
+    assert_eq!(house_counter(host, "Economy_Credits"), 50_000);
     for _ in 0..150 {
         host.step(&[]).unwrap();
     }
-    assert_eq!(house_counter(host, "Money"), 49_999);
+    assert_eq!(house_counter(host, "Economy_Credits"), 49_999);
     assert!(host.sim().is_alive(ground));
 }

@@ -8,7 +8,7 @@ pub struct ControlGroups {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum GroupAction {
+pub(crate) enum GroupAction {
     Assign,
     Recall,
     Add,

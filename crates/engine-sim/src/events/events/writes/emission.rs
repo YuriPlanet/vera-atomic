@@ -5,6 +5,59 @@
 //! separation uses the indexed occupants on that same surface.
 use super::*;
 impl Sim {
+    pub(super) fn commit_emission(
+        &mut self,
+        write: PendingWrite,
+        event: Event,
+        queue: &mut Vec<Event>,
+    ) {
+        let Write::Emit(template, cell, surface, origin) = write.op else {
+            unreachable!("preflighted emission");
+        };
+        let SlotTarget::House(house) = write.target else {
+            unreachable!()
+        };
+        let pose = self
+            .spawn_ground_pose(
+                template,
+                house,
+                Position::at_cell_center(cell),
+                surface,
+                None,
+            )
+            .expect("preflighted point");
+        if self.rules.templates()[template.0 as usize]
+            .locomotor
+            .is_some()
+        {
+            self.emit_projectile(pose, template, house, origin)
+                .expect("validated independent projectile");
+            return;
+        }
+        let id = self
+            .register_spawn(template, house, pose)
+            .expect("reserved point");
+        self.spawn_topology_as_with_lease(id, template, pose.position, false, None);
+        if self.presentation.is_some() {
+            self.record_presentation(crate::PresentationEvent::Emitted {
+                entity: self.registry.id(id).expect("emitted entity"),
+                template,
+                pose,
+            });
+        }
+        queue.push(Event {
+            bucket: Some(Bucket::Spawn),
+            subject: SlotTarget::Entity(id),
+            source: event.entity(),
+            caster_house: Some(house),
+            target: None,
+            target_cell: None,
+            target_surface: None,
+            depth: event.depth + 1,
+            sequence_parent: event.sequence_parent,
+        });
+    }
+
     pub(super) fn emit_at(
         &self,
         event: Event,

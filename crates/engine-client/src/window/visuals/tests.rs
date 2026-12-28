@@ -33,6 +33,7 @@ fn draws_only_cues_inside_the_snapshot_bounds() {
         });
         let kind = if destroys {
             CueKind::EntityDestroyed {
+                contact_source: None,
                 ability: None,
                 entity,
                 template,
@@ -262,6 +263,7 @@ fn firing_parts_return_to_global_idle_after_their_own_windows() {
         frame: 5,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: entity.handle,
             source_template: entity.template_id,

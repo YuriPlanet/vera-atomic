@@ -60,6 +60,8 @@ impl Sim {
         let pending_before = self.damage.pending.len();
         let chains_before = self.damage.chains.len();
         let mut plan = None;
+        let mut terminal_landings = Vec::new();
+        let first_observation = self.presentation_events().len();
         let mut relocation_contacts = Vec::new();
         let mut blocked = false;
         let ability = &self.rules.abilities[request.ability.0 as usize];
@@ -173,14 +175,44 @@ impl Sim {
                                 blocked |= all.as_ref().is_none_or(Vec::is_empty);
                                 all
                             }
-                            engine_schema::RelocationMode::Available => self
-                                .plan_available_relocation(
-                                    request.captured,
-                                    node,
-                                    &birth_leases,
-                                    &mut budget.effects,
-                                )
-                                .map_err(|()| (origin, DiagnosticKind::EffectWorkLimit))?,
+                            policy => {
+                                let mut rejected = Vec::new();
+                                let callback = match policy {
+                                    engine_schema::RelocationMode::AvailableOnMismatch(id) => {
+                                        Some(id)
+                                    }
+                                    _ => None,
+                                };
+                                let plan = self
+                                    .plan_available_relocation(
+                                        request.captured,
+                                        node,
+                                        &birth_leases,
+                                        &mut budget.effects,
+                                        callback.map(|_| &mut rejected),
+                                    )
+                                    .map_err(|()| (origin, DiagnosticKind::EffectWorkLimit))?;
+                                if let Some(id) = callback {
+                                    for (entity, landing) in rejected {
+                                        let mut member = context;
+                                        member.target = Some(entity);
+                                        member.target_cell = Some(landing.cell);
+                                        let surface = crate::SurfaceTarget {
+                                            node: landing,
+                                            position: Position::at_cell_center(landing.cell),
+                                        };
+                                        member.target_surface = Some(surface);
+                                        if self.presentation.is_some()
+                                            && let Some(public_id) = self.registry.id(entity)
+                                            && let Some(pose) = self.surface_target_pose(surface)
+                                        {
+                                            terminal_landings.push((public_id, pose));
+                                        }
+                                        writes.leaves.push((rule, Effect::Ref(id), member));
+                                    }
+                                }
+                                plan
+                            }
                         };
                     } else {
                         writes.leaves.push((rule, effect, context));
@@ -239,7 +271,8 @@ impl Sim {
         }
         let mut settlement = Settlement::Effective;
         let weapon_operation = self.weapon_cast_operation(event, origin);
-        let snapshot = weapon_operation.and_then(|op| self.capture_weapon_commit(op, event));
+        let snapshot = weapon_operation
+            .and_then(|op| self.capture_weapon_commit(op, event, request.burst_index));
         let result = result.and_then(|firepower| {
             let debit = request.pay_on_cast.map(|(payer, counter, amount)| {
                 PendingWrite::ability_debit(event, origin, payer.target(), counter, amount)
@@ -391,6 +424,9 @@ impl Sim {
                 frame_fused,
             )
         };
+        if !terminal_landings.is_empty() {
+            self.present_terminal_landings(first_observation, &mut terminal_landings);
+        }
         if !request.had_prior_commit
             && let Some(op) = weapon_operation
             && self.cast_effectful(op)

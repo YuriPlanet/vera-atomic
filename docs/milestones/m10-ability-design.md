@@ -91,7 +91,7 @@ C++ 路径相对 `ra2-decomp` 的 `f5139fafbe6f56c69b475d41bef7ea81e6b7652d`。�
 | 五人矿场 | 成员实际损失后名额等待与自动生产 | `Workforce.Delay=499` 加 1 帧生产为 500。收放不重置成员、库存与补员截止帧，交矿等待 25 帧独立 |
 | 雷鸣双槽、无畏双槽与 V3 | 各枚真实离架，非选目标、发射准备或弹体死亡 | 雷鸣、无畏每槽 80，V3 为 400。仅释放名额，禁止因此额外生成弹体。离架前平台损失与离架后弹体分开 |
 
-原版依据为 `src/spawnmanager.cpp:69–95,309–341,474–483`、`src/slavemanager.cpp:490–499` 与 `rulesmd.ini:7082–7085,7255–7258,7740–7743,8125–8128,8987–8990,9101`。对照 `yr-core/production.ini`、`yr-core/motion.ini`、`rules/air.ini`、`rules/yuri/mining.ini` 和 `rules/naval/missiles.ini`。
+原版依据为 `src/spawnmanager.cpp:69–95,309–341,474–483`、`src/slavemanager.cpp:490–499` 与 `rulesmd.ini:7082–7085,7255–7258,7740–7743,8125–8128,8987–8990,9101`。对照 `yr-core/rules/production.ini`、`yr-core/rules/movement.ini`、`rules/air.ini`、`rules/economy/mining.ini` 和 `rules/weapons/missiles.ini`。
 
 [服务槽](../../crates/engine-sim/tests/m10_3_d2_service.rs)与[缺位反例](../../crates/engine-sim/tests/m10_3_d2_service/vacancies.rs)用平台代际、服务组、槽号和本次缺位身份判重。等待期间不扣费、不占工位。换主保留原截止帧，撤销原主权限，未生效订单退原账户。旧主资金恢复不能唤醒新主任务。默认免费、独立付费和排队的实测见[缺位仲裁](m10-ability-acceptance.md#机位补充与空位仲裁)。
 
@@ -117,7 +117,7 @@ C++ 路径相对 `ra2-decomp` 的 `f5139fafbe6f56c69b475d41bef7ea81e6b7652d`。�
 
 原版依据为 `rulesmd.ini:12255–12320,13011–13082,13760–13822,30803–31029`。各阵营建造厂和作战实验室前置，科技等级 10、耗电 200、正限额 1。六项主技能需电，公开计时，按 15 TPS 换算。上表为目标提示参数，命中几何由实际技能决定。
 
-六座设施经 [YRUnitGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/grid.ini) 各自充能，与 E 批的所属方共享空援分开。充能中失电暂停，满充失电保留就绪并拒绝发射。复电不自动释放旧目标。双来源用独立夹具验证，实战限额仍为 1。公共计时只暴露授权名称、颜色与时间。后续[渗透测试](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)核对仅复位被渗透的设施。
+六座设施经 [YRUnitGrant](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/infiltration.ini) 各自充能，与 E 批的所属方共享空援分开。充能中失电暂停，满充失电保留就绪并拒绝发射。复电不自动释放旧目标。双来源用独立夹具验证，实战限额仍为 1。公共计时只暴露授权名称、颜色与时间。后续[渗透测试](../../crates/engine-client/tests/yr_core_equivalence/support/intelligence.rs)核对仅复位被渗透的设施。
 
 | 能力 | 设计边界 | 来源 |
 |---|---|---|

@@ -109,7 +109,14 @@ fn rejects_stale_out_of_bounds_and_invalid() {
         assert!(parse(&input, "").is_err(), "accepted: {input}");
     }
     assert!(parse(INPUT, "[Audio]\nSoundVolume=NaN\n").is_err());
-    assert!(parse(&(INPUT.to_owned() + "\n[Settings]\nName=duplicate\n"), "").is_ok());
+    assert_eq!(
+        parse(&(INPUT.to_owned() + "\n[Settings]\nName=指挥官\n"), "")
+            .unwrap()
+            .local_name
+            .as_deref(),
+        Some("指挥官")
+    );
+    assert!(parse(INPUT, "").unwrap().local_name.is_none());
 }
 #[test]
 fn captures_only_map_beside_launch_and_keeps_its_bytes() {

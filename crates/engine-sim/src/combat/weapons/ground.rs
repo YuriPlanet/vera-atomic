@@ -115,6 +115,7 @@ fn leaf_possible(effect: Effect, target_bound: bool) -> bool {
         | Effect::VictoryHouse(actor)
         | Effect::TransformEntity(actor, ..)
         | Effect::ExploreMap(actor, _)
+        | Effect::Notify(_, actor, _)
         | Effect::TransferToTaggedHouse(actor, _)
         | Effect::RecordOwner(actor)
         | Effect::RestoreOwner(actor) => bound(actor),

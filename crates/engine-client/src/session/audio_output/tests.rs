@@ -309,7 +309,7 @@ fn flight_cycles_until_stop_and_hidden_sources_do_not_play_release() {
     ]]);
     let mut m = Mixer::new(clips, 100);
     let a = Request {
-        follow: Some(1),
+        follow: Some((1, crate::presentation::audio::AudioEvent::MoveLoop)),
         sustain: Some(1),
         decay: Some(2),
         ..request(0, 0, false, false)
@@ -319,7 +319,7 @@ fn flight_cycles_until_stop_and_hidden_sources_do_not_play_release() {
     m.follow(a.clone());
     assert_eq!(m.next_frame(), [2, 2]);
     assert_eq!(m.next_frame(), [2, 2]);
-    m.end(1);
+    m.end((1, crate::presentation::audio::AudioEvent::MoveLoop));
     assert_eq!(m.next_frame(), [3, 3]);
     assert!(m.voices.is_empty());
     let permission = Arc::new(AtomicBool::new(true));
@@ -340,7 +340,7 @@ fn paused_world_audio_keeps_sample_position_but_menu_plays_and_sources_can_be_re
     ]);
     let mut m = Mixer::new(clips, 100);
     let tracked = Request {
-        follow: Some(17),
+        follow: Some((17, crate::presentation::audio::AudioEvent::MoveLoop)),
         sustain: Some(0),
         source: Some([1., 2.]),
         ..request(0, 0, false, false)
@@ -359,7 +359,7 @@ fn paused_world_audio_keeps_sample_position_but_menu_plays_and_sources_can_be_re
     });
     assert_eq!(m.next_frame(), [10; 2]);
     m.paused.store(true, Ordering::Relaxed);
-    m.end(17);
+    m.end((17, crate::presentation::audio::AudioEvent::MoveLoop));
     m.paused.store(false, Ordering::Relaxed);
     assert_eq!(m.next_frame(), [0; 2]);
     assert!(m.voices.is_empty());

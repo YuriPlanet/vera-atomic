@@ -78,7 +78,7 @@
 | 可见性 | 修复离图机体建立后再移除视野造成的探索残留。出生信号和生产通知各三次，旁格由错误的已探索变为未探索。手动生产可选择离图停放，损失后不会自动补充 |
 | 争用与预算 | 同一玩家两个平台竞争一个限额，计数不超限。90 个平台同时初配 270 槽，首帧 256 次，次帧 14 次，第三帧零次。预付每架 1，初始 500，最终 230。未据此宣称完成 20k 验收 |
 
-缺位按宿主最早期限进入到期堆，条件依赖沿用自动生产唤醒，在途操作按反向索引查找。[YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/production.ini) 默认免费，收费、排队、条件与撤单仅在独立配置验证。
+缺位按宿主最早期限进入到期堆，条件依赖沿用自动生产唤醒，在途操作按反向索引查找。[YR-Core](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini) 默认免费，收费、排队、条件与撤单仅在独立配置验证。
 
 <a id="command-tests"></a>
 
@@ -162,7 +162,7 @@
 | GAWEAT | 相同成本与逐建筑充能。预告 250，活动至第 431 帧关闭干扰，云层独立清理，第 490 帧可再竞争 | `weather_has_separate_warning_activity_and_cloud_drain`，`ion.cpp:327–396,441–479,494–587` |
 | NAMISL | 相同成本与逐建筑充能 9000。由真实发射井执行，已发射后拆除不撤回，落地先播 `NUKEBALL` 20 帧再结算一次，核闪持续 45 帧（30 帧淡入 + 15 帧淡出），并无条件清除半径 10 内各方墙段。两座井各自充能、各自出弹，一座发射不重置另一座 | `silo_launch_survives_loss_of_its_source_and_hits_once`、`nuke_clears_every_faction_wall_in_the_blast_and_spares_far_walls`、`twin_superweapon_buildings_charge_fire_and_pause_independently`，`super.cpp:925–968`、`building.cpp:5118–5164`、`bullet.cpp:598–614,1345–1363`、`combat.cpp:189–208`、`ion.cpp:494–510,600–618` |
 
-六座战略设施通过 `yr-core/grid.ini` 的 `YRUnitGrant` 各自充能。安装或接管时 `*Charge` 置 1 并启动实体计时器，到期置 2 并挂 `*Ready`，施法扣自身计数器、重置计时器并摘标签。手动关电立即暂停，低电或关闭战略准入按 15 帧周期检查，另一座不受影响。零售 `SuperClass` 按 House 共用充能，发射时查找 `IsNukeSilo`，此处为显式差异。
+六座战略设施通过 `yr-core/rules/infiltration.ini` 的 `YRUnitGrant` 各自充能。安装或接管时 `*Charge` 置 1 并启动实体计时器，到期置 2 并挂 `*Ready`，施法扣自身计数器、重置计时器并摘标签。手动关电立即暂停，低电或关闭战略准入按 15 帧周期检查，另一座不受影响。零售 `SuperClass` 按 House 共用充能，发射时查找 `IsNukeSilo`，此处为显式差异。
 
 侧栏 Defense 页的 11 个支援与超武按钮由 `sidebar/support.ini` 绑定。任一在线设施存在即显示，未就绪、低电或全局忙时置灰。多座就绪时选择较早的实体。空援的 `*Stock` 与 `SupportReady*` 仍按 House 共享。
 
@@ -185,12 +185,12 @@
 | 对照 | 下落限速（leptons/帧） | 命中 | 核闪开始 | 伤害与辐射 |
 | --- | ---: | ---: | ---: | ---: |
 | #134 合入点 `f767a678` | 10 | +2194 | +2214 | +2214 |
-| [调整后的规则](../../crates/engine-client/scenarios/skirmish-pack/rules/grid.ini)与配套断言 | 25 | +1002 | +1002 | +1022 |
+| [调整后的规则](../../crates/engine-client/scenarios/skirmish-pack/rules/superweapons.ini)与配套断言 | 25 | +1002 | +1002 | +1022 |
 
 调整后，`retail_strategic_lighting` 零售离屏用例 1/1 通过，未设置截图导出。[三路输入](../../crates/engine-client/tests/yr_core_equivalence.rs)的 `yr_core_skirmish_three_independent_inputs_match_frame_by_frame` 在 1,522 帧内逐帧一致，末帧 `50d2069922bb513c`。三路证明该命令流的等价性，核弹实际时序看上表对应的专项断言。没有据此更新远端或真人状态。
 
 - **飞行**。复核 `bullet.cpp:475–500,1345–1363`、`building.cpp:5120–5163`、`weapon.cpp:176` 与 `artmd.ini:14813–14818,16174–16177` 后，改用两个垂直向量阶段。由初速 10 和每帧加速 1 计算，189 帧累计 19845 leptons，第 190 帧越过 20000。上升到期保留选定表面，向目标格上空 78.125 格投出下落段。下落初速 1 leptons/tick、每帧加 1，上限 25 leptons/tick（对应 NukePayload 的 `Speed=10` 经 `Get_MPHType`/`_Scale_To_256` 换算），812 帧落地，`Lifetime=850` 兜底。原发射偏移高度上界 64 不足，现仅高度允许 ±128，前向、横向、转轴保持 ±64。出弹点按 `PrimaryFirePixelOffset=(0,44)` 的像素换算为 `(+375,+375)` leptons，由 `NAMISL` 的 `Muzzle.FireFLH=375,-375,0` 给出。零售 `NKMSLUP`、`NKMSLDN` 分别为 68×288 的 2 帧与 68×318 的 1 帧。`NUKETO` 仅用于起飞动画。独立夹具另验无建筑授权。
-- **清墙**。`combat.cpp:189–208`、`terrain.cpp:94`、`warhead.cpp:85,172–174` 的 `WallAbsoluteDestroyer=yes` 令半径 10 内的墙调用 `Reduce_Wall(-1)`。Atomic 的墙为 300 HP、Concrete 实体，8% 倍率爆心至多 48。`rules/soviet/fields.ini` 的 YWallAllied、YWallSoviet、YWallYuri 筛选带 Combatant 的 GAWALL、NAWALL、GAFWLL，YWallBreak 以目标 MaxHP 和 Super 弹头触发 AbsoluteDamage，核弹与核电站殉爆共用。Wood 对树按 60%，零售矿未启用 IsChainReaction，Sparky 仅影响受击火花。
+- **清墙**。`combat.cpp:189–208`、`terrain.cpp:94`、`warhead.cpp:85,172–174` 的 `WallAbsoluteDestroyer=yes` 令半径 10 内的墙调用 `Reduce_Wall(-1)`。Atomic 的墙为 300 HP、Concrete 实体，8% 倍率爆心至多 48。`rules/weapons/radiation.ini` 的 YWallAllied、YWallSoviet、YWallYuri 筛选带 Combatant 的 GAWALL、NAWALL、GAFWLL，YWallBreak 以目标 MaxHP 和 Super 弹头触发 AbsoluteDamage，核弹与核电站殉爆共用。Wood 对树按 60%，零售矿未启用 IsChainReaction，Sparky 仅影响受击火花。
 - **阶段**。`bullet.cpp:598–614`、`ion.cpp:600`、`techno.cpp:8636–8667` 区分弹体爆炸与死亡武器直调 Detonate。NuclearImpact 同帧生成 20 帧 NukeBall 和 45 帧 NuclearFlash，NukeFlashPhase 从 1 到 45 后与 FlashCount 一起归零。NukeBallEnd 生成 NukeBurst，OnSpawn 一次结算伤害、清墙、辐射和蘑菇云。后者 `nukeanim.shp` 39 帧各 2 tick，共 78 tick，以 `Smudge.Trigger=Emitted`、Crater、Ticks=0 留下 2×2 永久弹坑。`skirmish_pack_reactor_blast_clears_walls_in_its_blast_radius` 确认殉爆清墙且没有核闪或蘑菇云。
 - **反馈**。发射时 NukeTargetSiren 播全局 `snuksire`，命中时 NukeBall 触发雷达脉冲与 `snukintr`，蘑菇云播 `snukexpl`。NAMISLReady / NukeLaunchedNotice 分别对应三方 EVA（ceva、csof、cyur）003/002。敌方建井 EVA、对象调色板闪白、条件可见的 PSIWARN 未接入。
 - **辐射**。`GH-residue` 记录爆心强度 500，半径 10 外缘衰减，第 11 格为零。后续强度 400，500 帧后清空。

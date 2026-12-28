@@ -3,19 +3,22 @@
 
 use super::*;
 impl Sim {
-    pub(super) fn topology_depth(&self, entity: SlotHandle) -> Option<usize> {
-        let mut depth = 0usize;
-        let mut current = entity;
-        while let Some(parent) = self.topology_state(current).parent {
+    // A new edge must fit both the immediate host and every ancestor.
+    fn accepts_subtree(&self, mut host: SlotHandle, child: SlotHandle) -> bool {
+        let Some(mut depth) = self.subtree_depth(child) else {
+            return false;
+        };
+        loop {
             depth += 1;
-            if depth > MAX_TOPOLOGY_DEPTH {
-                return None;
+            let template = self.entities.templates[host.slot as usize];
+            if depth > self.rules.templates()[template.0 as usize].nesting_limit() {
+                return false;
             }
-            current = match parent {
-                Parent::Container(host) | Parent::Attachment(host) => host,
+            host = match self.topology_state(host).parent {
+                Some(Parent::Container(next) | Parent::Attachment(next)) => next,
+                None => return true,
             };
         }
-        Some(depth)
     }
 
     pub(super) fn subtree_depth(&self, entity: SlotHandle) -> Option<usize> {
@@ -52,12 +55,9 @@ impl Sim {
 
     pub(super) fn can_bind_container_host(&self, child: SlotHandle, host: SlotHandle) -> bool {
         if child == host
-            || !self.grounded_pose(child).is_some()
+            || self.grounded_pose(child).is_none()
             || self.is_ancestor(child, host)
-            || self.topology_depth(host).is_none_or(|depth| {
-                self.subtree_depth(child)
-                    .is_none_or(|subtree| depth + 1 + subtree > MAX_TOPOLOGY_DEPTH)
-            })
+            || !self.accepts_subtree(host, child)
         {
             return false;
         }
@@ -73,6 +73,7 @@ impl Sim {
             || self.attachment_children(child).len() > 3
             || self.is_ancestor(child, host)
             || self.is_ancestor(host, child)
+            || !self.accepts_subtree(host, child)
         {
             return false;
         }
@@ -100,10 +101,6 @@ impl Sim {
         };
         if child_def.cargo_size > sling.size_limit
             || !self.attachment_children(child).is_empty()
-            || self.topology_depth(host).is_none_or(|depth| {
-                self.subtree_depth(child)
-                    .is_none_or(|subtree| depth + 1 + subtree > MAX_TOPOLOGY_DEPTH)
-            })
             || !sling
                 .require_tags
                 .iter()

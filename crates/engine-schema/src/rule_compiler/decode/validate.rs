@@ -33,15 +33,11 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || (locomotive.mode == Some(LocomotorMode::Teleport)
                 && (locomotive.speed_per_tick != Some(one)
                     || locomotive.turn_speed != MAX_TURN_SPEED
-                    || locomotive.speed_by_land != [one; 9]
-                    || locomotive.surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0))
+                    || locomotive.speed_by_land != [one; 9]))
             || (ground_like
-                && (locomotive.speed_per_tick.is_none()
-                    || locomotive.surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0
-                    || !locomotive.valid_ground_policy()))
+                && (locomotive.speed_per_tick.is_none() || !locomotive.surfaces.is_valid_motion()))
             || !locomotive.valid_ground_policy()
             || locomotive.vector_motion.is_some() != vector_mode
-            || locomotive.surfaces.0 == 0
             || locomotive
                 .speed_per_tick
                 .is_some_and(|speed| !valid_speed_per_tick(speed))
@@ -119,6 +115,7 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if matches!(step.admission, StepAdmission::KnownTerrain(..))
             && (step.input != Some(CastInput::Cell) || step.auto_search_area.is_some())
             || (step.context && step.auto_search_area.is_some())
+            || (step.require_visible_status.is_some() && step.input != Some(CastInput::Entity))
             || ((step.admission.requires_approach() || step.context)
                 && (step.input != Some(CastInput::Entity) || step.target_filter.is_none()))
             || ((step.auto_search_area.is_some() || step.capture.area().is_some())
@@ -180,6 +177,9 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         }
     }
     for status in &t.statuses {
+        if status.policy.visibility.is_some_and(|v| v.radius == 0) {
+            return Err("invalid status detector radius");
+        }
         if status.policy.follow_transform && status.override_locomotor.is_some() {
             return Err("status cannot carry a locomotor override across replacement");
         }
@@ -206,6 +206,10 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
                 .container_capacity
                 .is_some_and(|n| !(1..=256).contains(&n))
             || entity.count_members && entity.container_capacity.is_none()
+            || entity.container_max_depth.is_some_and(|n| {
+                entity.container_capacity.is_none()
+                    || !(1..=crate::EntityDef::MAX_CONTAINER_DEPTH).contains(&n)
+            })
             || !(1..=256).contains(&entity.cargo_size)
             || entity.fire_from_host.is_some_and(|x| {
                 x.range_bonus > 64
@@ -228,13 +232,14 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity
                 .container_size_limit
                 .is_some_and(|n| entity.container_capacity.is_none() || !(1..=256).contains(&n))
-            || [entity.footprint_adjacent, entity.exit_surfaces]
-                .into_iter()
-                .flatten()
-                .any(|mask| mask.0 == 0 || mask.0 & !3 != 0)
-            || entity
-                .footprint_surfaces
-                .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
+            || [
+                entity.footprint_surfaces,
+                entity.footprint_adjacent,
+                entity.exit_surfaces,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|mask| !mask.is_valid_contact())
             || (entity.blueprint && entity.footprint.is_empty())
             || entity.footprint.len() > 256
             || (!entity.footprint.is_empty() && !entity.footprint.contains(&(0, 0)))

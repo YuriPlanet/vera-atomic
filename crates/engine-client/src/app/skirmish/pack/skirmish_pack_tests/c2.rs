@@ -17,7 +17,7 @@ fn skirmish_pack_hind_sling_and_exit_controls_bind_to_orders_buttons() {
         )
         .unwrap(),
     );
-    let orders = sidebar.panel_id("Orders").unwrap();
+    let orders = sidebar.panel_id("Panel_Orders").unwrap();
     let button = |name: &str| {
         UiButtonId(
             s.iter()
@@ -26,7 +26,12 @@ fn skirmish_pack_hind_sling_and_exit_controls_bind_to_orders_buttons() {
                 .id,
         )
     };
-    for name in ["PickUpSling", "ExitCarrier", "ExitSling", "ExitPassengers"] {
+    for name in [
+        "Ability_PickUpSling",
+        "Ability_ExitCarrier",
+        "Ability_ExitSling",
+        "Ability_ExitPassengers",
+    ] {
         assert_eq!(
             sidebar.canvas_button_ability(orders, button(name)),
             s.ability(name),
@@ -34,13 +39,16 @@ fn skirmish_pack_hind_sling_and_exit_controls_bind_to_orders_buttons() {
         );
     }
     let deploy = sidebar.tactical_bindings(TacticalAbility::Deploy);
-    assert!(deploy.contains(&(button("ExitCarrier"), s.ability("ExitCarrier").unwrap())));
+    assert!(deploy.contains(&(
+        button("Ability_ExitCarrier"),
+        s.ability("Ability_ExitCarrier").unwrap()
+    )));
     assert!(
         !deploy
             .iter()
-            .any(|&(_, ability)| ability == s.ability("PickUpSling").unwrap())
+            .any(|&(_, ability)| ability == s.ability("Ability_PickUpSling").unwrap())
     );
-    for name in ["ExitSling", "ExitPassengers"] {
+    for name in ["Ability_ExitSling", "Ability_ExitPassengers"] {
         assert!(
             !deploy
                 .iter()

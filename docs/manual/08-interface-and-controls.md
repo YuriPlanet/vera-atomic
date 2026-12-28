@@ -13,7 +13,7 @@
 
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini -->
 ```ini
-[Panel:Construction]
+[Panel:Panel_Construction]
 LabelKey=Tip:Tab1      ; 本地化表没有对应条目时使用 Label
 Context=House          ; House 或 Entity
 RequireItems=yes       ; 无可显示项目时隐藏面板
@@ -21,19 +21,19 @@ Label=Build
 TacticalTab=Structure  ; 对应的战术页签
 ```
 
-**在 [sidebar/allied.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini) 中** · 原稿节选
+**在 [sidebar/production.ini](../../crates/engine-client/scenarios/skirmish-pack/sidebar/production.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/production.ini -->
 ```ini
-[Button:BuildGAPOWR]
-Panel=Construction     ; 面板名称
-RuleButton=BuildGAPOWR
-Ability=BuildGAPOWR    ; 技能名称
+[Button:GAPOWR_Build]
+Panel=Panel_Construction ; 面板名称
+RuleButton=GAPOWR_Build
+Ability=GAPOWR_Build   ; 技能名称
 DisplayDelta=+200       ; 额定供电
 Action=RequestAbility  ; 点击时请求使用技能
 Cameo=POWRICON.shp     ; 按钮图像
 Label=Allied Power     ; 按钮文字
-SortOrder=1,1,Allies
+SortOrder=1,1,Faction_Allies
 SortName=Allied Power Plant
 ```
 
@@ -43,9 +43,9 @@ SortName=Allied Power Plant
 - `[PowerMeter]`：`SupplyCounter`、`DemandCounter`；`[Resource:名]`：`Counter`、`Label`/`LabelKey`。
 - `[Panel:名]`：`Context=House|Entity`、`TacticalTab=Structure|Defense|Infantry|Unit`。画布的具名网格和 `SwitchPanel(名)` 引用这里的名称；面板分组由客户端维护，规则中的 `[UiButton:名]` 仍提供排序和显隐/启用条件。
 - 带 `TacticalTab` 的 House 生产面板可选 `RequireItems=yes`。没有可见项目、关联订单或待放蓝图时，该页签禁用。配置画布按钮的 `DisabledFrame` 可为此状态指定贴图帧。
-- `[Button:名]`：`Panel`、`RuleButton`、`Ability`、`Action=RequestAbility|PreviewBlueprint|Unavailable`、`TacticalAction=Deploy|PickSelf`、`Cameo`、`TimerStatus`、`Label`/`LabelKey`。左键排队/恢复，**`Shift+左键`** 批量排队（最多 5 次），**右键**暂停进行中订单、**再右键**取消退款。
+- `[Button:名]`：`Panel`、`RuleButton`、`Ability`、`Action=RequestAbility|PreviewBlueprint|Unavailable`、`TacticalAction=Deploy|ClickSelf|PickSelf`、`Cameo`、`TimerStatus`、`Label`/`LabelKey`。左键排队/恢复，**`Shift+左键`** 批量排队（最多 5 次），**右键**暂停进行中订单、**再右键**取消退款。
 - `Deploy` 处理选中对象的上下文操作。`PickSelf` 先进入点选模式，点击的己方实体就是施法者。需要 `Context=Entity`、`Action=RequestAbility` 和无需再点选目标的主动技能。热键和画布都引用同一个按钮名，限 1–32 个 ASCII 字母、数字、下划线或连字符。指针和点击共用技能准入，实际命令仍由仿真复验。可操作对象全部失效时退出模式。
-- 实战包用 [侧栏按钮](../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini) 绑定技能。例如 `CommandAction(Tool.RepairBuilding)` 与 [热键](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini) `Tool.RepairBuilding=K` 选择同一工具。自定义布局或热键引用了不存在的工具时拒绝加载。
+- 实战包用 [侧栏按钮](../../crates/engine-client/scenarios/skirmish-pack/sidebar.ini) 绑定技能。例如 `CommandAction(Tool.Structure_Repair)` 与 [热键](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini) `Tool.Structure_Repair=K` 选择同一工具。自定义布局或热键引用了不存在的工具时拒绝加载。
 
 ### 生产按钮说明
 
@@ -59,7 +59,7 @@ SortName=Allied Power Plant
 
 ### 生产提示与额定收支
 
-[侧栏设置](../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini)与[盟军生产按钮](../../crates/engine-client/scenarios/skirmish-pack/sidebar/allied.ini)共同决定提示内容。以下节选已通过遭遇战包编译和运行测试。
+[侧栏设置](../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini)与[盟军生产按钮](../../crates/engine-client/scenarios/skirmish-pack/sidebar/production.ini)共同决定提示内容。以下节选已通过遭遇战包编译和运行测试。
 
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/panels.ini -->
 ```ini
@@ -70,14 +70,14 @@ Columns=2
 Gap=4
 RowHeight=40
 ExtendedTips=yes
-PriceCounter=Money
+PriceCounter=Economy_Credits
 DeltaLabel=Power
 TimeLabel=Time
 MissingCameo=XXICON.SHP
 SortByName=yes
-SortOrigin.Allies=0,1,2,3,4
-SortOrigin.Soviet=5,6,7,8
-SortOrigin.Yuri=9
+SortOrigin.Faction_Allies=0,1,2,3,4
+SortOrigin.Faction_Soviet=5,6,7,8
+SortOrigin.Faction_Yuri=9
 ```
 
 - `ExtendedTips=yes` 时，费用只列出侧栏声明过的资源。将 `PriceCounter` 指向其中一项可让它随名称显示。弹药和充能不会被错标成现金。
@@ -102,9 +102,9 @@ SortOrigin.Yuri=9
 
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/support.ini -->
 ```ini
-[UiWidget:SupportRail]
+[UiWidget:Widget_SupportRail]
 Type=SlotGrid
-Panel=Defense
+Panel=Panel_Defense
 Floating=yes
 W=Fill
 H=Fill
@@ -114,19 +114,19 @@ PitchX=72
 PitchY=50
 Columns=1
 MaxSlots=13
-DisabledOverlay=SlotMask
+DisabledOverlay=Image_SlotMask
 Rail.Rows=3
-Rail.Sides.Allied=0,1,2,3,4
-Rail.Sides.Soviet=5,6,7,8
-Rail.Sides.Yuri=9
-Rail.Skin.Allied=Rail01On,Rail01Off,Rail01Top,Rail01Center,Rail01Bottom,AlliedClock
-Rail.Skin.Soviet=Rail02On,Rail02Off,Rail02Top,Rail02Center,Rail02Bottom,SovietClock
-Rail.Skin.Yuri=Rail02On,Rail02Off,Rail02Top,Rail02Center,Rail02Bottom,YuriClock
-Rail.Button.CallForceShield=3,2
-Rail.Button.CallParaDropSpecial=2,1
-Rail.Button.CallParaDropSoviet=2,1
-Rail.Button.CallParaDropYuri=2,1
-Rail.Button.CallLightningStorm=3,1,Allied,Allied
+Rail.Sides.Group_Allied=0,1,2,3,4
+Rail.Sides.Group_Soviet=5,6,7,8
+Rail.Sides.Group_Yuri=9
+Rail.Skin.Group_Allied=Image_Rail01On,Image_Rail01Off,Image_Rail01Top,Image_Rail01Center,Image_Rail01Bottom,HUD_AlliedImageClock
+Rail.Skin.Group_Soviet=HUD_SovietImageRailOn,HUD_SovietImageRailOff,HUD_SovietImageRailTop,HUD_SovietImageRailCenter,HUD_SovietImageRailBottom,HUD_SovietImageClock
+Rail.Skin.Group_Yuri=HUD_YuriImageRailOn,HUD_YuriImageRailOff,HUD_YuriImageRailTop,HUD_YuriImageRailCenter,HUD_YuriImageRailBottom,HUD_YuriImageClock
+Rail.Button.ForceShield_Button=3,2
+Rail.Button.ParaDropSpecial_Button=2,1
+Rail.Button.ParaDropSoviet_Button=2,1
+Rail.Button.ParaDropYuri_Button=2,1
+Rail.Button.LightningStorm_Button=3,1,Group_Allied,Group_Allied
 ```
 
 - 使用 `Columns=1`、`Origin=水平偏移,0` 并留足间距。首列上限是 `Rail.Rows`（1–256），高度不足时适应可见区。默认 `Rail.Pyramid=yes`，后列逐列少一个，最少一行。设为 `no` 则使用等高列。折叠按钮的 `Rail.ToggleSize` 默认 24×18。
@@ -150,50 +150,64 @@ Rail.Button.CallLightningStorm=3,1,Allied,Allied
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/themes.ini -->
 ```ini
 [UiLayouts]
-Default=Allied              ; 默认布局名称
-Faction.Allied=0,1,2,3,4    ; 共用 Allied 布局的国家编号
-Faction.Soviet=5,6,7,8      ; 共用 Soviet 布局的国家编号
-Faction.Yuri=9
-ScaleMode=Integer           ; Fit、Integer 或 Fixed
-IntegerMinViewport=520,360  ; 宽,高
+Default=HUD_Allied
+Faction.HUD_Allied=0,1,2,3,4
+Faction.HUD_Soviet=5,6,7,8
+Faction.HUD_Yuri=9
+Flag.0=Image_Flag0
+Flag.1=Image_Flag1
+Flag.2=Image_Flag2
+Flag.3=Image_Flag3
+Flag.4=Image_Flag4
+Flag.5=Image_Flag5
+Flag.6=Image_Flag6
+Flag.7=Image_Flag7
+Flag.8=Image_Flag8
+Flag.9=Image_Flag9
+ScaleMode=Fit
+WorldHeight=720
+WindowMode=Windowed
+WindowSize=Auto
+UiScale=Auto
+FontScale=Auto
+PointerScale=Auto
+VxlFXAA=yes
+ActionLines=yes
+Tooltips=yes
+
+Font.Body=System
+Font.Shortcut=System
+Font.Funds=GAME.FNT,System
+Font.Countdown=GAME.FNT,System
+
 LocalChat=yes
 BeaconLimit=3
 ReplaceOldestBeacon=yes
-BeaconImage=LocalMarker
-RadarBeaconImage=RadarMarker
+BeaconImage=Image_LocalMarker
+RadarBeaconImage=Image_RadarMarker
 
-[UiImage:LocalMarker]
-Archive=sidec01.mix,sidec02.mix,cache.mix
-Image=pbeacon.shp
-Palette=unittem.pal
-Mode=Native
-
-[UiImage:RadarMarker]
-Archive=sidec01.mix,sidec02.mix,cache.mix
-Image=rdrbeacn.shp
-Palette=unittem.pal
-Mode=Native
-
-[UiVariant:Yuri]
-Source=Soviet
-Archive=sidec02md.mix,sidec02.mix
-Image.RadarArt=radary.shp
-Palette.RadarArt=radaryuri.pal
-Image.RadarOffline=radary.shp
-Palette.RadarOffline=radaryuri.pal
-
-[UiLayout:Allied]
-Roots=AlliedSide,CommandBar,Field,SettingsOverlay
-Width=800                   ; 逻辑宽度
-Height=600                  ; 逻辑高度
-
-[UiLayout:Soviet]
-Roots=SovietSide,SovietCommandBar,Field,SettingsOverlay
-Width=800                   ; 逻辑宽度
-Height=600                  ; 逻辑高度
+VictoryImage=Image_Victory
+DefeatImage=Image_Defeat
+VictoryLabel=胜利
+DefeatLabel=战败
+EndDelayTicks=90
 ```
 
-同一几何布局换一套档案时使用 `[UiVariant:新前缀]`，`Source` 指向显式声明的布局。以该布局名开头的节点、图片和内部引用一同改用新前缀，共享战场、设置浮层、规则符号和按钮文字保持原样。`Archive` 仅替换原有档案列表，`Image.图片后缀`、`Palette.图片后缀` 只覆写对应图片。变体不得递归，重名和不存在的覆写目标在编译时拒绝。展开结果受同一容量限制。实战包在 `Faction.Yuri=9` 上使用这一写法，参见[三套布局的离屏验证](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_capture.rs)。
+### 分辨率、字体和阵营配色
+
+- 在 `[UiLayouts]` 设置 `WorldHeight` 作为战场参照高度。默认值 720 让同宽高比下的 1080p 和 2160p 保持相同的战场范围。超宽屏向两侧延伸。滚轮缩放只改变战场相机。
+- `WindowMode=Windowed` 允许用 `WindowSize=宽,高` 或 `Auto`。无边框模式 `Borderless` 跟随桌面。局内确认新显示模式后保存，未确认时倒计时结束自动恢复。
+- `UiScale`、`FontScale`、`PointerScale` 可分别选择 `Auto` 或填写 50 到 200 的整数百分比。正文与快捷键默认用高清系统字体，资金和倒计时优先使用原版 `GAME.FNT`。各 `Font.*` 字段可分别写相对字体资源和后备列表，按书写顺序匹配。
+- `Font.Group` 单独指定战场编组角标的字体。默认使用 `GAME.FNT`，缺字时回退到内置点阵。要改用高清数字，可在 `[UiLayouts]` 写 `Font.Group=System`。角标与血条一起随战场缩放，`FontScale` 不改变角标大小。高清字形按边框内部尺寸缩放居中，视口边缘裁切时保留原位。
+- `VxlFXAA=yes` 只处理屏幕上可见的体素模型边缘。阴影、SHP、美术字、浮标和 HUD 保持原样。可在显示页关闭。
+- `[UiLayout:布局名]` 的 `DialogPanel`、`DialogButton` 引用原图。按钮普通、按下、移入分别使用第 0、1、2 帧。`DialogAccent` 和 `DialogHighlight` 用 0 至 255 的 RGBA 四元组控制按钮与滑条、标题与选中提示。盟军用蓝色，苏军用红色，尤里用紫色。外交表的玩家色块沿用房间的玩家颜色。
+- `[UiImage:图片名]` 的 `Accent` 只调整图像中有色的部分，第四项控制换色比例。可选的 `AccentFrom` 为 RGB 三元组，按色相筛选来源，须与 `Accent` 同用。透明轮廓和中性金属不会被染色。
+
+同一几何布局换一套档案时使用 `[UiVariant:新前缀]`，`Source` 指向显式声明的布局。以该布局名开头的节点、图片和内部引用一同改用新前缀，共享战场、设置浮层、规则符号和按钮文字保持原样。`Archive` 仅替换原有档案列表，`Image.图片后缀`、`Palette.图片后缀` 只覆写对应图片。变体不得递归，重名和不存在的覆写目标在编译时拒绝。展开结果受同一容量限制。实战包在 `Faction.HUD_Yuri=9` 上使用这一写法，参见[三套布局的离屏验证](../../crates/engine-client/src/window/visuals/skirmish_tests/render/canvas_capture.rs)。
+
+变体可以分别覆盖 `DialogAccent`、`DialogHighlight`。`AccentImages` 用逗号列出要随 `DialogAccent` 换色的图片后缀，可用 `AccentFrom` 统一限定源色相。`Accent.图片后缀` 和 `AccentFrom.图片后缀` 各自优先于批量设置。`FallbackColor.图片后缀` 只在缺图时生效。
+
+[遭遇战主题](../../crates/engine-client/scenarios/skirmish-pack/ui/themes.ini)让尤里沿用苏军侧栏的金属框架，将选定图片的红色部分改为紫色，雷达仍使用尤里专属素材。`ProgressImageRef` 与页签图片一起跟随变体，缺少进度图时三方分别使用浅蓝、浅红和浅紫细条。参见[主题和页签测试](../../crates/engine-client/tests/presentations/skirmish_pack_canvas.rs)。
 
 窗口通过 `--ui-layout` 加载声明式画布（内置两套开箱预设：[现代矢量预设](../../crates/engine-client/src/window/hud/ui-modern-default.ini) 与 [YR 经典美术预设](../../crates/engine-client/src/window/hud/ui-yr-classic.ini)）。
 
@@ -210,9 +224,9 @@ Height=600                  ; 逻辑高度
 
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/radar.ini -->
 ```ini
-[UiWidget:AlliedRadar]
+[UiWidget:HUD_AlliedWidgetRadar]
 Type=Minimap
-Mask=AlliedRadarOffline  ; 离线遮罩名称
+Mask=HUD_AlliedImageRadarOffline ; 离线遮罩名称
 TransitionTicks=32       ; 逻辑帧，默认 0
 OnlineFrame=32           ; 在线帧号
 ContentInsets=16,1,12,1  ; 左、上、右、下，单位为逻辑像素
@@ -229,19 +243,19 @@ H=110
 - 在显示计数器的 `CounterText` 上用 `CreditTicker=yes` 开启资金跳字。分段电力柱按墙钟逐格移动，`TransitionTicks` 仅用于小地图开合。交易仍按玩家实际余额结算。
 - `PulseTicks` 指定闪烁时每隔多少帧改变一次显示。下例的原生分段电力表每 16 ms 追一格，闪动间隔 48 ms，共 10 步。未选中的生产页签也可以用它提示有可放置的建筑。两项都默认关闭。
 
-**在 [ui/allied.ini](../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini) 中** · 原稿节选
+**在 [ui/sidebar.ini](../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini) 中** · 原稿节选
 
-<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini -->
+<!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini -->
 ```ini
-[UiWidget:AlliedPowerBar]
+[UiWidget:HUD_AlliedWidgetPowerBar]
 Type=CounterBar
 PulseTicks=3        ; 分段柱以 16 ms 为间隔单位
 FlashFrame=4
 FlashSteps=10
 Optional=yes
-Supply=PowerSupply  ; 供电计数器
-Demand=PowerDemand  ; 用电计数器
-OfflineCounter=GridOutage  ; 停电期间按零供电显示
+Supply=Power_Supply ; 供电计数器
+Demand=Power_Demand ; 用电计数器
+OfflineCounter=Match_GridOutage ; 停电期间按零供电显示
 Orientation=Vertical
 ```
 
@@ -252,14 +266,14 @@ Orientation=Vertical
 | 读数 | 在 `CounterText` 中设置 | 显示和判色 |
 |---|---|---|
 | 采集 | `Value=RouteActivity(CMIN,HARV,SMIN,YAREFN)`，`Format=矿{value}/{other}` | 已投入工作数 / 总数。`Ratio=AtMost,99%,50%` 在 99% 及以下变黄，50% 及以下变红。 |
-| 电力 | `Value=Counter(PowerDemand)`，`Compare=PowerSupply`，`Format=电{other-value}` | 显示供电减用电。用电 / 供电按 `Ratio=Above,75%,100%` 判断，超过 75% 变黄，超过 100% 变红。 |
+| 电力 | `Value=Counter(Power_Demand)`，`Compare=Power_Supply`，`Format=电{other-value}` | 显示供电减用电。用电 / 供电按 `Ratio=Above,75%,100%` 判断，超过 75% 变黄，超过 100% 变红。 |
 
 - `RouteActivity` 接受 1–16 个不同的公开标签。只计本方在场实体，按身份去重，待放蓝图排除。矿场和它的从属矿工合计为一处。空闲搜矿和空车召回不算工作。该值自带第二项，不能再写 `Compare`。
 - `Ratio` 搭配 `WarningColor`、`CriticalColor`。分母为零时可单设 `ZeroColor`。停电可用 `OfflineCounter`、`OfflineText`、`OfflineColor` 覆盖。颜色为 RGBA 四个整数。`FitWidth=yes` 在窄区域缩放文字。
 - 选择 `Preference=RouteActivity` 或 `Preference=PowerBalance` 后，CnCNet 入口会尊重用户关闭 `ShowHarvesterCounter` 或 `ShowPowerDelta` 的偏好。只影响本方展示。
 - 为生产页签按钮填写 `ProgressImageRef` 指向包内 `UiImage`。离开该页签后仍显示正在工作的工位进度，未开工的排队项不参与。标准包 `uiext.ini` 开启了这一项。本机安装未提供 `tab00pp.shp` 至 `tab03pp.shp`，画布用页签内的细条和 `FallbackColor` 反馈进度。
 
-[盟军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/allied.ini)与[苏军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/soviet.ini)分别引用页签图片，尤里用布局变体。读数阈值和可选页签图取自 `uiext.ini` 的 `[Sidebar]` 及 Phobos `docs/User-Interface.md`。点击页签不改变生产进度。
+[盟军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini)与[苏军布局](../../crates/engine-client/scenarios/skirmish-pack/ui/sidebar.ini)分别引用页签图片，尤里用布局变体。读数阈值和可选页签图取自 `uiext.ini` 的 `[Sidebar]` 及 Phobos `docs/User-Interface.md`。点击页签不改变生产进度。
 
 ### 控件
 
@@ -286,18 +300,23 @@ Orientation=Vertical
 
 ### 局内设置和用户覆盖
 
-[单机命令栏](../../crates/engine-client/scenarios/skirmish-pack/ui/commands.ini)依次放置编队 1–3、空格、警戒、部署、攻击移动、停止、空格、规划、空格、选择同类和欢呼。规划使用 `Action=Unavailable` 并附禁用说明。对战布局在末尾加 `MultiplayerOnly=yes` 的信标按钮。排布依据标准 `uimd.ini` 的 `[AdvancedCommandBar]` 和 `[MultiplayerAdvancedCommandBar]`，对应 `src/tab.cpp`。小尺寸布局按可见区域裁剪，不把空白位置当成可点击按钮。暂停界面用浮动 `SettingsOverlay` 和 `Anchor=Center` 居中。
+[单机命令栏](../../crates/engine-client/scenarios/skirmish-pack/ui/command-bar.ini)依次放置编队 1–3、空格、警戒、部署、攻击移动、停止、空格、规划、空格、选择同类和欢呼。规划使用 `Action=Unavailable` 并附禁用说明。对战布局在末尾加 `MultiplayerOnly=yes` 的信标按钮。排布依据标准 `uimd.ini` 的 `[AdvancedCommandBar]` 和 `[MultiplayerAdvancedCommandBar]`，对应 `src/tab.cpp`。小尺寸布局按可见区域裁剪，不把空白位置当成可点击按钮。暂停界面用浮动 `Widget_SettingsOverlay` 和 `Anchor=Center` 居中。
 
 **本地输入与信标。** [局内设置原稿](../../crates/engine-client/scenarios/skirmish-pack/ui/themes.ini)在 `[UiLayouts]` 开启 `LocalChat=yes`，设 `BeaconLimit=3` 和 `ReplaceOldestBeacon=yes`。用 `BeaconImage` 与 `RadarBeaconImage` 指向主图和雷达图。只在本地实时对局且本方仍在场时，按 `J` 进入标记模式，选中信标后按 Enter 注记、Delete 删除。没有选中标记时 Enter 输入本地消息，反斜杠键直接输入消息。Enter 确认，Esc 放弃。最多 127 个 UTF-16 码元，消息区保留最近 4 条，每条显示 10 秒。观察席和回放不接收这类输入，消息和信标不会发给其他玩家。零售素材验证覆盖 `pbeacon.shp` 20 帧和 `rdrbeacn.shp` 8 帧。
 
-在设置中选择按键编辑，或按 Ctrl+K。上下键选动作，字母或空格试改，冲突时保留原绑定。Backspace 将草稿恢复到包内默认值。Enter 保存，Esc 放弃。用户文件为应用配置目录下的 `VERA-Atomic/hotkeys.ini`，不写入包或原版 INI。
+在 Esc 的“游戏控制”中进入按键编辑，或用默认快捷键 Ctrl+K。单击动作进入录入，或用上下键选动作。可以按组合键、单击鼠标或滚动滚轮。冲突时显示原绑定，先解除冲突再保存。浏览时 Delete 清除所选绑定，Backspace 将整个草稿恢复到包内默认值。Enter 保存到应用配置目录下的 `VERA-Atomic/hotkeys.ini`。Esc 先取消正在进行的录入，再退出编辑。包内配置和原版 INI 保持原样。
+
+- **显示**　窗口模式可以选分辨率，无边框全屏跟随桌面。新模式需在倒计时内确认，超时回到上次显示设置。
+- **局内选项**　打开 Esc 菜单时本地对局暂停，返回战场后继续。读取、保存、删除存档三个位置保留到 M12。F9 用于导出复现场景。
+- **外交**　默认按 Tab 或单击外交按钮，滚动查看名单和实时关系。Tab 或 Esc 关闭。无公开昵称时按玩家槽号显示。暂不支持手动改盟和击杀统计。
+- **胜负**　整局结果确定后替换在场弹窗，显示胜负图并自动结束。无需单击确认。
 
 分段电力柱和页签动画见[资金、电力和页签闪烁](#资金电力和页签闪烁)。嵌套菜单见[实战布局](../../crates/engine-client/scenarios/skirmish-pack/ui-layout.ini)。
 
 ### 鼠标操作
 
 - **经典鼠标**。左键选中、左拖框选。选中后左键点地移动、点敌军攻击、点可采资源采集、再点能部署的自身部署。选中工厂后左键点地设置集结点。Shift 点单位切换选中。战场右键先退出当前工具，无工具时取消选择，右拖只平移。雷达打开后，左键下令，无可下令选择时定位镜头，右键定位镜头。
-- **Atomic 可选布局**。原版经典操作见 `src/display.cpp` 的 `Mouse_Left_Release` 与 `Active_Click`。`src/building.cpp` 的 `Assign_Rally_Point` 处理集结点动作。Atomic 只有显式指定 `--right-click-orders` 后，普通左键选择，双击同类选择，右键下达上下文命令。小地图普通左键定位，右键下令。两种布局都用左键确认显式目标和放置，滚轮缩放，方向键平移，Shift 加速。
+- **连续操作**。框选后立即点地即可移动。轻微拖动起框后，若框内无可观察对象，未按 Shift 且松手处允许下令，会保留选区并执行一次。按住右键向目标方向拖动，保持偏移即可持续滚屏，回到按下点或松手即停。指针单独停在屏幕边缘时镜头不动。
 
 ### 同类选择和部署
 
@@ -306,20 +325,23 @@ Orientation=Vertical
 <!-- ini:source ../../crates/engine-client/scenarios/skirmish-pack/sidebar/commands.ini -->
 ```ini
 [Selection]
-GroupAs.AlliedBase=AMCV,GACNST
-GroupAs.SovietBase=SMCV,NACNST
-GroupAs.YuriBase=PCV,YACNST
-GroupAs.SlaveMiner=SMIN,YAREFN
-Stances.Rifle=GI,GI_Deployed
-Stances.Guardian=GGI,GGI_Deployed
-Stances.Field=DESO,DESO_Deployed
-Stances.Gunship=SCHP,SCHPDEPL
-Modes.FV=SeatRifle,SeatRepair,SeatGuardian,SeatFlak,SeatSeal,SeatSniper,SeatShock,SeatBlast,SeatRay,SeatCharge,SeatJab,SeatVirus,SeatCow,SeatWave,SeatPsi,SeatChrono
+PreferredProducer=Factory_ChosenProducer,TXT_PRIMARY,主厂
+GroupAs.Family_AlliedBase=AMCV,GACNST
+GroupAs.Family_SovietBase=SMCV,NACNST
+GroupAs.Family_YuriBase=PCV,YACNST
+GroupAs.Family_SlaveMiner=SMIN,YAREFN
+Stances.Form_Rifle=E1,E1_FormDeployed
+Stances.Form_Guardian=GGI,GGI_FormDeployed
+Stances.Form_Field=DESO,DESO_FormDeployed
+Stances.Form_Gunship=SCHP,SCHP_FormDeployed
+Modes.FV=Transport_SeatRifle,Transport_SeatRepair,Transport_SeatGuardian,Transport_SeatFlak,Transport_SeatSeal,Transport_SeatSniper,Transport_SeatShock,Transport_SeatBlast,Transport_SeatRay,Transport_SeatCharge,Transport_SeatJab,Transport_SeatVirus,Transport_SeatCow,Transport_SeatWave,Transport_SeatPsi,Transport_SeatChrono
 LowBoxPriority=HORNET,ASW,SLAV,HARV,CMIN,SMIN
 LowDeployPriority=AMCV,SMCV,PCV,SMIN
-Select.Controlled=Binding.Temporary,MSG:SelectCaptured,MSG:NothingSelected
+Select.TemporaryControl=Binding.Temporary,MSG:SelectCaptured,MSG:NothingSelected
 ```
 
+- `TacticalAction=ClickSelf` 将再次左击已选对象绑定到无额外目标的技能。它优先于 `Deploy` 的自身点击，部署快捷键仍使用 `Deploy`。实战包选择主厂后，再点这座主厂不会取消指定。切换时请选另一座同类工厂，再左击自身。
+- `PreferredProducer=条件,文字键,备用文字` 用同一公开条件决定主厂文字和生产者的优先级。只有通过当前产品准入的本方工厂才会被优先采用。按 `ChooseFactory.Group` 区分步兵、陆上载具、舰船、飞机和建筑。指定结果保存在本方和工厂的计数器中。选择其他单位、切页后仍然有效。停用时由可用工厂接替，复电后新订单恢复优先。易主和重建时清除指定。参见[实战包配置](../../crates/engine-client/scenarios/skirmish-pack/rules/production/factory-selection.ini)、[预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/factory-selection.ini)和[点击、集结点与回放测试](../../crates/engine-client/src/window/sidebar/tests/production_visibility/primary.rs)。
 - `GroupAs.组名` 把多个模板视为一类。`Stances.组名` 按移动和部署顺序写两个模板，也自动视为同类。一个模板不能重复入组。两种形态同时选中并执行部署时，优先处理移动形态，避免同时展开与收起。
 - `Modes.模板名` 按顺序检查公开条件，首次成立的一项用于细分同类。例如实战包以乘员状态区分多功能步兵车。按 `T` 先选屏内同类，多种选中对象均可作为起点。再次选取时可扩至全图。
 - `LowBoxPriority` 只在本次拖框含普通单位时滤掉低优先级对象，单独框选矿车仍可选中。`LowDeployPriority` 在混合部署时略过基地车与移动矿场，单选仍可操作。
@@ -329,7 +351,7 @@ Select.Controlled=Binding.Temporary,MSG:SelectCaptured,MSG:NothingSelected
 
 `Select.名称=筛选[,有结果消息键,无结果消息键]` 一次只查看屏内可见、由本方控制的对象。可用 `Binding.Temporary`、`Binding.Permanent` 或 `Condition.公开条件名`。两个消息键必须同时给出或一起省略。最多定义 16 个筛选，名称遵循工具名约束。命中时替换选区，空结果保留原选区。观察席、隐藏对象、待放蓝图及控制关系已失效的旧帧均不能产生新选择。
 
-实战包依标准包 `SelectCapturedKeyEnabled=true` 开启临时受控对象选择，对应 Phobos `docs/User-Interface.md` 的 Select Captured Units。按键设置中可绑定 `Select.Controlled`，底栏也能用 `CommandAction(Select.Controlled)`。两处引用同一个筛选。专项测试使用真实心控与控制者移除验证选择结果。
+实战包依标准包 `SelectCapturedKeyEnabled=true` 开启临时受控对象选择，对应 Phobos `docs/User-Interface.md` 的 Select Captured Units。按键设置中可绑定 `Select.TemporaryControl`，底栏也能用 `CommandAction(Select.TemporaryControl)`。两处引用同一个筛选。专项测试使用真实心控与控制者移除验证选择结果。
 
 ### 热键
 
@@ -339,7 +361,7 @@ Select.Controlled=Binding.Temporary,MSG:SelectCaptured,MSG:NothingSelected
 | :--- | :--- | :--- |
 | 停止 / 就地警戒 / 散开 | `S` / `G` / `X` | `Stop` / `Guard` / `Scatter` |
 | 部署 / 巡逻草稿 | `D` / `Z` | `Deploy` / `Route` |
-| 实战包维修 / 变卖 / 切换单栋供电 | `K` / `L` / `B` | `Tool.RepairBuilding` / `Tool.SellBuilding` / `Tool.TogglePower` |
+| 实战包维修 / 变卖 / 切换单栋供电 | `K` / `L` / `B` | `Tool.Structure_Repair` / `Tool.Structure_Sell` / `Tool.Structure_TogglePower` |
 | [空闲单位欢呼](06-battlefield-visuals.md#combat-feedback) | `C` | `Cheer` |
 | 四大侧栏页签 | `Q` / `W` / `E` / `R` | `Structure` / `Defense` / `Infantry` / `Unit` |
 | 选屏内/全图同类 / 回基地 / 跳事件 | `T` / `H` / `Space` | `SelectType` / `Home` / `Event` |
@@ -347,22 +369,34 @@ Select.Controlled=Binding.Temporary,MSG:SelectCaptured,MSG:NothingSelected
 | 战斗单位 / 军衔 / 血量筛选 | `P` / `Y` / `U` | `Combat` / `Rank` / `Health` |
 | 跟随 / 攻击移动 | `V` / `A` | `Follow` / `AttackMove` |
 | 放置信标 | `J` | `Beacon` |
-| 选择屏内临时受控对象 | 实战包默认未绑定 | `Select.Controlled` |
+| 选择屏内临时受控对象 | 实战包默认未绑定 | `Select.TemporaryControl` |
 | 折叠支援栏 / 使用前十个可见位置 | 实战包默认未绑定 | `ToggleRail` / `Rail1` 至 `Rail10` |
-| 查看玩家和关系 | `Tab` | 固定，不提交结盟 |
-| 调用视角书签 | `F1` 至 `F4`，按住 `Ctrl` 保存 | 固定 |
+| 查看玩家和关系 | `Tab` | `Diplomacy` |
+| 调用 / 保存视角书签 | `F1` 至 `F4` / `Ctrl+F1` 至 `Ctrl+F4` | `View1` 至 `View4` / `SetView1` 至 `SetView4` |
+| 降速 / 加速 / 暂停或继续 | `F6` / `F7` / `Pause` | `Slower` / `Faster` / `TogglePause` |
+| 音效静音 / EVA 静音 | 默认未绑定 | `ToggleFxMute` / `ToggleEvaMute` |
+| 确认巡逻，否则注记信标或输入消息 | `Enter` / `NumpadEnter` | `Confirm` / `ConfirmSecondary` |
+| 直接输入消息 / 注记所选信标 / 删除所选信标 | `Backslash` / `Backspace` / `Delete` | `Chat` / `BeaconNote` / `DeleteBeacon` |
 | 帮助 / 检查器 / 路径叠层 | `Alt+F1` / `Alt+F3` / `Shift+F4` | 固定 |
 | 拖线 / 方阵编队 / 锁定队形 | **`F` 拖左键（+`Shift` 方阵）** / **`O`** | `FormationLine` / `FormationLock` |
-| 强攻 / 强移 / 攻移 / 指定警戒区 | `Ctrl` / `Alt` / `Ctrl+Shift` / `Ctrl+Alt` + 下令键 | 固定修饰组合 |
-| 编组 1–0 | `Ctrl+数字` 保存、`数字` 选中、`Shift+数字` 追加、`Alt+数字` 或双按居中 | 固定 |
-| 贴边滚屏 | 引擎默认关闭，遭遇战包开启 | `EdgeScroll=yes` |
+| 强攻 / 强移 / 攻移 / 指定警戒区 | `Ctrl` / `Alt` / `Ctrl+Shift` / `Ctrl+Alt` + 下令键 | `ForceAttack` / `ForceMove` / `AttackMoveTarget` / `GuardTarget` |
+| 编组 1–0 | `Ctrl+数字` 保存、`数字` 选中、`Shift+数字` 追加、`Alt+数字` 或双按居中 | `AssignGroup1` / `Group1` / `AddGroup1` / `CenterGroup1`，第十组以 `0` 结尾 |
+| 选择和下令 / 取消 / 持续滚屏 | 左键 / 右键单击 / 右键拖动 | `SelectOrder` / `Cancel` / `Scroll` |
+| 放大 / 缩小 / 平移 | 滚轮上 / 下 / 四方向键 | `ZoomIn` / `ZoomOut` / `PanLeft`、`PanRight`、`PanUp`、`PanDown` |
+| 打开键位编辑 | Ctrl+K | `EditKeys` |
+
+书签独立保存当前画面战术区域的中心，调用时保持当前倍率。可只改写入键，或将 `View1=Unbound` 与 `Stop=F1` 放在同一节，把 F1 交给停止命令。加减速和暂停只影响本地时钟。菜单打开时阻止战场指令，仍可用已绑定的键盘快捷键调速、切换静音或打开改键页。
+
+Esc、诊断与系统快捷键保留。Alt+F1 打开帮助，Alt+F3 打开检查器，Shift+F4 切换路径叠层，F5 重载，F9 导出现场包。Alt+Tab、Alt+F4、Alt+Space 和 Ctrl+Alt+Delete 不能绑定。进入聊天或按键编辑后，确认、取消、删除文字和浏览列表由当前界面处理，战场上的改绑不会改变退出方式。
 
 `Space` 从最近事件向前轮巡，空闲 1,600 ms 后重置。`P` 优先选择屏内战斗单位，再按扩展到全图。`Y`、`U` 在初次选区内轮换已有类别，无选区时取屏内对象。`Shift` 可追加，已死亡或换代的单位不再入选。
 
-快捷键取值为单个 ASCII 字母或 `Space`，不能重复。信标、屏内条件选择和支援栏还接受小键盘 `Num0` 至 `Num9` 或 `Unbound`。支援键对应当前显示位置，折叠或授权变化后重新核对，键盘上排数字仍用于编队。`EdgeScroll` 接受布尔值。文件大小不能超过 65,536 字节。编辑器中可改的工具来自包内声明。实战包主动将切换供电绑定到 `B`，没有增加常驻侧栏按钮。
+支持字母、`Space`、`Tab`、`Digit0` 至 `Digit9`、`Num0` 至 `Num9`、`MouseLeft`、`MouseRight`、`MouseMiddle`、`MouseBack`、`MouseForward`、`WheelUp`、`WheelDown` 等。可配合 `Ctrl`、`Alt`、`Shift`，用 `+` 连接。`Unbound` 清空绑定。拖动滚屏可与单击取消共用按键。选择拖框、滚屏、同类选择和拖线编队需有按下与松开事件，不能绑定滚轮。弹窗、聊天和侧栏各自处理输入。热键文件上限 65,536 字节。
+
+`[Camera]` 下的 `SmoothZoom` 默认打开，关闭后立即缩放。`ZoomSpeed`、`ScrollSpeed` 分别为缩放和滚屏速度，均为 10 至 400 的整数百分比，默认 100。包内原稿见[遭遇战热键](../../crates/engine-client/scenarios/skirmish-pack/hotkeys.ini)。键位编辑时上下键换动作，PageUp、PageDown 翻页，Delete 清空，Backspace 恢复包内默认，Enter 保存到个人目录，Esc 放弃。读取个人文件时按动作名匹配，未声明的工具不会加入当前包。
 
 ## 测试地面和友军伤害
 
-选中带攻击能力的单位，按住 `Ctrl` 左键单击空地或可见友军。使用 Atomic 可选布局时用 `Ctrl` 右键。指针优先拾取可见实体，其次拾取指向的可见表面。指向同组选中的一个单位时仅由其他射手开火。松开修饰键后保留已下达的指令，按 `S` 停止。`Ctrl+Shift` 为攻移，`Ctrl+Alt` 为警戒。工程师不按修饰键，直接点击受损己方建筑或可占领目标。
+选中带攻击能力的单位，按住 `Ctrl` 左键单击空地或可见友军。指针优先拾取可见实体，其次拾取指向的可见表面。指向同组选中的一个单位时仅由其他射手开火。松开修饰键后保留已下达的指令，按 `S` 停止。`Ctrl+Shift` 为攻移，`Ctrl+Alt` 为警戒。工程师不按修饰键，直接点击受损己方建筑或可占领目标。
 
 [← 音效与 EVA](07-audio-and-eva.md) · [说明书目录](README.md) · [预设与实例 →](09-presets-and-examples.md)

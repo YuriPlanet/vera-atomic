@@ -51,6 +51,7 @@ fn named_beam_styles_bind_only_mounted_abilities_and_validate() {
         surface_id: 0,
     };
     let cue = CueKind::WeaponFired {
+        burst_index: 0,
         port: None,
         source: Handle(1),
         source_template: template,
@@ -62,6 +63,17 @@ fn named_beam_styles_bind_only_mounted_abilities_and_validate() {
     };
     let ray = config.beam(&cue).unwrap();
     assert_eq!(ray.kind, crate::visuals::BeamKind::Radiation);
+    let dynamic = compile(&text.replace(
+        "Segments=8",
+        "SpacingLeptons=10\nWavelengthLeptons=180\nCycles=2",
+    ))
+    .unwrap()
+    .beam(&cue)
+    .unwrap();
+    assert_eq!(
+        (dynamic.spacing, dynamic.wavelength, dynamic.cycles),
+        (10, 180, 2)
+    );
     assert_eq!(
         (ray.ticks, ray.ground_radius, ray.ground_ticks),
         (15, 2, 30)
@@ -70,6 +82,10 @@ fn named_beam_styles_bind_only_mounted_abilities_and_validate() {
         ("FireEffect.Gun=Ray", "FireEffect.Other=Ray"),
         ("FireEffect.Gun=Ray", "FireEffect.Gun=Missing"),
         ("Segments=8", "Segments=0"),
+        ("Segments=8", "Segments=8\nSpacingLeptons=10"),
+        ("Segments=8", "SpacingLeptons=0"),
+        ("Segments=8", "WavelengthLeptons=0"),
+        ("Segments=8", "Cycles=33"),
         ("Width=2", "Width=17"),
         ("GroundRadius=2", "GroundRadius=0"),
         ("Kind=Radiation", "Kind=Electric"),

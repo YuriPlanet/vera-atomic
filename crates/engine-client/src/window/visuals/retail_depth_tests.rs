@@ -70,14 +70,14 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
         .zip(&terrain_art.terrain.cells)
         .find_map(|(_, tile)| {
             let tile = &terrain_art.terrain.tiles[*tile as usize];
-            (tile.ramp == Some(ramp)).then_some(tile.clone())
+            (tile.ramp_id() == Some(ramp)).then_some(tile.clone())
         })
         .expect("Anytown must contain the real retail cardinal ramp");
     let flat_tile = terrain_art
         .terrain
         .tiles
         .iter()
-        .find(|tile| tile.ramp.unwrap_or(0) == 0 && tile.width == 60 && tile.height == 30)
+        .find(|tile| tile.ramp_id().unwrap_or(0) == 0 && tile.width == 60 && tile.height == 30)
         .expect("Anytown must contain a real flat TMP")
         .clone();
     // Tile rows run across the slope to avoid unrelated side cliffs. The
@@ -204,7 +204,7 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                 let mut camera = camera;
                 camera.center[0] += shift;
                 camera.center[1] += shift;
-                let image = gpu.sprites(&camera, &index, &cached, &sprites);
+                let image = gpu.sprites_with_fxaa(&camera, &index, &cached, &sprites, false);
                 let mut checked = 0;
                 for (pixel, rgba) in instance.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
                     if rgba[3] != 255 {

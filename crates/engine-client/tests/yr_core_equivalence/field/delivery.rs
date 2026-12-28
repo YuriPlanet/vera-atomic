@@ -5,13 +5,29 @@ use super::*;
 
 #[test]
 fn fresh_scan_after_a_full_delivery_prefers_a_newly_opened_field_to_a_live_old_one() {
-    let mut deposits: Vec<_> = (30..34).map(|x| (x, 11, "GemField")).collect();
-    deposits.push((21, 14, "OreField"));
+    let mut deposits: Vec<_> = (30..34).map(|x| (x, 11, "TileResource_GemField")).collect();
+    deposits.push((21, 14, "TileResource_OreField"));
     let paths = inputs();
     let s = &paths[0].symbols;
     for (side, mcv, deploy, depot, miner, amount, cargo) in [
-        (0, "AMCV", "Deploy", "GAREFN", "CMIN", 20, "ChronoGem"),
-        (5, "SMCV", "DeploySoviet", "NAREFN", "HARV", 40, "WarGem"),
+        (
+            0,
+            "AMCV",
+            "AMCV_Deploy",
+            "GAREFN",
+            "CMIN",
+            20,
+            "Counter_ChronoGem",
+        ),
+        (
+            5,
+            "SMCV",
+            "SMCV_Deploy",
+            "NAREFN",
+            "HARV",
+            40,
+            "Counter_WarGem",
+        ),
     ] {
         let mut game = Match {
             sims: paths
@@ -34,12 +50,12 @@ fn fresh_scan_after_a_full_delivery_prefers_a_newly_opened_field_to_a_live_old_o
         game.step(&[activate(&game, mcv, deploy)]);
         game.step(&[spawn(s, PLAYER, depot, 15, 10)]);
         let plant = by_name(&game, depot);
-        game.step(&[activate(&game, depot, "PlaceBuilding")]);
+        game.step(&[activate(&game, depot, "Ability_PlaceBuilding")]);
         game.place(plant);
         game.until(12);
         let vehicle = by_name(&game, miner);
-        let gems = resource(s, "GemField");
-        let ore = resource(s, "OreField");
+        let gems = resource(s, "TileResource_GemField");
+        let ore = resource(s, "TileResource_OreField");
         let first = CellCoord { x: 30, y: 11 };
         assert_eq!(
             game.sims[0].fog_at(PLAYER, first),

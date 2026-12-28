@@ -150,8 +150,17 @@ impl Sim {
         entity: SlotHandle,
         event: Event,
         filters: [Option<engine_schema::FilterId>; 2],
+        require_visible_status: Option<engine_schema::StatusId>,
         work: &mut usize,
     ) -> Result<bool, ()> {
+        if let Some(status) = require_visible_status {
+            let Some(observer) = caster.owner(self) else {
+                return Ok(false);
+            };
+            if !self.status_disclosed(observer, entity, status, work)? {
+                return Ok(false);
+            }
+        }
         if self.entities.appearances.get(entity.slot).is_some() {
             let Some(observer) = caster.owner(self) else {
                 return Ok(false);
@@ -257,8 +266,14 @@ impl Sim {
                     .target_filter,
                 step.target_filter,
             ];
-            let matched =
-                self.selection_matches_filters(session.caster, entity, event, filters, &mut budget);
+            let matched = self.selection_matches_filters(
+                session.caster,
+                entity,
+                event,
+                filters,
+                step.require_visible_status,
+                &mut budget,
+            );
             self.area_work_remaining = budget;
             if !matched.map_err(|()| AbilityDiagnosticKind::CaptureBudget)? {
                 return Err(AbilityDiagnosticKind::InvalidTarget);

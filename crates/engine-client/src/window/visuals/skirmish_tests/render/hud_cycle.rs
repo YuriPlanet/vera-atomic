@@ -25,8 +25,8 @@ fn has(draws: &[SidebarDraw], key: &str) -> bool {
 }
 
 impl Review<'_> {
-    fn node(&self, suffix: &str) -> NodeId {
-        let name = format!("{}{suffix}", self.name);
+    fn node(&self, role: &str) -> NodeId {
+        let name = hud_id(self.side, role);
         self.state
             .config
             .nodes
@@ -49,7 +49,7 @@ impl Review<'_> {
                 minimap: Some(&mut self.minimap),
                 visuals: Some(self.visuals),
                 cursor,
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: self.side,
                 target: None,
                 tactical,
@@ -60,7 +60,7 @@ impl Review<'_> {
         self.sidebar.commit_canvas_presented(&selection);
         assert!(!self.state.presented_budget_exceeded());
         assert!(
-            !has(&draws, "Diplomacy"),
+            !has(&draws, "diplomacy"),
             "image and fallback must be exclusive"
         );
         draws
@@ -80,13 +80,18 @@ impl Review<'_> {
         for row in rgba.chunks_exact(w as usize * 4) {
             strip.extend_from_slice(&row[row.len() - 168 * 4..]);
         }
-        capture::png(&format!("hud-{}", self.name), label, [168, h], &strip);
+        capture::png(
+            &format!("hud-{}-{w}x{h}", self.name),
+            label,
+            [168, h],
+            &strip,
+        );
         strip
     }
     fn icon(&self) -> GridVisual {
         self.sidebar
             .canvas_grid_visuals(
-                self.node("Slots"),
+                self.node("slots"),
                 self.host.sim().frame(),
                 &BTreeSet::new(),
             )
@@ -95,7 +100,7 @@ impl Review<'_> {
     }
     fn click(&mut self, point: [f32; 2], right: bool) -> Command {
         let selection = BTreeSet::new();
-        let grid = self.node("Slots");
+        let grid = self.node("slots");
         let hit = self
             .sidebar
             .presented_grid_hit(grid, point, right, &selection)
@@ -113,27 +118,38 @@ impl Review<'_> {
             self.camera.size = [w as f32, h as f32];
             self.draw(OFF, None);
             let layout = self.state.layout.as_ref().unwrap();
-            assert_eq!(layout.scale, 1.);
-            let id = self.node("Slots");
+            let scale = h as f32 / 1080.;
+            assert_eq!(layout.scale, scale);
+            let id = self.node("slots");
             let grid = layout.node(id).unwrap();
             let slots = &grid.slots;
-            let n = ((h as f32 - 227. - tail) / 50.).floor() as usize;
+            let n = ((h as f32 / scale - 227. - tail) / 50.).floor() as usize;
             assert_eq!(slots.len(), 2 * n, "{} at {w}x{h}", self.name);
             for (i, slot) in slots.iter().enumerate() {
-                let x = w as f32 - 168. + 22. + (i % 2) as f32 * pitch;
-                let y = 228. + 50. * (i / 2) as f32;
-                assert_eq!(slot.rect, [x, y, x + 60., y + 48.]);
+                let x = w as f32 + (-168. + 22. + (i % 2) as f32 * pitch) * scale;
+                let y = (228. + 50. * (i / 2) as f32) * scale;
+                for (value, expected) in
+                    slot.rect
+                        .into_iter()
+                        .zip([x, y, x + 60. * scale, y + 48. * scale])
+                {
+                    assert!(
+                        (value - expected).abs() <= 1.,
+                        "{w}x{h} slot {i} {value} != {expected}"
+                    );
+                }
                 assert_eq!(slot.clip, slot.rect);
-                assert_eq!(layout.hit_slot(id, [x, y]), Some(i as u16));
-                assert_eq!(layout.hit_slot(id, [x + 60., y]), None);
+                let [left, top, right, _] = slot.rect;
+                assert_eq!(layout.hit_slot(id, [left, top]), Some(i as u16));
+                assert_ne!(layout.hit_slot(id, [right, top]), Some(i as u16));
             }
             for key in [
-                "Diplomacy",
-                "Options",
-                "RepairBtn",
-                "SellBtn",
-                "Prev",
-                "Next",
+                "diplomacy",
+                "options",
+                "repair_btn",
+                "sell_btn",
+                "prev",
+                "next",
             ] {
                 let node = self.node(key);
                 let [x, y, r, b] = layout.node(node).unwrap().clip;
@@ -155,10 +171,10 @@ impl Review<'_> {
         let normal = self.pixels(gpu, &idle, "idle");
         for (tool, suffix) in [
             (
-                TacticalAbility::pick("RepairBuilding").unwrap(),
-                "RepairBtn",
+                TacticalAbility::pick("Structure_Repair").unwrap(),
+                "repair_btn",
             ),
-            (TacticalAbility::pick("SellBuilding").unwrap(), "SellBtn"),
+            (TacticalAbility::pick("Structure_Sell").unwrap(), "sell_btn"),
         ] {
             let drawn = self.draw(OFF, Some(tool));
             let active = self.pixels(gpu, &drawn, suffix);
@@ -189,7 +205,7 @@ impl Review<'_> {
                 }
             }
             assert!(
-                changed > 50,
+                changed as f32 > 50. * self.state.layout.as_ref().unwrap().scale.powi(2),
                 "{} {suffix} only changed {changed} pixels",
                 self.name
             );
@@ -198,7 +214,10 @@ impl Review<'_> {
         assert_eq!(self.pixels(gpu, &reset, "off"), normal);
     }
     pub(super) fn check(mut self) {
+        self.camera.size = [1920., 1080.];
+        let gpu = TestRenderer::new();
         menu::check(
+            &gpu,
             &mut self.state,
             FrameContext {
                 host: self.host,
@@ -209,21 +228,22 @@ impl Review<'_> {
                 minimap: Some(&mut self.minimap),
                 visuals: Some(self.visuals),
                 cursor: OFF,
-                volumes: [100; 3],
+                settings: Default::default(),
                 side: self.side,
                 target: None,
                 tactical: None,
             },
         );
-        self.sizes();
-        let gpu = TestRenderer::new();
         self.button_pixels(&gpu);
-        let point = [SMALL[0] as f32 - 116., 252.];
+        self.sizes();
+        self.button_pixels(&gpu);
+        let scale = SMALL[1] as f32 / 1080.;
+        let point = [SMALL[0] as f32 - 116. * scale, 252. * scale];
         let tip = self.draw(point, None);
         let (product, price, duration) = match self.side {
-            0 => ("BuildGAPOWR", 800, 486),
-            8 => ("BuildNAPOWR", 600, 378),
-            9 => ("BuildYAPOWR", 600, 378),
+            0 => ("GAPOWR_Build", 800, 486),
+            8 => ("NAPOWR_Build", 600, 378),
+            9 => ("YAPOWR_Build", 600, 378),
             _ => unreachable!(),
         };
         assert!(has(&tip, &format!("${price}")));

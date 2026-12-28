@@ -21,6 +21,7 @@ mod links;
 mod locomotor;
 mod route;
 mod service;
+mod status;
 
 mod field;
 type Key = (String, String);
@@ -141,10 +142,13 @@ pub fn compile(
                     .map_or_else(Vec::new, |p| p.0);
                 let mut surfaces = |key| {
                     let mask = r.optional::<super::terrain::SurfaceMask>(key);
-                    if mask.is_some_and(|m| m.0 == 0 || m.0 & !3 != 0)
+                    if mask.is_some_and(|m| !m.is_valid_contact())
                         && let Some(field) = s.fields.get(key)
                     {
-                        r.report(field, format!("{key} requires Ground and/or Water"));
+                        r.report(
+                            field,
+                            format!("{key} requires a combination of Ground, Water or Beach"),
+                        );
                     }
                     mask
                 };
@@ -239,6 +243,7 @@ pub fn compile(
                     alternate_flh: cargo.alternate_flh,
                     cargo_size,
                     container_size_limit,
+                    container_max_depth: cargo.max_depth,
                     exit_surfaces,
                     attachment_offset: r
                         .optional::<AttachmentOffset>("Attachment.Offset")
@@ -275,79 +280,7 @@ pub fn compile(
                     ui_bindings: r.optional("UiBindings").unwrap_or_default(),
                 });
             }
-            Kind::Status => {
-                let mut modifiers: Vec<(ModifierKind, i64)> =
-                    r.optional("Modifiers").unwrap_or_default();
-                modifiers.sort_unstable_by_key(|entry| entry.0);
-                if modifiers.windows(2).any(|pair| pair[0].0 == pair[1].0)
-                    && let Some(field) = s.fields.get("Modifiers")
-                {
-                    r.report(field, "duplicate modifier kind");
-                }
-                let period: Option<u64> = r.optional("Period");
-                let pulse = r.optional("Pulse");
-                if s.fields.contains_key("Period") != s.fields.contains_key("Pulse") {
-                    r.errors.push(error(
-                        &s.location.source,
-                        &s.location.section,
-                        s.location.line,
-                        "Period and Pulse must be specified together",
-                    ));
-                }
-                if period == Some(0)
-                    && let Some(field) = s.fields.get("Period")
-                {
-                    r.report(field, "Period must be positive");
-                }
-                let duration = r.optional::<u64>("Duration");
-                if duration == Some(0)
-                    && let Some(field) = s.fields.get("Duration")
-                {
-                    r.report(field, "Duration must be positive");
-                }
-                if s.fields.contains_key("OverridePriority")
-                    && !s.fields.contains_key("OverrideLocomotor")
-                    && let Some(field) = s.fields.get("OverridePriority")
-                {
-                    r.report(field, "OverridePriority requires OverrideLocomotor");
-                }
-                let landing_facing = r.optional::<u8>("LandingFacing");
-                for key in ["LandingFacing", "CancelOnMove"] {
-                    if let Some(field) = s.fields.get(key)
-                        && !s.fields.contains_key("OverrideLocomotor")
-                    {
-                        r.report(field, "landing policy requires OverrideLocomotor");
-                    }
-                }
-                if landing_facing.is_some_and(|dir| dir > 7) {
-                    r.report(&s.fields["LandingFacing"], "LandingFacing must be 0..7");
-                }
-                let follow_transform = r.optional("FollowTransform").unwrap_or_default();
-                if follow_transform && s.fields.contains_key("OverrideLocomotor") {
-                    r.report(
-                        &s.fields["FollowTransform"],
-                        "FollowTransform cannot carry OverrideLocomotor",
-                    );
-                }
-                tables.statuses.push(StatusDef {
-                    landing_facing,
-                    policy: StatusPolicy {
-                        follow_transform,
-                        block_orders: r.optional("BlockOrders").unwrap_or_default(),
-                        cancel_on_move: r.optional("CancelOnMove").unwrap_or_default(),
-                        auto_targets: r.optional("AutoTargets"),
-                    },
-                    override_locomotor: r.optional("OverrideLocomotor"),
-                    override_priority: r.optional("OverridePriority").unwrap_or_default(),
-                    modifiers,
-                    duration,
-                    period,
-                    pulse,
-                    damage_response: r.optional("DamageResponse"),
-                    disable_validator: r.optional("DisableValidator"),
-                    remove_validator: r.optional("RemoveValidator"),
-                });
-            }
+            Kind::Status => tables.statuses.push(status::compile(s, &mut r)),
             Kind::Condition => tables.conditions.push(ConditionDef {
                 op: r.optional("Op"),
                 all: r.optional("All").unwrap_or_default(),
@@ -401,6 +334,8 @@ pub fn compile(
                 }
                 tables.abilities.push(AbilityDef {
                     activation: Activation {
+                        charge_condition: r.optional("ChargeCondition"),
+                        elevation: r.optional("RangeElevation"),
                         public_activation: r.optional("PublicActivation").unwrap_or(false),
                         sustain: SustainDef::read(&mut r, s),
                         subject: r.optional("Subject").unwrap_or_default(),

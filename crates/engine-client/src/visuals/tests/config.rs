@@ -237,6 +237,7 @@ fn shot_flh_uses_committed_pose_facing_and_ability() {
     let template = c.symbols.template("Tank").unwrap().0;
     let ability = c.rules.templates()[template as usize].abilities[0].0;
     let cue = |facing| CueKind::WeaponFired {
+        burst_index: 0,
         port: None,
         source: Handle(4),
         source_template: template,
@@ -308,6 +309,7 @@ fn ability_bindings_select_independent_muzzles_and_beams() {
         surface_id: 0,
     };
     let cue = |ability| CueKind::WeaponFired {
+        burst_index: 0,
         port: None,
         source: Handle(1),
         source_template: c.symbols.template("Tank").unwrap().0,
@@ -389,6 +391,7 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         pose: None,
     };
     let death = CueKind::EntityDestroyed {
+        contact_source: None,
         ability: None,
         template,
         entity,
@@ -425,6 +428,8 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         config.layers(template)[0].recoil,
         Some(Recoil {
             distance_leptons: 20,
+            compress_ticks: 0,
+            hold_ticks: 0,
             ticks: 6
         })
     );
@@ -435,6 +440,8 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         ("Smudge.Radius=80", "Smudge.Radius=0"),
         ("Smudge.Radius=80", "Smudge.Radius=126"),
         ("Recoil.Ticks=6", "Recoil.Ticks=0"),
+        ("Recoil.Ticks=6", "Recoil.CompressTicks=257"),
+        ("Recoil.Ticks=6", "Recoil.HoldTicks=-1"),
     ] {
         let bad = text.replace(old, replacement);
         let error = compile(&bad).unwrap_err();

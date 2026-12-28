@@ -81,14 +81,14 @@ fn flight_trail_uses_previous_position_once_then_outlives_handle() {
             ..Default::default()
         };
         let mut scene = SpriteScene::default();
+        let observation = pool.begin(&cfg, &frame, None);
         pool.update(
             &cfg,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
+                observation,
                 cues: &[],
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -149,6 +149,7 @@ fn death_substitution_is_exclusive_and_does_not_change_additive_bindings() {
                 frame: now,
                 sequence: 0,
                 kind: CueKind::EntityDestroyed {
+                    contact_source: None,
                     template: id,
                     entity: Handle(now),
                     warhead,
@@ -162,9 +163,8 @@ fn death_substitution_is_exclusive_and_does_not_change_additive_bindings() {
                 ..Default::default()
             };
             let input = Input {
-                frame: &frame,
+                observation: pool.begin(&cfg, &frame, None),
                 cues: std::slice::from_ref(&cue),
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             };
@@ -202,6 +202,7 @@ fn sheet_fragment_emits_once_per_tick_and_replaces_itself_on_landing() {
             frame: birth,
             sequence: 1,
             kind: CueKind::EntityDestroyed {
+                contact_source: None,
                 template: tank,
                 entity: Handle(7),
                 ability: None,
@@ -302,6 +303,7 @@ fn fixed_host_uses_aim_for_directional_offset_and_flash_is_optional() {
         frame: 1,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: Handle(1),
             source_template: template,
@@ -385,6 +387,7 @@ fn sheet_landing_uses_live_rate_and_does_not_reuse_obsolete_clip_ids() {
         frame: 0,
         sequence: 3,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             template: tank,
             entity: Handle(7),
             ability: None,
@@ -457,14 +460,14 @@ fn trail_candidates_advance_once_per_emission_slot() {
             entities: vec![entity(2, id, ((now % 2) as i64) << 32, 0)],
             ..Default::default()
         };
+        let observation = pool.begin(&cfg, &frame, None);
         pool.update(
             &cfg,
             &mut assets,
             &mut SpriteScene::default(),
             Input {
-                frame: &frame,
+                observation,
                 cues: &[],
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },

@@ -10,7 +10,7 @@ fn five_infantry_share_cells_with_three_slots_per_cell_and_preserves_positions()
     let mut session = session();
     let host = &mut session.host;
     let group: Vec<_> = (0..5)
-        .map(|n| spawn_at(host, "GI", PLAYER, map_cell(23 + n, 34)))
+        .map(|n| spawn_at(host, "E1", PLAYER, map_cell(23 + n, 34)))
         .collect();
     assert_eq!(group.len(), 5);
     let goal = map_cell(28, 39);

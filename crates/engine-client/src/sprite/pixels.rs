@@ -148,9 +148,11 @@ impl SpriteFrame {
         let plan = &image.plan;
         if !plan.can_defer() {
             let cpu = image.rasterize()?;
-            return Ok(Self::new(
+            let mut image = Self::new(
                 cpu.width, cpu.height, offset_x, offset_y, cpu.rgba, cpu.depth,
-            ));
+            );
+            image.voxel = true;
+            return Ok(image);
         }
         let width = plan.width as u32;
         let height = plan.height as u32;
@@ -178,6 +180,7 @@ impl SpriteFrame {
             vertical_depth: false,
             independent_depth: false,
             depth_only: false,
+            voxel: true,
             writes_depth: true,
             unlit: false,
             transparent: false,

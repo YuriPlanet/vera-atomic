@@ -25,6 +25,7 @@ pub(crate) struct Pack {
     pub money: String,
     pub crate_seed: Option<String>,
     pub crates_enabled: Option<bool>,
+    pub room_fog: bool,
     pub room_counters: BTreeMap<String, String>,
     pub seed_counter: Option<String>,
     aliases: BTreeMap<u32, u32>,
@@ -133,6 +134,7 @@ impl Pack {
             forces,
             crate_seed,
             crates_enabled,
+            room_fog,
             room_counters,
             seed_counter,
             money,
@@ -167,6 +169,7 @@ impl Pack {
             forces,
             crate_seed,
             crates_enabled,
+            room_fog,
             room_counters,
             seed_counter,
             money,
@@ -198,6 +201,7 @@ pub(crate) struct Manifest {
     forces: Forces,
     crate_seed: Option<String>,
     crates_enabled: Option<bool>,
+    room_fog: bool,
     room_counters: BTreeMap<String, String>,
     seed_counter: Option<String>,
     money: String,
@@ -214,6 +218,7 @@ impl Manifest {
         let mut money = None;
         let mut crate_seed = None;
         let mut crates_enabled = None;
+        let mut room_fog = false;
         let mut seed_counter = None;
         let mut room_counters = BTreeMap::new();
         let mut sides = BTreeMap::new();
@@ -225,6 +230,9 @@ impl Manifest {
             let name = &section.name;
             if name == "Skirmish" {
                 crate_seed = section.fields.remove("CrateSeedTemplate").map(|(_, x)| x);
+                if let Some((_, value)) = section.fields.remove("RoomFogOfWar") {
+                    room_fog = super::optional_flag(Some(&value), name, "RoomFogOfWar", false)?;
+                }
                 if let Some((_, value)) = section.fields.remove("Crates") {
                     crates_enabled =
                         Some(super::optional_flag(Some(&value), name, "Crates", false)?);
@@ -356,6 +364,11 @@ impl Manifest {
                 )));
             }
         }
+        if room_fog && room_counters.contains_key("fogofwar") {
+            return Err(io::Error::other(
+                "[Skirmish] RoomFogOfWar conflicts with [RoomSwitches] FogOfWar",
+            ));
+        }
         if crates_enabled.is_some() && room_counters.contains_key("crates") {
             return Err(io::Error::other(
                 "[Skirmish] Crates conflicts with [RoomSwitches] Crates",
@@ -380,6 +393,7 @@ impl Manifest {
             forces,
             crate_seed,
             crates_enabled,
+            room_fog,
             room_counters,
             seed_counter,
             money: money.ok_or_else(|| io::Error::other("missing [Skirmish] MoneyCounter"))?,

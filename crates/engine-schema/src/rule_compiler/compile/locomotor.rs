@@ -140,6 +140,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         None
     };
     let mirror_burst = reader.optional::<bool>("MirrorBurst").unwrap_or(false);
+    let independent_firepower = !reader.optional::<bool>("InheritFirepower").unwrap_or(true);
     let scatter = reader.optional::<Fixed>("Scatter").map_or(0, |v| v.0);
     let lifetime = reader
         .optional::<u32>("Lifetime")
@@ -404,10 +405,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         invalid
             .push("CirclingRadius must be between 0 and 64 and requires Mode=Flight when positive");
     }
-    if (ground_mode || mode == Some(LocomotorMode::Teleport))
-        && surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0
-    {
-        invalid.push("ground locomotor requires Ground or Water surface");
+    if (ground_mode || mode == Some(LocomotorMode::Teleport)) && !surfaces.is_valid_motion() {
+        invalid.push("ground or teleport locomotor requires a Ground, Water or Beach surface");
     }
     if mode != Some(LocomotorMode::Ground) && section.fields.contains_key("SpeedByLand") {
         invalid.push("SpeedByLand requires Mode=Ground");
@@ -497,6 +496,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         "LeadFactor",
         "LaunchPivot",
         "MirrorBurst",
+        "InheritFirepower",
         "FollowupOffsets",
         "LaunchLink",
         "LaunchDelay",
@@ -608,6 +608,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         launch_pivot,
         terrain_step,
         launch: super::super::LaunchPolicy {
+            independent_firepower,
             mirror: mirror_burst,
             velocity_spread,
             followup_offsets: followup_offsets.map_or_else(Vec::new, |v| v.0),

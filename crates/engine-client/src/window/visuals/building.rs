@@ -3,15 +3,18 @@
 
 //! Deterministic presentation-only selection and clocks for named visual slots.
 use super::observe;
+mod activity;
 #[path = "delivery.rs"]
 mod delivery;
 #[path = "factory_exit.rs"]
 mod factory_exit;
+mod notice;
+mod rearm;
 #[path = "building_replacements.rs"]
 mod replacements;
 use crate::{
     session::SessionHost,
-    visuals::{Placement, Playback, VisualConfig, VisualLayer, VisualPose},
+    visuals::{ActivitySource, Placement, Playback, VisualConfig, VisualLayer, VisualPose},
 };
 use engine_render_proto::{
     Entity, Handle, RenderFramePacket,
@@ -79,9 +82,13 @@ pub(super) struct Slots {
     clocks: BTreeMap<(Handle, u32, usize), Clock>,
     epoch: u64,
     replacements: replacements::Observations,
+    rearm: BTreeMap<Handle, rearm::Release>,
     event_frame: Option<(u64, Option<u32>)>,
     event_starts: BTreeSet<(Handle, Placement, Option<u32>)>,
+    notices: BTreeMap<Handle, notice::Action>,
     deliveries: delivery::Services,
+    activities: BTreeMap<(Handle, ActivitySource), activity::Work>,
+    reports: activity::ReportsByBinding,
     exits: factory_exit::Exits,
     pub rate: Option<usize>,
 }
@@ -234,6 +241,18 @@ impl Slots {
             ..Self::default()
         };
         if let (Some(old), Some(new)) = (old, new) {
+            result.copy_releases(previous, old, new);
+            result
+                .activities
+                .extend(previous.activities.iter().filter_map(|(&key, &work)| {
+                    (old.layers(work.template) == new.layers(work.template)).then_some((key, work))
+                }));
+            result
+                .notices
+                .extend(previous.notices.iter().filter_map(|(&handle, &action)| {
+                    let id = action.template;
+                    (old.definition(id) == new.definition(id)).then_some((handle, action))
+                }));
             let active: BTreeSet<_> = new
                 .layers
                 .iter()
@@ -250,6 +269,9 @@ impl Slots {
                 let Some(layer) = old.layers(template).get(index) else {
                     continue;
                 };
+                if layer.state.activity.is_some() && old.layers(template) != new.layers(template) {
+                    continue;
+                }
                 if let Some(next) = new
                     .layers(template)
                     .iter()
@@ -307,6 +329,7 @@ impl Slots {
     }
     pub fn begin(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
+        self.reports.clear();
     }
     pub fn observe(&mut self, config: Option<&VisualConfig>, frame: &RenderFramePacket) {
         if self.replacements.observe(config, frame)
@@ -316,12 +339,15 @@ impl Slots {
                 config
                     .layers(template)
                     .get(index)
-                    .is_none_or(|layer| layer.state.playback != Playback::OnceThenHide)
+                    .is_none_or(|layer| !layer.state.playback.hides_on_end())
             });
         }
     }
     pub fn finish(&mut self) {
         self.clocks.retain(|_, clock| clock.epoch == self.epoch);
+        self.rearm.retain(|_, release| release.epoch == self.epoch);
+        self.notices.retain(|_, action| action.epoch == self.epoch);
+        self.activities.retain(|_, work| work.epoch == self.epoch);
     }
 
     pub fn observe_cues(
@@ -329,7 +355,7 @@ impl Slots {
         config: Option<&VisualConfig>,
         frame: &RenderFramePacket,
         cues: &[Cue],
-    ) {
+    ) -> bool {
         self.event_starts.clear();
         let current = (frame.frame, frame.observer);
         let valid = frame
@@ -345,6 +371,9 @@ impl Slots {
                 .is_some_and(|(last, observer)| observer != frame.observer || frame.frame < last);
         if reset || config.is_none() {
             self.loops.clear();
+            self.rearm.clear();
+            self.notices.clear();
+            self.activities.clear();
             self.exits = Default::default();
         }
         if valid && let Some(config) = config {
@@ -353,17 +382,16 @@ impl Slots {
         }
         if reset && let Some(config) = config {
             self.clocks.retain(|&(_, template, index), _| {
-                config
-                    .layers(template)
-                    .get(index)
-                    .is_none_or(|layer| layer.state.event.is_none())
+                config.layers(template).get(index).is_none_or(|layer| {
+                    layer.state.event.is_none() && layer.state.activity.is_none()
+                })
             });
         }
         // Remember rejected snapshots too, so correcting fog on the same frame
         // cannot replay a cue that was already observed with invalid visibility.
         self.event_frame = Some(current);
         if !valid || !fresh {
-            return;
+            return false;
         }
         let targets: BTreeSet<_> = if cues
             .iter()
@@ -381,6 +409,15 @@ impl Slots {
         for cue in cues {
             if cue.frame == frame.frame {
                 match cue.kind {
+                    CueKind::WeaponFired {
+                        source,
+                        source_template,
+                        ability,
+                        port: None,
+                        ..
+                    } => {
+                        self.record_release(config, source, source_template, ability, cue.frame);
+                    }
                     CueKind::BlueprintPlaced {
                         entity,
                         factory,
@@ -410,6 +447,32 @@ impl Slots {
                 }
             }
         }
+        true
+    }
+
+    // Called once per accepted frame. A notice carries the observed template
+    // and generation, so a later replacement cannot reuse this trigger.
+    pub fn observe_notices(
+        &mut self,
+        frame: &RenderFramePacket,
+        host: Option<&SessionHost>,
+        mut accepted: impl FnMut(engine_sim::Notice),
+    ) {
+        let (Some(observer), Some(host)) = (frame.observer, host) else {
+            return;
+        };
+        if frame.frame != host.sim().frame() {
+            return;
+        }
+        for notice in host.sim().notices(engine_sim::HouseId(observer)) {
+            if self.event_starts.insert((
+                Handle(notice.anchor.to_wire()),
+                Placement::Notice(notice.tag),
+                Some(notice.template.0),
+            )) {
+                accepted(notice);
+            }
+        }
     }
 
     pub fn select(
@@ -425,6 +488,7 @@ impl Slots {
         let mut groups = BTreeMap::<&str, (i32, usize)>::new();
         let mut replacement: Option<(i32, usize)> = None;
         let mut producing = None;
+        let mut release = None;
         let progress = |ability| {
             host?
                 .sim()
@@ -452,6 +516,13 @@ impl Slots {
                     }
                     Audience::Allies => {}
                 }
+            }
+            if let Some(stage) = &layer.state.rearm
+                && !release
+                    .get_or_insert_with(|| self.release_progress(entity, host))
+                    .is_some_and(|(weapon, left, total)| stage.matches(weapon, left, total))
+            {
+                continue;
             }
             if let Some(round) = layer.state.exhausted
                 && !host
@@ -519,15 +590,26 @@ impl Slots {
             {
                 continue;
             }
-            if layer.state.playback == Playback::OnceThenHide {
+            let activity_edge = if let Some(trigger) = layer.state.activity {
+                let Some(start) = self.activity_trigger(entity, host, trigger.source, trigger.edge)
+                else {
+                    continue;
+                };
+                start
+            } else {
+                false
+            };
+            if layer.state.playback.hides_on_end() {
                 let key = (entity.handle, entity.template_id, index);
-                let triggered = layer.state.event.is_some_and(|event| {
-                    self.event_starts.contains(&(
-                        entity.handle,
-                        event,
-                        (event == Placement::Blueprint).then_some(entity.template_id),
-                    ))
-                });
+                let triggered = activity_edge
+                    || layer.state.event.is_some_and(|event| {
+                        self.event_starts.contains(&(
+                            entity.handle,
+                            event,
+                            matches!(event, Placement::Blueprint | Placement::Notice(_))
+                                .then_some(entity.template_id),
+                        ))
+                    });
                 if triggered {
                     self.clocks.remove(&key);
                 }
@@ -557,12 +639,7 @@ impl Slots {
                 if replacement.is_none_or(|(priority, _)| layer.state.priority > priority) {
                     replacement = Some((layer.state.priority, index));
                 }
-            } else if let Some(slot) = layer.state.slot.as_deref() {
-                let entry = groups.entry(slot).or_insert((layer.state.priority, index));
-                if layer.state.priority > entry.0 {
-                    *entry = (layer.state.priority, index);
-                }
-            } else {
+            } else if !layer.claim_slot(index, &mut groups) {
                 active[index] = true;
             }
         }
@@ -571,7 +648,10 @@ impl Slots {
         }
         let replacement = replacement.map(|(_, index)| index);
         if let Some(index) = replacement {
-            if layers[index].state.playback == Playback::OnceThenHide {
+            // Construction and transformation hide the finished structure.
+            // Transitions during normal operation retain independent attachments.
+            let body = &layers[index].state;
+            if body.playback.hides_on_end() && body.activity.is_none() {
                 active.fill(false);
             }
             active[index] = true;
@@ -602,7 +682,10 @@ impl Slots {
                 };
                 let has_pause =
                     layer.state.pause_tag.is_some() || layer.state.pause_compare.is_some();
-                if layer.state.playback == Playback::Loop && !has_pause {
+                if layer.state.playback == Playback::Loop
+                    && !has_pause
+                    && layer.state.activity.is_none()
+                {
                     // Include the seeded stagger in the clock so a change in rate
                     // preserves each variant's progress, even while paused.
                     let offset = layer.state.variant.map_or(0, |[_, _, offset]| {
@@ -649,17 +732,18 @@ impl Slots {
                 } else {
                     elapsed.min(end)
                 };
-                if layer.state.playback == Playback::OnceThenHide
+                let elapsed = if layer.state.playback.reversed() {
+                    end - elapsed
+                } else {
+                    elapsed
+                };
+                if layer.state.playback.hides_on_end()
                     && let Some(seq) = &layer.visual.infantry
                 {
                     return seq.action_pose(0, elapsed);
                 }
                 Some(VisualPose::Idle {
-                    elapsed_frames: if layer.state.playback == Playback::Reverse {
-                        end - elapsed
-                    } else {
-                        elapsed
-                    },
+                    elapsed_frames: elapsed,
                 })
             })
             .collect();

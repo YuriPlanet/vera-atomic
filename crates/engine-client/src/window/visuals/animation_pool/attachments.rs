@@ -26,6 +26,36 @@ pub(super) fn member(
     sim.seat_handle(id, index)
 }
 
+pub(super) fn current<'a>(frame: &RenderFramePacket, sim: Option<&'a Sim>) -> Option<&'a Sim> {
+    sim.filter(|s| {
+        s.frame() == frame.frame
+            && frame
+                .fog
+                .as_ref()
+                .is_none_or(|fog| Some(fog.observer) == frame.observer)
+    })
+}
+
+pub(super) fn active(
+    config: &VisualConfig,
+    frame: &RenderFramePacket,
+    sim: Option<&Sim>,
+    binding: usize,
+    entity: &Entity,
+) -> bool {
+    config.animations.bindings[binding]
+        .status
+        .is_none_or(|status| {
+            entity.identity.identified()
+                && !entity.blueprint_pending
+                && sim
+                    .zip(engine_sim::EntityId::from_wire(entity.handle.0))
+                    .is_some_and(|(s, id)| {
+                        s.status_visible_to(frame.observer.map(engine_sim::HouseId), id, status)
+                    })
+        })
+}
+
 impl Pool {
     pub(super) fn attach(
         &mut self,
@@ -33,7 +63,6 @@ impl Pool {
         sim: Option<&Sim>,
         config: &VisualConfig,
         advance: bool,
-        active: impl Fn(usize, &Entity) -> bool,
     ) -> usize {
         let defs = &config.animations;
         let has_named = defs
@@ -56,13 +85,7 @@ impl Pool {
             })
             .collect();
         let now = frame.frame;
-        let current = sim.filter(|s| {
-            s.frame() == now
-                && frame
-                    .fog
-                    .as_ref()
-                    .is_none_or(|fog| Some(fog.observer) == frame.observer)
-        });
+        let current = current(frame, sim);
         let mut dropped = 0;
         for entity in &frame.entities {
             let id = EntityId::from_wire(entity.handle.0);
@@ -72,7 +95,7 @@ impl Pool {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(|&key| active(key, entity));
+                .filter(|&key| active(config, frame, current, key, entity));
             let statuses = current
                 .zip(id)
                 .filter(|_| {
@@ -81,7 +104,16 @@ impl Pool {
                         && !entity.blueprint_pending
                 })
                 .into_iter()
-                .flat_map(|(s, id)| s.active_statuses(id))
+                .flat_map(|(s, id)| {
+                    s.active_statuses(id).filter(move |&status| {
+                        defs.attached_status.contains_key(&status)
+                            && s.status_visible_to(
+                                frame.observer.map(engine_sim::HouseId),
+                                id,
+                                status,
+                            )
+                    })
+                })
                 .filter_map(|status| defs.attached_status.get(&status))
                 .flatten()
                 .copied();
@@ -98,6 +130,10 @@ impl Pool {
                             % binding.clips.len() as u64)
                             as usize];
                         self.instances.push(Instance {
+                            #[cfg(test)]
+                            observed_binding: Some((key, entity.template_id)),
+                            #[cfg(test)]
+                            drawn: None,
                             phase: Default::default(),
                             clip,
                             start: now,
@@ -111,6 +147,7 @@ impl Pool {
                             }),
                             until_healed: 0,
                             started: false,
+                            marked: false,
                             sequence: sequence as u32,
                         });
                     };

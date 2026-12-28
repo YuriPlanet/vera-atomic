@@ -26,6 +26,12 @@ pub(super) fn compile(s: &Section, r: &mut Reader<'_>) -> CastStepDef {
     let auto_search_area = r.optional("AutoSearchArea");
     let auto_search_origin = r.optional("AutoSearchOrigin");
     let target_filter = r.optional("TargetFilter");
+    let require_visible_status = r.optional("RequireVisibleStatus");
+    if input != Some(CastInput::Entity)
+        && let Some(field) = s.fields.get("RequireVisibleStatus")
+    {
+        r.report(field, "RequireVisibleStatus requires Input=Entity");
+    }
     let effects = r.optional("Effects").unwrap_or_default();
     if !s.fields.contains_key("Input")
         && let Some(field) = s.fields.get("AutoSearchArea")
@@ -84,6 +90,7 @@ pub(super) fn compile(s: &Section, r: &mut Reader<'_>) -> CastStepDef {
         auto_search_area,
         auto_search_origin,
         target_filter,
+        require_visible_status,
         effects,
     }
 }

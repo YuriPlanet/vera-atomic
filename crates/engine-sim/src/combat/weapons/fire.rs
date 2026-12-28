@@ -165,6 +165,7 @@ impl Sim {
             // the target regardless of whether this cast needs a persistent record.
             let trigger = shot.trigger();
             let immediate = self.weapon_is_immediate(shot.source, shot.ability);
+            let mut duration = 0;
             let admission = (|| {
                 if self.ability_in_flight_bounded(shot.source, shot.ability, &mut work)?
                     || !self.validate_mounted_weapon_trigger(
@@ -178,12 +179,16 @@ impl Sim {
                     return Ok(false);
                 }
                 if !immediate {
-                    return self.weapon_trigger_start_allowed(
+                    if !self.weapon_trigger_start_allowed(
                         trigger,
                         shot.ability,
                         shot.source_owner,
                         &mut work,
-                    );
+                    )? {
+                        return Ok(false);
+                    }
+                    duration = self.sampled_charge_duration(shot.ability, event, &mut work)?;
+                    return Ok(true);
                 }
                 let ability = &self.rules.abilities[shot.ability.0 as usize];
                 match self.check_operation_admission(
@@ -234,8 +239,10 @@ impl Sim {
             }
             if !immediate {
                 let def = &self.rules.abilities[shot.ability.0 as usize];
-                let ready_now = def.instant_operation();
-                if let Some(operation) = self.start_weapon_operation(shot.ability, trigger) {
+                let ready_now = def.instant_operation(duration);
+                if let Some(operation) =
+                    self.start_weapon_operation(shot.ability, trigger, duration)
+                {
                     let mut committed = false;
                     if ready_now {
                         self.advance_charge::<TRACE>(operation);

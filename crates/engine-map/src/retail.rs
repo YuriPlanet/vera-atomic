@@ -2,7 +2,7 @@
 // Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Conservative ground-track projection of retail maps.
+//! Conservative projection of retail map substrates and hard obstacles.
 use crate::{
     CellCoord, MapError, StaticMap, TerrainCell, matching_edge,
     native::{self, NativeMap, Sections},
@@ -357,10 +357,20 @@ fn project(
         "clear", "ice", "tunnel", "railroad", "rock", "water", "beach", "road", "rough",
         "tiberium", "wall",
     ];
+    // A Track cost of zero on water or beach restricts a movement class, not
+    // the whole map. Preserve those surfaces and their edges for other movers.
     let passable: BTreeMap<_, _> = land_names
         .into_iter()
-        .map(|name| (name, track(rules, name)))
+        .map(|name| {
+            let open = match name {
+                "water" | "beach" => true,
+                "rock" | "wall" | "tunnel" => false,
+                _ => track(rules, name),
+            };
+            (name, open)
+        })
         .collect();
+    let land_blocked = |name: &str| !passable.get(name).copied().unwrap_or(false);
     let mut overlay_blocked = [true; 255];
     let mut overlay_materials = [None; 255];
     for (id, typ) in overlays.iter().enumerate().take(255) {
@@ -387,12 +397,7 @@ fn project(
         overlay_blocked[id] = !is_bridge_overlay(id as u8)
             && (enabled(native::value(rules, typ, "wall"), false)
                 || enabled(native::value(rules, typ, "isarock"), false)
-                || (uses_overlay
-                    && (matches!(overlay_land.as_str(), "water" | "rock" | "wall" | "tunnel")
-                        || !passable
-                            .get(overlay_land.as_str())
-                            .copied()
-                            .unwrap_or(false))));
+                || (uses_overlay && (overlay_land == "water" || land_blocked(&overlay_land))));
     }
     let mut cache = BTreeMap::new();
     let mut translated_tiles = BTreeMap::new();
@@ -453,15 +458,8 @@ fn project(
         let mut land_type = subheader
             .and_then(|h| classified_material(theater.tile_family(id), h.terrain_type))
             .unwrap_or(0);
-        let mut blocked = match subheader {
-            None => true,
-            Some(h) => {
-                land(h.terrain_type).is_none_or(|land| {
-                    matches!(land, "rock" | "wall" | "tunnel")
-                        || (land != "water" && !passable.get(land).copied().unwrap_or(false))
-                }) || h.ramp_type > 20
-            }
-        };
+        let mut blocked = subheader
+            .is_none_or(|h| h.ramp_type > 20 || land(h.terrain_type).is_none_or(land_blocked));
         let valid_substrate =
             subheader.is_some_and(|h| h.ramp_type <= 20 && land(h.terrain_type).is_some());
         let mut anchor = false;

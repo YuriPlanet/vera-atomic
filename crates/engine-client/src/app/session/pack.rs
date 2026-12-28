@@ -56,12 +56,9 @@ impl ScenarioSession {
                 plan.damage_stages(&pack.compiled.symbols)?;
                 plan.resolve(retail, &pack.compiled)?
             }
-            _ => InitialScene {
-                replace_resource_cells: Vec::new(),
-                resources: Vec::new(),
-                spawns: Vec::new(),
-            },
+            _ => InitialScene::default(),
         };
+        initial.fog_mode = room.fog_mode;
         if let Some(r) = retail
             && let Some(name) = &r.section_template
             && room.destroy_bridges
@@ -202,7 +199,7 @@ mod tests {
         let session = ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
         assert_eq!(session.waypoints()[0], (1, 1));
         let sim = session.host.sim();
-        let money = session.host.symbols().counter("Money").unwrap();
+        let money = session.host.symbols().counter("Economy_Credits").unwrap();
         assert_eq!(
             sim.counter(ScopeTarget::House(HouseId(0)), money),
             Some(3456)
@@ -220,7 +217,7 @@ mod tests {
         let mut resources = Vec::new();
         sim.visit_tile_resources(|r| resources.push(r.amount));
         assert_eq!(resources.len(), 2);
-        for name in ["AMCV", "GTNK", "GI"] {
+        for name in ["AMCV", "MTNK", "E1"] {
             let template = session.host.symbols().template(name).unwrap();
             for house in [HouseId(0), HouseId(1)] {
                 assert!(
@@ -231,7 +228,7 @@ mod tests {
                 );
             }
         }
-        for name in ["MapGAWALL", "TREE01"] {
+        for name in ["GAWALL_OnMap", "TREE01"] {
             let template = session.host.symbols().template(name).unwrap();
             assert!(
                 sim.entities()
@@ -312,7 +309,7 @@ mod tests {
         );
         let session = ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
         let sim = session.host.sim();
-        let template = session.host.symbols().template("GTNK").unwrap();
+        let template = session.host.symbols().template("MTNK").unwrap();
         let unit = sim
             .entities()
             .find(|&entity| sim.template(entity) == Some(template))
@@ -361,11 +358,11 @@ mod tests {
             let mut session =
                 ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
             for (name, value) in [
-                ("WithBases", 0),
-                ("StrategicEnabled", expected),
-                ("RoomTechLevel", level),
-                ("RepackEnabled", repack),
-                ("RequireBreach", engineers),
+                ("Crate_WithBases", 0),
+                ("Technology_StrategicEnabled", expected),
+                ("Technology_RoomTechLevel", level),
+                ("Technology_RepackEnabled", repack),
+                ("Economy_RequireBreach", engineers),
             ] {
                 let id = session.host.symbols().counter(name).unwrap();
                 assert_eq!(
@@ -380,7 +377,8 @@ mod tests {
                     .symbols()
                     .iter()
                     .find(|s| {
-                        s.kind == engine_schema::RuleKind::Condition && s.name == "StrategicAllowed"
+                        s.kind == engine_schema::RuleKind::Condition
+                            && s.name == "Technology_StrategicAllowed"
                     })
                     .unwrap()
                     .id,
@@ -414,7 +412,7 @@ mod tests {
                 ScenarioSession::from_spawn_pack(imported, &config, &parts, pack).unwrap();
             let sim = session.host.sim();
             let symbols = session.host.symbols();
-            let supply = symbols.tag("RandomSupply").unwrap();
+            let supply = symbols.tag("Crate_RandomSupply").unwrap();
             let entities = sim
                 .entities()
                 .filter(|&e| sim.has_tag(ScopeTarget::Entity(e), supply))
@@ -422,7 +420,10 @@ mod tests {
             assert_eq!(entities.len(), count, "{setting}");
             assert!(entities.iter().all(|&e| sim.owner(e) == Some(HouseId(2))));
             assert_eq!(
-                sim.counter(ScopeTarget::Global, symbols.counter("MatchSeed").unwrap()),
+                sim.counter(
+                    ScopeTarget::Global,
+                    symbols.counter("Crate_MatchSeed").unwrap()
+                ),
                 Some(if count > 0 { 77 } else { 0 })
             );
         }
@@ -516,7 +517,7 @@ mod tests {
         assert_eq!(
             session.host.sim().counter(
                 ScopeTarget::House(HouseId(0)),
-                session.host.symbols().counter("Money").unwrap()
+                session.host.symbols().counter("Economy_Credits").unwrap()
             ),
             Some(10000)
         );

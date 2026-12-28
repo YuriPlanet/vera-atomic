@@ -489,7 +489,9 @@ impl Sim {
                         | ValueOp::Hp(a)
                         | ValueOp::MaxHp(a) => entity(a),
                         ValueOp::Side(a) | ValueOp::Counter(a, _) => actor(a),
-                        ValueOp::Distance(a, b) => entity(a) && entity(b),
+                        ValueOp::Distance(a, b) | ValueOp::Distance3D(a, b) => {
+                            entity(a) && entity(b)
+                        }
                         _ => true,
                     })
                 }),

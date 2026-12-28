@@ -48,10 +48,10 @@
 | `@PublicBinding`、`--presets` | [导出规则包](01-getting-started.md#导出规则包) |
 | `AbandonWhen` | [持续授权与撤单](05-abilities-production-and-economy.md#order-revoke) |
 | `Ability`、`ChargeTime`、`TriggerMode`、`Burst` | [技能设置](05-abilities-production-and-economy.md#技能设置) |
-| `Aim.*`、`Turret.*`、`Emplacement.*` | [瞄准轴与选敌](04-combat-and-events.md#自动选择技能) |
+| `Aim.*`、`TurretTracking.*`、`FixedTurret.*` | [瞄准轴与选敌](04-combat-and-events.md#自动选择技能) |
 | `Animation`、`AnimationBinding` | [独立 SHP 动画与持续发射器](06-battlefield-visuals.md#独立-shp-动画与持续发射器) |
 | `Armor`、`Verses`、`Warhead` | [护甲和弹头](04-combat-and-events.md#护甲和弹头) |
-| `Assist.*`、`Contributors`、`Relay.*` | [协作网络](04-combat-and-events.md#协作与来源占用) |
+| `Assist.*`、`Contributors`、`WeaponRelay.*` | [协作网络](04-combat-and-events.md#协作与来源占用) |
 | `AssistEffect.*`、`TargetMuzzle` | [协作表现](06-battlefield-visuals.md#协作表现) |
 | `AtomicMap`、`TileSet`、`Tile`、`Biome`、`Fill`、`Paint`、`Appearance` | [地块、色板与区域外观](02-entities-and-world.md#mixed-tiles) |
 | `Attachment`、`Container`、`CargoSize` | [运输、挂点和变形](02-entities-and-world.md#运输挂点和变形) |
@@ -100,7 +100,7 @@
 | `FogOfWar`、`RadarCondition`、`Vision.Radius` | [战争迷雾和雷达条件](02-entities-and-world.md#战争迷雾和雷达条件) |
 | `GroundContact`、`Lifetime`、`TerrainStep` | [飞行与弹道设置](03-movement-and-pathfinding.md#飞行与弹道设置) |
 | `HealthBar`、`GroupOffset`、`Amount.*`、`Range.*` | [分格血条和战术反馈](06-battlefield-visuals.md#m7-feedback) |
-| `Hotkeys`、`EdgeScroll` | [热键](08-interface-and-controls.md#热键) |
+| `Hotkeys`、`Camera` | [热键](08-interface-and-controls.md#热键) |
 | `House`、`Spawn` | [初始单位](02-entities-and-world.md#初始单位) |
 
 ### I–R
@@ -131,7 +131,7 @@
 | `Service.*`、`Vacancy` | [停靠、补给与补员](05-abilities-production-and-economy.md#服务槽与自动补充) |
 | `Share`、`Eff_TransferCounterScaled` | [按余额提取](05-abilities-production-and-economy.md#按余额提取) |
 | `Shield.*`、`StandardShield` | [给单位添加护盾](09-presets-and-examples.md#给单位添加护盾) |
-| `Site.*`、`YRSurvey` | [从属采集与迁矿](05-abilities-production-and-economy.md#从属采集与迁矿) |
+| `Site.*`、`YRMobileRefinery` | [从属采集与迁矿](05-abilities-production-and-economy.md#从属采集与迁矿) |
 | `SpatialRange`、`PanLimit`、`MoveLoop` | [声源、连续声音与播报](07-audio-and-eva.md#声源连续声音与播报) |
 | `Status`、`Duration`、`Pulse` | [周期性效果](04-combat-and-events.md#周期性效果) |
 | `SubCellSlots`、`Teleport` | [瞬移与共享子格](03-movement-and-pathfinding.md#瞬移与共享子格) |
@@ -142,14 +142,14 @@
 | `TerrainAnimation`、`SmudgeVisual` | [地表动画与痕迹](06-battlefield-visuals.md#地表动画与痕迹) |
 | `TileEffect`、`Visibility` | [状态、隐形和地格效果的设置](04-combat-and-events.md#状态隐形和地格效果的设置) |
 | `TileResource`、`GrowthBatch`、`SpreadBatch` | [矿石生长和扩散](02-entities-and-world.md#矿石生长和扩散) |
-| `Train.SalvageShare`、`Train.SalvageCap` | [出厂价值与回收](05-abilities-production-and-economy.md#出厂价值与回收) |
+| `TrainUnit.SalvageShare`、`TrainUnit.SalvageCap` | [出厂价值与回收](05-abilities-production-and-economy.md#出厂价值与回收) |
 | `UiVariant`、`ScaleMode` | [阵营布局](08-interface-and-controls.md#阵营布局) |
 | `UiWidget`、`SlotGrid`、`Slider` | [控件](08-interface-and-controls.md#控件) |
 | `ValueExpr`、`DamageContext` | [数值表达式](04-combat-and-events.md#数值表达式) |
 | `vera-yr`、`Owner`、`BuildTimeMultiplier` | [离线编译器字段索引](10-yr-compiler.md#字段索引) |
 | `VisibleSeat`、`FirePorts` | [可见车位与射口](06-battlefield-visuals.md#可见车位与射口) |
-| `Visual`、`VisualPreset`、`YRInfantry`、`YRVehicle` | [视觉预设](06-battlefield-visuals.md#视觉预设) |
+| `Visual`、`VisualPreset`、`YRInfantryStyle`、`YRVehicleStyle` | [视觉预设](06-battlefield-visuals.md#视觉预设) |
 | `YR-Core` | [YR-Core 遭遇战预设](09-presets-and-examples.md#yr-core-遭遇战预设) |
-| `YRBoardable`、`YRCloneable`、`YRIngress` | [出厂派生与设施交互](09-presets-and-examples.md#出厂派生设施交互与挂接) |
-| `YRGunner`、`YRHover`、`YRStagedLaunch` | [换装、悬浮与发射](09-presets-and-examples.md#yr-core-换装悬浮与发射) |
-| `YRLabFixed`、`YRLabPool` | [按设施实例授予资格](09-presets-and-examples.md#lab-grant) |
+| `YRLoadPassengers`、`YRCloneOnRelease`、`YRInfiltrationResponse` | [出厂派生与设施交互](09-presets-and-examples.md#出厂派生设施交互与挂接) |
+| `YRPassengerWeapon`、`YRHoverTravel`、`YRRocketLaunch` | [换装、悬浮与发射](09-presets-and-examples.md#yr-core-换装悬浮与发射) |
+| `YRFixedLabGrant`、`YRRandomLabGrant` | [按设施实例授予资格](09-presets-and-examples.md#lab-grant) |

@@ -274,11 +274,12 @@ fn pose(entity: Entity) -> Pose {
     }
 }
 
-fn fire(frame: u64, shooter: Entity, target: Option<Handle>, aim: Entity) -> Cue {
+pub(super) fn fire(frame: u64, shooter: Entity, target: Option<Handle>, aim: Entity) -> Cue {
     Cue {
         frame,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: shooter.handle,
             source_template: shooter.template_id,
@@ -296,6 +297,7 @@ fn destroy(frame: u64, entity: Entity) -> Cue {
         frame,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability: None,
             entity: entity.handle,
             template: entity.template_id,

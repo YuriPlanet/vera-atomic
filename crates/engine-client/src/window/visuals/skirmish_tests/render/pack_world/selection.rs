@@ -36,6 +36,7 @@ impl Focus<'_> {
         sprites: &SpriteScene,
     ) {
         let mut hud = Hud {
+            producer: None,
             health_numbers: self.health_numbers,
             style: scene.config().unwrap().tactical.as_ref().unwrap(),
             frame,
@@ -86,19 +87,23 @@ fn retail_skirmish_unit_group_rank_and_cargo() {
     prepare(
         &mut w,
         miner,
-        &[("CombatXP", 10_000), ("WarGem", 16), ("WarOre", 16)],
+        &[
+            ("Rank_Experience", 10_000),
+            ("Counter_WarGem", 16),
+            ("Counter_WarOre", 16),
+        ],
     );
-    check_status(&mut w, miner, "Elite", 17, "selection");
+    check_status(&mut w, miner, "Rank_Elite", 17, "selection");
     verify_rows(&w, Handle(miner.to_wire()), [-15, 10], &[5, 5, 2, 2, 0]);
     w.host.step(&[Command::Despawn { entity: miner }]).unwrap();
     let infantry = beams::spawn(&mut w, "E2", PLAYER, [5, 4]);
-    prepare(&mut w, infantry, &[("CombatXP", 300)]);
-    check_status(&mut w, infantry, "Veteran", 8, "selection-foot");
+    prepare(&mut w, infantry, &[("Rank_Experience", 300)]);
+    check_status(&mut w, infantry, "Rank_Veteran", 8, "selection-foot");
     w.host
         .step(&[Command::Despawn { entity: infantry }])
         .unwrap();
     review_rows(&mut w);
-    for (ty, shift) in [("GGI", -6), ("GGI_Deployed", -6), ("BRUTE", -8)] {
+    for (ty, shift) in [("GGI", -6), ("GGI_FormDeployed", -6), ("BRUTE", -8)] {
         let unit = beams::spawn(&mut w, ty, PLAYER, [5, 4]);
         let member = Handle(unit.to_wire());
         let id = frame_for(&mut w, member);

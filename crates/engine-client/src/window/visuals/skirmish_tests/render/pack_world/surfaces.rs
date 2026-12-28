@@ -105,12 +105,12 @@ fn retail_skirmish_surface_glints_and_density() {
     assert!(changed > 0);
 }
 
-fn coast_view() -> World {
+pub(super) fn coast_view() -> World {
     World::map_view(
         "xmp03t4.map",
         "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
         |_| {},
     )
@@ -222,7 +222,10 @@ fn retail_skirmish_density_changes_use_current_cell_without_lag() {
     let mut cells = [first; 2];
     cells[1].x += 1;
     cells[1].y -= 1;
-    for (cell, name) in cells.iter_mut().zip(["OreField", "GemField"]) {
+    for (cell, name) in cells
+        .iter_mut()
+        .zip(["TileResource_OreField", "TileResource_GemField"])
+    {
         cell.resource = w
             .host
             .symbols()
@@ -335,6 +338,7 @@ fn retail_naval_waterline_and_wake_pixels() {
                     frame: w.frame.frame,
                     sequence,
                     kind: CueKind::EntityDestroyed {
+                        contact_source: None,
                         entity: if sequence == 0 { id } else { Handle(100_003) },
                         template: boat.template_id,
                         ability: None,
@@ -391,7 +395,7 @@ fn retail_naval_waterline_and_wake_pixels() {
                     .animations
                     .clips
                     .iter()
-                    .position(|c| c.name == "ArtWAKE1")
+                    .position(|c| c.name == "WAKE1")
                     .unwrap();
                 let frames = (0..10)
                     .map(|stage| assets.animation_frame(cfg, index, stage).unwrap().frame)

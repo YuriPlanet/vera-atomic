@@ -12,6 +12,7 @@ use crate::{
 use engine_math::mix_u64;
 
 mod electric;
+mod pulse;
 #[derive(Clone, Copy)]
 struct Point {
     screen: [f32; 2],
@@ -74,7 +75,7 @@ pub(super) fn draw_in_view(
     age: u64,
     opacity: f32,
 ) {
-    if geometry.world_effect_remaining() < 6 {
+    if geometry.skip_saturated_effects() {
         return;
     }
     let ray = ray.into();
@@ -105,7 +106,7 @@ pub(super) fn legacy(
     to: [f32; 3],
     color: [f32; 4],
 ) {
-    if geometry.world_effect_remaining() < 6 {
+    if geometry.skip_saturated_effects() {
         return;
     }
     let a = project(from[0], from[1], from[2]);
@@ -115,6 +116,11 @@ pub(super) fn legacy(
     }
     let length = (b[0] - a[0]).hypot(b[1] - a[1]);
     if length < 0.1 {
+        return;
+    }
+    #[cfg(test)]
+    geometry.begin_beam(color[3] > 0.);
+    if !geometry.allow_beam_vertices(6) {
         return;
     }
     let count = ((length / 20.0).ceil() as usize).clamp(1, 16);
@@ -174,21 +180,9 @@ fn polyline(
     (0..=count)
         .map(|i| {
             let t = i as f32 / count as f32;
-            let mut world: [f32; 3] =
+            let world: [f32; 3] =
                 std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * t);
-            let shift = if style.kind == BeamKind::Radiation {
-                world[2] += (t * std::f32::consts::TAU * 2.0 + age as f32 * 0.45).sin()
-                    * (t * std::f32::consts::PI).sin()
-                    * f32::from(style.amplitude)
-                    / 256.;
-                return Point {
-                    screen: project(world[0], world[1], world[2]),
-                    world,
-                    lift: 0.,
-                };
-            } else {
-                offsets[i]
-            };
+            let shift = offsets[i];
             Point {
                 screen: [
                     from_screen[0] + delta[0] * t + normal[0] * shift,
@@ -213,7 +207,7 @@ fn strip(
     emission: bool,
 ) {
     for pair in points.windows(2) {
-        if geometry.world_effect_remaining() < 6 {
+        if !geometry.allow_beam_vertices(6) {
             break;
         }
         let [a, b] = [pair[0], pair[1]];
@@ -304,7 +298,9 @@ fn draw_segment(
         }
         points
     };
-    if geometry.world_effect_remaining() < 6 {
+    #[cfg(test)]
+    geometry.begin_beam(opacity > 0. && from != to);
+    if !geometry.allow_beam_vertices(6) {
         return;
     }
     let rgb = |color: [u8; 3], alpha: f32| {
@@ -332,7 +328,7 @@ fn draw_segment(
             if style.marker > 0
                 && let Some(endpoint) = points.last()
                 && endpoint.screen[1] < points[0].screen[1]
-                && geometry.world_effect_remaining() >= 12
+                && geometry.allow_beam_vertices(12)
             {
                 // Rearward designations need a foreground reticle. Pin just the
                 // marker to the front of this depth band, preserving fog sampling
@@ -422,9 +418,7 @@ fn draw_segment(
             );
         }
         BeamKind::Radiation => {
-            let points = sampled(age, 0);
-            line(geometry, &points, rgb(style.color, 0.5), width, 0.0);
-            line(geometry, &points, rgb(style.core, 1.0), width * 0.4, 0.0);
+            pulse::draw(geometry, Segment { from, to, lift }, style, age, opacity)
         }
     }
 }
@@ -503,9 +497,11 @@ pub(super) fn ground(
     if radius == 0 {
         return;
     }
+    #[cfg(test)]
+    geometry.begin_beam(opacity > 0. && style.ground_opacity > 0);
     for dy in -radius..=radius {
         for dx in -radius..=radius {
-            if *visited >= MAX_GROUND_CELLS || geometry.world_effect_remaining() < 6 {
+            if *visited >= MAX_GROUND_CELLS || geometry.skip_saturated_effects() {
                 return;
             }
             let distance = ((dx * dx + dy * dy) as f32).sqrt();
@@ -541,7 +537,7 @@ pub(super) fn ground(
             // Four-by-four sampling follows the same visible per-pixel terrain depth.
             for row in 0..4 {
                 for col in 0..4 {
-                    if geometry.world_effect_remaining() < 6 {
+                    if !geometry.allow_beam_vertices(6) {
                         return;
                     }
                     let uv = |n: i32| (n as f32 / 4.0).clamp(0.001, 0.999);

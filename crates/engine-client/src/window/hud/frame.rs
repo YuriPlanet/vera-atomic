@@ -25,7 +25,7 @@ pub(crate) struct FrameContext<'a> {
     pub minimap: Option<&'a mut Minimap>,
     pub visuals: Option<&'a crate::window::visuals::SceneVisuals>,
     pub cursor: [f32; 2],
-    pub volumes: [u8; 3],
+    pub settings: crate::window::settings::PanelValues,
     pub side: u32,
     pub target: Option<crate::window::TargetPrompt>,
     pub tactical: Option<crate::sidebar::TacticalAbility>,
@@ -47,6 +47,7 @@ pub(crate) fn draw_for_frame(
         .ok_or("canvas layout unavailable")?;
     state.motion.begin(ctx.frame.frame, ctx.side);
     let layout = state.layout.as_ref().ok_or("canvas layout unavailable")?;
+    let font_scale = state.config.display.font_scale(layout.scale);
     let mut extras = BTreeMap::new();
     let mut budget = HudBudget::default();
     budget.take(layout.slot_work);
@@ -254,7 +255,7 @@ pub(crate) fn draw_for_frame(
                                 &mut draws,
                                 visual,
                                 accent,
-                                layout.scale,
+                                font_scale,
                                 hold_image,
                                 &mut budget,
                             );
@@ -327,6 +328,7 @@ pub(crate) fn draw_for_frame(
                         });
                         let text = budget.text(&panel.label);
                         draws.push(SidebarDraw::ClippedText {
+                            role: crate::ui_canvas::FontRole::Body,
                             origin: [rect[0] + 2.0, rect[1] + 2.0],
                             text,
                             color: if selectable {
@@ -334,7 +336,7 @@ pub(crate) fn draw_for_frame(
                             } else {
                                 [0.55, 0.55, 0.55, 1.0]
                             },
-                            scale: layout.scale,
+                            scale: font_scale,
                             clip: rect,
                         });
                     }
@@ -345,7 +347,7 @@ pub(crate) fn draw_for_frame(
                         ctx.frame,
                         placed.rect,
                         placed.clip,
-                        layout.scale,
+                        font_scale,
                         readout.hints_only,
                         &mut budget,
                         ctx.target,
@@ -381,7 +383,7 @@ pub(crate) fn draw_for_frame(
             active: &active,
             hover,
             pressed,
-            volumes: ctx.volumes,
+            settings: ctx.settings,
             extras: &extras,
         },
         &mut state.assets,
@@ -399,13 +401,15 @@ pub(crate) fn draw_for_frame(
     let tooltip_target = hover
         .filter(|_| pressed.is_none())
         .map(|id| (id, hovered_item));
-    if !state.motion.hover.visible(
-        tooltip_target,
-        ctx.cursor,
-        std::time::Instant::now(),
-        delay,
-        style.map_or(10000, |s| s.duration_ms),
-    ) {
+    if !state.config.display.tooltips
+        || !state.motion.hover.visible(
+            tooltip_target,
+            ctx.cursor,
+            std::time::Instant::now(),
+            delay,
+            style.map_or(10000, |s| s.duration_ms),
+        )
+    {
         tooltip.clear();
     } else if tooltip.is_empty()
         && let Some(style) = style
@@ -459,6 +463,7 @@ pub(crate) fn draw_for_frame(
                 }
             }
             SidebarDraw::ClippedText {
+                role,
                 origin,
                 text,
                 color,
@@ -468,6 +473,7 @@ pub(crate) fn draw_for_frame(
                 let text = budget.text(&text);
                 if !text.is_empty() {
                     draws.push(SidebarDraw::ClippedText {
+                        role,
                         origin,
                         text,
                         color,

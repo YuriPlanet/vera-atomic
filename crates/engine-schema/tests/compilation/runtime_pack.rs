@@ -89,6 +89,16 @@ fn nondefault_fog_and_navigation_round_trip() {
 }
 
 #[test]
+fn beach_surfaces_and_material_speeds_round_trip() {
+    let text = "[Locomotor:Hover]\nMode=Ground\nSurfaces=Ground|Water|Beach\n\
+                SpeedByLand=Beach(0.75),Water(1)\nUphillSpeedFactor=0.5\n\
+                [Locomotor:Jump]\nMode=Teleport\nSurfaces=Beach\n\
+                [Entity:Yard]\nBlueprint=yes\nFootprint=Offset(0,0)\n\
+                Footprint.Surfaces=Beach\nFootprint.Adjacent=Ground|Beach\nExitSurfaces=Water|Beach\n";
+    assert_round_trip("shore.ini", text);
+}
+
+#[test]
 fn bindings_retain_public_names_but_strip_internal_sources() {
     let library = "[Preset:Mark]\nTemplates=HiddenMarkTemplate\n\
 [PresetSection:HiddenMarkTemplate]\nKind=Tag\nName=SharedMark\nEnsure=yes\nPublicName=yes\n";

@@ -12,7 +12,7 @@ use crate::{
 pub(in crate::events_domain::events) enum Request {
     Queue,
     Admitted(ProductionCandidate),
-    Direct(HouseId, Option<PayerAccount>),
+    Direct(HouseId, Option<PayerAccount>, u64),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,9 +44,9 @@ impl Sim {
                     .expect("admitted production")
                     .1
             }
-            Request::Direct(house, payer) => {
+            Request::Direct(house, payer, duration) => {
                 let actor = CastActor::from_target(target).expect("checked direct subject");
-                self.begin_direct_cast(actor, house, id, payer, TriggerContext::Enqueue)
+                self.begin_direct_cast(actor, house, id, payer, TriggerContext::Enqueue, duration)
                     .1
             }
             Request::Queue => unreachable!("unprepared queue"),
@@ -116,7 +116,7 @@ impl Sim {
                         ));
                     }
                 }
-                (target, Request::Direct(house, payer)) => {
+                (target, Request::Direct(house, payer, _)) => {
                     let def = &self.rules.abilities[ability.0 as usize];
                     if def
                         .activation

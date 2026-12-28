@@ -5,6 +5,11 @@
 
 use super::*;
 
+plain_enum!(NoticeAudience {
+    NoticeAudience::AnchorOwner => 0,
+    NoticeAudience::CasterHouse => 1,
+    NoticeAudience::Observed => 2
+});
 plain_enum!(Overflow { Overflow::Retain => 0, Overflow::Discard => 1 });
 record!(ReserveItem {
     stock,
@@ -71,6 +76,7 @@ impl Encode for EntityDef {
         capacity_record
             .then(|| {
                 self.container_capacity.unwrap_or(0)
+                    | (u16::from(self.container_max_depth.unwrap_or(0)) << 9)
                     | (u16::from(self.fire_from_host.is_some()) << 15)
                     | (u16::from(self.count_members) << 14)
                     | (u16::from(self.sling.is_some()) << 13)
@@ -80,7 +86,7 @@ impl Encode for EntityDef {
             .encode(out);
         if let Some(bonus) = self.fire_from_host {
             bonus.range_bonus.encode(out);
-            bonus.alternate.encode(out);
+            (u8::from(bonus.alternate) | (u8::from(bonus.platform_fire) << 1)).encode(out);
             bonus.blocked_by.encode(out);
             bonus.damage_multiplier.encode(out);
         }
@@ -209,37 +215,7 @@ impl Encode for EntityDef {
 mod muzzle;
 mod route;
 
-impl Encode for StatusPolicy {
-    fn encode(&self, out: &mut Vec<u8>) {
-        (u8::from(self.cancel_on_move)
-            | match self.auto_targets {
-                None => 0,
-                Some(AutoTargets::Any) => 2,
-                Some(AutoTargets::Ally) => 16,
-            }
-            | (u8::from(self.follow_transform) << 2)
-            | (u8::from(self.block_orders) << 3))
-            .encode(out);
-    }
-}
-impl Decode for StatusPolicy {
-    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        let bits = u8::decode(r)?;
-        if bits & !31 != 0 || bits & 18 == 18 {
-            return Err("unknown status policy");
-        }
-        Ok(Self {
-            cancel_on_move: bits & 1 != 0,
-            auto_targets: match bits & 18 {
-                2 => Some(AutoTargets::Any),
-                16 => Some(AutoTargets::Ally),
-                _ => None,
-            },
-            follow_transform: bits & 4 != 0,
-            block_orders: bits & 8 != 0,
-        })
-    }
-}
+mod status;
 record!(StatusDef {
     override_locomotor,
     override_priority,
@@ -291,75 +267,13 @@ impl Decode for Cooldown {
 }
 record!(SustainDef { area, key, period });
 
-// Bits 0..2 are trigger, subject, grant. Bits 3..4 are dispatch, bit 5 a channel, bit 6 a public cue.
-impl Encode for Activation {
-    fn encode(&self, out: &mut Vec<u8>) {
-        let scope = match self.subject {
-            AbilitySubject::Entity => 0u8,
-            AbilitySubject::House => 2u8,
-        };
-        let dispatch = match self.dispatch {
-            None => 0u8,
-            Some(Dispatch::All) => 1,
-            Some(Dispatch::Nearest) => 2,
-            Some(Dispatch::LeastBusy) => 3,
-        };
-        (scope
-            | (u8::from(self.public_activation) << 6)
-            | (dispatch << 3)
-            | (u8::from(self.sustain.is_some()) << 5)
-            | u8::from(self.triggers.is_some())
-            | (u8::from(self.grant_tag.is_some()) << 2))
-            .encode(out);
-        if let Some(channel) = self.sustain {
-            channel.encode(out);
-        }
-        if let Some(tag) = self.grant_tag {
-            tag.encode(out);
-        }
-        if let Some(mode) = self.triggers {
-            mode.encode(out);
-        }
-    }
-}
-impl Decode for Activation {
-    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        let flags = u8::decode(r)?;
-        if flags & !127 != 0 || flags & 6 == 4 || flags & 2 != 0 && flags & 24 != 0 {
-            return Err("invalid ability activation");
-        }
-        Ok(Self {
-            public_activation: flags & 64 != 0,
-            sustain: if flags & 32 != 0 {
-                Some(SustainDef::decode(r)?)
-            } else {
-                None
-            },
-            dispatch: match (flags >> 3) & 3 {
-                0 => None,
-                1 => Some(Dispatch::All),
-                2 => Some(Dispatch::Nearest),
-                3 => Some(Dispatch::LeastBusy),
-                _ => return Err("invalid dispatch"),
-            },
-            subject: if flags & 2 != 0 {
-                AbilitySubject::House
-            } else {
-                AbilitySubject::Entity
-            },
-            grant_tag: if flags & 4 != 0 {
-                Some(TagId::decode(r)?)
-            } else {
-                None
-            },
-            triggers: if flags & 1 != 0 {
-                Some(TriggerMode::decode(r)?)
-            } else {
-                None
-            },
-        })
-    }
-}
+record!(RangeElevation {
+    levels,
+    increment,
+    cap,
+    spatial
+});
+mod activation;
 record!(AbilityDef {
     activation,
     start_conditions,
@@ -602,7 +516,8 @@ record!(Ascent {
 });
 impl Encode for LaunchPolicy {
     fn encode(&self, out: &mut Vec<u8>) {
-        ((u8::from(self.velocity_spread.is_some()) << 4)
+        ((u8::from(self.independent_firepower) << 5)
+            | (u8::from(self.velocity_spread.is_some()) << 4)
             | (u8::from(!self.followup_offsets.is_empty()) << 3)
             | (u8::from(self.ascent.is_some()) << 2)
             | u8::from(self.mirror)
@@ -626,10 +541,11 @@ impl Encode for LaunchPolicy {
 impl Decode for LaunchPolicy {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
         let flags = u8::decode(r)?;
-        if flags > 31 {
+        if flags > 63 {
             return Err("invalid launch policy");
         }
         Ok(Self {
+            independent_firepower: flags & 32 != 0,
             mirror: flags & 1 != 0,
             hold: if flags & 2 != 0 {
                 Some((Decode::decode(r)?, Decode::decode(r)?))

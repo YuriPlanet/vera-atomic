@@ -10,7 +10,11 @@ impl VisualConfig {
     /// Read one immutable, bounded snapshot including relative [#include] files.
     /// The entry stays first to retain authored line numbers for local edits.
     pub fn read(path: impl AsRef<Path>) -> io::Result<String> {
-        crate::ini::read_bundle(path.as_ref(), MAX_CONFIG_BYTES)
+        Self::read_with_sources(path.as_ref()).map(|(text, _)| text)
+    }
+
+    pub fn read_with_sources(path: &Path) -> io::Result<(String, crate::ini::BundleSources)> {
+        crate::ini::read_bundle_with_sources(path, MAX_CONFIG_BYTES)
     }
 }
 

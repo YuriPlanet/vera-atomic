@@ -285,6 +285,11 @@ pub(super) fn retain_feedback(
     });
     for (sequence, cue) in cues.iter_mut().enumerate() {
         cue.sequence = sequence as u32;
+        if let CueKind::EntityDestroyed { contact_source, .. } = &mut cue.kind {
+            // Observing a victim never grants sight of the mover. Keep only
+            // its current identified generation, not a historical slot.
+            *contact_source = contact_source.filter(|id| identified(*id));
+        }
         if let CueKind::BlueprintPlaced { factory, .. } = &mut cue.kind {
             *factory = factory.filter(|id| identified(*id));
         }
@@ -342,6 +347,7 @@ mod tests {
     }
     fn shot(source: u64, target: Option<Handle>, aim: i64) -> CueKind {
         CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: Handle(source),
             source_template: 0,
@@ -437,6 +443,35 @@ mod tests {
     }
 
     #[test]
+    fn a_visible_casualty_does_not_disclose_an_unseen_or_reused_contact_source() {
+        for source in [1, 3, (1u64 << 32) | 1] {
+            let mut cues = vec![cue(
+                0,
+                CueKind::EntityDestroyed {
+                    contact_source: Some(Handle(source)),
+                    ability: None,
+                    entity: Handle(2),
+                    template: 0,
+                    pose: Some(pose(0)),
+                    warhead: None,
+                },
+            )];
+            retain_feedback(
+                &mut cues,
+                &mut Vec::new(),
+                &[entity(1), entity(2)],
+                None,
+                None,
+                |_| true,
+            );
+            let CueKind::EntityDestroyed { contact_source, .. } = cues[0].kind else {
+                unreachable!()
+            };
+            assert_eq!(contact_source, (source == 1).then_some(Handle(source)));
+        }
+    }
+
+    #[test]
     fn cues_require_all_endpoints_and_ids_to_be_disclosable() {
         let view = FogView {
             observer: 0,
@@ -494,6 +529,7 @@ mod tests {
             cue(
                 6,
                 CueKind::EntityDestroyed {
+                    contact_source: None,
                     ability: None,
                     entity: Handle(3),
                     template: 0,

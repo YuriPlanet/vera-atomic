@@ -234,6 +234,11 @@ impl Sim {
         };
         match write.op {
             Write::Fog(_) => {} // The whole fog batch was committed before ordinary writes.
+            Write::Notice(tag, receiver) => {
+                if let SlotTarget::Entity(anchor) = write.target {
+                    self.record_notice(anchor, receiver, tag);
+                }
+            }
             Write::MapSight(present) => {
                 if let SlotTarget::Entity(entity) = write.target {
                     self.commit_map_sight(entity, present);
@@ -244,50 +249,7 @@ impl Sim {
                     self.commit_map_shroud(entity, radius, present);
                 }
             }
-            Write::Emit(template, cell, surface, origin) => {
-                let SlotTarget::House(house) = write.target else {
-                    unreachable!()
-                };
-                let pose = self
-                    .spawn_ground_pose(
-                        template,
-                        house,
-                        Position::at_cell_center(cell),
-                        surface,
-                        None,
-                    )
-                    .expect("preflighted point");
-                if self.rules.templates()[template.0 as usize]
-                    .locomotor
-                    .is_some()
-                {
-                    self.emit_projectile(pose, template, house, origin)
-                        .expect("validated independent projectile");
-                    return;
-                }
-                let id = self
-                    .register_spawn(template, house, pose)
-                    .expect("reserved point");
-                self.spawn_topology_as_with_lease(id, template, pose.position, false, None);
-                if self.presentation.is_some() {
-                    self.record_presentation(crate::PresentationEvent::Emitted {
-                        entity: self.registry.id(id).expect("emitted entity"),
-                        template,
-                        pose,
-                    });
-                }
-                queue.push(Event {
-                    bucket: Some(Bucket::Spawn),
-                    subject: SlotTarget::Entity(id),
-                    source: event.entity(),
-                    caster_house: Some(house),
-                    target: None,
-                    target_cell: None,
-                    target_surface: None,
-                    depth: event.depth + 1,
-                    sequence_parent: event.sequence_parent,
-                });
-            }
+            Write::Emit(..) => self.commit_emission(write, event, queue),
             Write::Flight(group) => {
                 let SlotTarget::House(house) = write.target else {
                     unreachable!()
@@ -410,7 +372,7 @@ impl Sim {
                         );
                     }
                     let updates_speed = !present && self.status_updates_operation_speed(id);
-                    self.set_status_presence(target, id, present);
+                    self.set_status_from(target, id, present, event.caster_house);
                     if updates_speed {
                         self.operation_speed_changed(target);
                     }
@@ -788,7 +750,10 @@ impl Sim {
                         EffectOrigin::Ability(id, _) | EffectOrigin::Cast(_, _, id) => Some(id),
                         EffectOrigin::Event(_) | EffectOrigin::Retirement => None,
                     };
-                    self.remove_entity::<TRACE>(entity, false, true, ability);
+                    let contact = event.entity().filter(|_| {
+                        event.bucket == Some(Bucket::Contact) && event.target == Some(entity)
+                    });
+                    self.remove_entity::<TRACE>(entity, false, true, ability, contact);
                 }
             }
         }

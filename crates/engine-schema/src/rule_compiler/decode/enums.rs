@@ -53,6 +53,7 @@ impl Decode for ActorSelector {
             9 => Ok(Self::OwnerSide),
             10 => Ok(Self::Global),
             11 => Ok(Self::CasterHouse),
+            17 => Ok(Self::SourceHouse),
             12 => Ok(Self::PreviousOwner),
             13 => Ok(Self::NewOwner),
             _ => Err("invalid ActorSelector discriminant"),
@@ -238,6 +239,11 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
             )),
             80 => Ok(Self::ExploreMap(Decode::decode(r)?, Decode::decode(r)?)),
+            99 => Ok(Self::Notify(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
             92 => Ok(Self::SetMapSight(Decode::decode(r)?, Decode::decode(r)?)),
             93 => Ok(Self::SetMapShroud(
                 Decode::decode(r)?,
@@ -350,6 +356,11 @@ impl Decode for EffectOp {
                 Decode::decode(r)?,
                 Decode::decode(r)?,
                 RelocationMode::Available,
+            )),
+            98 => Ok(Self::Relocate(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                RelocationMode::AvailableOnMismatch(Decode::decode(r)?),
             )),
             21 => Ok(Self::SpawnEntity(Decode::decode(r)?)),
             81 => Ok(Self::ReconcileSpan(Decode::decode(r)?)),
@@ -513,6 +524,10 @@ impl Decode for ValueOp {
             2 => Ok(Self::MaxHp(Decode::decode(r)?)),
             3 => Ok(Self::Counter(Decode::decode(r)?, Decode::decode(r)?)),
             4 => Ok(Self::Distance(Decode::decode(r)?, Decode::decode(r)?)),
+            35 => Ok(Self::Distance3D(
+                ActorSelector::decode(r)?.entity_subject()?,
+                ActorSelector::decode(r)?.entity_subject()?,
+            )),
             5 => Ok(Self::Raw),
             6 => Ok(Self::Absorbed),
             7 => Ok(Self::Final),
@@ -528,7 +543,14 @@ impl Decode for ValueOp {
             17 => Ok(Self::IfGte),
             18 => Ok(Self::Integer(Decode::decode(r)?)),
             26 => Ok(Self::Draw(Decode::decode(r)?, Decode::decode(r)?)),
-            27 => Ok(Self::OwnedCount(Decode::decode(r)?)),
+            27 => Ok(Self::OwnedCount(
+                ActorSelector::OwnerHouse,
+                Decode::decode(r)?,
+            )),
+            36 => Ok(Self::OwnedCount(
+                ActorSelector::decode(r)?.entity_subject()?,
+                Decode::decode(r)?,
+            )),
             34 => Ok(Self::AllianceCount(Decode::decode(r)?)),
             30 => Ok(Self::ActiveCount(crate::HouseGroup::House)),
             31 => Ok(Self::ActiveCount(crate::HouseGroup::Alliance)),

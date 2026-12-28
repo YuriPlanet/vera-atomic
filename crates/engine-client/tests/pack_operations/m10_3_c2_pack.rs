@@ -25,11 +25,16 @@ fn hind_pack_keeps_ten_seats_and_one_independent_sling_with_visual() {
     assert_eq!(sling.size_limit, 6);
     assert_eq!(sling.range, 2);
     assert_eq!(sling.offset, (0, 0, 0));
-    let vehicle = compiled.symbols.tag("VehiclePassenger").unwrap();
+    let vehicle = compiled.symbols.tag("Transport_VehiclePassenger").unwrap();
     assert!(sling.require_tags.contains(&vehicle));
-    let carrier = compiled.symbols.tag("TroopCarrier").unwrap();
+    let carrier = compiled.symbols.tag("Transport_TroopCarrier").unwrap();
     assert!(hind.tags.contains(&carrier));
-    for name in ["PickUpSling", "ExitCarrier", "ExitSling", "ExitPassengers"] {
+    for name in [
+        "Ability_PickUpSling",
+        "Ability_ExitCarrier",
+        "Ability_ExitSling",
+        "Ability_ExitPassengers",
+    ] {
         let ability = compiled.symbols.ability(name).unwrap();
         assert!(hind.abilities.contains(&ability), "{name}");
         assert!(

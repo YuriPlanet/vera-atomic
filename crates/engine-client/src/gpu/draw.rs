@@ -5,16 +5,17 @@
 use super::*;
 
 pub(super) struct DrawResources<'a> {
-    pub(super) pipeline: &'a wgpu::RenderPipeline,
-    pub(super) marker_pipeline: &'a wgpu::RenderPipeline,
+    pub(super) pipeline: &'a fxaa::Pipeline,
+    pub(super) marker_pipeline: &'a fxaa::Pipeline,
     pub(super) marker_buffer: &'a wgpu::Buffer,
-    pub(super) ground_pipeline: &'a wgpu::RenderPipeline,
-    pub(super) effect_pipeline: &'a wgpu::RenderPipeline,
-    pub(super) fog_effect_pipeline: &'a wgpu::RenderPipeline,
+    pub(super) ground_pipeline: &'a fxaa::Pipeline,
+    pub(super) effect_pipeline: &'a fxaa::Pipeline,
+    pub(super) fog_effect_pipeline: &'a fxaa::Pipeline,
     pub(super) camera: &'a wgpu::BindGroup,
     pub(super) terrain_buffer: &'a wgpu::Buffer,
     pub(super) terrain_fog_buffer: &'a wgpu::Buffer,
     pub(super) fog: &'a wgpu::BindGroup,
+    pub(super) projection: &'a mut fog::projection::Projection,
     pub(super) terrain_texture: Option<&'a terrain::TexturedTerrain>,
     pub(super) dynamic_buffer: &'a wgpu::Buffer,
     pub(super) sprites: &'a sprite::Sprites,
@@ -39,21 +40,27 @@ pub(super) fn scissor(rect: [f32; 4], extent: [u32; 2]) -> Option<[u32; 4]> {
 fn begin<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
+    mask: Option<&wgpu::TextureView>,
     depth: &wgpu::TextureView,
     clear: wgpu::Color,
     load: wgpu::LoadOp<f32>,
 ) -> wgpu::RenderPass<'e> {
+    let attachment = |view, clear| wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load: wgpu::LoadOp::Clear(clear),
+            store: wgpu::StoreOp::Store,
+        },
+    };
+    let colors = [
+        Some(attachment(view, clear)),
+        mask.map(|v| attachment(v, wgpu::Color::TRANSPARENT)),
+    ];
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("world and overlays"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(clear),
-                store: wgpu::StoreOp::Store,
-            },
-        })],
+        color_attachments: &colors[..1 + usize::from(mask.is_some())],
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,
             depth_ops: Some(wgpu::Operations {
@@ -101,6 +108,7 @@ pub(super) fn draw_geometry(
         terrain_buffer,
         terrain_fog_buffer,
         fog,
+        projection,
         terrain_texture,
         dynamic_buffer,
         sprites,
@@ -113,20 +121,31 @@ pub(super) fn draw_geometry(
     ));
     let (world, overlay) = geometry.commands.split_at(end.min(geometry.commands.len()));
     let rect = scissor(clip, extent);
+    if rect.is_some()
+        && let Some(terrain) = terrain_texture
+    {
+        projection.encode(encoder, terrain, terrain_fog_buffer, world, camera, fog);
+    }
     let blur = backdrop(geometry);
+    let masked = geometry.vxl_fxaa && rect.is_some() && sprites.has_voxels();
     let capture = target.prepare(
         extent,
         rect,
         &geometry.waves,
         blur.map(|(_, rect, sigma)| (rect, sigma)),
+        masked,
     );
-    let wave_cache = target.cache.as_ref().filter(|_| capture);
-    let hud_cache = target.cache.as_ref().filter(|_| blur.is_some());
-    let hud_view = hud_cache.map_or(target.view, |c| c.hud_view());
-    let start_view = wave_cache.map_or(hud_view, |c| c.wave_view());
+    let cache = target.cache.as_ref();
+    let hud_cache = cache.filter(|_| blur.is_some());
+    let hud = usize::from(blur.is_some());
+    let stages = usize::from(capture) + usize::from(masked) + hud;
+    let layer = |n| (n != 0).then(|| cache.unwrap().layer(n));
+    let output = |n| layer(n).map_or(target.view, |l| &l.view);
+    let mask = |n| layer(n).filter(|_| masked).and_then(|l| l.mask.as_ref());
     let mut pass = begin(
         encoder,
-        start_view,
+        output(stages),
+        mask(stages),
         target.depth,
         target.clear,
         wgpu::LoadOp::Clear(1.0),
@@ -138,11 +157,11 @@ pub(super) fn draw_geometry(
         for command in world {
             if let Draw::Terrain(range) = command {
                 if let Some(terrain) = terrain_texture {
-                    pass.set_pipeline(&terrain.pipeline);
+                    pass.set_pipeline(terrain.pipeline.get(masked));
                     pass.set_bind_group(1, &terrain.bind_group, &[]);
                     pass.set_vertex_buffer(0, terrain.buffer.slice(..));
                 } else {
-                    pass.set_pipeline(ground_pipeline);
+                    pass.set_pipeline(ground_pipeline.get(masked));
                     pass.set_vertex_buffer(0, terrain_buffer.slice(..));
                 }
                 pass.set_vertex_buffer(1, terrain_fog_buffer.slice(..));
@@ -151,45 +170,52 @@ pub(super) fn draw_geometry(
         }
         for command in world {
             if let Draw::SurfaceEffect(range) = command {
-                pass.set_pipeline(effect_pipeline);
+                pass.set_pipeline(effect_pipeline.get(masked));
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             } else if let Draw::WorldSurfaceEffect(range) = command {
                 if geometry.fog.is_some() {
-                    pass.set_pipeline(fog_effect_pipeline);
+                    pass.set_pipeline(fog_effect_pipeline.get(masked));
                     pass.set_vertex_buffer(1, marker_buffer.slice(..));
                     pass.set_bind_group(2, fog, &[]);
                 } else {
-                    pass.set_pipeline(effect_pipeline);
+                    pass.set_pipeline(effect_pipeline.get(masked));
                 }
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
         }
-        sprites.draw_ground(&mut pass, camera);
-        if let Some(cache) = wave_cache {
+        sprites.draw_ground(&mut pass, camera, masked);
+        if let Some(cache) = cache.filter(|_| capture) {
             drop(pass);
             pass = begin(
                 encoder,
-                hud_view,
+                output(stages - 1),
+                mask(stages - 1),
                 target.depth,
                 target.clear,
                 wgpu::LoadOp::Load,
             );
             pass.set_bind_group(0, camera, &[]);
             pass.set_bind_group(2, fog, &[]);
-            cache.draw(&mut pass, [x, y, width, height], geometry.waves.len());
+            cache.draw(
+                &mut pass,
+                [x, y, width, height],
+                geometry.waves.len(),
+                masked,
+                stages,
+            );
         }
         let resources = DynamicResources {
-            pipeline,
-            effect_pipeline,
-            fog_effect_pipeline,
+            pipeline: pipeline.get(false),
+            effect_pipeline: effect_pipeline.get(masked),
+            fog_effect_pipeline: fog_effect_pipeline.get(masked),
             camera,
             dynamic_buffer,
             sprites,
             world_fog: geometry
                 .needs_markers()
-                .then_some((marker_pipeline, marker_buffer)),
+                .then_some((marker_pipeline.get(false), marker_buffer)),
             fog,
         };
         // Depth-tested world primitives and refraction cannot paint over
@@ -201,7 +227,22 @@ pub(super) fn draw_geometry(
             resources,
             DynamicPass::Effects,
         );
-        sprites.draw_upper(&mut pass, camera);
+        sprites.draw_upper(&mut pass, camera, masked);
+        if masked {
+            drop(pass);
+            pass = begin(
+                encoder,
+                output(hud),
+                None,
+                target.depth,
+                target.clear,
+                wgpu::LoadOp::Load,
+            );
+            pass.set_bind_group(0, camera, &[]);
+            pass.set_bind_group(2, fog, &[]);
+            cache.unwrap().resolve(&mut pass, hud + 1);
+            pass.set_scissor_rect(x, y, width, height);
+        }
         draw_dynamic(
             &mut pass,
             &geometry.textures,
@@ -212,9 +253,9 @@ pub(super) fn draw_geometry(
     }
     pass.set_scissor_rect(0, 0, extent[0], extent[1]);
     let resources = DynamicResources {
-        pipeline,
-        effect_pipeline,
-        fog_effect_pipeline,
+        pipeline: pipeline.get(false),
+        effect_pipeline: effect_pipeline.get(false),
+        fog_effect_pipeline: fog_effect_pipeline.get(false),
         camera,
         dynamic_buffer,
         sprites,
@@ -233,6 +274,7 @@ pub(super) fn draw_geometry(
         pass = begin(
             encoder,
             target.view,
+            None,
             target.depth,
             target.clear,
             wgpu::LoadOp::Load,

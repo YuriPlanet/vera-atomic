@@ -27,6 +27,7 @@ fn hud<'a>(
     groups: &'a ControlGroups,
 ) -> Hud<'a> {
     Hud {
+        producer: None,
         health_numbers: false,
         style: scene.config().unwrap().tactical.as_ref().unwrap(),
         frame,
@@ -47,6 +48,50 @@ fn labels(hud: &Hud<'_>) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+fn label_ink(hud: &Hud<'_>, label: &str) -> [u8; 4] {
+    hud.draws
+        .iter()
+        .rev()
+        .find_map(|d| match d {
+            SidebarDraw::ClippedText { text, color, .. } if text == label => {
+                Some(color.map(|v| (v * 255.).round() as u8))
+            }
+            _ => None,
+        })
+        .expect("visible foreground label")
+}
+
+#[test]
+fn tactical_tips_and_producer_retain_authored_ink_beside_linear_borders() {
+    use crate::window::controls::tactical::{ProducerLabel, append_tip};
+    let rules = format!("{RULES}\n[Condition:Preferred]\nOp=Cond_HasTag(Self,Rank)\n");
+    let colors = ["3990c8"; 16].join(",");
+    let (host, scene, _) = fixture_with(
+        &rules,
+        &format!("{STYLE}TipText=#DA7540\n[House:0]\nColors={colors}\n"),
+    );
+    let frame = host.snapshot_for(LOCAL_HOUSE, None);
+    let member = Handle(id(&host, "Cart", 0).to_wire());
+    let cart = frame.entities.iter().find(|e| e.handle == member).unwrap();
+    let condition = host
+        .symbols()
+        .iter()
+        .find(|s| s.kind == engine_schema::RuleKind::Condition && s.name == "Preferred")
+        .unwrap();
+    let mut selection = crate::sidebar::SelectionRules::default();
+    selection.preferred_producer =
+        Some((engine_schema::ConditionId(condition.id), "Primary".into()));
+    let groups = ControlGroups::default();
+    let mut view = hud(&scene, &frame, &groups);
+    view.producer = ProducerLabel::new(&selection, host.sim(), scene.config().unwrap(), 1.);
+    view.producer_label(cart, [96., 48.]);
+    assert_eq!(label_ink(&view, "Primary"), [0x39, 0x90, 0xC8, 255]);
+    assert!(matches!(view.draws[0], SidebarDraw::Rect { color, .. }
+        if color == crate::geometry::linear_rgba([0x39, 0x90, 0xC8])));
+    append_tip(view.style, &mut view.draws, [20., 20.], "Cart", view.clip);
+    assert_eq!(label_ink(&view, "Cart"), [0xDA, 0x75, 0x40, 255]);
 }
 
 #[test]
@@ -111,6 +156,7 @@ fn messages_limit_lifetime_and_previous_generation_ownership() {
         frame: previous.frame + 1,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability: None,
             entity: Handle(id(&host, name, owner).to_wire()),
             template: host.symbols().template(name).unwrap().0,
@@ -338,6 +384,96 @@ fn reject_ambiguous_or_unbounded_feedback() {
 }
 
 #[test]
+fn group_digit_fits_the_world_board_across_ui_sizes_and_viewport_edges() {
+    use crate::sidebar_render::{append_sidebar, install_fonts, measure_height, measure_role};
+    use crate::ui_canvas::{CanvasConfig, FontRole};
+
+    let (host, scene, mut camera) = fixture_with(
+        RULES,
+        &format!("{STYLE}GroupNumbers=yes\nGroupX=-14\nGroupY=-26\nGroupColor=#A74D20\n"),
+    );
+    let frame = host.snapshot_for(LOCAL_HOUSE, None);
+    let member = Handle(id(&host, "Cart", 0).to_wire());
+    let cart = frame.entities.iter().find(|e| e.handle == member).unwrap();
+    let groups = ControlGroups::with_number(member, 9);
+    camera.size = [1024., 768.];
+    for zoom in [1., 1.5, 2., 12.] {
+        camera.zoom = zoom;
+        let draw = |percent: u16, body: &str, clip| {
+            let ini = format!(
+                "[UiLayouts]\nDefault=View\nFont.Body={body}\nFont.Group=System\nFontScale={percent}\n\
+                [UiLayout:View]\nWidth=1024\nHeight=768\nRoots=Field\n[UiRegion:Field]\nType=Tactical\nDock=Fill\n"
+            );
+            let config = CanvasConfig::compile("group.ini", &ini, host.symbols()).unwrap();
+            assert_eq!(config.display.font, percent);
+            install_fonts(&config.fonts, None, None);
+            let mut view = hud(&scene, &frame, &groups);
+            view.clip = clip;
+            view.number(&camera, cart, camera.center, None);
+            view.draws
+        };
+        let full = [0., 0., 1024., 768.];
+        let draws = draw(50, "GAME.FNT", full);
+        assert_eq!(draws, draw(200, "System", full));
+        let [
+            SidebarDraw::Rect {
+                rect: outer,
+                color: rim,
+            },
+            SidebarDraw::Rect { rect: inner, .. },
+            SidebarDraw::ClippedText {
+                role,
+                origin,
+                text,
+                scale,
+                clip,
+                ..
+            },
+        ] = &draws[..]
+        else {
+            panic!("group frame, fill and digit expected")
+        };
+        assert_eq!(*role, FontRole::Group);
+        assert_eq!(text, "0");
+        assert_eq!(*rim, crate::geometry::linear_rgba([0xA7, 0x4D, 0x20]));
+        assert_eq!(outer[1], 384. - 24. * zoom, "flush with the health board");
+        assert_eq!(*clip, inner.map(f32::round));
+        let w = measure_role(*role, text, *scale);
+        let h = measure_height(*role, text, *scale);
+        assert!(origin[0] >= inner[0] - 0.01 && origin[0] + w <= inner[2] + 0.01);
+        assert!(origin[1] >= inner[1] - 0.01 && origin[1] + h <= inner[3] + 0.01);
+
+        let edge = ((inner[0] + inner[2]) * 0.5).round();
+        let partial = draw(200, "System", [edge, 0., 1024., 768.]);
+        let SidebarDraw::ClippedText {
+            origin: same, clip, ..
+        } = &partial[2]
+        else {
+            panic!("partly visible group digit expected")
+        };
+        assert_eq!(same, origin);
+        assert_eq!(clip[0], edge);
+        let mut geometry = Geometry::empty(&scene.sprites);
+        append_sidebar(&mut geometry, &camera, &partial);
+        assert_eq!(geometry.textures.len(), 1, "configured face at zoom {zoom}");
+        let ink = geometry.textures[0].frame.rgba().as_chunks::<4>().0;
+        assert!(ink.iter().any(|p| p[3] > 0));
+        for pixel in ink.iter().filter(|p| p[3] > 0) {
+            assert_eq!(
+                pixel[..3],
+                [0xA7, 0x4D, 0x20],
+                "glyph cache must retain authored sRGB"
+            );
+        }
+        let [x0, y0, x1, y1] = geometry.textures[0].rect;
+        let [l, t] = camera.screen([x0, y0]);
+        let [r, b] = camera.screen([x1, y1]);
+        assert!(l >= clip[0] - 0.01 && t >= clip[1] - 0.01);
+        assert!(r <= clip[2] + 0.01 && b <= clip[3] + 0.01);
+    }
+}
+
+#[test]
 #[ignore = "requires a GPU adapter"]
 fn gpu_tactical_group_route_hover_and_notices_stay_in_world_view() {
     let (mut host, scene, camera) = fixture_with(
@@ -449,6 +585,7 @@ fn removal_consumers_choose_independently_without_a_reverse_layer() {
         frame: before.frame + 1,
         sequence: 0,
         kind: CueKind::EntityDestroyed {
+            contact_source: None,
             ability,
             entity: Handle(id(&host, "Cart", 0).to_wire()),
             template: host.symbols().template("Cart").unwrap().0,
@@ -541,8 +678,10 @@ fn receipt_merge_debits_visibility_and_expiry_use_independent_clocks() {
     let rules = format!(
         "{RULES}\n[Counter:Wallet]\nScope=House\nMin=0\nMax=1000\nInitial=0\n[Status:Pay]\nPeriod=10\nPulse=Earn\n[Event:Earn]\nEvent=OnCustomSignal(Earn)\nEffect=Eff_AddCounter(OwnerHouse,Wallet,1)\n"
     );
-    let (host, scene, camera) =
-        fixture_with(&rules, "[TacticalFeedback]\nAmount.Cart=Wallet,Pulse\n");
+    let (host, scene, camera) = fixture_with(
+        &rules,
+        "[TacticalFeedback]\nAmount.Cart=Wallet,Pulse\nAmountCredit=#53BB60\nAmountDebit=#CF724A\n",
+    );
     let mut frame = host.snapshot_for(LOCAL_HOUSE, None);
     let groups = ControlGroups::default();
     let mut state = Feedback::default();
@@ -559,7 +698,16 @@ fn receipt_merge_debits_visibility_and_expiry_use_independent_clocks() {
     let draw = |state: &Feedback, frame: &RenderFramePacket| {
         let mut view = hud(&scene, frame, &groups);
         state.append_amounts(&mut view, &camera);
-        labels(&view)
+        let values = labels(&view);
+        for text in &values {
+            let expected = if text.starts_with('+') {
+                [0x53, 0xBB, 0x60, 255]
+            } else {
+                [0xCF, 0x72, 0x4A, 255]
+            };
+            assert_eq!(label_ink(&view, text), expected);
+        }
+        values
     };
     state.receipts(style, &frame, &[item(5), item(3)]);
     assert_eq!(draw(&state, &frame), ["+$8"]);

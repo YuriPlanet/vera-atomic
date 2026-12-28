@@ -20,6 +20,8 @@ mod corner_precision;
 mod drive_feel;
 #[path = "movement/formation_assignment.rs"]
 mod formation_assignment;
+#[path = "movement/formation_beach.rs"]
+mod formation_beach;
 #[path = "movement/ground_v2.rs"]
 mod ground_v2;
 #[path = "movement/handoff.rs"]

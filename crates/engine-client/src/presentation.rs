@@ -141,6 +141,7 @@ pub enum AudioKey {
     ProjectileLaunch(u32),
     ProjectileArrival(u32),
     EntityDestroyed(u32),
+    ContactDestroyed(u32),
     DamageApplied(u32),
     Emitted(u32),
     UnitProduced(u32),
@@ -172,6 +173,7 @@ fn mapped_audio_triggers<'a>(
 ) -> Vec<AudioTrigger> {
     let mut result = Vec::new();
     for cue in cues {
+        let mut contact_sound = None;
         let (key, position) = match cue.kind {
             CueKind::Assisted {
                 ability,
@@ -201,8 +203,16 @@ fn mapped_audio_triggers<'a>(
             CueKind::ProjectileArrived { template, pose, .. } => {
                 (AudioKey::ProjectileArrival(template), pose.position)
             }
-            CueKind::EntityDestroyed { template, pose, .. } => {
+            CueKind::EntityDestroyed {
+                template,
+                pose,
+                contact_source,
+                ..
+            } => {
                 let Some(pose) = pose else { continue };
+                if contact_source.is_some() {
+                    contact_sound = lookup(AudioKey::ContactDestroyed(template));
+                }
                 (AudioKey::EntityDestroyed(template), pose.position)
             }
             CueKind::DamageApplied { template, pose, .. } => {
@@ -217,7 +227,7 @@ fn mapped_audio_triggers<'a>(
                 (AudioKey::BlueprintPlaced(template), pose.position)
             }
         };
-        if let Some(sound) = lookup(key) {
+        if let Some(sound) = contact_sound.or_else(|| lookup(key)) {
             result.push(AudioTrigger {
                 frame: cue.frame,
                 sequence: cue.sequence,

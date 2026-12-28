@@ -64,7 +64,10 @@ fn setup_with_override(overlay: &str) -> (Sim, Symbols) {
 fn sample_speed_and_frame_cap_are_observable_on_clear_ground() {
     for (overlay, expected) in [
         ("", 15_i64 << 24),
-        ("[Locomotor:RhinoTrack]\nSpeedPerTick=1.5625\n", 1_i64 << 32),
+        (
+            "[Locomotor:Motion_RhinoTrack]\nSpeedPerTick=1.5625\n",
+            1_i64 << 32,
+        ),
     ] {
         let (mut sim, symbols) = setup_with_override(overlay);
         let unit = spawn(&mut sim, &symbols, "HTNK", cell(2, 3));
@@ -121,7 +124,7 @@ fn sample_units_use_the_authored_track_and_foot_profiles() {
     };
     let heavy = locomotor("AMCV");
     let tank = locomotor("HTNK");
-    assert_eq!(locomotor("GTNK").speed_per_tick, Some(17_i64 << 24));
+    assert_eq!(locomotor("MTNK").speed_per_tick, Some(17_i64 << 24));
     assert_eq!(heavy.speed_per_tick, Some(10_i64 << 24));
     assert_eq!(tank.speed_per_tick, Some(15_i64 << 24));
     assert_eq!(tank.corner_arc, CornerArc::Cut(3_006_477_107));
@@ -150,7 +153,7 @@ fn sample_units_use_the_authored_track_and_foot_profiles() {
         (644_245_094, 150_323_855, 7_i64 << 30)
     );
     assert_eq!(
-        compiled.rules.entities[compiled.symbols.template("GI").unwrap().0 as usize].sub_cell_slots,
+        compiled.rules.entities[compiled.symbols.template("E1").unwrap().0 as usize].sub_cell_slots,
         SubCellSlots::Three
     );
     let p = &compiled.rules.pathfinding;
@@ -177,11 +180,15 @@ fn authored_motion_shorthands_preserve_units_and_guiding_kinds() {
             .unwrap_or_else(|| panic!("missing {name}"));
         &compiled.rules.locomotors[symbol.id as usize]
     };
-    let hover = locomotor("HoverWheels");
-    assert_eq!(hover.speed_per_tick, Some(25_i64 << 24), "Hover.Speed=10");
-    assert_eq!(hover.turn_speed, 5_i64 << 24, "Hover.TurnRate=5");
+    let hover = locomotor("Motion_HoverWheels");
+    assert_eq!(
+        hover.speed_per_tick,
+        Some(25_i64 << 24),
+        "HoverTravel.Speed=10"
+    );
+    assert_eq!(hover.turn_speed, 5_i64 << 24, "HoverTravel.TurnRate=5");
     assert_eq!(hover.turn_step(), 1280);
-    let strike = locomotor("StrikeFlight");
+    let strike = locomotor("Motion_StrikeFlight");
     assert_eq!(strike.speed_per_tick, Some(35_i64 << 24), "air speed 14");
     assert_eq!(strike.turn_step(), 768, "air turn 3/256");
     assert_eq!(
@@ -189,14 +196,14 @@ fn authored_motion_shorthands_preserve_units_and_guiding_kinds() {
         7_i64 << 23,
         "air min speed 1.4"
     );
-    let guardian = locomotor("GuardianLauncher");
+    let guardian = locomotor("Motion_GuardianLauncher");
     assert_eq!(guardian.turn_step(), 15_360, "passenger turn 60/256");
-    let staged = locomotor("MotionDREDPrimary");
-    assert!(staged.turn_speed > 0, "Stage.Turn is angular");
+    let staged = locomotor("DredLauncher_Flight");
+    assert!(staged.turn_speed > 0, "RocketLaunch.Turn is angular");
     assert_eq!(staged.vector_motion.as_ref().unwrap().steering_gain, 0);
     assert!(
         (833..=835).contains(&staged.turn_step()),
-        "Stage.Turn=0.08 rad is about 834/65536 turns, got {}",
+        "RocketLaunch.Turn=0.08 rad is about 834/65536 turns, got {}",
         staged.turn_step()
     );
 }
@@ -206,7 +213,7 @@ fn three_friendly_infantry_share_distinct_slots() {
     let (mut sim, symbols) = setup();
     let at = cell(3, 3);
     let units: Vec<_> = (0..3)
-        .map(|_| spawn(&mut sim, &symbols, "GI", at))
+        .map(|_| spawn(&mut sim, &symbols, "E1", at))
         .collect();
     let mut slots: Vec<_> = units
         .iter()
@@ -225,7 +232,7 @@ fn mixed_formation_arrives_without_lateral_reversals() {
     let (mut sim, symbols) = setup();
     let units = [
         spawn(&mut sim, &symbols, "HTNK", cell(2, 3)),
-        spawn(&mut sim, &symbols, "GI", cell(2, 5)),
+        spawn(&mut sim, &symbols, "E1", cell(2, 5)),
     ];
     sim.step(&[Command::Move {
         house: HouseId(0),

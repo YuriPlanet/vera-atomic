@@ -62,7 +62,8 @@ impl SceneLighting {
         geometry: &mut crate::geometry::StaticGeometry,
         terrain: &engine_render_proto::TerrainPacket,
     ) -> Vec<std::ops::Range<usize>> {
-        let changed = self.set_scene(config.and_then(VisualConfig::explicit_lighting));
+        let changed = self.set_scene(config.and_then(VisualConfig::explicit_lighting))
+            || self.grid.smooth_terrain != config.is_some_and(|c| c.light_detail.smooth_terrain);
         self.invalidate();
         let sources_changed = self.update(frame, config);
         if changed {
@@ -123,6 +124,7 @@ impl SceneLighting {
 
     /// Rebuild only when the actual source list or a source position changed.
     pub fn update(&mut self, frame: &RenderFramePacket, config: Option<&VisualConfig>) -> bool {
+        let smooth = config.is_some_and(|c| c.light_detail.smooth_terrain);
         let styles = config.map_or(&[][..], VisualConfig::illumination_styles);
         let styles = if styles.iter().any(Option::is_some) {
             styles
@@ -137,6 +139,7 @@ impl SceneLighting {
                 .or_else(|| frame.fog.as_ref().map(|f| f.observer)),
         );
         if self.frame == Some(view)
+            && self.grid.smooth_terrain == smooth
             && self.styles == styles
             && (std::sync::Arc::ptr_eq(&self.field_cells, &frame.fields)
                 || self.field_cells == frame.fields)
@@ -223,7 +226,7 @@ impl SceneLighting {
                 .map(|&((frame, sequence), light)| (SourceKey::Cue(frame, sequence), light)),
         );
         sources.sort_unstable_by_key(|(handle, _)| *handle);
-        if self.sources.as_ref() == Some(&sources) {
+        if self.sources.as_ref() == Some(&sources) && self.grid.smooth_terrain == smooth {
             return false;
         }
         self.dirty.clear();
@@ -259,7 +262,8 @@ impl SceneLighting {
         }
         self.dirty
             .extend(tiles.into_iter().map(|(x, y)| [x, y, x + 15, y + 15]));
-        self.grid = LightGrid::new(&sources.iter().map(|(_, light)| *light).collect::<Vec<_>>());
+        self.grid = LightGrid::new(&sources.iter().map(|(_, light)| *light).collect::<Vec<_>>())
+            .with_terrain_smoothing(smooth);
         self.samples.clear();
         self.sample_order.clear();
         self.sources = Some(sources);

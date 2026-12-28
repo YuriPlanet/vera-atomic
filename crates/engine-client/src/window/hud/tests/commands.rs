@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::window::pack_hud::hud_id;
 
 #[test]
 fn group_commands_are_validated_from_ini() {
@@ -45,7 +46,7 @@ fn skirmish_pack_group_buttons_compile_and_are_hittable() {
                 let bar = layout
                     .nodes
                     .iter()
-                    .find(|p| config.node(p.id).unwrap().name.ends_with("CommandRow"))
+                    .find(|p| config.node(p.id).unwrap().name == hud_id(side, "command_row"))
                     .unwrap();
                 let order = [
                     "Group1",
@@ -64,9 +65,9 @@ fn skirmish_pack_group_buttons_compile_and_are_hittable() {
                     "Beacon",
                 ];
                 for (i, expected) in order.into_iter().enumerate() {
-                    let x = bar.rect[0] + 28. + 52. * i as f32;
-                    let p = [x + 1., bar.rect[1] + 12.];
-                    let complete = x + 52. <= bar.rect[2] - 28.;
+                    let x = bar.rect[0] + (28. + 52. * i as f32) * layout.scale;
+                    let p = [x + 26. * layout.scale, bar.rect[1] + 12. * layout.scale];
+                    let complete = x + (52. + 28.) * layout.scale <= bar.rect[2] + 0.001;
                     let placement=layout.hit(p,|id|matches!(&config.node(id).unwrap().widget,Widget::Button(b) if matches!(b.action,Action::Unavailable|Action::CommandAction(_))));
                     let actual = placement.and_then(|id| match &config.node(id)?.widget {
                         Widget::Button(b) => match &b.action {

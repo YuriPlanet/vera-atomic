@@ -28,7 +28,7 @@ impl Sim {
         let setups = (0..house_count)
             .map(|alliance| HouseSetup { side: 0, alliance })
             .collect();
-        Self::try_new_inner(rules, setups, None, None)
+        Self::try_new_inner(rules, setups, None, None, None)
     }
     pub fn try_new_on_map(
         rules: Rules,
@@ -41,17 +41,25 @@ impl Sim {
                 ..InitError::default()
             });
         }
-        Self::try_new_inner(rules, houses, Some(map), None)
+        Self::try_new_inner(rules, houses, Some(map), None, None)
     }
     pub(crate) fn try_new_inner(
         rules: Rules,
         setups: Vec<HouseSetup>,
         map: Option<Arc<StaticMap>>,
         prepared_resources: Option<tile_resources::TileResources>,
+        fog_mode: Option<engine_schema::FogMode>,
     ) -> Result<Self, InitError> {
         let house_count = setups.len() as u32;
         let event_rules = events::EventRules::new(&rules);
         let mut unsupported = events::compute_unsupported(&rules, &event_rules, map.is_some());
+        if fog_mode.is_some() && !rules.fog_of_war().enabled {
+            unsupported.reject(
+                RuntimeUnsupported::FogOfWar,
+                None,
+                RuntimeUnsupportedReason::Field("room mode requires enabled FogOfWar"),
+            );
+        }
         events::validate_placement_houses(&rules, house_count, &mut unsupported);
         let gather = gather::Gather::new(&rules, map.is_some(), &mut unsupported);
         if !unsupported.details.is_empty() {
@@ -105,7 +113,7 @@ impl Sim {
                 },
             )?,
         };
-        let weapons = weapons::Weapons::new(&rules);
+        let weapons = weapons::Weapons::new(&rules, map.as_deref());
         let queue_automatic_inputs = rules
             .abilities
             .iter()
@@ -131,9 +139,8 @@ impl Sim {
                 );
                 return Err(unsupported);
             };
-            let Some(fog) =
-                world::fog::FogState::new(bounds, house_count as usize, rules.fog_of_war().mode)
-            else {
+            let mode = fog_mode.unwrap_or(rules.fog_of_war().mode);
+            let Some(fog) = world::fog::FogState::new(bounds, house_count as usize, mode) else {
                 unsupported.reject(
                     RuntimeUnsupported::FogOfWar,
                     None,
@@ -159,6 +166,12 @@ impl Sim {
                 .search_areas
                 .iter()
                 .filter_map(|area| area.index_tag)
+                .chain(
+                    rules
+                        .statuses
+                        .iter()
+                        .filter_map(|s| s.policy.visibility.map(|v| v.detector_tag)),
+                )
                 .chain(
                     rules
                         .templates()
@@ -259,14 +272,14 @@ impl Sim {
         entity: SlotHandle,
         refund: bool,
     ) {
-        self.remove_entity::<TRACE>(entity, refund, false, None);
+        self.remove_entity::<TRACE>(entity, refund, false, None, None);
     }
     pub(crate) fn destroy_entity_with_refund<const TRACE: bool>(
         &mut self,
         entity: SlotHandle,
         refund: bool,
     ) {
-        self.remove_entity::<TRACE>(entity, refund, true, None);
+        self.remove_entity::<TRACE>(entity, refund, true, None, None);
     }
     pub(crate) fn remove_entity<const TRACE: bool>(
         &mut self,
@@ -274,6 +287,7 @@ impl Sim {
         refund: bool,
         destroyed: bool,
         ability: Option<engine_schema::AbilityId>,
+        contact_source: Option<SlotHandle>,
     ) {
         self.watch_retire(entity, destroyed);
         self.drop_owner_links(entity);
@@ -292,7 +306,7 @@ impl Sim {
             self.invalidate_service_clients(entity);
         }
         let observation = if destroyed {
-            self.capture_presentation_destruction(entity, ability)
+            self.capture_presentation_destruction(entity, ability, contact_source)
         } else {
             None
         };

@@ -4,6 +4,8 @@
 //! Client-owned, data-driven appearance definitions and bounded asset caches.
 
 mod assets;
+#[cfg(all(test, feature = "window"))]
+pub(crate) mod audit;
 mod building_depth;
 mod config;
 #[cfg(feature = "window")]
@@ -15,7 +17,9 @@ pub(crate) use config::animations::{
 #[cfg(feature = "window")]
 pub(crate) use config::beam::{BeamKind, BeamStyle, ChargeArc};
 #[cfg(feature = "window")]
-pub(crate) use config::building::{Audience, Placement, Playback};
+pub(crate) use config::building::{ActivitySource, Audience, Placement, Playback};
+#[cfg(feature = "window")]
+pub(crate) use config::deck;
 #[cfg(feature = "window")]
 pub(crate) use config::emitter::ParticleMotion;
 #[cfg(feature = "window")]

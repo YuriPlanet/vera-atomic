@@ -6,7 +6,7 @@ use engine_sim::PresentationEvent;
 
 #[test]
 fn alternate_mount_is_absolute_for_both_ranks_through_release_and_reload() {
-    for (elite, name) in [(false, "RoundCMISL"), (true, "RoundCMISLElite")] {
+    for (elite, name) in [(false, "CMISL_Projectile"), (true, "CMISLElite_Projectile")] {
         let packs = inputs();
         let s = packs[0].symbols.clone();
         let round = s.template(name).unwrap();
@@ -20,7 +20,7 @@ fn alternate_mount_is_absolute_for_both_ranks_through_release_and_reload() {
         if elite {
             m.step(&[Command::AddCounter {
                 target: ScopeTarget::Entity(host),
-                counter: s.counter("CombatXP").unwrap(),
+                counter: s.counter("Rank_Experience").unwrap(),
                 delta: 20_000,
             }]);
         }
@@ -121,12 +121,12 @@ fn alternate_mount_is_absolute_for_both_ranks_through_release_and_reload() {
 #[test]
 fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
     let scale = 1_i64 << 24;
-    for (launcher, x, objective, shot, pause, tilt, probe, max_speed, warheads) in [
+    for (launcher, x, objective, rounds, pause, tilt, probe, max_speed, warheads) in [
         (
             "V3",
             3,
             15,
-            "RoundV3Primary",
+            ["V3Launcher_Projectile", "V3_PrimaryElite_Projectile"],
             0,
             60,
             256,
@@ -137,7 +137,7 @@ fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
             "DRED",
             25,
             10,
-            "RoundDREDPrimary",
+            ["DredLauncher_Projectile", "DRED_PrimaryElite_Projectile"],
             20,
             60,
             128,
@@ -148,8 +148,8 @@ fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
         for (elite, warhead) in warheads.into_iter().enumerate() {
             let packs = inputs();
             let s = packs[0].symbols.clone();
-            let name = format!("{shot}{}", if elite > 0 { "Elite" } else { "" });
-            let template = s.template(&name).unwrap();
+            let name = rounds[elite];
+            let template = s.template(name).unwrap();
             let rules = &packs[0].rules;
             let loco = rules.templates()[template.0 as usize].locomotor.unwrap();
             let loc = &rules.locomotors[loco.0 as usize];
@@ -177,7 +177,7 @@ fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
             if elite > 0 {
                 m.step(&[Command::AddCounter {
                     target: ScopeTarget::Entity(host),
-                    counter: s.counter("CombatXP").unwrap(),
+                    counter: s.counter("Rank_Experience").unwrap(),
                     delta: 20_000,
                 }]);
             }
@@ -197,7 +197,7 @@ fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
                 .entities()
                 .find(|&e| m.sims[0].template(e) == s.template("AMCV"))
                 .unwrap();
-            let id = unit(&m.sims[0], &s, &name);
+            let id = unit(&m.sims[0], &s, name);
             let start = m.sims[0].spatial_pose(id).unwrap();
             let mut pitch = m.sims[0].held_direction(id).unwrap()[2];
             let mut max_z = 0;
@@ -255,7 +255,7 @@ fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
                         _ => {}
                     }
                 }
-                if age > release + 11 && find(sim, &s, &name).is_empty() {
+                if age > release + 11 && find(sim, &s, name).is_empty() {
                     break;
                 }
             }
@@ -271,14 +271,13 @@ fn staged_rockets_tilt_detach_and_hit_with_their_standard_warheads() {
             assert_eq!(arrived.len(), released.len());
             assert!(arrived.iter().all(|(_, p)| *p == cell));
             assert_eq!(damages.len(), released.len());
-            // HP deltas on 1,000 HP heavy armour. The pack snapshots one
-            // VeteranCombat factor (11/10, never compounded) in both ranks.
-            // Only the last naval hit is limited by the victim's remaining HP.
+            // Both naval hits fit in 1,000 HP. The ranked round already
+            // includes its elite amount and does not inherit launcher power.
             let expected: &[i64] = match (launcher, elite) {
                 ("V3", 0) => &[139],
-                ("V3", 1) => &[307],
+                ("V3", 1) => &[279],
                 ("DRED", 0) => &[239, 239],
-                ("DRED", 1) => &[527, 473],
+                ("DRED", 1) => &[479, 479],
                 _ => unreachable!(),
             };
             assert_eq!(damages, expected);
@@ -306,7 +305,7 @@ fn blended_descent_and_reach_are_independent_of_release_and_climb() {
             target: AbilityTarget::Cell(target),
         }])
         .unwrap();
-        let id = unit(&sim, &s, "RoundV3Primary");
+        let id = unit(&sim, &s, "V3Launcher_Projectile");
         let mut heights = Vec::new();
         for _ in 0..350 {
             sim.step(&[]).unwrap();
@@ -324,9 +323,9 @@ fn blended_descent_and_reach_are_independent_of_release_and_climb() {
         }
         panic!("no terminal event for {patch}");
     };
-    let blended = trace("[Locomotor:MotionV3Primary]\nBlendDescent=yes\n");
-    let point = trace("[Locomotor:MotionV3Primary]\nDescentProbe=0\n");
-    let direct = trace("[Locomotor:MotionV3Primary]\nBlendDescent=no\n");
+    let blended = trace("[Locomotor:V3Launcher_Flight]\nBlendDescent=yes\n");
+    let point = trace("[Locomotor:V3Launcher_Flight]\nDescentProbe=0\n");
+    let direct = trace("[Locomotor:V3Launcher_Flight]\nBlendDescent=no\n");
     assert!(point.starts_with(&blended));
     assert!(blended.len() < point.len());
     let crest = blended.iter().position(|&z| z >= 3 << 32).unwrap();

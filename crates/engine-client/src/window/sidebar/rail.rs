@@ -18,7 +18,7 @@ pub(crate) const TOGGLE: u16 = u16::MAX;
 #[derive(Default)]
 pub(super) struct RailControls {
     pub hidden: bool,
-    pub keys: [Option<char>; 10],
+    pub keys: [Option<crate::window::controls::Binding>; 10],
 }
 pub(super) struct Projection<'a> {
     config: &'a ButtonRail,
@@ -117,6 +117,13 @@ impl<'a> Projection<'a> {
                 sidebar
                     .text("UI:BUTTONUNAVAILABLE", "UNAVAILABLE")
                     .to_owned()
+            };
+            visual.caption_role = if timer.is_some() {
+                crate::ui_canvas::FontRole::Countdown
+            } else if visual.enabled && controls.keys.get(index).is_some_and(Option::is_some) {
+                crate::ui_canvas::FontRole::Shortcut
+            } else {
+                crate::ui_canvas::FontRole::Body
             };
             visual.caption = Some(caption.clone());
             layout.grid_hint(index, caption);

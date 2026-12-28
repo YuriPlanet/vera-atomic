@@ -15,11 +15,11 @@ fn shot() -> (Match, Symbols) {
         frame: 0,
     };
     m.sims[1].set_presentation_enabled(true);
-    m.step(&[spawn(&s, PLAYER, "TestEmitter", 8, 8)]);
+    m.step(&[spawn(&s, PLAYER, "Test_Emitter", 8, 8)]);
     (m, s)
 }
 fn activate(m: &mut Match, s: &Symbols, ability: &str, target: AbilityTarget) {
-    let unit = unit(&m.sims[0], s, "TestEmitter");
+    let unit = unit(&m.sims[0], s, "Test_Emitter");
     m.step(&[Command::RequestAbility {
         house: PLAYER,
         caster: unit.into(),
@@ -37,7 +37,7 @@ fn activate(m: &mut Match, s: &Symbols, ability: &str, target: AbilityTarget) {
     assert!(m.sims[0].diagnostics().is_empty());
 }
 fn witness(s: &Symbols, house: HouseId, x: i32, y: i32) -> Command {
-    spawn(s, house, "TestWitness", x, y)
+    spawn(s, house, "Test_ContactWitness", x, y)
 }
 fn all(m: &Match, s: &Symbols, name: &str) -> Vec<EntityId> {
     let template = s.template(name).unwrap();
@@ -54,23 +54,28 @@ fn rail_contact_stops_at_aim_deduplicates_footprints_and_keeps_friendly_fire() {
     let (mut m, s) = shot();
     m.step(&[
         witness(&s, PLAYER, 9, 8),
-        spawn(&s, FOE, "TestFootprint", 10, 7),
+        spawn(&s, FOE, "Test_Footprint", 10, 7),
         witness(&s, FOE, 12, 8),
         witness(&s, FOE, 13, 8),
         witness(&s, FOE, 10, 9),
         witness(&s, FOE, 7, 8),
     ]);
-    let units = all(&m, &s, "TestWitness");
-    let shooter = unit(&m.sims[0], &s, "TestEmitter");
-    let building = all(&m, &s, "TestFootprint")[0];
+    let units = all(&m, &s, "Test_ContactWitness");
+    let shooter = unit(&m.sims[0], &s, "Test_Emitter");
+    let building = all(&m, &s, "Test_Footprint")[0];
     let health = |m: &Match| units.iter().map(|&id| hp(m, id)).collect::<Vec<_>>();
-    activate(&mut m, &s, "LtRail", AbilityTarget::Entity(units[1]));
+    activate(
+        &mut m,
+        &s,
+        "Ability_LtRail",
+        AbilityTarget::Entity(units[1]),
+    );
     assert_eq!(health(&m), [450, 450, 600, 600, 600]);
     assert_eq!(hp(&m, building), 450);
     activate(
         &mut m,
         &s,
-        "MechRailgun",
+        "Ability_MechRailgun",
         AbilityTarget::Cell(CellCoord { x: 13, y: 8 }),
     );
     assert_eq!(health(&m), [250, 250, 400, 600, 600]);
@@ -86,15 +91,15 @@ fn fire_contact_moves_with_the_carrier_and_stops_before_the_visual_tail() {
         witness(&s, FOE, 11, 9),
         witness(&s, FOE, 19, 8),
     ]);
-    let units = all(&m, &s, "TestWitness");
-    let shooter = unit(&m.sims[0], &s, "TestEmitter");
+    let units = all(&m, &s, "Test_ContactWitness");
+    let shooter = unit(&m.sims[0], &s, "Test_Emitter");
     activate(
         &mut m,
         &s,
-        "FireCarrier",
+        "Ability_FireCarrier",
         AbilityTarget::Cell(CellCoord { x: 12, y: 8 }),
     );
-    let carrier = unit(&m.sims[0], &s, "FireStream");
+    let carrier = unit(&m.sims[0], &s, "Test_FireStream");
     // Independent ground contacts, exact every-third-tick damage. No collateral cell.
     for age in 1..=110 {
         m.step(&[]);

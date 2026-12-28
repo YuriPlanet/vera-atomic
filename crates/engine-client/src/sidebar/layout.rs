@@ -45,6 +45,7 @@ pub enum SidebarDraw {
     },
     /// Text clipped to the inherited canvas rectangle in physical pixels.
     ClippedText {
+        role: crate::ui_canvas::FontRole,
         origin: [f32; 2],
         text: String,
         color: [f32; 4],
@@ -117,6 +118,7 @@ pub struct GridVisual {
     pub enabled: bool,
     /// A full-size icon only needs an actionable label. A queue fraction belongs to a card.
     pub caption: Option<String>,
+    pub caption_role: crate::ui_canvas::FontRole,
     /// Orders for this button, including the active copy when more than one is queued.
     pub quantity: Option<usize>,
 }

@@ -15,6 +15,8 @@ pub struct CastStepDef {
     /// Defaults to Self when an automatic search area is configured.
     pub auto_search_origin: Option<AutoSearchOrigin>,
     pub target_filter: Option<FilterId>,
+    /// Additional observer-relative admission, checked again at commitment.
+    pub require_visible_status: Option<StatusId>,
     pub effects: Vec<EffectOp>,
 }
 
@@ -58,7 +60,7 @@ impl CastStepDef {
                     && matches!(self.capture, CapturePlan::Previous(_))
                     && self.input == Some(CastInput::Cell)
             }
-            EffectOp::Relocate(actor, destination, RelocationMode::Available) => {
+            EffectOp::Relocate(actor, destination, mode) if *mode != RelocationMode::Atomic => {
                 self.capture.area().is_some()
                     && self.input == Some(CastInput::Cell)
                     && *actor == ActorSelector::TargetGroup

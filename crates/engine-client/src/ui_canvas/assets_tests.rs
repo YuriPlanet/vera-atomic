@@ -68,6 +68,8 @@ fn spec(mode: ImageMode) -> ImageSpec {
         insets: [1; 4],
         fallback_color: Some([7, 8, 9, 255]),
         tint: None,
+        accent: None,
+        accent_from: None,
     }
 }
 
@@ -399,4 +401,33 @@ fn canvas_native_pcx_uses_embedded_palette_and_cache() {
         panic!("expected pcx texture")
     };
     assert_eq!(image.rgba(), &[34, 56, 78, 255]);
+}
+
+#[test]
+fn source_hue_selects_colored_faces_and_keeps_metal_other_colors_and_coverage() {
+    let mut image = spec(ImageMode::Image);
+    image.accent_from = Some([255, 0, 0]);
+    image.accent = Some([152, 58, 211, 255]);
+    let mut pixels = [
+        255, 0, 0, 163, 170, 170, 170, 255, 255, 255, 0, 255, 0, 0, 255, 255, 255, 0, 0, 0,
+    ];
+    let original = pixels;
+    accent::apply(&mut pixels, &image);
+    assert_eq!(&pixels[0..4], &[152, 58, 211, 163]);
+    assert_eq!(&pixels[4..], &original[4..]);
+    let source = Source {
+        reads: Cell::new(0),
+    };
+    let mut assets = CanvasAssets::default();
+    let mut original = image.clone();
+    original.accent = None;
+    original.accent_from = None;
+    for i in [&original, &image, &image] {
+        assets.preload_image(&source, i);
+    }
+    assert_eq!(assets.groups.len(), 2);
+    assert_ne!(
+        assets.frame(&image, 0).unwrap().0,
+        assets.frame(&original, 0).unwrap().0
+    );
 }

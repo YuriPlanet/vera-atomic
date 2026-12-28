@@ -44,14 +44,14 @@ fn retail_intent_lines_need_power_and_the_impact_warning_loops_all_ring_frames()
     let mut w = World::match_view(
         "[Settings]\nSide=9\nColor=3\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
         "PCV",
-        "DeployYard",
+        "PCV_Deploy",
         "YACNST",
     );
     let site = beams::place(&mut w, "NAPSIS", [4, 3]);
     w.host
         .step(&[Command::AddCounter {
             target: engine_sim::ScopeTarget::House(PLAYER),
-            counter: w.host.symbols().counter("PowerSupply").unwrap(),
+            counter: w.host.symbols().counter("Power_Supply").unwrap(),
             delta: 200,
         }])
         .unwrap();
@@ -86,7 +86,7 @@ fn retail_intent_lines_need_power_and_the_impact_warning_loops_all_ring_frames()
     let switch = Command::RequestAbility {
         house: PLAYER,
         caster: site.into(),
-        ability: w.host.symbols().ability("TogglePower").unwrap(),
+        ability: w.host.symbols().ability("Structure_TogglePower").unwrap(),
     };
     w.host.step(std::slice::from_ref(&switch)).unwrap();
     let pixels = projected(&mut w, false);

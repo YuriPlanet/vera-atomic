@@ -20,56 +20,56 @@ struct RewardSpec {
 const SPECS: [RewardSpec; 8] = [
     RewardSpec {
         reward: "SNIPE",
-        ability: "TrainSNIPE",
+        ability: "SNIPE_Train",
         product: "SNIPE",
         factories: ["GAPILE", "NAHAND", "YABRCK"],
         cross: 2,
     },
     RewardSpec {
         reward: "TERROR",
-        ability: "TrainTERROR",
+        ability: "TERROR_Train",
         product: "TERROR",
         factories: ["GAPILE", "NAHAND", "YABRCK"],
         cross: 0,
     },
     RewardSpec {
         reward: "DESO",
-        ability: "TrainDESO",
+        ability: "DESO_Train",
         product: "DESO",
         factories: ["GAPILE", "NAHAND", "YABRCK"],
         cross: 0,
     },
     RewardSpec {
         reward: "YURI",
-        ability: "TrainYURI",
+        ability: "YURI_Train",
         product: "YURI",
         factories: ["GAPILE", "NAHAND", "YABRCK"],
         cross: 1,
     },
     RewardSpec {
         reward: "TNKD",
-        ability: "TrainTNKD",
+        ability: "TNKD_Train",
         product: "TNKD",
         factories: ["GAWEAP", "NAWEAP", "YAWEAP"],
         cross: 2,
     },
     RewardSpec {
         reward: "TTNK",
-        ability: "TrainTTNK",
+        ability: "TTNK_Train",
         product: "TTNK",
         factories: ["GAWEAP", "NAWEAP", "YAWEAP"],
         cross: 0,
     },
     RewardSpec {
         reward: "DTRUCK",
-        ability: "TrainDTRUCK",
+        ability: "DTRUCK_Train",
         product: "DTRUCK",
         factories: ["GAWEAP", "NAWEAP", "YAWEAP"],
         cross: 2,
     },
     RewardSpec {
         reward: "GTGCAN",
-        ability: "BuildGTGCAN",
+        ability: "GTGCAN_Build",
         product: "GTGCAN",
         factories: ["GACNST", "NACNST", "YACNST"],
         cross: 2,
@@ -97,7 +97,7 @@ fn denial(
 }
 
 /// Spawn a blueprint on a clear staging cell, then place it via the real
-/// PlaceBuilding cast on a reachable cell near existing BaseNormal conyards.
+/// Ability_PlaceBuilding cast on a reachable cell near existing Match_BaseNormal conyards.
 pub(super) fn place_blueprint_near_base(
     sim: &mut Sim,
     s: &engine_schema::Symbols,
@@ -105,7 +105,7 @@ pub(super) fn place_blueprint_near_base(
     keep: bool,
 ) -> EntityId {
     let t = s.template(name).unwrap();
-    let place = s.ability("PlaceBuilding").unwrap();
+    let place = s.ability("Ability_PlaceBuilding").unwrap();
     let mut candidates = Vec::new();
     for y in (4..50).step_by(4) {
         for x in (4..52).step_by(4) {
@@ -159,7 +159,10 @@ fn place_conyard(
         "{name} non-blueprint"
     );
     assert_eq!(
-        sim.counter(ScopeTarget::Entity(id), s.counter("Placed").unwrap()),
+        sim.counter(
+            ScopeTarget::Entity(id),
+            s.counter("Structure_Placed").unwrap()
+        ),
         Some(1)
     );
     id
@@ -196,7 +199,7 @@ fn produce_from_queue(
         {
             assert!(
                 cash(sim, s, PLAYER) < cash_before,
-                "{ability} charged Money"
+                "{ability} charged Economy_Credits"
             );
             assert_eq!(sim.owner(found), Some(PLAYER));
             return found;
@@ -205,13 +208,13 @@ fn produce_from_queue(
     panic!(
         "{ability} failed to deliver {product}: denial={:?} poweroff={} money={}",
         denial(sim, PLAYER, factory, ab),
-        sim.has_tag(ScopeTarget::Entity(factory), s.tag("PowerOff").unwrap()),
+        sim.has_tag(ScopeTarget::Entity(factory), s.tag("Power_Off").unwrap()),
         cash(sim, s, PLAYER),
     );
 }
 
 fn probe_place_coords(sim: &mut Sim, s: &engine_schema::Symbols, name: &str) -> (i32, i32) {
-    let place = s.ability("PlaceBuilding").unwrap();
+    let place = s.ability("Ability_PlaceBuilding").unwrap();
     for y in (4..52).step_by(2) {
         for x in (4..54).step_by(2) {
             let probe = spawn_template(sim, s, name, PLAYER, 60, 60);
@@ -244,7 +247,7 @@ fn probe_place_coords(sim: &mut Sim, s: &engine_schema::Symbols, name: &str) -> 
 
 fn place_real_gtgcan(sim: &mut Sim, s: &engine_schema::Symbols, blueprint: EntityId) {
     let (x, y) = probe_place_coords(sim, s, "GTGCAN");
-    let place = s.ability("PlaceBuilding").unwrap();
+    let place = s.ability("Ability_PlaceBuilding").unwrap();
     sim.step(&[request_id(PLAYER, blueprint, place)]).unwrap();
     let cast = sim
         .cast_sessions(blueprint)
@@ -266,7 +269,10 @@ fn place_real_gtgcan(sim: &mut Sim, s: &engine_schema::Symbols, blueprint: Entit
         "real produced GTGCAN placed at verified free cell ({x},{y})"
     );
     assert_eq!(
-        sim.counter(ScopeTarget::Entity(blueprint), s.counter("Placed").unwrap()),
+        sim.counter(
+            ScopeTarget::Entity(blueprint),
+            s.counter("Structure_Placed").unwrap()
+        ),
         Some(1)
     );
 }
@@ -275,7 +281,7 @@ fn place_real_gtgcan(sim: &mut Sim, s: &engine_schema::Symbols, blueprint: Entit
 fn secret_lab_eight_rewards_real_cross_factory_production_and_building_placement() {
     let (compiled, _) = compile_skirmish_pack();
     let s = &compiled.symbols;
-    // Side 0 (American), RoomTechLevel=1, no radar and no NAPSIS: normal qualification
+    // Side 0 (American), Technology_RoomTechLevel=1, no radar and no NAPSIS: normal qualification
     // fails for every one of the eight rewards before any lab exists.
     let mut sim = wide_sim(&compiled, &[0, 5]);
     place_yard_and_power(&mut sim, s);
@@ -332,7 +338,7 @@ fn secret_lab_eight_rewards_real_cross_factory_production_and_building_placement
     );
 
     // With lab grants: every reward is admitted on ALL THREE category factories,
-    // even with RoomTechLevel=1, wrong nation and no radar/sensor.
+    // even with Technology_RoomTechLevel=1, wrong nation and no radar/sensor.
     for spec in &SPECS {
         let ab = s.ability(spec.ability).unwrap();
         assert!(
@@ -359,7 +365,7 @@ fn secret_lab_eight_rewards_real_cross_factory_production_and_building_placement
             &sim,
             PLAYER,
             by_name["GAWEAP"],
-            s.ability("TrainSNIPE").unwrap()
+            s.ability("SNIPE_Train").unwrap()
         ),
         Some(ProductionDiagnosticKind::AbilityNotMounted)
     );
@@ -368,7 +374,7 @@ fn secret_lab_eight_rewards_real_cross_factory_production_and_building_placement
             &sim,
             PLAYER,
             by_name["GAPILE"],
-            s.ability("TrainTNKD").unwrap()
+            s.ability("TNKD_Train").unwrap()
         ),
         Some(ProductionDiagnosticKind::AbilityNotMounted)
     );
@@ -377,19 +383,19 @@ fn secret_lab_eight_rewards_real_cross_factory_production_and_building_placement
             &sim,
             PLAYER,
             by_name["GAPILE"],
-            s.ability("BuildGTGCAN").unwrap()
+            s.ability("GTGCAN_Build").unwrap()
         ),
         Some(ProductionDiagnosticKind::AbilityNotMounted)
     );
 
-    // Unsellable: CASLAB never mounts SellBuilding (retail Unsellable=yes).
+    // Unsellable: CASLAB never mounts Structure_Sell (retail Unsellable=yes).
     let caslab_t = s.template("CASLAB").unwrap();
-    let sell = s.ability("SellBuilding").unwrap();
+    let sell = s.ability("Structure_Sell").unwrap();
     assert!(
         !compiled.rules.templates()[caslab_t.0 as usize]
             .abilities
             .contains(&sell),
-        "CASLAB must not mount SellBuilding"
+        "CASLAB must not mount Structure_Sell"
     );
     assert!(!house_labs(&sim, s, PLAYER).is_empty());
 
@@ -427,11 +433,11 @@ fn secret_lab_normal_country_radar_and_tech_paths_remain_intact_without_lab() {
     place_yard_and_power(&mut british, s);
     let barracks = place_blueprint_near_base(&mut british, s, "GAPILE", true);
     fund(&mut british, s, PLAYER, 500_000);
-    let snipe = s.ability("TrainSNIPE").unwrap();
+    let snipe = s.ability("SNIPE_Train").unwrap();
     assert!(!admitted(&british, PLAYER, barracks, snipe));
 
     let radar = place_blueprint_near_base(&mut british, s, "AMRADR", true);
-    let radar_tag = s.tag("RadarReady").unwrap();
+    let radar_tag = s.tag("Match_RadarReady").unwrap();
     for _ in 0..300 {
         british.step(&[]).unwrap();
         if admitted(&british, PLAYER, barracks, snipe) {
@@ -440,7 +446,7 @@ fn secret_lab_normal_country_radar_and_tech_paths_remain_intact_without_lab() {
     }
     assert!(
         british.has_tag(ScopeTarget::Entity(radar), radar_tag),
-        "AMRADR reached RadarReady tag"
+        "AMRADR reached Match_RadarReady tag"
     );
     assert!(
         admitted(&british, PLAYER, barracks, snipe),
@@ -454,7 +460,7 @@ fn secret_lab_normal_country_radar_and_tech_paths_remain_intact_without_lab() {
     place_yard_and_power(&mut french, s);
     place_blueprint_near_base(&mut french, s, "AMRADR", true);
     fund(&mut french, s, PLAYER, 500_000);
-    let gtg = s.ability("BuildGTGCAN").unwrap();
+    let gtg = s.ability("GTGCAN_Build").unwrap();
     let yard = french
         .entities()
         .find(|&e| french.template(e) == s.template("GACNST"))
@@ -477,7 +483,7 @@ fn secret_lab_normal_country_radar_and_tech_paths_remain_intact_without_lab() {
 fn secret_lab_production_limit_and_insufficient_funds_still_apply() {
     let extra = format!(
         "[Entity:SNIPE]\nProductionLimit=1\n{}",
-        fixed_lab_extra("LabRewardSNIPE")
+        fixed_lab_extra("SNIPE_LabReward")
     );
     let compiled = compile_extra(&[("limit-lab.ini", extra.as_str())]);
     let s = &compiled.symbols;
@@ -487,10 +493,10 @@ fn secret_lab_production_limit_and_insufficient_funds_still_apply() {
     fund(&mut sim, s, PLAYER, 500_000);
     let lab = spawn_template(&mut sim, s, "CASLAB", PLAYER, 44, 40);
     assert_eq!(entity_reward(&sim, s, lab), Some("SNIPE"));
-    let ab = s.ability("TrainSNIPE").unwrap();
+    let ab = s.ability("SNIPE_Train").unwrap();
     assert!(admitted(&sim, PLAYER, barracks, ab));
 
-    let first = produce_from_queue(&mut sim, s, barracks, "TrainSNIPE", "SNIPE");
+    let first = produce_from_queue(&mut sim, s, barracks, "SNIPE_Train", "SNIPE");
     assert_eq!(sim.owner(first), Some(PLAYER));
     assert_eq!(house_reward_count(&sim, s, PLAYER, "SNIPE"), 1);
     assert!(!admitted(&sim, PLAYER, barracks, ab));
@@ -502,8 +508,8 @@ fn secret_lab_production_limit_and_insufficient_funds_still_apply() {
 
     // Insufficient funds on an explicit Prepay queue ability gated by lab grant.
     let extra_cash = format!(
-        "[Ability:LabCashProbe]\nTriggerMode=Active\nQueueManager=InfantryQueue\nProduceEntity=SNIPE\nChargeTime=300\nCost=Money(1000)\nCostMode=Prepay\nAccess.Requires=HasLabSNIPE\nStartCondition=BuildingPlaced\n[Entity:GAPILE]\nAbilities=TrainCCOMAND,TrainCIVAN,TrainPTROOP,TrainSPY,TrainGI,TrainCLEG,TrainENGINEER,TrainSENGINEER,TrainYENGINEER,TrainADOG,TrainGGI,TrainJUMPJET,TrainGHOST,TrainSNIPE,TrainTANY,TrainYADOG,TrainTERROR,TrainDESO,TrainYURI,LabCashProbe\n{}",
-        fixed_lab_extra("LabRewardSNIPE")
+        "[Ability:LabCashProbe]\nTriggerMode=Active\nQueueManager=QueueManager_InfantryQueue\nProduceEntity=SNIPE\nChargeTime=300\nCost=Economy_Credits(1000)\nCostMode=Prepay\nTechnologyGate.Requires=Match_HasLabSNIPE\nStartCondition=Structure_BuildingPlaced\n[Entity:GAPILE]\nAbilities=CCOMAND_Train,CIVAN_Train,PTROOP_Train,SPY_Train,E1_Train,CLEG_Train,ENGINEER_Train,SENGINEER_Train,YENGINEER_Train,ADOG_Train,GGI_Train,JUMPJET_Train,GHOST_Train,SNIPE_Train,TANY_Train,YADOG_Train,TERROR_Train,DESO_Train,YURI_Train,LabCashProbe\n{}",
+        fixed_lab_extra("SNIPE_LabReward")
     );
     let compiled2 = compile_extra(&[("cash-lab.ini", extra_cash.as_str())]);
     let s2 = &compiled2.symbols;
@@ -517,7 +523,7 @@ fn secret_lab_production_limit_and_insufficient_funds_still_apply() {
     let have = cash(&sim2, s2, PLAYER);
     sim2.step(&[Command::AddCounter {
         target: ScopeTarget::House(PLAYER),
-        counter: s2.counter("Money").unwrap(),
+        counter: s2.counter("Economy_Credits").unwrap(),
         delta: -have,
     }])
     .unwrap();
@@ -541,7 +547,7 @@ fn secret_lab_production_limit_and_insufficient_funds_still_apply() {
 
 #[test]
 fn secret_lab_abandon_when_refunds_queue_and_charge_stages_once_and_keeps_products() {
-    let extra = fixed_lab_extra("LabRewardSNIPE");
+    let extra = fixed_lab_extra("SNIPE_LabReward");
     let compiled = compile_extra(&[
         ("abandon-lab.ini", extra.as_str()),
         (
@@ -556,10 +562,10 @@ fn secret_lab_abandon_when_refunds_queue_and_charge_stages_once_and_keeps_produc
     fund(&mut sim, s, PLAYER, 500_000);
     let lab = spawn_template(&mut sim, s, "CASLAB", PLAYER, 44, 40);
     assert_eq!(entity_reward(&sim, s, lab), Some("SNIPE"));
-    let ab = s.ability("TrainSNIPE").unwrap();
+    let ab = s.ability("SNIPE_Train").unwrap();
 
     // 1. Completed and exited product before loss must survive later revocation.
-    let completed = produce_from_queue(&mut sim, s, barracks, "TrainSNIPE", "SNIPE");
+    let completed = produce_from_queue(&mut sim, s, barracks, "SNIPE_Train", "SNIPE");
     assert_eq!(sim.owner(completed), Some(PLAYER));
     let after_first_cash = cash(&sim, s, PLAYER);
 
@@ -581,18 +587,18 @@ fn secret_lab_abandon_when_refunds_queue_and_charge_stages_once_and_keeps_produc
     );
     assert!(
         cash(&sim, s, PLAYER) < after_first_cash,
-        "charge debited Money"
+        "charge debited Economy_Credits"
     );
 
-    // Power loss on the factory is NOT an AbandonWhen trigger (policy is NotTrainSNIPE
-    // admission only, not BuildingPlaced/Connected): orders stay queued under lab grant.
+    // Match_NotTrainSNIPE only checks admission. A lab grant keeps the queue active
+    // when the factory loses power.
     sim.step(&[request_id(
         PLAYER,
         barracks,
-        s.ability("TogglePower").unwrap(),
+        s.ability("Structure_TogglePower").unwrap(),
     )])
     .unwrap();
-    assert!(sim.has_tag(ScopeTarget::Entity(barracks), s.tag("PowerOff").unwrap()));
+    assert!(sim.has_tag(ScopeTarget::Entity(barracks), s.tag("Power_Off").unwrap()));
     for _ in 0..10 {
         sim.step(&[]).unwrap();
     }
@@ -607,7 +613,7 @@ fn secret_lab_abandon_when_refunds_queue_and_charge_stages_once_and_keeps_produc
     sim.step(&[request_id(
         PLAYER,
         barracks,
-        s.ability("TogglePower").unwrap(),
+        s.ability("Structure_TogglePower").unwrap(),
     )])
     .unwrap();
 
@@ -623,7 +629,7 @@ fn secret_lab_abandon_when_refunds_queue_and_charge_stages_once_and_keeps_produc
     assert_eq!(
         cash(&sim, s, PLAYER),
         after_first_cash,
-        "AbandonWhen refund restores all paid Money exactly once"
+        "AbandonWhen refund restores all paid Economy_Credits exactly once"
     );
     for _ in 0..30 {
         sim.step(&[]).unwrap();
@@ -641,7 +647,7 @@ fn secret_lab_abandon_when_refunds_queue_and_charge_stages_once_and_keeps_produc
     let new_lab = spawn_template(&mut sim, s, "CASLAB", PLAYER, 49, 40);
     assert_eq!(entity_reward(&sim, s, new_lab), Some("SNIPE"));
     assert!(admitted(&sim, PLAYER, barracks, ab));
-    let second = produce_from_queue(&mut sim, s, barracks, "TrainSNIPE", "SNIPE");
+    let second = produce_from_queue(&mut sim, s, barracks, "SNIPE_Train", "SNIPE");
     assert_ne!(second, completed);
     assert!(sim.entities().any(|e| e == completed));
 }

@@ -22,7 +22,7 @@ fn metal_uses_a_single_footprint_center_and_independent_physical_trajectories() 
         assert!(sim.set_simulation_workers(n));
         sim.set_presentation_enabled(n != 1);
     }
-    m.step(&[spawn(&s, PLAYER, "ScatterPanel", 11, 11)]);
+    m.step(&[spawn(&s, PLAYER, "Test_ScatterPanel", 11, 11)]);
     let alive = |sim: &Sim| sim.entities().collect::<Vec<_>>();
     let pieces = alive(&m.sims[0]);
     assert!(
@@ -34,7 +34,12 @@ fn metal_uses_a_single_footprint_center_and_independent_physical_trajectories() 
         let sim = &m.sims[0];
         assert!(
             [
-                "DBRIS1LG", "DBRIS1SM", "DBRIS4LG", "DBRIS4SM", "DBRIS5LG", "DBRIS5SM"
+                "DBRIS1LG_Debris",
+                "DBRIS1SM_Debris",
+                "DBRIS4LG_Debris",
+                "DBRIS4SM_Debris",
+                "DBRIS5LG_Debris",
+                "DBRIS5SM_Debris"
             ]
             .iter()
             .any(|k| sim.template(id) == s.template(k))
@@ -95,12 +100,12 @@ fn settled_impact_once_on_solid_contact_and_never_on_open_water() {
         };
         m.sims[1].set_presentation_enabled(true);
         m.step(&[
-            spawn(&s, PLAYER, "Witness", 7, 7),
-            spawn(&s, PLAYER, "Witness", 8, 7),
-            spawn(&s, PLAYER, "DropSample", 7, 7),
+            spawn(&s, PLAYER, "Test_Witness", 7, 7),
+            spawn(&s, PLAYER, "Test_Witness", 8, 7),
+            spawn(&s, PLAYER, "Test_DropSample", 7, 7),
         ]);
-        let pieces = unit(&m.sims[0], &s, "DropWeight");
-        let units = find(&m.sims[0], &s, "Witness");
+        let pieces = unit(&m.sims[0], &s, "Test_DropWeight");
+        let units = find(&m.sims[0], &s, "Test_Witness");
         m.until(3);
         assert!(m.sims[0].spatial_pose(pieces).is_some());
         assert_eq!(m.sims[0].health(units[0]), Some((100, 100)));
@@ -154,14 +159,14 @@ fn settled_impact_once_on_solid_contact_and_never_on_open_water() {
             }
         };
         m.step(&[
-            spawn(&s, PLAYER, "Witness", 12, 7),
-            on_deck("Witness"),
-            on_deck("DropSample"),
+            spawn(&s, PLAYER, "Test_Witness", 12, 7),
+            on_deck("Test_Witness"),
+            on_deck("Test_DropSample"),
         ]);
-        let deck_piece = unit(&m.sims[0], &s, "DropWeight");
+        let deck_piece = unit(&m.sims[0], &s, "Test_DropWeight");
         m.until(67);
         check_contact(&m.sims[1], deck_piece, engine_schema::LandType::Clear);
-        let actors = find(&m.sims[0], &s, "Witness");
+        let actors = find(&m.sims[0], &s, "Test_Witness");
         assert_eq!(actors.len(), 4);
         for id in actors {
             let at = m.sims[0].spatial_pose(id).unwrap();

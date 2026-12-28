@@ -210,18 +210,13 @@ impl Sim {
             .and_then(|id| self.rules.cast_steps.get(id.0 as usize))
             .map(|step| StepInfo {
                 allow_empty: step.effects.iter().any(|op| {
-                    matches!(
-                        op,
-                        engine_schema::EffectOp::Relocate(
-                            _,
-                            _,
-                            engine_schema::RelocationMode::Available
-                        )
-                    )
+                    matches!(op, engine_schema::EffectOp::Relocate(_, _, mode)
+                        if *mode != engine_schema::RelocationMode::Atomic)
                 }),
                 admission: step.admission,
                 input: step.input,
                 target_filter: step.target_filter,
+                require_visible_status: step.require_visible_status,
                 capture: step.capture,
                 auto_search_area: step.auto_search_area,
                 auto_search_origin: step.auto_search_origin,
@@ -745,7 +740,7 @@ Tags=Victim
             target_owner: Some(HouseId(1)),
             automatic: true,
         };
-        let _operation = sim.start_weapon_operation(ability, trigger).unwrap();
+        let _operation = sim.start_weapon_operation(ability, trigger, 10).unwrap();
         let cast = sim.cast_sessions(caster)[0].id;
         sim.area_work_remaining = 0;
         sim.advance_abilities::<false>(&mut 0, &mut false);

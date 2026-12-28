@@ -45,7 +45,7 @@ struct Capacity {
     sling_used: usize,
 }
 
-const MAX_TOPOLOGY_DEPTH: usize = 2;
+const MAX_TOPOLOGY_DEPTH: usize = engine_schema::EntityDef::MAX_CONTAINER_DEPTH as usize;
 
 // Slots are bounded by MAX_ENTITIES; no host list is scanned more than once.
 struct Capacities(Vec<Option<Box<[Option<Capacity>; 256]>>>);

@@ -319,6 +319,11 @@ impl WindowSidebar {
             host,
             frame,
             &self.sidebar.house_abilities(),
+            self.sidebar
+                .selection_rules()
+                .preferred_producer
+                .as_ref()
+                .map(|p| p.0),
             focus,
             &production_abilities,
             &mut denied,

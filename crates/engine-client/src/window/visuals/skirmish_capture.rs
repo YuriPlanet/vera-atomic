@@ -136,7 +136,7 @@ fn capture_variant(
     if styled {
         visuals.apply_cloak(&mut sprites, frame.frame, 1.0);
     }
-    let observations = ["HTNK", "GTNK", "GACNST"]
+    let observations = ["HTNK", "MTNK", "GACNST"]
         .into_iter()
         .flat_map(|name| {
             let template = host.symbols().template(name).map(|value| value.0);
@@ -224,7 +224,7 @@ fn retail_skirmish_fixed_camera_visual_states() {
     let frame = advance(host, &mut visuals, &index, &[]);
     let amcv = find(host, "AMCV");
     let htnk = find(host, "HTNK");
-    let visual_tank = find(host, "GTNK");
+    let visual_tank = find(host, "MTNK");
     let building_camera = camera_at(&frame, amcv);
     let tank_handle = Handle(htnk.to_wire());
     assert!(
@@ -320,7 +320,7 @@ fn retail_skirmish_fixed_camera_visual_states() {
         isolated_changed > 0,
         "AMCV shadow must darken actual terrain pixels"
     );
-    let deploy = request(host, amcv, "Deploy");
+    let deploy = request(host, amcv, "AMCV_Deploy");
     advance(host, &mut visuals, &index, &[deploy]);
     let mut frame = advance(host, &mut visuals, &index, &[]);
     let yard = find(host, "GACNST");
@@ -494,7 +494,7 @@ fn retail_skirmish_fixed_camera_visual_states() {
         &visual_camera,
         "skirmish-tint-before-shield",
     );
-    let shield = request(host, visual_tank, "TestProtection");
+    let shield = request(host, visual_tank, "Ability_TestProtection");
     advance(host, &mut visuals, &index, &[shield]);
     for _ in 0..3 {
         frame = advance(host, &mut visuals, &index, &[]);
@@ -548,7 +548,7 @@ fn retail_skirmish_fixed_camera_visual_states() {
     record_roi("shield", changed);
 
     use crate::app::skirmish::pack::{map_cell, spawn_at};
-    let target = spawn_at(host, "TestArmor", HouseId(1), map_cell(36, 34));
+    let target = spawn_at(host, "Test_Armor", HouseId(1), map_cell(36, 34));
     let shooter = spawn_at(host, "HTNK", HouseId(0), map_cell(32, 34));
     let combat_camera = camera_at(&host.snapshot(), target);
     frame = advance(
@@ -561,7 +561,7 @@ fn retail_skirmish_fixed_camera_visual_states() {
             target: engine_sim::AbilityTarget::Entity(target),
         }],
     );
-    let shell = host.symbols().template("RhinoShell").unwrap().0;
+    let shell = host.symbols().template("120mm_Projectile").unwrap().0;
     let mut fired = false;
     let mut hit = false;
     let mut destroyed = false;
@@ -581,7 +581,7 @@ fn retail_skirmish_fixed_camera_visual_states() {
             }
         }
         if !fired && frame.transient_fx.cues.iter().any(|cue| matches!(cue.kind, CueKind::WeaponFired { source, .. } if source == Handle(shooter.to_wire()))) {
-            let sprite = assert_animation_material(&mut visuals, "Gunfire");
+            let sprite = assert_animation_material(&mut visuals, "Anim_Gunfire");
             let image = capture(host, &frame, &visuals, &index, &mut terrain, &combat_camera, "skirmish-real-muzzle");
             let control = capture_variant(host, &frame, &visuals, &index, &mut terrain, &combat_camera, "skirmish-real-muzzle-control", None, true, Some(&sprite.frame), 0);
             let changed = changed_pixels(&image, &control, &combat_camera, &sprite);
@@ -590,7 +590,7 @@ fn retail_skirmish_fixed_camera_visual_states() {
             fired = true;
         }
         if !hit && frame.transient_fx.cues.iter().any(|cue| matches!(cue.kind, CueKind::ProjectileArrived { projectile, template, .. } if template == shell && projectiles.contains(&projectile))) {
-            let sprite = assert_animation_material(&mut visuals, "ShellImpact");
+            let sprite = assert_animation_material(&mut visuals, "Anim_ShellImpact");
             let image = capture(host, &frame, &visuals, &index, &mut terrain, &combat_camera, "skirmish-real-impact");
             let control = capture_variant(host, &frame, &visuals, &index, &mut terrain, &combat_camera, "skirmish-real-impact-control", None, true, Some(&sprite.frame), 0);
             let changed = changed_pixels(&image, &control, &combat_camera, &sprite);

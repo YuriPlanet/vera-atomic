@@ -34,12 +34,12 @@ fn balance_thresholds_use_raw_house_values_and_user_preferences_only_hide() {
         Some(yellow)
     );
     for (key, delta, label, expected) in [
-        ("PowerSupply", 100, "电+100", green),
-        ("PowerDemand", 75, "电+25", green),
-        ("PowerDemand", 1, "电+24", yellow),
-        ("PowerDemand", 24, "电+0", yellow),
-        ("PowerDemand", 1, "电-1", red),
-        ("GridOutage", 1, "停电", [128, 128, 128, 255]),
+        ("Power_Supply", 100, "电+100", green),
+        ("Power_Demand", 75, "电+25", green),
+        ("Power_Demand", 1, "电+24", yellow),
+        ("Power_Demand", 24, "电+0", yellow),
+        ("Power_Demand", 1, "电-1", red),
+        ("Match_GridOutage", 1, "停电", [128, 128, 128, 255]),
     ] {
         let counter = host.symbols().counter(key).unwrap();
         host.step(&[Command::AddCounter {
@@ -82,7 +82,9 @@ fn active_routes_count_own_assigned_miners_and_dedupe_hosts() {
     let resource = engine_schema::TileResourceId(
         host.symbols()
             .iter()
-            .find(|s| s.kind == engine_schema::RuleKind::TileResource && s.name == "OreField")
+            .find(|s| {
+                s.kind == engine_schema::RuleKind::TileResource && s.name == "TileResource_OreField"
+            })
             .unwrap()
             .id,
     );

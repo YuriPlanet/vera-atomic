@@ -77,13 +77,13 @@ fn impact_depth_uses_the_clip_value_without_an_extra_legacy_bias() {
         };
         let mut scene = SpriteScene::default();
         let mut pool = Pool::default();
+        let observation = pool.begin(&defs, &frame, None);
         pool.update(
             &defs,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
-                sim: None,
+                observation,
                 cues: &[cue],
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),

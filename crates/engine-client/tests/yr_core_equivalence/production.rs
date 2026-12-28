@@ -30,8 +30,11 @@ pub(super) fn arena(input: Compilation, size: i32, rival: u32) -> Sim {
 }
 
 pub(super) fn cash(sim: &Sim, s: &Symbols) -> i64 {
-    sim.counter(ScopeTarget::House(PLAYER), s.counter("Money").unwrap())
-        .unwrap()
+    sim.counter(
+        ScopeTarget::House(PLAYER),
+        s.counter("Economy_Credits").unwrap(),
+    )
+    .unwrap()
 }
 
 // A failed placement is not a search primitive. Preview the actual blueprint,
@@ -53,7 +56,7 @@ pub(super) fn place_existing(m: &mut Match, s: &Symbols, id: EntityId) {
     m.step(&[Command::RequestAbility {
         house: PLAYER,
         caster: id.into(),
-        ability: s.ability("PlaceBuilding").unwrap(),
+        ability: s.ability("Ability_PlaceBuilding").unwrap(),
     }]);
     m.step(&[Command::SelectAbilityTarget {
         stage: 0,

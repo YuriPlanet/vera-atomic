@@ -87,6 +87,7 @@ fn cue_kind(
             aim: pose(aim),
         },
         PresentationEvent::WeaponFired {
+            burst_index,
             port,
             source,
             source_template,
@@ -96,6 +97,7 @@ fn cue_kind(
             target,
             aim,
         } => CueKind::WeaponFired {
+            burst_index,
             port,
             source: handle(source),
             source_template: source_template.0,
@@ -139,12 +141,14 @@ fn cue_kind(
             target: target.map(handle),
         },
         PresentationEvent::EntityDestroyed {
+            contact_source,
             ability,
             entity,
             template,
             pose: place,
             warhead,
         } => CueKind::EntityDestroyed {
+            contact_source: contact_source.map(handle),
             ability: ability.map(|id| id.0),
             entity: handle(entity),
             template: template.0,
@@ -288,6 +292,7 @@ mod tests {
         };
         let cue_kind = |event| cue_kind(event, None, 0);
         let fire = cue_kind(PresentationEvent::WeaponFired {
+            burst_index: 1,
             port: Some(3),
             source,
             source_template: TemplateId(1),
@@ -297,6 +302,7 @@ mod tests {
             target: Some(target),
             aim: air,
         });
+        assert!(matches!(fire, CueKind::WeaponFired { burst_index: 1, .. }));
         assert!(
             matches!(fire, CueKind::WeaponFired { ability: 4, source: Handle(id), source_pose: Pose { position: Point { x: -11, y: 12, z: 13 }, surface_id: 2, .. }, facing: 123, target: Some(Handle(target_id)), aim: Pose { position: Point { z: 15, .. }, .. }, .. } if id == source.to_wire() && target_id == target.to_wire())
         );

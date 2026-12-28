@@ -39,6 +39,7 @@ fn delayed_bursts_only_from_observed_deaths_loop_and_expire_without_a_host() {
             frame: 1,
             sequence: 0,
             kind: CueKind::EntityDestroyed {
+                contact_source: None,
                 entity: Handle(99),
                 template: tank,
                 ability: None,

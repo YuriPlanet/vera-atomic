@@ -160,7 +160,12 @@ impl<'a> Batches<'a> {
             && let Some(id) = EntityId::from_wire(entity.handle.0)
         {
             for b in &layout.cycles {
-                if let Some(phase) = host.sim().observe_status_cycle(id, b.status) {
+                if host.sim().status_visible_to(
+                    frame.observer.map(engine_sim::HouseId),
+                    id,
+                    b.status,
+                ) && let Some(phase) = host.sim().observe_status_cycle(id, b.status)
+                {
                     let anchor = if b.center { center(id) } else { origin };
                     self.add(
                         &b.art,

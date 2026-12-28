@@ -89,7 +89,7 @@ fn retail_skirmish_fog_ghost_pixels_and_reobserve() {
         .unwrap();
     let caster = find(host, "SMCV");
     let target_cell = host.sim().position(target).unwrap().cell_floor();
-    let ability = host.symbols().ability("Survey").unwrap();
+    let ability = host.symbols().ability("Ability_Survey").unwrap();
     let reveal = || Command::RequestAbility {
         house: HouseId(0),
         caster: caster.into(),

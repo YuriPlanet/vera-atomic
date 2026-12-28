@@ -98,9 +98,14 @@ pub(crate) enum AudioControl {
 }
 
 /// Window-local semantic events, optionally mapped for a particular template.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AudioEvent {
     Select,
+    /// An attempted selection of a locally owned, order-blocked object.
+    SelectDisabled,
+    /// Control transitions on a continuously observed object with the same owner.
+    ControlLost,
+    ControlRestored,
     Move,
     MoveStart,
     /// Changes in actual passenger count on a continuously observed local carrier.
@@ -110,9 +115,13 @@ pub enum AudioEvent {
     PassengerReleased,
     /// A continuously identified object changed to local ownership.
     OwnershipGained,
+    /// One-frame, explicitly authorized notice. Optional binding by anchor template.
+    Notice(u32),
     /// A local house counter moved from exactly zero to a positive value.
     CounterPositive(u32),
     MoveLoop,
+    /// Determined from consecutive authorized weapon-axis samples.
+    TurretLoop,
     Ambient,
     Attack,
     /// Local voice for an accepted skill or the weapon selected by the order.
@@ -129,8 +138,13 @@ pub enum AudioEvent {
     Gather,
     Deliver,
     Building,
+    Training,
+    OnHold,
+    Canceled,
+    UnableToComply,
     Ready,
     Funds,
+    RallyPoint,
     LowPower,
     BaseUnderAttack,
     AlliedBaseUnderAttack,
@@ -170,6 +184,10 @@ pub struct AudioConfig {
     pub(crate) watches: BTreeMap<u32, u16>,
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
+    pub(crate) power_alert_condition: Option<u32>,
+    pub(crate) training_tag: Option<u32>,
+    pub(crate) ignore_unit_loss_tag: Option<u32>,
+    pub(crate) manual_power_notices: [Option<u32>; 2],
     pub(crate) animation_sounds: BTreeMap<String, (Option<u32>, Option<u32>)>,
     pub(crate) playlist: Playlist,
     pub(crate) side_voices: BTreeMap<(AudioEvent, Option<u32>), Vec<SideVoice>>,
@@ -194,6 +212,10 @@ impl Default for AudioConfig {
             watches: BTreeMap::new(),
             power_counter: None,
             power_demand_counter: None,
+            power_alert_condition: None,
+            training_tag: None,
+            ignore_unit_loss_tag: None,
+            manual_power_notices: [None; 2],
             animation_sounds: BTreeMap::new(),
             playlist: Playlist::default(),
             side_voices: BTreeMap::new(),

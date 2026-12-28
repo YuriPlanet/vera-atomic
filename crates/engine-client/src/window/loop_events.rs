@@ -5,6 +5,7 @@ mod redraw;
 
 use super::{
     App, WorldPress,
+    controls::{Action, ReservedKey, Trigger, WindowKey},
     overlay::{self, EscapeRoute},
     sidebar::LOCAL_HOUSE,
     waits_for_first_order,
@@ -16,24 +17,23 @@ use crate::{
     presentation::{PublishError, timing},
     project_entity,
 };
-use std::{collections::BTreeSet, error::Error, sync::Arc, time::Instant};
+use std::{error::Error, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{KeyCode, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
-    window::{Window, WindowId},
+    window::WindowId,
 };
 
 fn cursor_has_immediate_work(
     world_pressed: bool,
-    right_pressed: bool,
-    panning: bool,
+    pointer: bool,
     captured: bool,
     minimap_drag: bool,
 ) -> bool {
-    world_pressed || right_pressed || panning || captured || minimap_drag
+    world_pressed || pointer || captured || minimap_drag
 }
 
 impl ApplicationHandler for App {
@@ -41,14 +41,7 @@ impl ApplicationHandler for App {
         if self.gpu.is_some() {
             return;
         }
-        let window = match event_loop.create_window(
-            Window::default_attributes()
-                .with_title(self.title())
-                .with_inner_size(winit::dpi::LogicalSize::new(
-                    self.window_size[0],
-                    self.window_size[1],
-                )),
-        ) {
+        let window = match event_loop.create_window(self.window_attributes()) {
             Ok(w) => Arc::new(w),
             Err(e) => {
                 self.fail(event_loop, e);
@@ -63,7 +56,6 @@ impl ApplicationHandler for App {
         if self.spawn_inputs.is_some() {
             let (x, y) = self.session.waypoints()[0];
             camera.center = crate::project_cell(x, y, self.terrain_index.height(x, y));
-            camera.zoom = camera.zoom.max(1.5);
         } else if (self.sidebar.is_some() || self.center_on_observer)
             && let Some(unit) = self
                 .frame
@@ -72,9 +64,12 @@ impl ApplicationHandler for App {
                 .find(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
         {
             camera.center = project_entity(unit);
-            camera.zoom = camera.zoom.max(1.5);
         }
         self.camera = Some(camera);
+        if self.center_on_observer || self.sidebar.is_some() {
+            camera.zoom = self.base_zoom();
+            self.camera = Some(camera);
+        }
         if let Err(error) = self.refresh_canvas() {
             self.fail(event_loop, error);
             return;
@@ -98,6 +93,17 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.popups.result.finished()
+            && matches!(
+                &event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::Ime(_)
+            )
+        {
+            return;
+        }
         if self.comms_input(&event) {
             return;
         }
@@ -123,27 +129,12 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(size) => {
-                if let Some(gpu) = &mut self.gpu {
-                    gpu.resize(size.width, size.height);
-                }
-                if let Some(camera) = &mut self.camera {
-                    camera.size = [size.width.max(1) as f32, size.height.max(1) as f32];
-                }
-                self.display_camera = None;
-                self.clear_pointer_capture();
-                self.canvas.invalidate_presented();
-                if let Some(sidebar) = &mut self.sidebar {
-                    sidebar.invalidate_canvas_presented();
+                if let Err(e) = self.resize_viewport([size.width, size.height]) {
+                    self.fail(event_loop, e);
+                    return;
                 }
             }
-            WindowEvent::ScaleFactorChanged { .. } => {
-                self.display_camera = None;
-                self.clear_pointer_capture();
-                self.canvas.invalidate_presented();
-                if let Some(sidebar) = &mut self.sidebar {
-                    sidebar.invalidate_canvas_presented();
-                }
-            }
+            WindowEvent::ScaleFactorChanged { .. } => self.invalidate_viewport(),
             WindowEvent::CursorMoved { position, .. } => {
                 let next = [position.x as f32, position.y as f32];
                 if next == self.cursor {
@@ -155,25 +146,15 @@ impl ApplicationHandler for App {
                 }
                 if !cursor_has_immediate_work(
                     self.world_pressed.is_some(),
-                    self.right_pressed.is_some(),
-                    self.pan.is_some(),
+                    self.controls.pointer.is_some(),
                     self.canvas.capture.is_some(),
                     self.dragging_minimap,
                 ) {
                     self.cursor = next;
                     return;
                 }
-                if let Some(start) = self.right_pressed
-                    && !self.right_dragged
-                    && (start[0] - next[0]).hypot(start[1] - next[1]) >= 5.0
-                {
-                    self.right_dragged = true;
-                    self.pan = Some(start);
-                }
-                if let (Some(old), Some(camera)) = (&mut self.pan, &mut self.camera) {
-                    camera.center[0] -= (next[0] - old[0]) / camera.zoom;
-                    camera.center[1] -= (next[1] - old[1]) / camera.zoom;
-                    *old = next;
+                if let Some(pointer) = &mut self.controls.pointer {
+                    pointer.sample(next);
                 }
                 self.cursor = next;
                 let formation_action = formation_pointer(
@@ -199,6 +180,7 @@ impl ApplicationHandler for App {
                     })
                     .unwrap_or(next);
                 if let Some(mut pressed) = self.world_pressed.take() {
+                    pressed.sample_selection(next);
                     if let WorldPress::Formation { path, dirty, .. } = &mut pressed
                         && formation_action == FormationPointer::Sample
                         && let Some(camera) = self.display_camera
@@ -222,35 +204,41 @@ impl ApplicationHandler for App {
                 return;
             }
             WindowEvent::MouseInput { button, state, .. } => {
-                if self.input_dialog() {
-                    self.clear_pointer_capture();
-                    return;
+                if !self.popup_pointer(button, state, event_loop) {
+                    let source = Trigger::Button(button);
+                    self.device_input(source, source, state, 1., |app, b, s| {
+                        app.canvas_pointer(b, s, event_loop)
+                    });
                 }
-                if self.display_camera.is_none() {
-                    return;
-                }
-                if self.canvas_pointer(button, state, event_loop) {
-                    if let Some(gpu) = &self.gpu {
-                        gpu.window.request_redraw();
-                    }
-                    return;
-                }
-                self.click(button, state);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if self.input_dialog() {
-                    return;
-                }
-                if self.canvas.presented_budget_exceeded() {
-                    return;
-                }
-                if self.display_camera.is_none() {
-                    return;
-                }
                 let amount = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 60.0,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 60.,
                 };
+                if !amount.is_finite() || amount == 0. {
+                    return;
+                }
+                let wheel = Trigger::Wheel(amount > 0.);
+                if self.hotkeys.edit_input(wheel, self.mods()) {
+                    self.popups.invalidate();
+                    return;
+                }
+                if self.controls.diplomacy && self.action_for(wheel) == Some(Action::Diplomacy) {
+                    self.toggle_diplomacy();
+                    return;
+                }
+                if self.controls.diplomacy {
+                    self.popups
+                        .scroll((-amount.signum() * amount.abs().ceil().min(8.)) as isize);
+                    return;
+                }
+                if self.input_dialog()
+                    || self.canvas.presented_budget_exceeded()
+                    || self.display_camera.is_none()
+                {
+                    return;
+                }
                 if let Some(id) = self.canvas.presented_hit(self.cursor) {
                     if !self.canvas.presented_disabled(id)
                         && self.canvas.eligible_now_with_frame(
@@ -268,9 +256,14 @@ impl ApplicationHandler for App {
                     && self.canvas.presented_layout().is_some_and(|layout| {
                         crate::ui_canvas::layout::contains(layout.tactical, self.cursor)
                     })
-                    && let Some(camera) = &mut self.camera
                 {
-                    camera.zoom_at(self.cursor, 1.2_f32.powf(amount));
+                    self.device_input(
+                        wheel,
+                        wheel,
+                        ElementState::Pressed,
+                        amount.abs(),
+                        |app, b, s| app.canvas_pointer(b, s, event_loop),
+                    );
                 }
             }
             WindowEvent::ModifiersChanged(m) => {
@@ -279,21 +272,11 @@ impl ApplicationHandler for App {
                 self.alt = m.state().alt_key();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
-                if let PhysicalKey::Code(code) = event.physical_key
-                    && self.controls.type_key.release(code, Instant::now())
-                    && !self.canvas.modal()
-                    && !self.controls.confirm_exit
-                    && !self.controls.diplomacy
-                    && !self.hotkeys.editing()
-                {
-                    self.key(super::controls::WindowKey::Action(
-                        super::controls::Action::SelectType,
-                    ));
-                }
-                if let PhysicalKey::Code(code) = event.physical_key
-                    && self.formation_key == Some(code)
-                {
-                    self.formation_key = None;
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    let source = Trigger::Code(code);
+                    self.device_input(source, source, event.state, 1., |app, b, s| {
+                        app.canvas_pointer(b, s, event_loop)
+                    });
                 }
             }
             WindowEvent::KeyboardInput {
@@ -302,12 +285,29 @@ impl ApplicationHandler for App {
                 ..
             } if event.state == ElementState::Pressed && !event.repeat => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if self.hotkeys.edit_key(code, &event.key_without_modifiers()) {
+                    if is_synthetic {
+                        return;
+                    }
+                    let source = Trigger::Code(code);
+                    let key =
+                        Trigger::keyboard(code, &event.key_without_modifiers()).unwrap_or(source);
+                    if self.hotkeys.edit_input(key, self.mods()) {
+                        self.popups.invalidate();
+                        return;
+                    }
+                    if self.display.confirming() {
+                        match code {
+                            KeyCode::Escape => self.finish_display_trial(false),
+                            KeyCode::Enter | KeyCode::NumpadEnter => {
+                                self.finish_display_trial(true)
+                            }
+                            _ => {}
+                        }
                         return;
                     }
                     if self.controls.confirm_exit {
-                        if matches!(code, KeyCode::Enter | KeyCode::Escape) {
-                            self.controls.confirm_exit = false;
+                        if code == KeyCode::Escape {
+                            self.dismiss_popups();
                         }
                         if code == KeyCode::Enter {
                             self.overlay_action(overlay::Action::Exit, event_loop);
@@ -315,30 +315,18 @@ impl ApplicationHandler for App {
                         return;
                     }
                     if self.controls.diplomacy {
-                        if matches!(code, KeyCode::Tab | KeyCode::Escape) {
-                            self.controls.diplomacy = false;
-                        }
-                        return;
-                    }
-                    if self.canvas.modal() {
-                        match code {
-                            KeyCode::KeyK => self.hotkeys.edit(),
-                            KeyCode::Escape => {
-                                if let Some(id) = self.canvas.escape_overlay() {
-                                    self.canvas_toggle(id);
-                                }
+                        if code == KeyCode::Escape
+                            || self.action_for(key) == Some(Action::Diplomacy)
+                        {
+                            self.toggle_diplomacy();
+                        } else {
+                            match code {
+                                KeyCode::ArrowDown => self.popups.scroll(1),
+                                KeyCode::ArrowUp => self.popups.scroll(-1),
+                                KeyCode::PageDown => self.popups.scroll(8),
+                                KeyCode::PageUp => self.popups.scroll(-8),
+                                _ => {}
                             }
-                            KeyCode::F1 => self.canvas_command("Help", event_loop),
-                            KeyCode::F3 => self.canvas_command("Inspector", event_loop),
-                            KeyCode::F4 => self.debug_overlay = !self.debug_overlay,
-                            KeyCode::F5 => self.canvas_command("Reload", event_loop),
-                            KeyCode::F6 => self.canvas_command("Slower", event_loop),
-                            KeyCode::F7 => self.canvas_command("Faster", event_loop),
-                            KeyCode::F9 => self.bug_report_pending = true,
-                            _ => {}
-                        }
-                        if let Some(gpu) = &self.gpu {
-                            gpu.window.request_redraw();
                         }
                         return;
                     }
@@ -348,47 +336,22 @@ impl ApplicationHandler for App {
                         self.canvas_toggle(id);
                         return;
                     }
-                    match code {
-                        KeyCode::Tab => {
-                            self.clear_pointer_capture();
-                            self.controls.diplomacy = true;
+                    match self.mods().reserved(code) {
+                        Some(ReservedKey::System) => {}
+                        Some(ReservedKey::Help) => self.canvas_command("Help", event_loop),
+                        Some(ReservedKey::PathOverlay) => self.debug_overlay = !self.debug_overlay,
+                        Some(ReservedKey::Report) => self.bug_report_pending = true,
+                        Some(ReservedKey::Inspector) => {
+                            self.canvas_command("Inspector", event_loop)
                         }
-                        KeyCode::KeyK if self.control => {
-                            self.clear_pointer_capture();
-                            self.hotkeys.edit()
-                        }
-                        KeyCode::F4 if self.shift => self.debug_overlay = !self.debug_overlay,
-                        KeyCode::F1 | KeyCode::F2 | KeyCode::F3 | KeyCode::F4 if !self.alt => {
-                            let index = match code {
-                                KeyCode::F1 => 0,
-                                KeyCode::F2 => 1,
-                                KeyCode::F3 => 2,
-                                _ => 3,
-                            };
-                            self.controls.follow = None;
-                            if self.control {
-                                self.controls.bookmarks[index] =
-                                    self.camera.as_ref().map(|c| c.center);
-                            } else if let Some(p) = self.controls.bookmarks[index]
-                                && let Some(c) = &mut self.camera
-                            {
-                                c.center = p;
-                            }
-                        }
-                        KeyCode::F9 => self.bug_report_pending = true,
-                        KeyCode::F6 => self.change_speed(false),
-                        KeyCode::F7 => self.change_speed(true),
-                        KeyCode::F3 if self.reload.is_some() => self.toggle_inspector(),
-                        KeyCode::F5 if self.reload.is_some() => self.reload_scenario(),
-                        KeyCode::Escape => match overlay::escape_route(
+                        Some(ReservedKey::Reload) => self.canvas_command("Reload", event_loop),
+                        Some(ReservedKey::Escape) => match overlay::escape_route(
                             false,
                             self.reload_notice.is_some(),
                             self.active_tool(),
                         ) {
                             EscapeRoute::DismissNotice => self.reload_notice = None,
-                            EscapeRoute::CancelTool => {
-                                self.key(super::controls::WindowKey::Escape);
-                            }
+                            EscapeRoute::CancelTool => self.key(WindowKey::Escape),
                             EscapeRoute::Open => {
                                 if let Some(id) = self.canvas.default_overlay() {
                                     self.canvas_toggle(id);
@@ -396,55 +359,23 @@ impl ApplicationHandler for App {
                             }
                             EscapeRoute::Close => unreachable!(),
                         },
-                        KeyCode::F1 => self.canvas_command("Help", event_loop),
-                        KeyCode::PageUp | KeyCode::PageDown if self.inspector.is_some() => {
+                        None if !self.canvas.modal()
+                            && matches!(code, KeyCode::PageUp | KeyCode::PageDown) =>
+                        {
                             if let Some(inspector) = &mut self.inspector {
                                 inspector.page(code == KeyCode::PageUp);
                             }
                         }
-                        code => {
-                            if let Some(key) =
-                                self.hotkeys.resolve(code, &event.key_without_modifiers())
-                            {
-                                if is_synthetic
-                                    && matches!(
-                                        key,
-                                        super::controls::WindowKey::Action(
-                                            super::controls::Action::FormationLine
-                                                | super::controls::Action::FormationLock
-                                        )
-                                    )
-                                {
-                                    return;
-                                }
-                                if key
-                                    == super::controls::WindowKey::Action(
-                                        super::controls::Action::FormationLine,
-                                    )
-                                {
-                                    if !self.control && !self.alt {
-                                        self.formation_key = Some(code);
-                                    }
-                                } else {
-                                    if key
-                                        == super::controls::WindowKey::Action(
-                                            super::controls::Action::SelectType,
-                                        )
-                                    {
-                                        if !is_synthetic {
-                                            self.controls.type_key.press(code, Instant::now());
-                                        }
-                                    } else {
-                                        self.key(key);
-                                    }
-                                }
-                            }
-                        }
+                        None => self.device_input(source, key, event.state, 1., |app, b, s| {
+                            app.canvas_pointer(b, s, event_loop)
+                        }),
                     }
                 }
             }
             WindowEvent::RedrawRequested => {
-                self.redraw(event_loop);
+                if !self.display.minimized {
+                    self.redraw(event_loop);
+                }
                 return;
             }
             _ => {}
@@ -460,8 +391,17 @@ impl ApplicationHandler for App {
         if event_loop.exiting() {
             return;
         }
-        if self.overlay.paused
-            || (self.canvas.modal() && self.overlay.policy == super::overlay::ClockPolicy::Local)
+        if self.display.seconds_left(Instant::now()) == Some(0) {
+            self.finish_display_trial(false);
+        }
+        if self.auto_exit_ready(Instant::now()) {
+            event_loop.exit();
+            return;
+        }
+        if !self.popups.result.finished()
+            && (self.overlay.paused
+                || ((self.canvas.modal() || self.controls.confirm_exit || self.hotkeys.editing())
+                    && self.overlay.policy == super::overlay::ClockPolicy::Local))
         {
             let now = Instant::now();
             self.next_tick = now + self.tick_period;
@@ -527,34 +467,43 @@ impl ApplicationHandler for App {
             );
             self.canvas_cast
                 .submit_context(&self.session.host, &mut self.orders);
-            if let Some((commands, target)) = input
-                && let Some(command) = commands.first()
-            {
-                let rejection = receipts.rejection(0);
-                let failed = rejection.is_some();
-                if let Some(sidebar) = &mut self.sidebar {
-                    sidebar.command_submitted(command, &self.session.host, failed);
-                }
+            if let Some((commands, target)) = input {
                 if let Some((step, target)) = target {
                     self.canvas_cast.target_submitted(step, target);
                 }
-                self.order_rejected = target.is_none() && failed;
-                if let Some(style) = self.visuals.config().and_then(|c| c.tactical.as_ref()) {
-                    self.controls.tactical.submitted(
-                        style,
-                        command,
-                        self.session.host.sim().frame(),
-                        failed,
-                        now,
+                self.order_rejected = false;
+                if let Some(audio) = &self.audio {
+                    self.audio_feedback.production(
+                        audio.config(),
+                        &self.session.host,
+                        &commands,
+                        &receipts,
                     );
                 }
-                if self.audio.is_some() {
-                    self.audio_feedback.submitted(
-                        &self.session.host,
-                        &self.frame,
-                        command,
-                        rejection,
-                    );
+                for (command, rejection) in super::input::submission_feedback(&commands, &receipts)
+                {
+                    let failed = rejection.is_some();
+                    self.order_rejected |= target.is_none() && failed;
+                    if let Some(sidebar) = &mut self.sidebar {
+                        sidebar.command_submitted(command, &self.session.host, failed);
+                    }
+                    if let Some(style) = self.visuals.config().and_then(|c| c.tactical.as_ref()) {
+                        self.controls.tactical.submitted(
+                            style,
+                            command,
+                            self.session.host.sim().frame(),
+                            failed,
+                            now,
+                        );
+                    }
+                    if self.audio.is_some() {
+                        self.audio_feedback.submitted(
+                            &self.session.host,
+                            &self.frame,
+                            command,
+                            rejection,
+                        );
+                    }
                 }
             }
             if let Some(feedback) = self
@@ -595,19 +544,13 @@ impl ApplicationHandler for App {
                 self.fail(event_loop, error);
                 return;
             }
-            let owned: BTreeSet<_> = self
-                .frame
-                .entities
-                .iter()
-                .filter(|entity| entity.identity.controlled_by(LOCAL_HOUSE.0))
-                .map(|entity| entity.handle)
-                .collect();
-            self.selected.retain(|handle| owned.contains(handle));
-            self.refresh_formation_selection();
-            if !self.formation_locks.is_empty() {
-                self.formation_locks.retain(&owned);
-            }
+            self.retain_controlled_selection();
             self.ticks += 1;
+            self.observe_outcome();
+            if self.auto_exit_ready(Instant::now()) {
+                event_loop.exit();
+                return;
+            }
             self.next_tick = timing::advance_deadline(self.next_tick, now, self.tick_period);
             self.update_title();
             if self.recording && self.frames.is_some_and(|limit| self.ticks >= limit) {
@@ -636,13 +579,10 @@ mod cursor_tests {
 
     #[test]
     fn idle_motion_waits_for_regular_redraw_but_drags_update_immediately() {
-        assert!(!cursor_has_immediate_work(
-            false, false, false, false, false
-        ));
-        assert!(cursor_has_immediate_work(true, false, false, false, false));
-        assert!(cursor_has_immediate_work(false, true, false, false, false));
-        assert!(cursor_has_immediate_work(false, false, true, false, false));
-        assert!(cursor_has_immediate_work(false, false, false, true, false));
-        assert!(cursor_has_immediate_work(false, false, false, false, true));
+        assert!(!cursor_has_immediate_work(false, false, false, false));
+        assert!(cursor_has_immediate_work(true, false, false, false));
+        assert!(cursor_has_immediate_work(false, true, false, false));
+        assert!(cursor_has_immediate_work(false, false, true, false));
+        assert!(cursor_has_immediate_work(false, false, false, true));
     }
 }

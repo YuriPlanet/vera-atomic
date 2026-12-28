@@ -3,21 +3,13 @@
 
 use super::*;
 use winit::keyboard::{Key, KeyCode};
-#[test]
-fn control_shift_precedes_control_alt_when_both_are_held() {
-    assert_eq!(
-        TargetMode::control_click(false, false),
-        TargetMode::ForceAttack
-    );
-    assert_eq!(TargetMode::control_click(false, true), TargetMode::Guard);
-    assert_eq!(
-        TargetMode::control_click(true, false),
-        TargetMode::AttackMove
-    );
-    assert_eq!(
-        TargetMode::control_click(true, true),
-        TargetMode::AttackMove
-    );
+fn click_chord(ctrl: bool, shift: bool, alt: bool) -> Option<Chord> {
+    Hotkeys::default()
+        .lookup(Binding {
+            trigger: Trigger::Button(winit::event::MouseButton::Left),
+            mods: Mods { ctrl, shift, alt },
+        })
+        .and_then(Action::chord)
 }
 
 #[test]
@@ -53,33 +45,13 @@ fn pointer_chords_and_logical_letters_match_the_declared_defaults() {
 
 #[test]
 fn bare_commands_ignore_modified_keys_but_z_allows_modifiers() {
-    assert!(!command_key_allowed(
-        WindowKey::Action(Action::Deploy),
-        true,
-        false,
-        false
-    ));
-    for (control, shift, alt) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
-        (true, true, true),
-    ] {
-        assert!(command_key_allowed(
-            WindowKey::Action(Action::Route),
-            control,
-            shift,
-            alt
-        ));
+    let keys = Hotkeys::default();
+    let mapped = |s| keys.lookup(Binding::parse(s).unwrap());
+    assert_eq!(mapped("Ctrl+D"), None);
+    for key in ["Z", "Ctrl+Z", "Shift+Z", "Alt+Z", "Ctrl+Shift+Alt+Z"] {
+        assert_eq!(mapped(key), Some(Action::Route));
     }
-    assert!(command_key_allowed(
-        WindowKey::Action(Action::Guard),
-        false,
-        false,
-        false
-    ));
-    assert!(command_key_allowed(WindowKey::Enter, false, true, false));
+    assert_eq!(mapped("G"), Some(Action::Guard));
 }
 
 #[test]
@@ -111,10 +83,6 @@ fn guard_here_and_pointer_capture_are_unambiguous() {
         Some(Command::Guard { target: None, .. })
     ));
     assert!(guard_here(vec![]).is_none());
-    assert!(!exclusive_pointer(false, true, true, false));
-    assert!(!exclusive_pointer(false, false, true, false));
-    assert!(!exclusive_pointer(true, true, false, true));
-    assert!(exclusive_pointer(true, false, true, false));
     let cell = CellCoord { x: 3, y: 4 };
     assert!(
         matches!(TargetMode::Guard.command(HouseId(0), vec![unit], Some(cell), None, false), Some(Command::Guard { target: Some(target), .. }) if target == cell)
@@ -123,39 +91,24 @@ fn guard_here_and_pointer_capture_are_unambiguous() {
 
 #[test]
 fn right_drag_and_tool_cancel_never_dispatch_an_underlying_order() {
-    for modern in [false, true] {
-        for armed in [false, true] {
-            assert_eq!(right_action(true, armed, modern), RightAction::Pan);
-        }
-        assert_eq!(right_action(false, true, modern), RightAction::CancelTool);
+    for armed in [false, true] {
+        assert_eq!(right_action(true, armed), RightAction::Pan);
     }
-    assert_eq!(right_action(false, false, false), RightAction::Deselect);
-    assert_eq!(right_action(false, false, true), RightAction::Order);
+    assert_eq!(right_action(false, true), RightAction::CancelTool);
+    assert_eq!(right_action(false, false), RightAction::Deselect);
 }
 
 #[test]
-fn ordinary_click_uses_configured_order_button_and_preserves_shift_selection() {
-    for (right_orders, right_button, shift, entity, patrol, expected) in [
-        (false, false, false, false, false, OrdinaryClick::Context),
-        (false, false, false, true, false, OrdinaryClick::Context),
-        (true, false, false, true, false, OrdinaryClick::Select),
-        (true, false, false, false, false, OrdinaryClick::Select),
-        (false, true, false, false, false, OrdinaryClick::Cancel),
-        (false, false, false, false, true, OrdinaryClick::Patrol),
-        (true, false, false, false, true, OrdinaryClick::Select),
-        (true, true, false, false, true, OrdinaryClick::Patrol),
-        (true, true, false, true, false, OrdinaryClick::Context),
-        (false, false, true, true, false, OrdinaryClick::Select),
-        (true, true, true, true, false, OrdinaryClick::Ignore),
-        (false, false, true, false, false, OrdinaryClick::Move),
-        (true, true, true, false, false, OrdinaryClick::Move),
-        (false, false, true, false, true, OrdinaryClick::Patrol),
-        (true, true, true, false, true, OrdinaryClick::Patrol),
+fn ordinary_click_preserves_shift_selection_and_appends_on_ground() {
+    for (shift, entity, patrol, expected) in [
+        (false, false, false, OrdinaryClick::Context),
+        (false, true, false, OrdinaryClick::Context),
+        (false, false, true, OrdinaryClick::Patrol),
+        (true, true, false, OrdinaryClick::Select),
+        (true, false, false, OrdinaryClick::Move),
+        (true, false, true, OrdinaryClick::Patrol),
     ] {
-        assert_eq!(
-            ordinary_click(right_orders, right_button, shift, entity, patrol),
-            expected
-        );
+        assert_eq!(ordinary_click(shift, entity, patrol), expected);
     }
 }
 
@@ -332,17 +285,6 @@ fn blueprint_pointer_requires_both_a_live_target_and_valid_footprint() {
 }
 
 #[test]
-fn double_click_requires_same_live_handle_and_short_interval() {
-    let mut controls = ControlFeedback::default();
-    let now = std::time::Instant::now();
-    assert!(!controls.double_click(Handle(1), now));
-    assert!(!controls.double_click(Handle(2), now));
-    assert!(controls.double_click(Handle(2), now + std::time::Duration::from_millis(399)));
-    assert!(!controls.double_click(Handle(2), now + std::time::Duration::from_millis(400)));
-    assert!(!controls.double_click(Handle(2), now + std::time::Duration::from_millis(801)));
-}
-
-#[test]
 fn force_fire_never_orders_the_clicked_member_to_shoot_itself() {
     let a = EntityId::from_wire(1).unwrap();
     let b = EntityId::from_wire(2).unwrap();
@@ -374,20 +316,6 @@ fn shift_queues_both_surface_and_ordinary_moves_without_changing_control_chords(
             append: false,
         },
     ];
-    for right in [false, true] {
-        assert_eq!(
-            ordinary_click(right, right, true, false, false),
-            OrdinaryClick::Move
-        );
-        assert_eq!(
-            ordinary_click(right, right, true, true, false),
-            if right {
-                OrdinaryClick::Ignore
-            } else {
-                OrdinaryClick::Select
-            }
-        );
-    }
     assert_eq!(
         click_chord(true, true, false),
         Some(Chord::Order(TargetMode::AttackMove))
@@ -513,13 +441,13 @@ fn skirmish_engineer_context_admission_and_classic_right_cancel_share_the_cast()
     let mut cast = CanvasCast::default();
     let mut queue = VecDeque::new();
     for cancel in [true, false] {
-        let route = ordinary_click(false, false, false, true, false);
+        let route = ordinary_click(false, true, false);
         assert_eq!(route, OrdinaryClick::Context);
         let ability = host
             .sim()
             .context_cast(LOCAL_HOUSE, engineer, building)
             .expect("target visible and permitted");
-        assert_eq!(Some(ability), host.symbols().ability("CaptureBuilding"));
+        assert_eq!(Some(ability), host.symbols().ability("Engineer_Capture"));
         let request = cast.request(&host, engineer, ability).unwrap();
         cast.aim_after_admission(building);
         let receipt = host
@@ -532,10 +460,7 @@ fn skirmish_engineer_context_admission_and_classic_right_cancel_share_the_cast()
             matches!(queue.front(),Some(PendingInput::CastTarget{target:AbilityTarget::Entity(target),..}) if *target==building)
         );
         if cancel {
-            assert_eq!(
-                right_action(false, cast.active(), false),
-                RightAction::CancelTool
-            );
+            assert_eq!(right_action(false, cast.active()), RightAction::CancelTool);
             assert!(cast.cancel(&mut queue));
             assert!(matches!(
                 queue.front(),

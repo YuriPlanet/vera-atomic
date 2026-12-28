@@ -55,7 +55,7 @@ Start-Process -WorkingDirectory $cnc -FilePath (Join-Path $cnc 'YRLauncher.exe')
 
 ## 修改现有对象
 
-- `MTNK` 是灰熊的 YR 注册名，包内名称为 `GTNK`。修改速度时会生成单独的移动器。
+- `MTNK` 是灰熊的 YR 注册名和包内实体名，`GTNK` 是原图名。修改速度时会生成单独的移动器。
 - 下面的盟军发电厂在满血时提供 300 点电力，造价 1000，正常建造用时 594 逻辑帧，变卖返还 500。低电时的生产行为仍由基础包决定。
 
 **在 [rulesmd.ini](../../crates/engine-client/tests/fixtures/vera-yr/rulesmd.ini) 中** · 静态编译与无头运行
@@ -100,7 +100,7 @@ Owner=Russians,Arabs,Africans,Confederation
 ### 新增动员兵、工程师和可部署步兵
 
 - `RECRUIT` 可由双方训练。此例同时使用下文的 `NewSelect` 声音。
-- `TECH` 继承占领和维修命令。`GUARD` 展开为 `GUARD_Deployed`，收起时变回 `GUARD`。请为展开形态留出名称。
+- `TECH` 继承占领和维修命令。`GUARD` 展开为 `GUARD_FormDeployed`，收起时变回 `GUARD`。请为展开形态以及 `GUARD_Train`、`GUARD_Deploy`、`GUARD_Undeploy` 三个技能留出名称。
 
 **在 [rulesmd.ini](../../crates/engine-client/tests/fixtures/vera-yr/rulesmd.ini) 中** · 无头运行
 
@@ -134,7 +134,7 @@ Strength=160
 | `InfantryTypes` | `GI`、`CONS`、`ENGINEER` | 美国大兵、动员兵、工程师 |
 | `VehicleTypes` | `GTNK`、`HTNK`、`FV`、`HTK` | 灰熊、犀牛、多功能步兵车、防空履带车 |
 
-`E1` 对应 `GI`，`E2` 对应动员兵。此工具的 `SENGINEER` 是 `ENGINEER` 的别名，原生包中不同阵营的工程师仍有独立定义。矿车、基地车和建筑只能修改已有对象。首版不新增战机、舰船或其他特殊单位。具体别名、国家和倍率见[映射表](../../crates/engine-client/src/bin/vera-yr/catalog.ini)。
+美国大兵的注册名和包内实体名都是 `E1`，原图名为 `GI`。动员兵使用 `E2` 和原图 `CONS`。此工具的 `SENGINEER` 是 `ENGINEER` 的别名，原生包中不同阵营的工程师仍有独立定义。矿车、基地车和建筑只能修改已有对象。首版不新增战机、舰船或其他特殊单位。具体别名、国家和倍率见[映射表](../../crates/engine-client/src/bin/vera-yr/catalog.ini)。
 
 ## 字段索引
 
@@ -145,8 +145,8 @@ Strength=160
 | `Name`、`UIName` | 生产按钮文字和本地化键。找不到翻译时使用文字。 |
 | `Image` | 已有单位的图像名。新增单位先用它推断模板，再用 `artmd.ini` 指定自制图像。 |
 | `Strength`、`Armor`、`Sight` | 正整数生命值、包内已有护甲名、非负整数视野。部署步兵的两种形态同步修改。 |
-| `Cost`、`BuildTimeMultiplier` | 有生产技能的对象使用正整数造价和正数工时倍率，可写 `.5`。标准工时按 54 段计算。每段帧数为 `造价 × 0.63 × 倍率 ÷ 54` 向下取整，限制在 1 到 255 帧。可在原生补丁中直接指定总帧数。灰熊、犀牛、围墙的默认倍率分别为 1.5、1.3、3，其余为 1。建筑退款为造价的一半，向下取整。 |
-| `Speed`、`ROT` | 原版移动单位的速度和转向参数，每点分别按每帧 1/64 格与 1/256 圈换算为 `SpeedPerTick`、`TurnSpeed`；已有地面驾驶预设时沿用 `Drive.Speed`、`Drive.TurnRate` 简写。 |
+| `Cost`、`BuildTimeMultiplier` | 有生产技能的对象使用正整数造价和正数工时倍率，可写 `.5`。标准工时按 54 段计算。每段帧数为 `造价 × 0.63 × 倍率 ÷ 54` 向下取整，限制在 1 到 255 帧。可在原生补丁中直接指定总帧数。工具按生产技能所属预设的 `Map.Product`、`Map.Cost` 和 `Map.Frames` 找到对应字段。灰熊、犀牛、围墙的默认倍率分别为 1.5、1.3、3，其余为 1。建筑退款为造价的一半，向下取整。 |
+| `Speed`、`ROT` | 原版移动单位的速度和转向参数，每点分别按每帧 1/64 格与 1/256 圈换算为 `SpeedPerTick`、`TurnSpeed`。已有地面驾驶预设时沿用 `GroundTravel.Speed`、`GroundTravel.TurnRate` 简写。 |
 | `Power` | 电厂使用正数，耗电建筑使用负数。填 0 可清零。按现有预设修改，不能用此键改变建筑的供需角色。 |
 | `AircraftTypes` 的 `Owner`、`RequiredHouses`、`ForbiddenHouses` | ORCA 和 BEAG 只接受目录中核对过的国家集合。改变限制会报告差异，禁止退化为阵营通配。修改生产成本同步影响克隆体的经验门槛。 |
 | `Owner` | 适用于可复制的步兵和车辆。逗号分隔的国家按阵营选择生产建筑，填写两方国家即可双阵营生产。 |
@@ -157,7 +157,7 @@ Strength=160
 ### artmd.ini
 
 - 在对象节中设置 `Cameo`、`Image`、`Shadow` 或 `NoShadow`。`Voxel` 必须符合模板类型。建筑的 `Foundation` 采用 `宽x高`，改变的是实际占地。
-- `Sequence` 引用步兵动作表。每项依次填写起始帧、单方向帧数和方向间隔。可用动作见 [YRWalk](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini)。只改某个单位时，给它指定独立的表名，其余动作沿用模板。
+- `Sequence` 引用步兵动作表。每项依次填写起始帧、单方向帧数和方向间隔。可用动作见 [YRWalkStyle](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/projectiles.ini)。只改某个单位时，给它指定独立的表名，其余动作沿用模板。
 
 **在 [artmd.ini](../../crates/engine-client/tests/fixtures/vera-yr/artmd.ini) 中** · 静态编译
 

@@ -14,10 +14,10 @@ fn retail_skirmish_repair_cursors_use_distinct_rows() {
     let start = Instant::now();
     let mut samples = vec![];
     for (ability, denied, label, start_frame) in [
-        ("RepairBuilding", false, "button", 170),
-        ("EngineerRepair", false, "engineer", 150),
-        ("RepairBuilding", true, "denied", 190),
-        ("DefuseBomb", false, "disarm", 369),
+        ("Structure_Repair", false, "button", 170),
+        ("Engineer_Repair", false, "engineer", 150),
+        ("Structure_Repair", true, "denied", 190),
+        ("Engineer_Defuse", false, "disarm", 369),
     ] {
         let id = w.host.symbols().ability(ability).unwrap();
         let cfg = w.visuals.config().unwrap();
@@ -72,7 +72,7 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
         "xmp03t4.map",
         "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=2\n[HouseHandicaps]\nMulti2=1\nMulti3=1\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
         |_| {},
     );
@@ -85,7 +85,7 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
     }
     let opponent = beams::spawn(&mut w, "HTNK", OPPONENT, [10, 4]);
     let initial = w.host.sim().health(radar).unwrap().0;
-    let credit = w.host.symbols().counter("Money").unwrap();
+    let credit = w.host.symbols().counter("Economy_Credits").unwrap();
     w.host
         .step(&[
             Command::AddCounter {
@@ -119,8 +119,8 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
     let mut marker_counts = vec![];
     for tick in 0..60 {
         let action = match tick {
-            7 | 37 => Some("TogglePower"),
-            21 | 51 => Some("RepairBuilding"),
+            7 | 37 => Some("Structure_TogglePower"),
+            21 | 51 => Some("Structure_Repair"),
             _ => None,
         };
         let order = action.map(|a| Command::RequestAbility {
@@ -153,7 +153,10 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
             .unwrap();
         let (config, assets) = w.visuals.assets.as_mut().unwrap();
         let mut positions = Vec::new();
-        for (key, expected) in [("RepairIcon", (21..51).contains(&tick)), ("PowerIcon", off)] {
+        for (key, expected) in [
+            ("Layer_RepairIcon", (21..51).contains(&tick)),
+            ("Layer_PowerIcon", off),
+        ] {
             let index = config
                 .layers(entity.template_id)
                 .iter()
@@ -218,7 +221,10 @@ fn retail_skirmish_power_and_repair_markers_reflow() {
         caster: radar.into(),
         ability: w.host.symbols().ability(key).unwrap(),
     };
-    let commands = [request("TogglePower"), request("RepairBuilding")];
+    let commands = [
+        request("Structure_TogglePower"),
+        request("Structure_Repair"),
+    ];
     let mut center = None;
     for tick in 0..16 {
         let controls = match tick {

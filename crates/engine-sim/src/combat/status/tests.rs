@@ -60,21 +60,21 @@ fn ready_statuses_support_reverse_slots_removal_and_generation_reuse() {
             slot,
             generation: 0,
         };
-        statuses.set(&rules, entity, old, true, 1);
-        statuses.set(&rules, entity, new, true, 1);
+        statuses.set(&rules, entity, old, true, 1, None);
+        statuses.set(&rules, entity, new, true, 1, None);
     }
     for slot in 0..MAX_ENTITIES as u32 {
         let previous = SlotHandle {
             slot,
             generation: 0,
         };
-        statuses.set(&rules, previous, old, false, 1);
+        statuses.set(&rules, previous, old, false, 1, None);
         statuses.clear_entity(previous);
         let replacement = SlotHandle {
             slot,
             generation: 1,
         };
-        statuses.set(&rules, replacement, new, true, 1);
+        statuses.set(&rules, replacement, new, true, 1, None);
     }
     assert_eq!(statuses.ready.len(), MAX_ENTITIES);
     for (index, &(entity, id)) in statuses.ready.iter().enumerate() {

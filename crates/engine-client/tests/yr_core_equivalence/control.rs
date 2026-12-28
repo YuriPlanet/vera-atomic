@@ -18,12 +18,12 @@ fn single_controller_returns_a_live_vehicle_and_rejects_immune_units() {
         assert_eq!(sim.owner_link_count(source), 1, "{:?}", sim.diagnostics());
         assert!(find(&sim, &s, "BRUTE").is_empty());
         let vehicle = unit(&sim, &s, "AMCV");
-        request(&mut sim, &s, vehicle, "Deploy");
+        request(&mut sim, &s, vehicle, "AMCV_Deploy");
         let yard = unit(&sim, &s, "GACNST");
         assert!(sim.owner_bound(yard));
         assert_eq!(sim.owner_link_count(source), 1);
         // A controlled vehicle may deploy, but may not repack its yard.
-        request(&mut sim, &s, yard, "RepackAllied");
+        request(&mut sim, &s, yard, "GACNST_Repack");
         assert!(sim.is_alive(yard));
         sim.step(&[Command::Despawn { entity: source }]).unwrap();
         assert_eq!(sim.owner(yard), Some(HouseId(1)));
@@ -36,12 +36,12 @@ fn tower_caps_at_three_and_power_loss_releases_all() {
     let (mut sim, s) = economy(9, 10000, &[]);
     sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
     let mcv = unit(&sim, &s, "PCV");
-    request(&mut sim, &s, mcv, "DeployYard");
+    request(&mut sim, &s, mcv, "PCV_Deploy");
     sim.step(&[
         spawn(&s, PLAYER, "YAPSYT", 2, 2),
         Command::AddCounter {
             target: ScopeTarget::House(PLAYER),
-            counter: s.counter("PowerSupply").unwrap(),
+            counter: s.counter("Power_Supply").unwrap(),
             delta: 100,
         },
     ])
@@ -53,11 +53,11 @@ fn tower_caps_at_three_and_power_loss_releases_all() {
     }
     tick(&mut sim, 330);
     assert_eq!(sim.owner_link_count(tower), 3, "{:?}", sim.diagnostics());
-    request(&mut sim, &s, tower, "TogglePower");
+    request(&mut sim, &s, tower, "Structure_TogglePower");
     tick(&mut sim, 2);
     assert_eq!(sim.owner_link_count(tower), 0);
     assert!(find(&sim, &s, "AMCV").is_empty());
-    request(&mut sim, &s, tower, "TogglePower");
+    request(&mut sim, &s, tower, "Structure_TogglePower");
     tick(&mut sim, 105);
     assert!(sim.owner_link_count(tower) > 0);
 }
@@ -95,7 +95,7 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
         ])
         .unwrap();
         let mcv = unit(&sim, &s, "AMCV");
-        request(&mut sim, &s, mcv, "Deploy");
+        request(&mut sim, &s, mcv, "AMCV_Deploy");
         for (name, x, y) in [("GAPOWR", 15, 10), ("GAWEAP", 10, 5)] {
             sim.step(&[spawn(&s, PLAYER, name, 2, 2)]).unwrap();
             let id = unit(&sim, &s, name);
@@ -103,12 +103,12 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
         }
         let factory = unit(&sim, &s, "GAWEAP");
         let before = funds(&sim, &s);
-        request(&mut sim, &s, factory, "TrainGTNK");
+        request(&mut sim, &s, factory, "MTNK_Train");
         let finish = sim.production_queue(factory)[0].due_frame.unwrap();
         while sim.frame() < finish {
             tick(&mut sim, 1);
         }
-        assert_eq!(sim.releasing_product(factory), s.template("GTNK"));
+        assert_eq!(sim.releasing_product(factory), s.template("MTNK"));
         sim.step(&[spawn(&s, rival, "YURIPR", 10, 2)]).unwrap();
         let source = sim
             .entities()
@@ -128,7 +128,7 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
         }
         let tanks: Vec<_> = sim
             .entities()
-            .filter(|&id| sim.template(id) == s.template("GTNK"))
+            .filter(|&id| sim.template(id) == s.template("MTNK"))
             .collect();
         assert_eq!(tanks.len(), 1);
         assert_eq!(sim.owner(tanks[0]), Some(rival));
@@ -142,20 +142,20 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
 
 #[test]
 fn both_pulses_exclude_friendlies_and_only_the_strong_one_damages_armor() {
-    for (name, ability, loss) in [("YURI", "YURIPulse", 0), ("YURIPR", "YURIPRPulse", 116)] {
+    for (name, ability, loss) in [("YURI", "PsiWave", 0), ("YURIPR", "SuperPsiWave", 116)] {
         let (mut sim, s) = economy(9, 10000, &[]);
         sim.step(&[
             spawn(&s, PLAYER, name, 10, 10),
-            spawn(&s, PLAYER, "GI", 11, 11),
+            spawn(&s, PLAYER, "E1", 11, 11),
             spawn(&s, HouseId(1), "AMCV", 11, 10),
             spawn(&s, HouseId(1), "SMCV", 12, 10),
         ])
         .unwrap();
         let source = unit(&sim, &s, name);
-        let infantry = unit(&sim, &s, "GI");
-        request(&mut sim, &s, infantry, "GIDeploy");
+        let infantry = unit(&sim, &s, "E1");
+        request(&mut sim, &s, infantry, "E1_Deploy");
         tick(&mut sim, 10);
-        let ally = unit(&sim, &s, "GI_Deployed");
+        let ally = unit(&sim, &s, "E1_FormDeployed");
         let other = sim
             .entities()
             .find(|&id| sim.owner(id) == Some(HouseId(1)))
@@ -183,17 +183,17 @@ fn control_roster_requires_real_tech_and_one_prime_per_house() {
         let (mut sim, s) = match_with(input, 9, 25000, &[]);
         sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
         let base = unit(&sim, &s, "PCV");
-        request(&mut sim, &s, base, "DeployYard");
+        request(&mut sim, &s, base, "PCV_Deploy");
         let yard = unit(&sim, &s, "YACNST");
         build(&mut sim, &s, yard, "YAPOWR", 15, 10);
         build(&mut sim, &s, yard, "YAREFN", 17, 13);
         let infantry = build(&mut sim, &s, yard, "YABRCK", 10, 15);
         let factory = build(&mut sim, &s, yard, "YAWEAP", 14, 6);
         for (producer, ability) in [
-            (yard, "BuildYAPSYT"),
-            (infantry, "TrainYURI"),
-            (infantry, "TrainYURIPR"),
-            (factory, "TrainMIND"),
+            (yard, "YAPSYT_Build"),
+            (infantry, "YURI_Train"),
+            (infantry, "YURIPR_Train"),
+            (factory, "MIND_Train"),
         ] {
             let cash = funds(&sim, &s);
             request(&mut sim, &s, producer, ability);
@@ -203,13 +203,13 @@ fn control_roster_requires_real_tech_and_one_prime_per_house() {
         build(&mut sim, &s, yard, "NAPSIS", 13, 15);
         build(&mut sim, &s, yard, "YAPOWR", 7, 11);
         let before = funds(&sim, &s);
-        order(&mut sim, &s, infantry, "TrainYURI", "YURI");
+        order(&mut sim, &s, infantry, "YURI_Train", "YURI");
         build(&mut sim, &s, yard, "YAPSYT", 14, 13);
         build(&mut sim, &s, yard, "YATECH", 10, 6);
-        order(&mut sim, &s, infantry, "TrainYURIPR", "YURIPR");
-        request(&mut sim, &s, infantry, "TrainYURIPR");
+        order(&mut sim, &s, infantry, "YURIPR_Train", "YURIPR");
+        request(&mut sim, &s, infantry, "YURIPR_Train");
         assert!(sim.production_queue(infantry).is_empty());
-        order(&mut sim, &s, factory, "TrainMIND", "MIND");
+        order(&mut sim, &s, factory, "MIND_Train", "MIND");
         assert_eq!(funds(&sim, &s), before - 800 - 1500 - 2000 - 1500 - 1750);
     }
 }
@@ -221,9 +221,9 @@ fn vat_copies_only_released_infantry_at_the_installed_house_site() {
         let (mut sim, s) = match_with(input, 9, 25000, &[]);
         sim.step(&[spawn(&s, PLAYER, "PCV", 11, 11)]).unwrap();
         let base = unit(&sim, &s, "PCV");
-        request(&mut sim, &s, base, "DeployYard");
+        request(&mut sim, &s, base, "PCV_Deploy");
         let yard = unit(&sim, &s, "YACNST");
-        request(&mut sim, &s, yard, "BuildNACLON");
+        request(&mut sim, &s, yard, "NACLON_Build");
         assert!(sim.production_queue(yard).is_empty());
         build(&mut sim, &s, yard, "YAPOWR", 15, 10);
         build(&mut sim, &s, yard, "YAREFN", 17, 13);
@@ -232,14 +232,14 @@ fn vat_copies_only_released_infantry_at_the_installed_house_site() {
         build(&mut sim, &s, yard, "NAPSIS", 13, 15);
         build(&mut sim, &s, yard, "YAPOWR", 7, 11);
         build(&mut sim, &s, yard, "YATECH", 10, 6);
-        let vat = order(&mut sim, &s, yard, "BuildNACLON", "NACLON");
-        order(&mut sim, &s, infantry, "TrainINIT", "INIT");
+        let vat = order(&mut sim, &s, yard, "NACLON_Build", "NACLON");
+        order(&mut sim, &s, infantry, "INIT_Train", "INIT");
         assert_eq!(find(&sim, &s, "INIT").len(), 1, "pending blueprint");
         place(&mut sim, &s, vat, 7, 6);
-        request(&mut sim, &s, yard, "BuildNACLON");
+        request(&mut sim, &s, yard, "NACLON_Build");
         assert!(sim.production_queue(yard).is_empty());
         let before = funds(&sim, &s);
-        request(&mut sim, &s, infantry, "TrainINIT");
+        request(&mut sim, &s, infantry, "INIT_Train");
         let mut stream = Vec::new();
         for _ in 0..300 {
             sim.step(&[]).unwrap();
@@ -274,15 +274,15 @@ fn vat_copies_only_released_infantry_at_the_installed_house_site() {
         for x in 5..=9 {
             for y in 4..=8 {
                 if !(7..=8).contains(&x) || !(6..=7).contains(&y) {
-                    block.push(spawn(&s, PLAYER, "GTNK", x, y));
+                    block.push(spawn(&s, PLAYER, "MTNK", x, y));
                 }
             }
         }
         sim.step(&block).unwrap();
-        let tanks = find(&sim, &s, "GTNK");
+        let tanks = find(&sim, &s, "MTNK");
         assert_eq!(tanks.len(), 21);
         let before = funds(&sim, &s);
-        order(&mut sim, &s, infantry, "TrainINIT", "INIT");
+        order(&mut sim, &s, infantry, "INIT_Train", "INIT");
         assert_eq!(funds(&sim, &s), before - 200);
         assert_eq!(find(&sim, &s, "INIT").len(), 3);
         let clear = tanks
@@ -292,8 +292,8 @@ fn vat_copies_only_released_infantry_at_the_installed_house_site() {
         sim.step(&clear).unwrap();
         tick(&mut sim, 60);
         assert_eq!(find(&sim, &s, "INIT").len(), 3);
-        request(&mut sim, &s, vat, "SellBuilding");
-        order(&mut sim, &s, infantry, "TrainINIT", "INIT");
+        request(&mut sim, &s, vat, "Structure_Sell");
+        order(&mut sim, &s, infantry, "INIT_Train", "INIT");
         assert_eq!(find(&sim, &s, "INIT").len(), 4);
     }
     assert!(streams.windows(2).all(|w| w[0] == w[1]));
@@ -375,9 +375,9 @@ fn all_yards_keep_the_lease_on_deploy_and_require_release_before_repack() {
     let paths = inputs();
     let s = paths[0].symbols.clone();
     for (mcv, deploy, yard, repack) in [
-        ("AMCV", "Deploy", "GACNST", "RepackAllied"),
-        ("SMCV", "DeploySoviet", "NACNST", "RepackSoviet"),
-        ("PCV", "DeployYard", "YACNST", "RepackYard"),
+        ("AMCV", "AMCV_Deploy", "GACNST", "GACNST_Repack"),
+        ("SMCV", "SMCV_Deploy", "NACNST", "NACNST_Repack"),
+        ("PCV", "PCV_Deploy", "YACNST", "YACNST_Repack"),
     ] {
         let mut m = Match {
             sims: paths.clone().map(new_match),
@@ -388,7 +388,7 @@ fn all_yards_keep_the_lease_on_deploy_and_require_release_before_repack() {
             spawn(&s, PLAYER, "YURI", 12, 12),
             spawn(&s, original, mcv, 15, 12),
             spawn(&s, original, "E2", 29, 27),
-            spawn(&s, PLAYER, "GI", 2, 2),
+            spawn(&s, PLAYER, "E1", 2, 2),
         ]);
         let source = unit(&m.sims[0], &s, "YURI");
         m.until(12);
@@ -431,7 +431,7 @@ fn lease_grace_is_for_former_allies_and_does_not_restart_at_deployment() {
         (
             overlays::compile_scenario(IniLayer {
                 name: "testing/lease-exemption.ini",
-                text: "[Diplomacy]\nAutoTargetExemptTag=NeutralHouse\n",
+                text: "[Diplomacy]\nAutoTargetExemptTag=Economy_NeutralHouse\n",
             }),
             false,
         ),
@@ -470,7 +470,7 @@ fn lease_grace_is_for_former_allies_and_does_not_restart_at_deployment() {
         m.step(&[Command::RequestAbility {
             house: PLAYER,
             caster: held.into(),
-            ability: s.ability("Deploy").unwrap(),
+            ability: s.ability("AMCV_Deploy").unwrap(),
         }]);
         let yard = unit(&m.sims[0], &s, "GACNST");
         assert!(!access(&m, original, yard));

@@ -244,20 +244,7 @@ impl VisualAssets {
         let mut shapes = BTreeMap::new();
         let mut shp_index = ShpIndex::default();
         for config in config.regions.iter().chain(std::iter::once(config)) {
-            out.bindings = super::Bindings {
-                asset_profile: config.asset_profile.clone(),
-                material_by_template: vec![None; config.defs.len()],
-                material_by_alternate: vec![None; config.defs.len()],
-                material_by_layer: config
-                    .layers
-                    .iter()
-                    .map(|layers| vec![None; layers.len()])
-                    .collect(),
-                material_by_resource: vec![None; config.resource_art.len()],
-                material_by_smudge: vec![None; config.smudge_art.len()],
-                material_by_map_overlay: vec![None; config.map_overlays.len()],
-                material_by_animation: vec![None; config.animations.clips.len()],
-            };
+            out.bindings = super::Bindings::new(config);
             let primary = config
                 .defs
                 .iter()
@@ -697,6 +684,8 @@ impl VisualAssets {
                 }
             }
             super::building::validate_sync(&out, config, &shp_index.invalid)?;
+            #[cfg(feature = "window")]
+            out.bindings.bind_seats(config);
             out.regional.push(std::mem::take(&mut out.bindings));
         }
         out.bindings = out.regional.pop().unwrap();

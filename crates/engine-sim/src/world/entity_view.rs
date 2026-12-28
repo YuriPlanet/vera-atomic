@@ -177,6 +177,21 @@ impl Sim {
     pub fn is_alive(&self, id: EntityId) -> bool {
         self.registry.get(id).is_some_and(|e| self.is_alive_slot(e))
     }
+    /// Committed ground bay only. A reservation in transit or a blocked exit
+    /// is not a parked guest. Callers must authorize both visible identities.
+    pub fn parked_service_site(&self, guest: EntityId) -> Option<EntityId> {
+        let visits = &self.entities.surface_visits;
+        if visits.values.is_empty() {
+            return None;
+        }
+        let visit = visits.get(self.registry.get(guest)?.slot)?;
+        if visit.assignment.pending.is_some()
+            || visit.phase != crate::motion::service::ServicePhase::Parked
+        {
+            return None;
+        }
+        self.registry.id(visit.host)
+    }
     pub fn position(&self, id: EntityId) -> Option<Position> {
         self.position_slot(self.registry.get(id)?)
     }

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Lazily capture the world colour buffer for camera-relative refraction.
-//! A tooltip can request a second composite after HUD submission. Both passes
-//! see only already-authorized pixels. With neither request no capture is made.
+//! Refraction, VXL antialiasing and HUD blur share at most two colour surfaces.
+//! A stage always reads an earlier, authorized scene. Depth stays on the original
+//! attachment across the transitions. Without post-processing there is no capture.
 use super::*;
 use crate::geometry::wave::{MAX_VERTICES, Sample};
 
@@ -35,6 +35,10 @@ struct Output {
 }
 @fragment fn copy_scene(@builtin(position) p:vec4<f32>) -> @location(0) vec4<f32> {
     return textureLoad(source,vec2<i32>(p.xy),0);
+}
+@fragment fn copy_masked(@builtin(position) p:vec4<f32>) -> MaskedScene {
+    let at=vec2<i32>(p.xy);
+    return MaskedScene(textureLoad(source,at,0),textureLoad(material,at,0).r);
 }
 @fragment fn composite(@builtin(position) p:vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(p.xy);
@@ -68,7 +72,8 @@ fn permitted(pos: vec2<f32>)->f32 {
     let coverage=fog_weight(pos);
     return clamp(1.-coverage.x-coverage.y,0.,1.);
 }
-@fragment fn refract_scene(v: Output) -> @location(0) vec4<f32> {
+struct Refraction {color: vec4<f32>, origin:vec2<i32>, coverage:f32};
+fn refracted(v: Output) -> Refraction {
     let amount=sin(v.fog_phase.z)*(1.-v.side*v.side)*v.fog_phase.w;
     let sample_at=vec2<i32>(floor(v.p.xy+amount*v.displacement.xy));
     if(any(sample_at<params.clip.xy)||any(sample_at>=params.clip.zw)){ discard; }
@@ -81,12 +86,22 @@ fn permitted(pos: vec2<f32>)->f32 {
     let sample_color=textureLoad(source,sample_at,0);
     let tint=v.tint.w*v.fog_phase.w*(1.-abs(v.side));
     let shifted=mix(sample_color.rgb,v.tint.rgb,tint);
-    return vec4<f32>(mix(base.rgb,shifted,alpha),base.a);
+    return Refraction(vec4<f32>(mix(base.rgb,shifted,alpha),base.a),sample_at,alpha);
+}
+@fragment fn refract_scene(v: Output) -> @location(0) vec4<f32> {return refracted(v).color;}
+@fragment fn refract_masked(v: Output) -> MaskedScene {
+    let ray=refracted(v);
+    let displaced=textureLoad(material,ray.origin,0).r;
+    let behind=textureLoad(material,vec2<i32>(v.p.xy),0).r;
+    // Mixed fog or a translucent silhouette with ambiguous ownership is excluded.
+    let safe=ray.coverage>=1. || behind==displaced;
+    return MaskedScene(ray.color,select(0.,displaced,safe));
 }
 "#;
 
-struct Layer {
-    view: wgpu::TextureView,
+pub(super) struct Layer {
+    pub(super) view: wgpu::TextureView,
+    pub(super) mask: Option<wgpu::TextureView>,
     group: wgpu::BindGroup,
 }
 impl Layer {
@@ -95,11 +110,12 @@ impl Layer {
         size: [u32; 2],
         background: &wgpu::BindGroupLayout,
         clip: &wgpu::Buffer,
+        masked: bool,
     ) -> Self {
         let d = t.device;
-        let view = d
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("refraction background"),
+        let texture = |format| {
+            d.create_texture(&wgpu::TextureDescriptor {
+                label: Some("post-process surface"),
                 size: wgpu::Extent3d {
                     width: size[0],
                     height: size[1],
@@ -108,12 +124,15 @@ impl Layer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: t.format,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
-            .create_view(&Default::default());
+            .create_view(&Default::default())
+        };
+        let view = texture(t.format);
+        let mask = masked.then(|| texture(fxaa::MASK_FORMAT));
         let group = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("refraction source"),
             layout: background,
@@ -126,21 +145,26 @@ impl Layer {
                     binding: 1,
                     resource: clip.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(mask.as_ref().unwrap_or(&view)),
+                },
             ],
         });
 
-        Self { view, group }
+        Self { view, mask, group }
     }
 }
 
 pub(super) struct Cache {
     size: [u32; 2],
     backdrop: Layer,
-    simultaneous_wave: Option<Layer>,
+    second: Option<Layer>,
     layout: wgpu::BindGroupLayout,
     composite: wgpu::RenderPipeline,
-    copy: wgpu::RenderPipeline,
-    wave: wgpu::RenderPipeline,
+    copy: fxaa::Pipeline,
+    wave: fxaa::Pipeline,
+    resolve: wgpu::RenderPipeline,
     samples: wgpu::Buffer,
     clip: wgpu::Buffer,
 }
@@ -164,16 +188,35 @@ impl Target<'_> {
         scissor: Option<[u32; 4]>,
         samples: &[Sample],
         blur: Option<([u32; 4], u16)>,
+        masked: bool,
     ) -> bool {
         let wave = scissor.filter(|_| !samples.is_empty());
-        if wave.is_none() && blur.is_none() {
+        let stages =
+            usize::from(wave.is_some()) + usize::from(blur.is_some()) + usize::from(masked);
+        if stages == 0 {
             return false;
         }
         if self.cache.as_ref().is_none_or(|c| c.size != extent) {
-            *self.cache = Some(Cache::new(self, extent));
+            *self.cache = Some(Cache::new(self, extent, masked));
+        }
+        // Additional textures are allocated only when a combination is first used.
+        let cache = self.cache.as_ref().unwrap();
+        if masked && cache.backdrop.mask.is_none() {
+            let layer = Layer::new(self, extent, &cache.layout, &cache.clip, true);
+            self.cache.as_mut().unwrap().backdrop = layer;
         }
         let cache = self.cache.as_ref().unwrap();
-        let [x, y, w, h] = wave.unwrap_or_default();
+        if stages >= 2
+            && cache
+                .second
+                .as_ref()
+                .is_none_or(|l| masked && l.mask.is_none())
+        {
+            let layer = Layer::new(self, extent, &cache.layout, &cache.clip, masked);
+            self.cache.as_mut().unwrap().second = Some(layer);
+        }
+        let cache = self.cache.as_ref().unwrap();
+        let [x, y, w, h] = scissor.unwrap_or_default();
         self.queue
             .write_buffer(&cache.clip, 0, bytemuck::cast_slice(&[x, y, x + w, y + h]));
         if wave.is_some() {
@@ -192,17 +235,13 @@ impl Target<'_> {
                 32,
                 bytemuck::cast_slice(&[norm, a * norm, b * norm, 0.]),
             );
-            if wave.is_some() && cache.simultaneous_wave.is_none() {
-                let extra = Layer::new(self, extent, &cache.layout, &cache.clip);
-                self.cache.as_mut().unwrap().simultaneous_wave = Some(extra);
-            }
         }
         wave.is_some()
     }
 }
 
 impl Cache {
-    fn new(t: &Target<'_>, size: [u32; 2]) -> Self {
+    fn new(t: &Target<'_>, size: [u32; 2], masked: bool) -> Self {
         let d = t.device;
         let transient = |size, usage| {
             d.create_buffer(&wgpu::BufferDescriptor {
@@ -217,19 +256,21 @@ impl Cache {
             wgpu::BufferUsages::VERTEX,
         );
         let clip = transient(48, wgpu::BufferUsages::UNIFORM);
+        let sampled = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
         let background = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("refraction source"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                sampled(0),
+                sampled(2),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -250,7 +291,7 @@ impl Cache {
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("world refraction"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}{}{}", WAVE, fog::SHADER, light::SHADER).into(),
+                format!("{}{}{}{}", WAVE, fxaa::SHADER, fog::SHADER, light::SHADER).into(),
             ),
         });
         let attrs = wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
@@ -259,7 +300,7 @@ impl Cache {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &attrs,
         })];
-        let pipeline = |copy: bool, fragment: &str| {
+        let pipeline = |copy: bool, fragment: &str, masked: bool| {
             d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("refraction"),
                 layout: Some(&layout),
@@ -273,11 +314,14 @@ impl Cache {
                     module: &module,
                     entry_point: Some(fragment),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: t.format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: &fxaa::targets(
+                        wgpu::ColorTargetState {
+                            format: t.format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        },
+                        masked,
+                    ),
                 }),
                 primitive: Default::default(),
                 depth_stencil: Some(depth_state(
@@ -295,35 +339,52 @@ impl Cache {
         };
         Self {
             size,
-            backdrop: Layer::new(t, size, &background, &clip),
-            simultaneous_wave: None,
+            backdrop: Layer::new(t, size, &background, &clip, masked),
+            second: None,
             layout: background,
-            copy: pipeline(true, "copy_scene"),
-            wave: pipeline(false, "refract_scene"),
-            composite: pipeline(true, "composite"),
+            copy: fxaa::Pipeline::new(true, |m| {
+                pipeline(true, if m { "copy_masked" } else { "copy_scene" }, m)
+            }),
+            wave: fxaa::Pipeline::new(true, |m| {
+                pipeline(false, if m { "refract_masked" } else { "refract_scene" }, m)
+            }),
+            composite: pipeline(true, "composite", false),
+            resolve: pipeline(true, "fxaa", false),
             samples,
             clip,
         }
     }
-    fn waves(&self) -> &Layer {
-        self.simultaneous_wave.as_ref().unwrap_or(&self.backdrop)
+    /// Odd stages feed the backdrop. The final stage always targets the screen.
+    pub fn layer(&self, remaining: usize) -> &Layer {
+        debug_assert!(remaining > 0);
+        if remaining % 2 == 1 {
+            &self.backdrop
+        } else {
+            self.second.as_ref().expect("multiple post-process stages")
+        }
     }
-    pub fn wave_view(&self) -> &wgpu::TextureView {
-        &self.waves().view
-    }
-    pub fn hud_view(&self) -> &wgpu::TextureView {
-        &self.backdrop.view
+    pub fn resolve(&self, pass: &mut wgpu::RenderPass<'_>, remaining: usize) {
+        pass.set_pipeline(&self.resolve);
+        pass.set_bind_group(1, &self.layer(remaining).group, &[]);
+        pass.draw(0..3, 0..1);
     }
     pub fn composite(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.composite);
         pass.set_bind_group(1, &self.backdrop.group, &[]);
         pass.draw(0..3, 0..1);
     }
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, [x, y, w, h]: [u32; 4], vertices: usize) {
-        pass.set_pipeline(&self.copy);
-        pass.set_bind_group(1, &self.waves().group, &[]);
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        [x, y, w, h]: [u32; 4],
+        vertices: usize,
+        masked: bool,
+        remaining: usize,
+    ) {
+        pass.set_pipeline(self.copy.get(masked));
+        pass.set_bind_group(1, &self.layer(remaining).group, &[]);
         pass.draw(0..3, 0..1);
-        pass.set_pipeline(&self.wave);
+        pass.set_pipeline(self.wave.get(masked));
         pass.set_scissor_rect(x, y, w, h);
         pass.set_vertex_buffer(0, self.samples.slice(..));
         pass.draw(0..vertices as u32, 0..1);

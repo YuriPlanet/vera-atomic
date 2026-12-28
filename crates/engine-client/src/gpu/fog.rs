@@ -4,6 +4,7 @@
 //! Observer-local visibility texture and shared world shading.
 use crate::geometry::FogRender;
 mod edge;
+pub(super) mod projection;
 mod stamps;
 
 pub(super) const GROUND_SHADER: &str = r#"
@@ -18,7 +19,8 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
     o.color = v.color; o.fog_pos = v.fog_pos; return o;
 }
-@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return fog_ground(v.color, v.fog_pos, v.position.xy); }
+fn shade(v:Output)->vec4<f32>{return fog_ground(v.color,v.fog_pos,v.position.xy);}
+fn world_tag(v:Output)->f32{return select(0.,0.5,light_sample_allowed(v.fog_pos));}
 "#;
 
 pub(super) const MARKER_SHADER: &str = r#"
@@ -34,13 +36,14 @@ struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4
     o.color = v.color; o.fog_pos = v.fog_pos; return o;
 }
 fn premul(c:vec4<f32>)->vec4<f32>{return vec4<f32>(c.rgb*c.a,c.a);}
-@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> {
+fn world_tag(v:Output)->f32{return select(0.,0.5,light_sample_allowed(v.fog_pos.xy));}
+fn shade(v:Output)->vec4<f32> {
     if (v.fog_pos.z == 0.0) { return premul(v.color); }
     if (v.fog_pos.z > 1.5) {
         var coverage=vec2<f32>(0.);
         if (fog_uniform.options.x!=0u){
             if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 0u) { discard; }
-            coverage=fog_weight(v.fog_pos.xy);
+            coverage=fog_masks(v.fog_pos.xy, projected_weight(v.position.xy));
         }
         let color=brightness(v.color,v.position.xy,v.fog_pos.xy);
         let lit=world_light(color.rgb,vec3<f32>(1.0 - fog_uniform.color_opacity.a * coverage.y));
@@ -51,7 +54,7 @@ fn premul(c:vec4<f32>)->vec4<f32>{return vec4<f32>(c.rgb*c.a,c.a);}
     if(fog_uniform.options.x==0u){return premul(v.color);}
     var color = fog_sprite(brightness(v.color, v.position.xy, v.fog_pos.xy), v.fog_pos.xy);
     if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 2u) {
-        let coverage = fog_weight(v.fog_pos.xy);
+        let coverage = fog_masks(v.fog_pos.xy, projected_weight(v.position.xy));
         color.a *= clamp(1.0 - 0.5 * (coverage.x + coverage.y), 0.5, 1.0);
     }
     return premul(color);
@@ -65,12 +68,29 @@ struct FogUniform {
     options: vec4<u32>,
     stamp_bounds: vec4<i32>,
     stamp_mode: vec4<u32>,
+    projection: vec4<f32>,
 };
 @group(2) @binding(0) var<uniform> fog_uniform: FogUniform;
 @group(2) @binding(1) var fog_texture: texture_2d<u32>;
 @group(2) @binding(2) var shroud_frames: texture_2d_array<u32>;
 @group(2) @binding(3) var fog_frames: texture_2d_array<u32>;
 @group(2) @binding(4) var stamp_pixels: texture_2d<u32>;
+@group(2) @binding(5) var terrain_fog: texture_2d<f32>;
+@group(2) @binding(6) var terrain_sampler: sampler;
+
+// At a cliff the adjacent screen pixel can belong to a cell several rows
+// away. Fade only towards greater darkness. The owner and gameplay visibility
+// remain decisive, including at the exact boundary and through transparent art.
+fn projected_weight(screen: vec2<f32>) -> vec2<f32> {
+    if (fog_uniform.stamp_mode.z == 0u) { return vec2<f32>(0.); }
+    let world = (screen - camera.size.xy * 0.5) / camera.center_zoom.z + camera.center_zoom.xy;
+    let at = (world - fog_uniform.projection.xy) * fog_uniform.projection.zw;
+    let uv = at / vec2<f32>(fog_uniform.stamp_mode.zw);
+    let density = textureSampleLevel(terrain_fog, terrain_sampler, uv, 0.).rg;
+    // A convex corner covers a quarter of a symmetric filter. Finish
+    // feathering there so an elevated corner cannot cut a step in the water.
+    return smoothstep(vec2<f32>(0.005), vec2<f32>(0.24), density);
+}
 fn brightness(color: vec4<f32>, screen: vec2<f32>, pos: vec2<f32>) -> vec4<f32> {
     let bounds = fog_uniform.stamp_bounds;
     if (bounds.z == 0) { return color; }
@@ -86,6 +106,10 @@ fn fog_state(cell: vec2<i32>) -> u32 {
     let at = cell - fog_uniform.bounds.xy;
     if (any(at < vec2<i32>(0)) || any(at >= fog_uniform.bounds.zw)) { return 0u; }
     return min(textureLoad(fog_texture, at, 0).r, 2u);
+}
+// A cleared material sample cannot be used as an antialiasing neighbour.
+fn light_sample_allowed(pos:vec2<f32>)->bool {
+    return fog_uniform.options.x==0u || fog_state(vec2<i32>(floor(pos)))==2u;
 }
 fn fog_level(cell: vec2<i32>) -> vec2<f32> {
     let state = fog_state(cell);
@@ -150,12 +174,62 @@ fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, 
     if (total <= 0.0) {return vec2<f32>(0.0);}
     return vec2<f32>(clamp(coverage/total,0.0,1.0),1.0);
 }
+// A compact radial kernel is evaluated in continuous map coordinates. At each
+// diamond boundary the entering/leaving row has zero weight. The two masks
+// share the same nine state reads; no terrain colour is sampled here.
+// Three centered quadratic B-spline weights. The kernel and its first
+// derivative agree at cell boundaries. Moving the camera never changes the
+// world-space footprint and neither side samples the other side's terrain.
+fn fog_basis(t:f32) -> vec3<f32> {
+    let d=t-0.5;
+    return vec3<f32>(0.5*(1.-t)*(1.-t),0.75-d*d,0.5*t*t);
+}
+fn smooth_fog_weight(cell: vec2<i32>, local: vec2<f32>, state: u32, projected: vec2<f32>) -> vec2<f32> {
+    let wx=fog_basis(local.x);
+    let wy=fog_basis(local.y);
+    var density=vec2<f32>(0.);
+    var enclosed=vec2<f32>(0.);
+    for(var y=0;y<3;y++){
+        for(var x=0;x<3;x++){
+            if(x==1 && y==1){continue;}
+            let neighbor=fog_state(cell+vec2<i32>(x-1,y-1));
+            let dark=select(vec2<f32>(0.),vec2<f32>(1.),vec2<bool>(neighbor==0u,neighbor!=2u));
+            density+=dark*wx[x]*wy[y];
+            // At the cell centre the neighbouring weights are 6/64 and 1/64.
+            enclosed+=dark*select(1.,6.,x==1 || y==1);
+        }
+    }
+    // A touching dark neighbour contributes at least 1/4 at a shared edge,
+    // even at a shared corner. The dark side itself is always fully covered.
+    let feather=smoothstep(vec2<f32>(0.),vec2<f32>(0.25),density);
+    // Reserve the centre lift for genuinely isolated clearings. A fully
+    // isolated cell weighs 4*6+4. At the tip of a sight radius the previous
+    // broad ramp reopened a separate bright dot beyond the dark contour.
+    // The aperture and its derivative both vanish along a cell boundary.
+    let inner=4.*local*(vec2<f32>(1.)-local);
+    let aperture=inner.x*inner.y;
+    // A diagonal half-plane weighs 6+6+1, a saturated centre 16. Do
+    // not lift the shoulder of a straight edge. With even one open side
+    // enclosure cannot exceed 3*6+4. Only a fully enclosed centre needs
+    // strong relief from both filters.
+    let narrow = smoothstep(vec2<f32>(13.), vec2<f32>(16.), enclosed) / 32.;
+    let island = max(narrow, smoothstep(vec2<f32>(22.), vec2<f32>(28.), enclosed));
+    let coverage=max(feather,projected)*(vec2<f32>(1.)-0.8*aperture*aperture*island);
+    let fog=select(coverage.y,1.,state==1u);
+    return vec2<f32>(coverage.x,select(fog,0.,fog_uniform.options.y==1u));
+}
 fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
+    return fog_masks(pos, vec2<f32>(0.));
+}
+fn fog_masks(pos: vec2<f32>, projected: vec2<f32>) -> vec2<f32> {
     let cell = vec2<i32>(floor(pos));
     let local = fract(pos);
     let center = fog_level(cell);
     // Never reveal unexplored terrain, including the dark side of an edge.
     if (fog_state(cell) == 0u) { return center; }
+    if (fog_uniform.stamp_mode.y != 0u) {
+        return smooth_fog_weight(cell,local,fog_state(cell),projected);
+    }
     let edge = 0.15;
     var result = center;
     let west = clamp((edge - local.x) / edge, 0.0, 1.0) * 0.5;
@@ -187,7 +261,7 @@ fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
 fn fog_ground(color_in: vec4<f32>, pos: vec2<f32>, screen: vec2<f32>) -> vec4<f32> {
     let color = brightness(color_in, screen, pos);
     if (fog_uniform.options.x == 0u) { return color; }
-    let coverage = fog_weight(pos);
+    let coverage = fog_masks(pos, projected_weight(screen));
     if (all(coverage == vec2<f32>(0.0))) { return color; }
     if (coverage.x >= 1.0) { return vec4<f32>(fog_uniform.color_opacity.rgb, color.a); }
     // The masks describe screen brightness. A small nonzero mask in
@@ -219,6 +293,7 @@ pub(super) struct FogGpu {
     shroud: edge::EdgeTexture,
     fog: edge::EdgeTexture,
     stamps: stamps::Stamps,
+    pub projection: projection::Projection,
     srgb: bool,
 }
 
@@ -230,6 +305,7 @@ struct FogUniform {
     options: [u32; 4],
     stamp_bounds: [i32; 4],
     stamp_mode: [u32; 4],
+    projection: [f32; 4],
 }
 
 impl FogGpu {
@@ -239,7 +315,7 @@ impl FogGpu {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -287,6 +363,22 @@ impl FogGpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -299,7 +391,16 @@ impl FogGpu {
         let shroud = edge::EdgeTexture::empty(device, queue);
         let fog = edge::EdgeTexture::empty(device, queue);
         let stamps = stamps::Stamps::new(device);
-        let bind = Self::bind(device, &layout, &uniform, &texture, &shroud, &fog, &stamps);
+        let projection = projection::Projection::new(device);
+        let bind = Self::bind(
+            device,
+            &layout,
+            &uniform,
+            &texture,
+            [&shroud, &fog],
+            &stamps,
+            &projection,
+        );
         let mut fog = Self {
             layout,
             bind,
@@ -310,9 +411,10 @@ impl FogGpu {
             shroud,
             fog,
             stamps,
+            projection,
             srgb: format.is_srgb(),
         };
-        fog.update(device, queue, None, &[])
+        fog.update(device, queue, None, &[], None)
             .expect("default fog texture");
         fog
     }
@@ -344,9 +446,9 @@ impl FogGpu {
         layout: &wgpu::BindGroupLayout,
         uniform: &wgpu::Buffer,
         texture: &wgpu::Texture,
-        shroud: &edge::EdgeTexture,
-        fog: &edge::EdgeTexture,
+        [shroud, fog]: [&edge::EdgeTexture; 2],
         stamps: &stamps::Stamps,
+        projection: &projection::Projection,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("observer world mask"),
@@ -376,6 +478,14 @@ impl FogGpu {
                         &stamps.texture.create_view(&Default::default()),
                     ),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&projection.output),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&projection.sampler),
+                },
             ],
         })
     }
@@ -385,6 +495,7 @@ impl FogGpu {
         queue: &wgpu::Queue,
         fog: Option<&FogRender>,
         stamps: &[crate::geometry::LightStamp],
+        terrain_camera: Option<&crate::Camera>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (size, min, cells, color, opacity, mode, enabled) = if let Some(fog) = fog {
             let view = &fog.view;
@@ -431,18 +542,27 @@ impl FogGpu {
             self.cells.clear();
         }
         let stamp_changed = self.stamps.update(device, queue, stamps);
-        if size_changed || edge_changed || stamp_changed {
+        let smooth = fog.is_some_and(|f| f.smooth_edges);
+        let changed = self.cells != cells;
+        let (grid, resized) = self.projection.prepare(
+            device,
+            terrain_camera.filter(|_| smooth),
+            min,
+            mode,
+            changed,
+        );
+        if size_changed || edge_changed || stamp_changed || resized {
             self.bind = Self::bind(
                 device,
                 &self.layout,
                 &self.uniform,
                 &self.texture,
-                &self.shroud,
-                &self.fog,
+                [&self.shroud, &self.fog],
                 &self.stamps,
+                &self.projection,
             );
         }
-        if self.cells != cells {
+        if changed {
             // Unknown byte values fail closed rather than becoming visible.
             self.cells.clear();
             self.cells.extend_from_slice(cells);
@@ -479,7 +599,13 @@ impl FogGpu {
         };
         let uniform = FogUniform {
             stamp_bounds: self.stamps.bounds,
-            stamp_mode: [u32::from(self.stamps.rgb()), 0, 0, 0],
+            stamp_mode: [
+                u32::from(self.stamps.rgb()),
+                u32::from(smooth),
+                grid.size[0],
+                grid.size[1],
+            ],
+            projection: grid.world,
             bounds: [min[0], min[1], size[0] as i32, size[1] as i32],
             color_opacity: [
                 to_linear(color[0]),

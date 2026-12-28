@@ -60,7 +60,7 @@ fn skirmish_preset_shows_falloff_and_enemy_only_contact() {
         host.sim().position(mover).unwrap().cell_floor(),
         CellCoord { x: 85, y: 54 }
     );
-    let contacts = host.symbols().counter("ProbeContacts").unwrap();
+    let contacts = host.symbols().counter("Test_ProbeContacts").unwrap();
     assert_eq!(
         host.sim().counter(ScopeTarget::House(HouseId(0)), contacts),
         Some(1)

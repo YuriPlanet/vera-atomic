@@ -73,9 +73,12 @@ fn retail_skirmish_air_height_and_turret_shadow_masks() {
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_skirmish_flight_clock_and_impact() {
     let mut w = World::alamo();
+    // Compare exact frontmost texels. FXAA taps deliberately include nearby
+    // terrain, which differs when the rest of the scene is removed.
+    w.vxl_fxaa = false;
     w.mask(FogCell::Visible, FogCell::Visible);
     let jet = w.add_display("SHAD", [1.5, 6.5, 500. / 256.], 57344, Layer::Air);
-    let tank = w.add_display("GTNK", [5.5, 2.5, 0.], 8192, Layer::Ground);
+    let tank = w.add_display("MTNK", [5.5, 2.5, 0.], 8192, Layer::Ground);
     let v = w.frame.entities[tank];
     let helicopter = w.frame.entities[jet].handle;
     let mut samples = Vec::new();
@@ -93,7 +96,12 @@ fn retail_skirmish_flight_clock_and_impact() {
                 kind: CueKind::ProjectileArrived {
                     contact_land: None,
                     projectile: Handle(u64::MAX / 2),
-                    template: w.host.symbols().template("RoundGTGCANPrimary").unwrap().0,
+                    template: w
+                        .host
+                        .symbols()
+                        .template("GrandCannonWeapon_Projectile")
+                        .unwrap()
+                        .0,
                     pose: Pose {
                         position: Point {
                             x: v.x + (1 << 32),
@@ -231,7 +239,9 @@ fn check_flyover(w: &mut World, handle: Handle, pixels: &[u8]) -> usize {
             .cloned(),
     );
     let body = &only.instances[0];
-    let reference = w.gpu.sprites(&w.camera, &w.index, &w.terrain, &only);
+    let reference = w
+        .gpu
+        .sprites_with_fxaa(&w.camera, &w.index, &w.terrain, &only, w.vxl_fxaa);
     let screen = |s: &crate::sprite::SpriteInstance| {
         let [x, y, z] = s.position;
         project(x, y, z)
@@ -277,7 +287,7 @@ fn retail_projector_uses_authorized_roof_plane_and_does_not_leave_a_trail() {
     let mut world = World::with_visuals(
         "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",
         "SMCV",
-        "DeploySoviet",
+        "SMCV_Deploy",
         "NACNST",
         |source| {
             source.push('\n');

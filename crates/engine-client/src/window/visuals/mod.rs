@@ -55,6 +55,8 @@ mod mixed_tests;
 mod observe;
 pub(in crate::window) use observe::center_delta;
 #[cfg(test)]
+mod firing_tests;
+#[cfg(test)]
 mod parity_tests;
 mod particles;
 mod phase;
@@ -104,6 +106,8 @@ const Q32: f64 = 4_294_967_296.0;
 
 #[derive(Default)]
 pub struct SceneVisuals {
+    #[cfg(test)]
+    audit: Option<crate::visuals::audit::Recorder>,
     connections: connectivity::Index,
     assets: Option<(VisualConfig, VisualAssets)>,
     strips: strips::Strips,
@@ -112,6 +116,7 @@ pub struct SceneVisuals {
     markers: markers::MarkerFrames,
     map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
     map_overlay_cache: Option<map_overlays::Cache>,
+    overlay_history: Option<map_overlays::History>,
     pub sprites: SpriteScene,
     pub hidden_entities: BTreeSet<Handle>,
     pub authored_sprites: usize,
@@ -129,11 +134,12 @@ pub struct SceneVisuals {
     environment: environment::Environment,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
-    air_shadow_samples: Vec<(usize, (i32, i32))>,
+    air_shadow_samples: Vec<subframe::AirShadow>,
     infantry_water: Option<infantry::WaterIndex>,
     marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
     last_effect_observation: Option<(Option<u32>, u64)>,
+    observed_cues: std::collections::HashSet<(u64, u32)>,
     impact: impact::Impacts,
     emitters: emitters::Emitters,
     frame_beams: Vec<(beam::Segment, crate::visuals::BeamStyle, u64)>,
@@ -288,9 +294,10 @@ impl SceneVisuals {
         bounds: Option<CellBounds>,
     ) -> Result<Self, VisualError> {
         let mut limits = AssetLimits::default();
-        // Regional variants share one bounded pool, independent of region count.
+        // Six retail profiles share one pool. Their distinct file names account
+        // for about 163 MiB before SHP deduplication. Keep decode limits fixed.
         if !config.regions.is_empty() {
-            limits.max_source_bytes = 160 * 1024 * 1024;
+            limits.max_source_bytes = 192 * 1024 * 1024;
         }
         let assets = VisualAssets::load(&config, source, limits)?;
         Ok(Self {
@@ -311,6 +318,7 @@ impl SceneVisuals {
     ) {
         self.map_overlays = records;
         self.map_overlay_cache = None;
+        self.overlay_history = None;
     }
     pub fn config(&self) -> Option<&VisualConfig> {
         self.assets.as_ref().map(|(config, _)| config)
@@ -349,8 +357,7 @@ impl SceneVisuals {
     }
 
     pub fn copy_map_overlays(&mut self, previous: &Self) {
-        self.map_overlays = previous.map_overlays.clone();
-        self.map_overlay_cache = None;
+        self.set_map_overlays(previous.map_overlays.clone());
     }
 
     pub fn copy_transients(&mut self, previous: &Self) {
@@ -383,6 +390,13 @@ impl SceneVisuals {
             });
         }
         self.last_effect_observation = previous.last_effect_observation;
+        if std::sync::Arc::ptr_eq(&self.map_overlays, &previous.map_overlays) {
+            self.overlay_history = previous
+                .map_overlay_cache
+                .as_ref()
+                .map(map_overlays::Cache::history);
+        }
+        self.observed_cues.clone_from(&previous.observed_cues);
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(
             &previous.smudges,
@@ -394,8 +408,6 @@ impl SceneVisuals {
 
     pub fn observe_cloak(&mut self, frame: &RenderFramePacket, host: &crate::session::SessionHost) {
         self.cloak
-            .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
-        self.state_tints
             .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
         self.fog_memory
             .apply_observed_tints(frame.frame, &self.state_tints);

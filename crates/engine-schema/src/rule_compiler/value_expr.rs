@@ -72,10 +72,16 @@ fn expression(
             "Side" => crate::HouseGroup::Side,
             _ => return Err("ActiveCount requires House, Alliance or Side".to_owned()),
         }),
-        ("OwnedCount", [tag]) => ValueOp::OwnedCount(crate::TagId::parse(tag, index)?),
+        ("OwnedCount", [tag]) => {
+            ValueOp::OwnedCount(ActorSelector::OwnerHouse, crate::TagId::parse(tag, index)?)
+        }
         ("OwnedCount", [tag, "Alliance"]) => {
             ValueOp::AllianceCount(crate::TagId::parse(tag, index)?)
         }
+        ("OwnedCount", [tag, actor]) => ValueOp::OwnedCount(
+            ActorSelector::parse(actor, index)?.entity_subject()?,
+            crate::TagId::parse(tag, index)?,
+        ),
         ("HealAmount", []) => ValueOp::HealAmount,
         ("TagDelta", []) => ValueOp::TagDelta,
         ("Side", [a]) => ValueOp::Side(ActorSelector::parse(a, index)?),
@@ -94,6 +100,10 @@ fn expression(
         ("Distance", [a, b]) => ValueOp::Distance(
             ActorSelector::parse(a, index)?,
             ActorSelector::parse(b, index)?,
+        ),
+        ("Distance3D", [a, b]) => ValueOp::Distance3D(
+            ActorSelector::parse(a, index)?.entity_subject()?,
+            ActorSelector::parse(b, index)?.entity_subject()?,
         ),
         ("ArmorFactor", [armor]) => ValueOp::ArmorFactor(ArmorId::parse(armor, index)?),
         ("Floor", [value]) => {

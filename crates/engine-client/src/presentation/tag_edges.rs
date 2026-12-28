@@ -52,6 +52,7 @@ struct Observed {
     template: u32,
     owner: u32,
     owner_tags: u64,
+    controllable: bool,
     passengers: Option<usize>,
     phases: u8,
     detected: bool,
@@ -80,6 +81,9 @@ impl TagEdges {
         let muted = frame.observer.is_some_and(|id| id != observer)
             || frame.fog.as_ref().is_some_and(|f| f.observer != observer);
         let detect = config.has_audio_event(AudioEvent::Detected);
+        let control = frame.observer == Some(observer)
+            && (config.has_audio_event(AudioEvent::ControlLost)
+                || config.has_audio_event(AudioEvent::ControlRestored));
         let carriers = config.has_audio_event(AudioEvent::PassengerEntered)
             || config.has_audio_event(AudioEvent::PassengerExited);
         let changes =
@@ -88,6 +92,7 @@ impl TagEdges {
             || (!detect
                 && !carriers
                 && !changes
+                && !control
                 && !config.has_tag_edges()
                 && config.watched_tags.is_empty())
         {
@@ -145,6 +150,20 @@ impl TagEdges {
                 )
             {
                 emit(AudioEvent::OwnershipGained);
+            }
+            if control && owner == observer {
+                let bound = |event| config.events.contains_key(&(event, Some(e.template_id)));
+                if bound(AudioEvent::ControlLost) || bound(AudioEvent::ControlRestored) {
+                    watch = true;
+                    state.controllable = e.identity.controlled_by(observer);
+                    if was.is_some_and(|old| old.controllable != state.controllable) {
+                        emit(if state.controllable {
+                            AudioEvent::ControlRestored
+                        } else {
+                            AudioEvent::ControlLost
+                        });
+                    }
+                }
             }
             if e.identity.controlled_by(observer) && !config.watched_tags.is_empty() {
                 watch = true;

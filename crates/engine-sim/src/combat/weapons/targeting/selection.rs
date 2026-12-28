@@ -102,17 +102,7 @@ impl Sim {
                         shooter,
                         origin,
                         target.event(shooter, Some(owner)),
-                        SearchAreaDef {
-                            radius: elevation_radius(
-                                base_range,
-                                elevation_factor(
-                                    &self.rules.elevation_model.range_by_delta,
-                                    origin.z,
-                                    pose.z,
-                                ),
-                            ),
-                            ..area
-                        },
+                        self.weapon_target_area(ability, area, base_range, origin, pose),
                     )?
                     .distance_squared(pose)
                     .is_none())

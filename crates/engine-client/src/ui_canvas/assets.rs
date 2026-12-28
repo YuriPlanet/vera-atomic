@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Presentation-only named images, bounded decoding and reusable screen quads.
+mod accent;
 use super::{
     budget::HudBudget,
     model::{CanvasConfig, ImageMode, ImageSpec, Widget},
@@ -37,7 +38,20 @@ struct ImageGroup {
     image: String,
     palette: Option<String>,
     tint: Option<[u8; 4]>,
+    accent: Option<[u8; 4]>,
+    accent_from: Option<[u8; 3]>,
     frames: Vec<Option<Arc<SpriteFrame>>>,
+}
+
+impl ImageGroup {
+    fn matches(&self, spec: &ImageSpec) -> bool {
+        self.archives == spec.archive
+            && Some(self.image.as_str()) == spec.image.as_deref()
+            && self.palette == spec.palette
+            && self.tint == spec.tint
+            && self.accent == spec.accent
+            && self.accent_from == spec.accent_from
+    }
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -98,6 +112,12 @@ impl CanvasAssets {
     /// Preload every referenced image group once, then release the source.
     pub fn preload(config: &CanvasConfig, source: &impl CanvasAssetSource) -> Self {
         let mut assets = Self::default();
+        // A theme may use the same source art with different color accents.
+        for layout in config.layouts.values() {
+            if let Some(button) = &layout.dialog.button {
+                assets.preload_image(source, button);
+            }
+        }
         for spec in config.images.values() {
             assets.preload_image(source, spec);
         }
@@ -143,12 +163,7 @@ impl CanvasAssets {
         let Some(image) = &spec.image else {
             return;
         };
-        if self.groups.iter().any(|group| {
-            group.archives.as_deref() == spec.archive.as_deref()
-                && group.image.as_str() == image.as_str()
-                && group.palette == spec.palette
-                && group.tint == spec.tint
-        }) {
+        if self.groups.iter().any(|group| group.matches(spec)) {
             return;
         }
         let mut group = ImageGroup {
@@ -156,6 +171,8 @@ impl CanvasAssets {
             image: image.clone(),
             palette: spec.palette.clone(),
             tint: spec.tint,
+            accent: spec.accent,
+            accent_from: spec.accent_from,
             frames: Vec::new(),
         };
         let Some(palette) = &spec.palette else {
@@ -169,6 +186,7 @@ impl CanvasAssets {
                     .flatten()
                 && let Some(mut art) = engine_assets::hud::pcx(&bytes, left)
             {
+                accent::apply(&mut art.rgba, spec);
                 tint_pixels(&mut art.rgba, spec.tint);
                 let pixels = art.rgba.len() / 4;
                 let frame =
@@ -206,7 +224,7 @@ impl CanvasAssets {
             .len()
             .min(MAX_FRAMES.saturating_sub(self.frame_count))
         {
-            let Some(frame) = decode_frame(&shp, &pal, index, spec.tint) else {
+            let Some(frame) = decode_frame(&shp, &pal, index, spec) else {
                 continue;
             };
             let cost = frame
@@ -227,13 +245,7 @@ impl CanvasAssets {
     }
 
     fn frame(&self, spec: &ImageSpec, frame: u32) -> Option<(FrameKey, Arc<SpriteFrame>)> {
-        let image = spec.image.as_deref()?;
-        let index = self.groups.iter().position(|group| {
-            group.archives.as_deref() == spec.archive.as_deref()
-                && group.image == image
-                && group.palette == spec.palette
-                && group.tint == spec.tint
-        })?;
+        let index = self.groups.iter().position(|group| group.matches(spec))?;
         self.groups[index]
             .frames
             .get(frame as usize)
@@ -257,17 +269,9 @@ impl CanvasAssets {
 
     /// Number of retained frames for this image group, for progress-driven visuals.
     pub fn frame_count(&self, spec: &ImageSpec) -> usize {
-        let Some(image) = spec.image.as_deref() else {
-            return 0;
-        };
         self.groups
             .iter()
-            .find(|group| {
-                group.archives.as_deref() == spec.archive.as_deref()
-                    && group.image == image
-                    && group.palette == spec.palette
-                    && group.tint == spec.tint
-            })
+            .find(|group| group.matches(spec))
             .map_or(0, |group| group.frames.len())
     }
 
@@ -658,7 +662,7 @@ fn decode_frame(
     shp: &ShpFile,
     palette: &Palette,
     index: usize,
-    tint: Option<[u8; 4]>,
+    spec: &ImageSpec,
 ) -> Option<SpriteFrame> {
     let frame = shp.frames.get(index)?;
     let (width, height) = (usize::from(shp.width), usize::from(shp.height));
@@ -674,7 +678,8 @@ fn decode_frame(
         return None;
     }
     let mut rgba = shp.frame_to_rgba(index, palette).ok()?;
-    tint_pixels(&mut rgba, tint);
+    accent::apply(&mut rgba, spec);
+    tint_pixels(&mut rgba, spec.tint);
     let mut canvas = vec![0; pixels * 4];
     let row = usize::from(frame.frame_width) * 4;
     for y in 0..usize::from(frame.frame_height) {

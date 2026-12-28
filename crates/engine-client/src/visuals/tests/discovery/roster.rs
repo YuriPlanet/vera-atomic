@@ -36,20 +36,20 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
     "ORCA",
     "BEAG",
     "BPLN",
-    "MigRound",
-    "MaverickRound",
-    "Maverick2Round",
+    "Mig_Projectile",
+    "Maverick_Projectile",
+    "Maverick2_Projectile",
     "AMCV",
     "SMCV",
     "CMIN",
     "HARV",
-    "GI",
-    "GI_Deployed",
+    "E1",
+    "E1_FormDeployed",
     "E2",
     "ENGINEER",
     "SENGINEER",
     "YENGINEER",
-    "GTNK",
+    "MTNK",
     "HTNK",
     "FV",
     "HTK",
@@ -83,9 +83,9 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
     "GAGAP",
     "NAPSIS",
     "NAPSYB",
-    "MapNAPSIS",
-    "MapNAWALL",
-    "MapGAWALL",
+    "NAPSIS_OnMap",
+    "NAWALL_OnMap",
+    "GAWALL_OnMap",
     "TESLA",
     "ATESLA",
     "PCV",
@@ -115,13 +115,13 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
     "BFRT",
     "SHAD",
     "ROBO",
-    "GGI_Deployed",
+    "GGI_FormDeployed",
     "NAFLAK",
     "DOG",
     "FLAKT",
     "SHK",
     "DESO",
-    "DESO_Deployed",
+    "DESO_FormDeployed",
     "BORIS",
     "APOC",
     "TTNK",
@@ -154,7 +154,7 @@ pub(super) fn check_pip_coverage(config: &super::VisualConfig, symbols: &engine_
         .chain(["CARUS03", "CAWA2A", "CAWA2B"]);
     let others = [
         "ASW", "BEAG", "BFRT", "CMIN", "FV", "HARV", "HORNET", "HTK", "LCRF", "MIND", "NABNKR",
-        "NATBNK", "ORCA", "SAPC", "SHAD", "SLAV", "YAPSYT", "YHVR",
+        "NATBNK", "ORCA", "SAPC", "SHAD", "SLAV", "YAPOWR", "YAPSYT", "YHVR",
     ];
     let expected: std::collections::BTreeSet<_> = sites.chain(others).collect();
     let actual: std::collections::BTreeSet<_> = config
@@ -170,6 +170,8 @@ pub(super) fn check_pip_coverage(config: &super::VisualConfig, symbols: &engine_
         })
         .collect();
     assert_eq!(actual, expected);
+    let reactor = symbols.template("YAPOWR").unwrap().0;
+    assert_eq!(config.insignia.pips[&reactor].slots, 5);
     for name in ["CARUS03", "CAWA2A", "CAWA2B"] {
         let id = symbols.template(name).unwrap().0;
         assert_eq!(config.insignia.pips[&id].slots, 10, "{name}");

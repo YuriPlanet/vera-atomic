@@ -10,12 +10,24 @@ pub enum AutoTargets {
     Ally,
 }
 
+/// A private status is disclosed by a detector owned by the observer.
+/// Its open sphere is measured between footprint centers, in world cells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StatusVisibility {
+    pub detector_tag: TagId,
+    pub radius: u16,
+    pub reveal_to_caster: bool,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusPolicy {
+    pub visibility: Option<StatusVisibility>,
     pub cancel_on_move: bool,
     pub auto_targets: Option<AutoTargets>,
     /// Refuse new player orders without disabling effect-driven control.
     pub block_orders: bool,
+    /// Cancel ordinary movement/attack orders once on each inactive -> active edge.
+    pub clear_orders_on_activate: bool,
     /// Keep the existing expiry and pulse deadlines across entity replacement.
     pub follow_transform: bool,
 }

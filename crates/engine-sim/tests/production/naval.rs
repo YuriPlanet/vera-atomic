@@ -3,7 +3,7 @@
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
-use engine_schema::{AbilityId, CounterId, QueueManagerId, TemplateId, compile_ini};
+use engine_schema::{AbilityId, CounterId, LandType, QueueManagerId, TemplateId, compile_ini};
 use engine_sim::{
     AbilityTarget, Command, EntityId, HouseId, HouseSetup, OperationId, Position, ScopeTarget, Sim,
 };
@@ -85,10 +85,14 @@ struct Harness {
 }
 
 fn setup() -> Harness {
-    custom(INI, false)
+    custom(INI, coast(LandType::Clear))
 }
 
-fn custom(ini: &str, isolated: bool) -> Harness {
+fn coast(shore: LandType) -> impl Fn(i32, i32) -> LandType + Copy {
+    move |x, _| if x < 4 { shore } else { LandType::Water }
+}
+
+fn custom(ini: &str, land: impl Fn(i32, i32) -> LandType + Copy) -> Harness {
     let compiled = compile_ini("naval.ini", ini).unwrap();
     let money = compiled.symbols.counter("Money").unwrap();
     let build = compiled.symbols.ability("BuildShip").unwrap();
@@ -102,13 +106,7 @@ fn custom(ini: &str, isolated: bool) -> Harness {
                     CellCoord { x, y },
                     TerrainCell {
                         ramp: 0,
-                        land_type: if isolated {
-                            if (x, y) == (3, 1) { 0 } else { 3 }
-                        } else if x >= 4 {
-                            3
-                        } else {
-                            0
-                        },
+                        land_type: land(x, y) as u8,
                         height: 0,
                         blocked: false,
                         edges: 15,
@@ -404,7 +402,7 @@ fn amphibious_products_cannot_take_the_dry_first_exit() {
             "ExitOffsets=Offset(2,0)",
             "ExitOffsets=Offset(-1,0),Offset(2,0)",
         ),
-        false,
+        coast(LandType::Clear),
     );
     let (dock, placed) = place_dock(&mut h, (4, 2));
     assert!(placed);
@@ -423,8 +421,83 @@ fn amphibious_products_cannot_take_the_dry_first_exit() {
 }
 
 #[test]
+fn beach_birth_requires_both_factory_and_product_permission_or_waits_for_water() {
+    // src/building.cpp::Find_Exit_Cell asks the product about each candidate.
+    // Atomic additionally allows the factory to restrict its own exit cells.
+    let mut dry = custom(INI, coast(LandType::Beach));
+    assert!(
+        !place_dock(&mut dry, (4, 2)).1,
+        "Ground alone cannot count a beach as adjacent"
+    );
+    let dual = "Ground|Beach|Water";
+    for (factory, product, beach_exit) in [
+        (dual, dual, true),
+        ("Ground|Water", dual, false),
+        (dual, "Ground|Water", false),
+        (dual, "Ground|Beach|Water\nSpeedByLand=Beach(0)", false),
+    ] {
+        let input = INI
+            .replace(
+                "Footprint.Adjacent=Ground",
+                "Footprint.Adjacent=Ground|Beach",
+            )
+            .replace("ExitSurfaces=Water", &format!("ExitSurfaces={factory}"))
+            .replace(
+                "Surfaces=Water\n[Entity:Dock]",
+                &format!("Surfaces={product}\n[Entity:Dock]"),
+            )
+            .replace(
+                "ExitOffsets=Offset(2,0)",
+                "ExitOffsets=Offset(-1,0),Offset(2,0)",
+            );
+        let mut h = custom(&input, coast(LandType::Beach));
+        let (yard, placed) = place_dock(&mut h, (4, 2));
+        assert!(placed);
+        let rock = h.rock;
+        let blocker = spawn(&mut h, rock, 0, 6, 2);
+        h.sim.step(&[request(&h, yard)]).unwrap();
+        for _ in 0..8 {
+            h.sim.step(&[]).unwrap();
+        }
+        assert_eq!(money(&h, 0), 400);
+        assert_eq!(
+            ships(&h).len(),
+            usize::from(beach_exit),
+            "{factory} / {product}"
+        );
+        assert_eq!(
+            h.sim.house_production_queue(HouseId(0), h.queue).len(),
+            usize::from(!beach_exit)
+        );
+        h.sim.step(&[Command::Despawn { entity: blocker }]).unwrap();
+        for _ in 0..3 {
+            h.sim.step(&[]).unwrap();
+        }
+        let delivered = ships(&h);
+        assert_eq!(delivered.len(), 1);
+        let x = if beach_exit { 3 } else { 6 };
+        assert_eq!(
+            h.sim.position(delivered[0]),
+            Some(pos(x, 2)),
+            "{factory} / {product}"
+        );
+        assert!(h.sim.house_production_queue(HouseId(0), h.queue).is_empty());
+        assert_eq!(money(&h, 0), 400, "retry must not charge a second time");
+    }
+}
+
+#[test]
 fn adjacent_surface_must_touch_an_occupied_cell_of_a_sparse_plan() {
-    let mut h = custom(&INI.replace("Rect(2,2)", "Offset(0,0),Offset(4,0)"), true);
+    let mut h = custom(
+        &INI.replace("Rect(2,2)", "Offset(0,0),Offset(4,0)"),
+        |x, y| {
+            if (x, y) == (3, 1) {
+                LandType::Clear
+            } else {
+                LandType::Water
+            }
+        },
+    );
     let dock = h.dock;
     let plan = spawn(&mut h, dock, 0, 1, 1);
     // Two isolated patches on either side of one interior land tile.

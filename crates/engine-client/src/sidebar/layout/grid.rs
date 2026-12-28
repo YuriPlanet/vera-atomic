@@ -589,6 +589,7 @@ impl Sidebar {
                     waiting_for_funds,
                     ready: operation_ready,
                     enabled,
+                    caption_role: Default::default(),
                     caption: show_status.then(|| status.clone()),
                     quantity,
                 });

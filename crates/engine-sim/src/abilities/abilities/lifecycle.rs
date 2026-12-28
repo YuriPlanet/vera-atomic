@@ -147,6 +147,7 @@ impl Sim {
         &mut self,
         ability: AbilityId,
         trigger: WeaponTrigger,
+        duration: u64,
     ) -> Option<OperationHandle> {
         // The collector rechecks in-flight state under its shared work budget.
         let house = self.owner_slot(trigger.shooter)?;
@@ -168,10 +169,9 @@ impl Sim {
         if upfront.is_some_and(|cost| !self.can_fund_ability(ability, payer, cost)) {
             return None;
         }
-        let duration = def.charge_time.unwrap_or(0) as u64;
         // A zero-charge first shot settles only with its effect transaction.
         // Charged or queued operations retain their ordinary prepayment timing.
-        let defer_upfront = def.instant_operation();
+        let defer_upfront = def.instant_operation(duration);
         let rate = self.ability_charge_rate(trigger.shooter, ability);
         let operation = self.create_operation(
             ability,
@@ -346,13 +346,11 @@ impl Sim {
             return false;
         }
         let def = &self.rules.abilities[record.ability.0 as usize];
-        let defer_upfront = record.trigger.weapon().is_some() && def.instant_operation();
+        let duration = record.clock.expect("started burst clock").duration();
+        let defer_upfront = record.trigger.weapon().is_some() && def.instant_operation(duration);
         if !defer_upfront && let Some(basis) = upfront {
             self.debit_installments(record, 0, basis.units);
         }
-        let duration = self.rules.abilities[record.ability.0 as usize]
-            .charge_time
-            .unwrap_or(0) as u64;
         let rate = self.ability_charge_rate(caster, record.ability);
         let current = self.operation_store.record_mut(operation);
         current.next_shot_due = None;

@@ -334,15 +334,7 @@ impl Sim {
         {
             return Ok(false);
         }
-        let mut target_area = area;
-        target_area.radius = elevation_radius(
-            base_range,
-            elevation_factor(
-                &self.rules.elevation_model.range_by_delta,
-                origin.z,
-                target_pose.z,
-            ),
-        );
+        let target_area = self.weapon_target_area(ability, area, base_range, origin, target_pose);
         if check.require_range {
             let event = Event {
                 bucket: None,

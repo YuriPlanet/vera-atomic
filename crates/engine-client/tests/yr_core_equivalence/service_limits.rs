@@ -9,21 +9,21 @@ fn innate_and_promoted_recovery_share_one_pulse() {
     let mut layers = src.layers().collect::<Vec<_>>();
     layers.push(IniLayer {
         name: "health-check.ini",
-        text: "[Entity:Probe]\nEvents=HitGroup\n[Event:HitGroup]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Vicinity,Wound)\n[SearchArea:Vicinity]\nRadius=7\nMaxTargets=10\n[Effect:Wound]\nOp=Eff_DealDamage(Target,25,Warhead=Breach)\n",
+        text: "[Entity:Probe]\nEvents=HitGroup\n[Event:HitGroup]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Vicinity,Wound)\n[SearchArea:Vicinity]\nRadius=7\nMaxTargets=10\n[Effect:Wound]\nOp=Eff_DealDamage(Target,25,Warhead=Impact_Breach)\n",
     });
     let (mut sim, s) = match_with(compile_layers(&layers).unwrap(), 0, 10000, &[]);
     sim.step(&[
         spawn(&s, PLAYER, "APOC", 10, 10),
-        spawn(&s, PLAYER, "GTNK", 12, 10),
+        spawn(&s, PLAYER, "MTNK", 12, 10),
         spawn(&s, PLAYER, "HTNK", 14, 10),
     ])
     .unwrap();
     let innate = unit(&sim, &s, "APOC");
-    let promoted = unit(&sim, &s, "GTNK");
+    let promoted = unit(&sim, &s, "MTNK");
     let control = unit(&sim, &s, "HTNK");
     let rank = |target| Command::AddCounter {
         target: ScopeTarget::Entity(target),
-        counter: s.counter("CombatXP").unwrap(),
+        counter: s.counter("Rank_Experience").unwrap(),
         delta: 15000,
     };
     sim.step(&[
@@ -58,7 +58,7 @@ fn flak_track_loads_five_rejects_the_sixth_and_releases_occupants() {
                 .find(|e| sim.position(*e).is_some())
                 .unwrap();
             passengers.push(passenger);
-            request(&mut sim, &s, passenger, "EmbarkCarrier");
+            request(&mut sim, &s, passenger, "Ability_EmbarkCarrier");
             sim.step(&[Command::SelectAbilityTarget {
                 house: PLAYER,
                 caster: passenger.into(),
@@ -72,7 +72,7 @@ fn flak_track_loads_five_rejects_the_sixth_and_releases_occupants() {
             assert_eq!(sim.container_templates(host).count(), i.min(5));
         }
         assert!(sim.position(passengers[5]).is_some());
-        request(&mut sim, &s, host, "ExitCarrier");
+        request(&mut sim, &s, host, "Ability_ExitCarrier");
         tick(&mut sim, 25);
         assert_eq!(sim.container_templates(host).count(), 0);
         assert!(passengers.iter().all(|&id| sim.position(id).is_some()));
@@ -97,7 +97,7 @@ fn independent_sortie_waits_for_a_new_owned_airfield_then_rearms_on_all_paths() 
         let build = |m: &mut Match, name: &str, x, y| {
             m.step(&[spawn(&s, PLAYER, name, x, y)]);
             let id = unit(&m.sims[0], &s, name);
-            m.step(&[command(id, "PlaceBuilding")]);
+            m.step(&[command(id, "Ability_PlaceBuilding")]);
             m.place(id);
             assert_eq!(
                 m.sims[0].is_blueprint_pending(id),
@@ -110,12 +110,16 @@ fn independent_sortie_waits_for_a_new_owned_airfield_then_rearms_on_all_paths() 
         m.step(&[spawn(&s, PLAYER, "GACNST", 10, 10)]);
         build(&mut m, "GAPOWR", 10, 15);
         let host = build(&mut m, airfield, 15, 10);
-        let train = format!("Train{model}");
+        let train = format!("{model}_Train");
         m.step(&[command(host, &train)]);
         m.until(m.frame + 770);
         let id = unit(&m.sims[0], &s, model);
-        let charge =
-            |m: &Match| m.sims[0].counter(ScopeTarget::Entity(id), s.counter("Payload").unwrap());
+        let charge = |m: &Match| {
+            m.sims[0].counter(
+                ScopeTarget::Entity(id),
+                s.counter("Flight_Payload").unwrap(),
+            )
+        };
         let hp = m.sims[0].health(id);
         m.step(&[Command::ForceAttack {
             house: PLAYER,

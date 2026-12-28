@@ -96,7 +96,10 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
         zoom: 1.0,
         size: [256.0; 2],
     };
-    let render = |sprites: &SpriteScene| gpu.sprites(&camera, &index, &cached, sprites);
+    // At a VXL edge FXAA deliberately samples nearby visible ore. Compare
+    // unfiltered body coverage to distinguish that blend from occlusion.
+    let render =
+        |sprites: &SpriteScene| gpu.sprites_with_fxaa(&camera, &index, &cached, sprites, false);
     let mut miner = base_entity;
     miner.template_id = host.symbols().template("CMIN").unwrap().0;
     miner.facing = 32768;
@@ -128,7 +131,7 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
             color_mask: [0; 3],
             ignore_fog: false,
         };
-        for resource_name in ["OreField", "GemField"] {
+        for resource_name in ["TileResource_OreField", "TileResource_GemField"] {
             let resource = host
                 .symbols()
                 .iter()
@@ -166,17 +169,19 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
                         .tiles
                         .iter()
                         .find(|tile| {
-                            tile.ramp.unwrap_or(0) == 0 && tile.width == 60 && tile.height == 30
+                            tile.ramp_id().unwrap_or(0) == 0
+                                && tile.width == 60
+                                && tile.height == 30
                         })
                         .unwrap();
                     check_ground(&gpu, &resource, flat.clone());
-                    if resource_name == "OreField" {
+                    if resource_name == "TileResource_OreField" {
                         for ramp in 1..=4 {
                             let tile = art
                                 .terrain
                                 .tiles
                                 .iter()
-                                .find(|t| t.ramp == Some(ramp))
+                                .find(|t| t.ramp_id() == Some(ramp))
                                 .unwrap_or_else(|| panic!("missing retail ramp {ramp}"));
                             let mut ore = resource.clone();
                             ore.frame = assets
@@ -301,7 +306,7 @@ fn check_ground(
         tiles: vec![tile],
         ..Default::default()
     };
-    let radius = i32::from(art.tiles[0].ramp.unwrap_or(0) == 0);
+    let radius = i32::from(art.tiles[0].ramp_id().unwrap_or(0) == 0);
     for x in -radius..=radius {
         for y in -radius..=radius {
             terrain.cells.push(engine_render_proto::Cell {

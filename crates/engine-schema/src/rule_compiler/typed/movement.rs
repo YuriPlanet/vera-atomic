@@ -126,7 +126,7 @@ impl LocomotorDef {
 
 /// Whether a non-default slope factor retains positive fixed-point speed on
 /// every usable nonzero terrain multiplier. Unity preserves existing ground behavior.
-pub fn slope_speed_resolves(
+pub(crate) fn slope_speed_resolves(
     speed: i64,
     speed_by_land: &[i64; 9],
     surfaces: SurfaceMask,
@@ -141,14 +141,7 @@ pub fn slope_speed_resolves(
     speed_by_land
         .iter()
         .enumerate()
-        .filter(|(land, factor)| {
-            let surface = if *land == LandType::Water as usize {
-                SurfaceMask::WATER
-            } else {
-                SurfaceMask::GROUND
-            };
-            **factor > 0 && surfaces.contains(surface)
-        })
+        .filter(|(land, factor)| **factor > 0 && surfaces.allows_land(*land as u8))
         .all(|(_, factor)| {
             let terrain = (i128::from(speed) * i128::from(*factor)) >> 32;
             (terrain.saturating_mul(i128::from(slope_factor)) >> 32) > 0

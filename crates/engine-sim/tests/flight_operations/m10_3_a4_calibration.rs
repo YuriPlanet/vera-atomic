@@ -47,37 +47,37 @@ fn center(at: CellCoord) -> Position {
 fn retail_speed_units_quantize_base_values_to_leptons() {
     let compiled = pack();
     for (name, covered) in [
-        ("RhinoTrack", 6),
-        ("GrizzlyTrack", 7),
-        ("Drive4Turn5", 4),
-        ("Drive5Turn5", 5),
-        ("Drive6Turn10", 6),
-        ("FastWheels", 10),
-        ("FlakTrack", 8),
-        ("Track", 4),
-        ("DestroyerHull", 6),
-        ("SeaScorpionHull", 8),
-        ("HoverHull", 6),
-        ("HoverWheels", 10),
-        ("HeavyShipHull", 4),
-        ("HaulDrive", 3),
+        ("Motion_RhinoTrack", 6),
+        ("Motion_GrizzlyTrack", 7),
+        ("Motion_Drive4Turn5", 4),
+        ("Motion_Drive5Turn5", 5),
+        ("Motion_Drive6Turn10", 6),
+        ("Motion_FastWheels", 10),
+        ("Motion_FlakTrack", 8),
+        ("Motion_Track", 4),
+        ("Motion_DestroyerHull", 6),
+        ("Motion_SeaScorpionHull", 8),
+        ("Motion_HoverHull", 6),
+        ("Motion_HoverWheels", 10),
+        ("Motion_HeavyShipHull", 4),
+        ("Motion_HaulDrive", 3),
     ] {
         let expected = (covered * 256 / 100).min(255) * LEPTON;
         assert_eq!(speed(&compiled, name), expected, "{name}");
     }
     for (name, covered) in [
-        ("Foot", 4),
-        ("March5", 5),
-        ("March6", 6),
-        ("March8", 8),
-        ("FieldWalk", 3),
-        ("Swim5", 5),
-        ("Swim6", 6),
+        ("Motion_Foot", 4),
+        ("Motion_March5", 5),
+        ("Motion_March6", 6),
+        ("Motion_March8", 8),
+        ("Motion_FieldWalk", 3),
+        ("Motion_Swim5", 5),
+        ("Motion_Swim6", 6),
     ] {
         let expected = (covered * 256 / 100).min(255) * LEPTON;
         assert_eq!(speed(&compiled, name), expected, "{name}");
     }
-    assert_eq!(speed(&compiled, "RhinoTrack"), 15 * LEPTON);
+    assert_eq!(speed(&compiled, "Motion_RhinoTrack"), 15 * LEPTON);
 
     let profile = RuleSources::read(&pack_root().join("rules/profiles/ifv.ini")).unwrap();
     let with_crew = compile_layers(
@@ -88,16 +88,16 @@ fn retail_speed_units_quantize_base_values_to_leptons() {
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    assert_eq!(speed(&with_crew, "GuestPace"), 15 * LEPTON);
+    assert_eq!(speed(&with_crew, "Motion_GuestPace"), 15 * LEPTON);
 
     // Fixed-wing and jumpjet speeds use their own inputs, not the ordinary
     // ground `Speed` value.
-    assert_eq!(speed(&compiled, "StrikeFlight"), 35 * LEPTON);
-    assert_eq!(speed(&compiled, "LiftJUMPJET"), 30 * LEPTON);
-    assert_eq!(speed(&compiled, "LiftSHAD"), 30 * LEPTON);
-    assert_eq!(speed(&compiled, "LiftSCHP"), 30 * LEPTON);
-    assert_eq!(speed(&compiled, "LiftZEP"), 5 * LEPTON);
-    assert_eq!(speed(&compiled, "LiftDISK"), 16 * LEPTON);
+    assert_eq!(speed(&compiled, "Motion_StrikeFlight"), 35 * LEPTON);
+    assert_eq!(speed(&compiled, "Motion_LiftJUMPJET"), 30 * LEPTON);
+    assert_eq!(speed(&compiled, "Motion_LiftSHAD"), 30 * LEPTON);
+    assert_eq!(speed(&compiled, "Motion_LiftSCHP"), 30 * LEPTON);
+    assert_eq!(speed(&compiled, "Motion_LiftZEP"), 5 * LEPTON);
+    assert_eq!(speed(&compiled, "Motion_LiftDISK"), 16 * LEPTON);
     let pick = |name: &str| {
         let id = compiled
             .symbols
@@ -107,18 +107,18 @@ fn retail_speed_units_quantize_base_values_to_leptons() {
             .id as usize;
         &compiled.rules.locomotors[id]
     };
-    let strike = pick("StrikeFlight").vector_motion.as_ref().unwrap();
+    let strike = pick("Motion_StrikeFlight").vector_motion.as_ref().unwrap();
     assert_eq!(strike.min_speed_per_tick, 7 * LEPTON / 2);
     assert_eq!(strike.thrust, 7 * LEPTON / 2);
-    assert_eq!(pick("LiftDISK").turn_speed, 4 * LEPTON);
+    assert_eq!(pick("Motion_LiftDISK").turn_speed, 4 * LEPTON);
 
     // Projectile presets keep their quarter-lepton authoring unit and cap at
     // 255 leptons/frame. Stage speed is already an exact lepton fraction.
-    assert_eq!(speed(&compiled, "MotionNASAMPrimary"), 255 * LEPTON);
-    assert_eq!(speed(&compiled, "MotionGGISecondary"), 76 * LEPTON);
-    assert_eq!(speed(&compiled, "MotionAEGISPrimary"), 255 * LEPTON);
-    assert_eq!(speed(&compiled, "MotionV3Primary"), 38 * LEPTON);
-    assert_eq!(speed(&compiled, "MotionDREDPrimary"), 46 * LEPTON);
+    assert_eq!(speed(&compiled, "RedEye2_Flight"), 255 * LEPTON);
+    assert_eq!(speed(&compiled, "MissileLauncher_Flight"), 76 * LEPTON);
+    assert_eq!(speed(&compiled, "Medusa_Flight"), 255 * LEPTON);
+    assert_eq!(speed(&compiled, "V3Launcher_Flight"), 38 * LEPTON);
+    assert_eq!(speed(&compiled, "DredLauncher_Flight"), 46 * LEPTON);
 }
 
 fn scenario() -> (Sim, engine_schema::Symbols) {

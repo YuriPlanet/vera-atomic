@@ -5,6 +5,27 @@
 
 use super::*;
 
+/// Additive ground-to-ground reach in Q32.32 cells per complete height step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RangeElevation {
+    pub levels: u16,
+    pub increment: i64,
+    pub cap: i64,
+    pub spatial: bool,
+}
+
+impl RangeElevation {
+    pub(crate) fn validate(self) -> Result<(), &'static str> {
+        if self.levels == 0
+            || !(1..=64_i64 << 32).contains(&self.increment)
+            || !(1..=64_i64 << 32).contains(&self.cap)
+        {
+            return Err("RangeElevation needs a positive level step and bonuses in (0,64]");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AreaShape {
     #[default]

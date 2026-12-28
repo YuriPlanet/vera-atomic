@@ -27,6 +27,8 @@ pub struct InitialEntitySpawn {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InitialScene {
+    /// Optional trusted room override. Absence preserves the rule-defined mode.
+    pub fog_mode: Option<engine_schema::FogMode>,
     /// Replace the complete rule-defined cell list for each specified resource.
     pub replace_resource_cells: Vec<TileResourceId>,
     pub resources: Vec<InitialTileResource>,
@@ -102,7 +104,7 @@ impl Sim {
                 )?,
             )
         };
-        let mut sim = Self::try_new_inner(rules, houses, Some(map), prepared)
+        let mut sim = Self::try_new_inner(rules, houses, Some(map), prepared, scene.fog_mode)
             .map_err(SceneInitError::Rules)?;
         sim.validate_scene_spawns(&scene.spawns)?;
         let mut failed_spawn = None;

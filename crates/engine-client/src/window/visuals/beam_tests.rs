@@ -14,6 +14,9 @@ use engine_render_proto::{
 };
 use std::collections::BTreeSet;
 
+#[path = "beam_capacity_tests.rs"]
+mod capacity;
+
 fn style(kind: BeamKind) -> BeamStyle {
     BeamStyle {
         solid: false,
@@ -38,6 +41,7 @@ fn style(kind: BeamKind) -> BeamStyle {
         spread: [0; 3],
         strands: 3,
         spacing: 64,
+        wavelength: 180,
         displacement: 23,
         coupling: 102,
         fork: [255, 0, 0],
@@ -52,6 +56,22 @@ fn style(kind: BeamKind) -> BeamStyle {
         ground_ticks: 30,
         ground_color: [0, 255, 0],
         ground_opacity: 50,
+    }
+}
+
+#[test]
+fn radiation_first_frame_is_a_straight_half_bright_mono_pulse() {
+    let sprites = SpriteScene::default();
+    let mut g = Geometry::empty(&sprites);
+    let mut pulse = style(BeamKind::Radiation);
+    pulse.amplitude = 40;
+    pulse.color = [0, 255, 0];
+    pulse.core = pulse.color;
+    pulse.ticks = 15;
+    draw(&mut g, [0.; 3], [4., 0., 0.], pulse, 23, 0, 1.);
+    assert!(!g.vertices.is_empty());
+    for v in &g.vertices {
+        assert_eq!(v.color, [0., 0.5, 0., 1.]);
     }
 }
 
@@ -118,6 +138,7 @@ fn maximum_ini_beam_load_respects_shared_frame_budget_and_preserves_hud() {
     };
     let sprites = SpriteScene::default();
     let mut geometry = Geometry::empty(&sprites);
+    geometry.audit_effects(&camera);
     for seed in 0..2048 {
         draw_in_view(
             &mut geometry,
@@ -139,6 +160,9 @@ fn maximum_ini_beam_load_respects_shared_frame_budget_and_preserves_hud() {
     );
     assert_eq!(geometry.fog_markers.len(), geometry.vertices.len());
     let last = geometry.vertices.len();
+    let (batches, beams) = geometry.effect_refusals();
+    assert_eq!(batches, 0);
+    assert!((1..=2048).contains(&beams));
     let vertex = Vertex {
         position: [0.0; 2],
         color: [1.0; 4],
@@ -146,6 +170,7 @@ fn maximum_ini_beam_load_respects_shared_frame_budget_and_preserves_hud() {
     };
     geometry.append_world_surface_effect(&[vertex; 6], &[[0.0; 2]; 6]);
     assert_eq!(geometry.vertices.len(), last);
+    assert_eq!(geometry.effect_refusals(), (1, beams));
     geometry.append_overlay(&[vertex; 3]);
     assert_eq!(
         geometry.vertices.len(),
@@ -278,6 +303,7 @@ fn weapon_cue_creates_configured_beam_and_independent_ground_lifetime() {
         frame: 1,
         sequence: 4,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: Handle(1),
             source_template: template,
@@ -367,6 +393,7 @@ fn old_beams_and_ground_tints_clear_on_observer_change_or_rewind() {
         frame: 1,
         sequence: 0,
         kind: CueKind::WeaponFired {
+            burst_index: 0,
             port: None,
             source: Handle(1),
             source_template: template,
@@ -594,7 +621,7 @@ fn gpu_radiation_ground_covers_low_and_high_ramp_points() {
         cells: vec![0],
         palette: None,
         tiles: vec![TileImage {
-            ramp: Some(1),
+            ramp: Some(crate::app::retail::tile_ramp(1)),
             width: 60,
             height: 30,
             offset_x: 0,
