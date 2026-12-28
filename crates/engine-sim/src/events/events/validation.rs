@@ -25,10 +25,6 @@ pub(crate) fn validate_placement_houses(
     }
 }
 
-fn valid_ground_surfaces(surfaces: engine_schema::SurfaceMask) -> bool {
-    surfaces.0 & 3 != 0 && surfaces.0 & !7 == 0
-}
-
 fn validate_pathfinding(profile: &engine_schema::PathfindingDef, unsupported: &mut InitError) {
     if let Some(field) = profile.invalid_runtime_field() {
         unsupported.reject(
@@ -213,9 +209,9 @@ pub(crate) fn compute_unsupported(
                         if movement::is_ground_mode(l.mode) {
                             has_map
                                 && valid_speed(l.speed_per_tick)
-                                && valid_ground_motion(l)
+                                && l.valid_ground_policy()
                                 && l.speed_by_land.iter().all(|speed| *speed >= 0)
-                                && valid_ground_surfaces(l.surfaces)
+                                && l.surfaces.is_valid_motion()
                         } else {
                             matches!(
                                 l.mode,

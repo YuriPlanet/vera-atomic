@@ -224,6 +224,15 @@ impl LocomotorDef {
                 .speed_by_land
                 .iter()
                 .all(|v| (0..=16 * ONE).contains(v))
+            // The caller diagnoses absent or invalid SpeedPerTick separately.
+            && self.speed_per_tick.is_none_or(|speed| {
+                !valid_speed_per_tick(speed)
+                    || [self.uphill_speed_factor, self.downhill_speed_factor]
+                        .into_iter()
+                        .all(|factor| {
+                            slope_speed_resolves(speed, &self.speed_by_land, self.surfaces, factor)
+                        })
+            })
     }
 }
 

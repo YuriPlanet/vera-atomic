@@ -251,6 +251,30 @@ fn nondefault_slope_rejects_fixed_point_underflow_on_usable_terrain() {
 }
 
 #[test]
+fn beach_slope_speed_is_checked_only_when_authorized_and_nonzero() {
+    for key in ["UphillSpeedFactor", "DownhillSpeedFactor"] {
+        let text = format!(
+            "[Locomotor:L]\nMode=Ground\nSpeedPerTick=1\nSurfaces=Ground|Water\n\
+             SpeedByLand=Beach(0.5)\n{key}=0.0000000003\n"
+        );
+        let dry = compile_ini("dry.ini", &text).unwrap();
+        assert!(dry.rules.locomotors[0].valid_ground_policy());
+        let enabled = text.replace("Ground|Water", "Ground|Water|Beach");
+        let errors = compile_ini("shore.ini", &enabled).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.line == 6 && e.message.contains("zero speed"))
+        );
+        for speed in ["0", "1"] {
+            let valid = enabled.replace("Beach(0.5)", &format!("Beach({speed})"));
+            let compiled = compile_ini("valid.ini", &valid).unwrap();
+            assert!(compiled.rules.locomotors[0].valid_ground_policy());
+        }
+    }
+}
+
+#[test]
 fn pathfinding_policies_and_cost_boundaries_compile_from_ini() {
     for (ini, goal) in [
         ("Adjacent", BlockedGoal::Adjacent),

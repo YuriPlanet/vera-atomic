@@ -43,6 +43,16 @@ UphillSpeedFactor=1                ; 上坡倍率，默认 1
 DownhillSpeedFactor=1.2            ; 下坡倍率，默认 1
 ```
 
+<a id="shore"></a>
+
+### 沙滩通行与游泳
+
+`Surfaces` 决定能否接触该类表面。地材 `Water` 需要水面许可，`Beach` 需要单独的沙滩许可，其他地材使用陆地许可。`Ground|Water` 不能上沙滩。行驶时还须满足地材速度、坡向、净空和占位约束。硬障碍不因具有许可而失效。桥上用实际承托面，桥下才看底图。
+
+- 海豹和谭雅的[运动器原稿](../../crates/engine-client/scenarios/skirmish-pack/rules/units/fleet.ini)允许三种接触面。沙滩速度为基速的 60%，水上为 100%。[悬浮预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/movement.ini)的沙滩速度为 75%。普通步兵与履带车保留陆地许可。
+- 瞬移按目的地许可判断。给地面运动器设置 `SpeedByLand=Beach(0)` 只禁用该地材速度，不会把表面权限不符与速度为零合并成同一种强制位移结果。地基、邻岸和出口见[实体手册](02-entities-and-world.md)。
+- [运行回归](../milestones/m10-5-in-game.md#shore)覆盖跨滩移动、混合编队和卸载，海豹与谭雅在水面和沙滩移动时用游泳动作，回到陆地恢复站姿。
+
 ### 瞬移与共享子格
 
 - `Mode=Teleport` 允许一次到达目标位置。`MoveSpeed=0` 可暂停瞬移，恢复为正值后允许整跳。此模式拒绝 `SpeedPerTick`、`MinSpeedPerTick`、`TurnSpeed`、`SteeringGain` 和 `SpeedByLand`；只使用 `Surfaces` 与 `NavClearance` 判定通行。
@@ -56,7 +66,7 @@ DownhillSpeedFactor=1.2            ; 下坡倍率，默认 1
 | :--- | :--- | :--- | :--- |
 | `Mode` | `Ground` / `Teleport` | 必填 | `Ground` 使用格网寻路；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
 | `SpeedPerTick` | `(0, 1.5625]` 格/帧 | 缺省 1 格/帧 | 直接填写格/逻辑帧。地面实际单帧推进上限仍为 1 格 |
-| `Surfaces` | `Ground \| Water` 组合，仅 `Ground` / `Teleport` | 地面 `Ground`；飞行/弹道固有 `Air` | 允许通行的地面/水体表面掩码。飞行与弹道不接受此键 |
+| `Surfaces` | `Ground`、`Water`、`Beach` 的组合，仅 `Ground` / `Teleport` | 地面 `Ground`；飞行/弹道固有 `Air` | 至少指定一种接触面。单独的 `Air` 无法通行，飞行与弹道不接受此键 |
 | `SpeedByLand` | `地材(0..16)` 列表，仅 `Ground` | 全部 `1` | 地材名为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`0` 表示禁入，地材倍率下的速度最多为 1 格/帧 |
 | `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32，仅 `Ground` | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
 | `TurnSpeed` | `[0, 0.5]` 圈/帧 | `0.5` | 每帧最大转角。`0.01953125` 对应 5/256 圈，`0.5` 可瞬转 |

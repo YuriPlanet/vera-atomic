@@ -5,6 +5,8 @@
 use super::super::encode::Encode;
 use super::*;
 
+mod surfaces;
+
 fn check_variants<T: Decode + Encode>(expected: usize, prepare: fn(u8, &mut [u8])) {
     let mut accepted = 0;
     for variant in 0..=u8::MAX {
@@ -46,6 +48,7 @@ fn charge_condition_roundtrips_and_requires_a_direct_clock() {
 
 #[test]
 fn explicit_variants_roundtrip_and_reject_truncation() {
+    check_variants::<SurfaceMask>(15, |_, _| {});
     check_variants::<CostScope>(2, |_, _| {});
     check_variants::<InitialAim>(4, |_, _| {});
     check_variants::<crate::Clearance>(2 * 16, |_, _| {});

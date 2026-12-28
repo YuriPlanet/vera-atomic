@@ -152,7 +152,9 @@ impl StaticMap {
                     "surface lies outside existing base terrain",
                 ));
             }
-            if item.terrain.land_type > 8 || item.terrain.edges & !15 != 0 || item.terrain.ramp > 20
+            if TerrainCell::surface_bit(item.terrain.land_type) == 0
+                || item.terrain.edges & !15 != 0
+                || item.terrain.ramp > 20
             {
                 return Err(problem(Some(item.node.cell), "invalid surface terrain"));
             }
@@ -447,7 +449,7 @@ impl StaticMap {
     }
 
     /// Largest statically traversable same-domain square anchored at this cell.
-    /// Ground and water are separate domains; obstacles, holes and blocked
+    /// Ground, beach and water are separate domains; obstacles, holes and blocked
     /// internal cardinal edges bound the square. Values saturate at 255.
     pub fn clearance(&self, node: SurfaceNode) -> u8 {
         self.node_index(node)
@@ -489,8 +491,8 @@ impl StaticMap {
                 ))
             });
             let next = sides.map_or(0, |((r, a), (d, b), (q, c))| {
-                let same =
-                    |v: TerrainCell| !v.blocked && (v.land_type == 3) == (origin.land_type == 3);
+                let surface = TerrainCell::surface_bit(origin.land_type);
+                let same = |v: TerrainCell| v.allows_surface(surface);
                 if !same(a)
                     || !same(b)
                     || !same(c)

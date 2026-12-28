@@ -7,6 +7,9 @@ use engine_schema::Symbols;
 use engine_schema::compile_ini;
 use engine_sim::*;
 use std::sync::Arc;
+
+mod beach;
+
 const PLAYER: HouseId = HouseId(0);
 fn cell(x: i32) -> CellCoord {
     CellCoord { x, y: 0 }

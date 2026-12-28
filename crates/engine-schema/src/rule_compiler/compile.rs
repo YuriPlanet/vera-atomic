@@ -142,10 +142,13 @@ pub fn compile(
                     .map_or_else(Vec::new, |p| p.0);
                 let mut surfaces = |key| {
                     let mask = r.optional::<super::terrain::SurfaceMask>(key);
-                    if mask.is_some_and(|m| m.0 == 0 || m.0 & !3 != 0)
+                    if mask.is_some_and(|m| !m.is_valid_contact())
                         && let Some(field) = s.fields.get(key)
                     {
-                        r.report(field, format!("{key} requires Ground and/or Water"));
+                        r.report(
+                            field,
+                            format!("{key} requires a combination of Ground, Water or Beach"),
+                        );
                     }
                     mask
                 };

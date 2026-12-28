@@ -28,11 +28,11 @@ impl Decode for LandTypeMask {
 }
 impl Decode for SurfaceMask {
     fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        let value = u8::decode(r)?;
-        if value & !7 != 0 {
+        let mask = Self(u8::decode(r)?);
+        if !mask.is_valid() {
             return Err("invalid surface mask");
         }
-        Ok(Self(value))
+        Ok(mask)
     }
 }
 impl Decode for TransformInherit {

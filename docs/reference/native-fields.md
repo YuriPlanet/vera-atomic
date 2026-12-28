@@ -184,7 +184,7 @@
 | `Locomotor.MinSpeedPerTick` | 定点格每帧，0 | 向量速度下界 | 不自动打开进场引导 |
 | `Locomotor.TurnSpeed` | 定点圈每帧，地面半圈、向量 0 | 角速度硬限 | 固定步幅与当前角差比例不同 |
 | `Locomotor.SteeringGain` | 定点比例，0 | 向量转向 | 仅向量，不能与角速度并写 |
-| `Locomotor.Surfaces` | SurfaceMask，向量 Air、其余 Ground | 可通行表面 | 允许通行不保证静态建筑可落位 |
+| `Locomotor.Surfaces` | SurfaceMask，向量 Air、其余 Ground | 可通行表面 | [接触面](../manual/03-movement-and-pathfinding.md#shore)允许通行不保证静态建筑可落位 |
 | `Locomotor.NavClearance` | 1–255 格，默认 1 | 最小净空 | 窄道可通单车但拒绝宽车 |
 | `Locomotor.SpeedByLand` | 九项定点倍率，均为 1 | 地类速度 | 同坡度上水陆可不同 |
 | `Locomotor.UphillSpeedFactor` | 定点倍率，1 | 上坡推进 | 不影响下坡 |

@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod beach;
 mod flak;
 mod psychic;
 mod seal;

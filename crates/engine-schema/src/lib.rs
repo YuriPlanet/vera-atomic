@@ -23,7 +23,7 @@ pub use rule_compiler::{
     StatusPolicy, StatusVisibility, StepAdmission, SurfaceLinkDef, SurfacePoint, SurfaceServiceDef,
     SurfaceSpanDef, Suspension, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef,
     UiButtonDef, UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef,
-    slope_speed_resolves, valid_speed_per_tick, valid_transform_offset,
+    valid_speed_per_tick, valid_transform_offset,
 };
 pub use rule_compiler::{
     AbilityId, AbilitySubject, Activation, ActorSelector, ArmorId, AutoSearchOrigin, CastInput,

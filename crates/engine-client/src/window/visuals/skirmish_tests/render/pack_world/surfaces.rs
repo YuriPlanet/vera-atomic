@@ -105,7 +105,7 @@ fn retail_skirmish_surface_glints_and_density() {
     assert!(changed > 0);
 }
 
-fn coast_view() -> World {
+pub(super) fn coast_view() -> World {
     World::map_view(
         "xmp03t4.map",
         "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\n",

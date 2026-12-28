@@ -2,17 +2,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
-
-use engine_schema::compile_ini;
+use engine_schema::{LandType, compile_ini};
 use engine_sim::{AbilityTarget, Command, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
+
 #[test]
 fn preview_local_and_targeted_placement_share_surface_policy() {
     for exclusive in [false, true] {
-        for (policy, legal) in [
-            ("", false),
-            ("\nFootprint.Surfaces=Ground", false),
-            ("\nFootprint.Surfaces=Ground|Water", true),
+        // The anchor always lies on dry land. The other footprint cell
+        // must also be admissible, including for a nonexclusive blueprint.
+        for (other, policy, legal) in [
+            (LandType::Water, "", false),
+            (LandType::Water, "\nFootprint.Surfaces=Ground", false),
+            (LandType::Water, "\nFootprint.Surfaces=Ground|Water", true),
+            (LandType::Water, "\nFootprint.Surfaces=Ground|Beach", false),
+            (LandType::Beach, "", false),
+            (LandType::Beach, "\nFootprint.Surfaces=Ground|Water", false),
+            (LandType::Beach, "\nFootprint.Surfaces=Ground|Beach", true),
         ] {
             for targeted in [false, true] {
                 let placement = if targeted {
@@ -24,13 +30,14 @@ fn preview_local_and_targeted_placement_share_surface_policy() {
                     "[Entity:Plan]\nOccupiesCell={exclusive}\nFootprint=Rect(2,1){policy}\nBlueprint=yes\nAbilities=Place\n[Ability:Place]\nTriggerMode=Active\n{placement}\n"
                 );
                 let compiled = compile_ini("shore.ini", &ini).unwrap();
-                let cells = (0..2)
-                    .map(|x| {
+                let cells = [(0, LandType::Clear), (1, other)]
+                    .into_iter()
+                    .map(|(x, land)| {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
                                 ramp: 0,
-                                land_type: if x == 0 { 0 } else { 3 },
+                                land_type: land as u8,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -64,7 +71,8 @@ fn preview_local_and_targeted_placement_share_surface_policy() {
                     sim.preview_blueprint_at(house, caster, anchor)
                         .unwrap()
                         .valid,
-                    legal
+                    legal,
+                    "{other:?} {ini}"
                 );
                 sim.step(&[Command::RequestAbility {
                     house,
@@ -84,7 +92,11 @@ fn preview_local_and_targeted_placement_share_surface_policy() {
                     }])
                     .unwrap();
                 }
-                assert_eq!(sim.is_blueprint_pending(caster), Some(!legal), "{ini}");
+                assert_eq!(
+                    sim.is_blueprint_pending(caster),
+                    Some(!legal),
+                    "{other:?} {ini}"
+                );
             }
         }
     }

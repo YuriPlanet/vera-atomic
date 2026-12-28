@@ -7,7 +7,7 @@ use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
 use super::cell_query::{CellQueryDef, CellSelector};
 use super::navigation::OccupiedSurfacePolicy;
 use super::pathfinding::PathfindingDef;
-use super::terrain::{LandType, LandTypeMask, SurfaceMask};
+use super::terrain::{LandTypeMask, SurfaceMask};
 /// Authorized audience for a one-frame notification anchored to a real entity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoticeAudience {

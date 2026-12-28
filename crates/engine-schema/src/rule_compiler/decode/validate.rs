@@ -33,15 +33,11 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || (locomotive.mode == Some(LocomotorMode::Teleport)
                 && (locomotive.speed_per_tick != Some(one)
                     || locomotive.turn_speed != MAX_TURN_SPEED
-                    || locomotive.speed_by_land != [one; 9]
-                    || locomotive.surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0))
+                    || locomotive.speed_by_land != [one; 9]))
             || (ground_like
-                && (locomotive.speed_per_tick.is_none()
-                    || locomotive.surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0
-                    || !locomotive.valid_ground_policy()))
+                && (locomotive.speed_per_tick.is_none() || !locomotive.surfaces.is_valid_motion()))
             || !locomotive.valid_ground_policy()
             || locomotive.vector_motion.is_some() != vector_mode
-            || locomotive.surfaces.0 == 0
             || locomotive
                 .speed_per_tick
                 .is_some_and(|speed| !valid_speed_per_tick(speed))
@@ -236,13 +232,14 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
             || entity
                 .container_size_limit
                 .is_some_and(|n| entity.container_capacity.is_none() || !(1..=256).contains(&n))
-            || [entity.footprint_adjacent, entity.exit_surfaces]
-                .into_iter()
-                .flatten()
-                .any(|mask| mask.0 == 0 || mask.0 & !3 != 0)
-            || entity
-                .footprint_surfaces
-                .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
+            || [
+                entity.footprint_surfaces,
+                entity.footprint_adjacent,
+                entity.exit_surfaces,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|mask| !mask.is_valid_contact())
             || (entity.blueprint && entity.footprint.is_empty())
             || entity.footprint.len() > 256
             || (!entity.footprint.is_empty() && !entity.footprint.contains(&(0, 0)))

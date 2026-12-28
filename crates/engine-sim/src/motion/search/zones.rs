@@ -153,7 +153,7 @@ fn build(
         }
     }
     Zones {
-        surfaces: profile.surfaces & 3,
+        surfaces: profile.contact_surfaces(),
         mask,
         nav_clearance: profile.nav_clearance,
         loose: profile.corner_mode == engine_schema::CornerMode::Loose,
@@ -231,7 +231,7 @@ impl ZoneCache {
         let key = mask(profile);
         if self.entries.iter().any(|entry| {
             entry.mask == key
-                && entry.surfaces == profile.surfaces & 3
+                && entry.surfaces == profile.contact_surfaces()
                 && entry.nav_clearance == profile.nav_clearance
                 && entry.loose == (profile.corner_mode == engine_schema::CornerMode::Loose)
         }) {
@@ -264,7 +264,7 @@ impl ZoneCache {
         let key = mask(profile);
         if let Some(index) = self.entries.iter().position(|entry| {
             entry.mask == key
-                && entry.surfaces == profile.surfaces & 3
+                && entry.surfaces == profile.contact_surfaces()
                 && entry.nav_clearance == profile.nav_clearance
                 && entry.loose == (profile.corner_mode == engine_schema::CornerMode::Loose)
         }) {

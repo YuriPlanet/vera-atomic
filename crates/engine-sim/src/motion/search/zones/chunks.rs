@@ -327,7 +327,7 @@ impl ChunkCache {
 
     fn ensure_entry(&mut self, bounds: CellBounds, profile: &SearchProfile<'_>) -> usize {
         let key = mask(profile);
-        let surfaces = profile.surfaces & 3;
+        let surfaces = profile.contact_surfaces();
         if let Some(index) = self.entries.iter().position(|entry| {
             entry.bounds == bounds
                 && entry.surfaces == surfaces
@@ -443,7 +443,7 @@ impl ChunkCache {
                 && active.bounds == bounds
                 && active.start == start
                 && active.requested == requested
-                && active.surfaces == profile.surfaces & 3
+                && active.surfaces == profile.contact_surfaces()
                 && active.mask == mask(profile)
                 && active.nav_clearance == profile.nav_clearance
                 && active.corner_mode == profile.corner_mode
@@ -517,7 +517,7 @@ impl ChunkCache {
                     bounds,
                     start,
                     requested,
-                    surfaces: profile.surfaces & 3,
+                    surfaces: profile.contact_surfaces(),
                     mask: mask(profile),
                     nav_clearance: profile.nav_clearance,
                     corner_mode: profile.corner_mode,

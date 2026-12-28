@@ -49,7 +49,7 @@ impl LandTypeMask {
     pub fn contains(self, land: LandType) -> bool {
         self.contains_code(land as u8)
     }
-    pub fn contains_code(self, code: u8) -> bool {
+    pub const fn contains_code(self, code: u8) -> bool {
         code < 9 && self.0 & (1 << code) != 0
     }
 }
@@ -97,8 +97,40 @@ impl SurfaceMask {
     pub const GROUND: Self = Self(1);
     pub const WATER: Self = Self(2);
     pub const AIR: Self = Self(4);
-    pub fn contains(self, flag: Self) -> bool {
+    pub const BEACH: Self = Self(8);
+    pub const CONTACT: Self = Self(Self::GROUND.0 | Self::WATER.0 | Self::BEACH.0);
+    pub const ALL: Self = Self(Self::CONTACT.0 | Self::AIR.0);
+
+    pub const fn contains(self, flag: Self) -> bool {
         self.0 & flag.0 == flag.0
+    }
+
+    pub const fn is_valid(self) -> bool {
+        self.0 != 0 && self.0 & !Self::ALL.0 == 0
+    }
+
+    /// Ground and teleport movement require at least one contact surface.
+    pub const fn is_valid_motion(self) -> bool {
+        self.is_valid() && self.0 & Self::CONTACT.0 != 0
+    }
+
+    /// Footprints, adjacency and exits cannot name the air layer.
+    pub const fn is_valid_contact(self) -> bool {
+        self.0 != 0 && self.0 & !Self::CONTACT.0 == 0
+    }
+
+    /// Material membership only. Occupancy, blocking and speed remain independent.
+    pub const fn allows_land(self, code: u8) -> bool {
+        if !LandTypeMask::ALL.contains_code(code) {
+            return false;
+        }
+        self.contains(if code == LandType::Water as u8 {
+            Self::WATER
+        } else if code == LandType::Beach as u8 {
+            Self::BEACH
+        } else {
+            Self::GROUND
+        })
     }
 }
 impl Parse for SurfaceMask {
@@ -106,9 +138,10 @@ impl Parse for SurfaceMask {
         let mut bits = 0;
         for part in s.split(['|', ',']) {
             let bit = match part.trim() {
-                "Ground" => 1,
-                "Water" => 2,
-                "Air" => 4,
+                "Ground" => Self::GROUND.0,
+                "Water" => Self::WATER.0,
+                "Air" => Self::AIR.0,
+                "Beach" => Self::BEACH.0,
                 _ => return Err(format!("unknown surface {part}")),
             };
             if bits & bit != 0 {

@@ -89,7 +89,7 @@
 
 - **[M9-2 地图生态](milestones/m09-map-and-naval-acceptance.md#m9-2)**。地图基底持有固有通行属性，资源只写入分页瓦片，可毁障碍、矿柱和预置箱使用原生实体。包声明地形映射时，离线工具报告未映射项并跳过，不将缺失的对象固化为阻挡。天然岩石或桥位上的地形物消失时保留基底限制。围墙按可见快照维护相邻四格，队色和帧选择不参与仿真。矿柱的周期、延迟、筛格和箱子的接触奖励均由 INI 组合。
 - **[M9-3 桥隧](milestones/m09-map-and-naval-acceptance.md#m9-3)**。地图保存分段表面、控制位置及有向连接。仿真复用现有占位事务，定时通过仅持有出口租约，途中退出空间观察。通行时间、开闭与延后命令影响后续状态，地形阴影和洞口遮光仅在客户端采样。
-- **[M9-5 基础海军与两栖运输](milestones/m09-map-and-naval-acceptance.md#m9-5)**。待放蓝图保留生产者临时锚点。预览和落位以 `Footprint.Adjacent`、`Footprint.Surfaces` 与基地邻接条件判断临岸水域。出口以 `ExitSurfaces` 与产物通行条件取交集。三阵营船厂共用 `YRNavalFactory`、`QueueManager` 和通用运动器。船厂交付动画由 `UnitProduced` 驱动，建筑落位与单位交付分别判断。装卸事务按 `CargoSize` 消耗容器容量，并检查可选的 `Container.SizeLimit`。沉没水线、水花/航迹和 `When.WaterType` 图层切换只保存在客户端表现态，按实体代际记录水线，不进入状态哈希或回放。
+- **[M9-5 基础海军与两栖运输](milestones/m09-map-and-naval-acceptance.md#m9-5)**。待放蓝图保留生产者临时锚点。预览和落位以 `Footprint.Adjacent`、`Footprint.Surfaces` 与基地邻接条件判断临岸水域。出口以 `ExitSurfaces` 与产物通行条件取交集。三阵营船厂共用 `YRNavalFactory`、`QueueManager` 和通用运动器。`SurfaceMask` 的 `Ground`、`Water`、`Air` 和 `Beach` 分别占 1、2、4、8 位值。地面通行、邻岸、地基和出口共用[接触面分类](manual/03-movement-and-pathfinding.md#shore)。沙滩保留独立地材，导图不按履带速度把沙滩设为全局障碍。船厂交付动画由 `UnitProduced` 驱动，建筑落位与单位交付分别判断。装卸事务按 `CargoSize` 消耗容器容量，并检查可选的 `Container.SizeLimit`。沉没水线、水花/航迹和 `When.WaterType` 图层切换只保存在客户端表现态，按实体代际记录水线，不进入状态哈希或回放。
 
 **关系与生命周期**。`DataLink.OnSourceLost` 显式选择 `Keep`、`Detach` 或 `Transfer`，转移同时指定 `TransferFilter`。`Forward` 通过已有反向索引从来源向成员传播一跳，同一输入对接收者去重。`Eff_LinkEntities` 可从派遣出生事件的来源建立关联，沿用代际校验和失效策略。
 

@@ -258,7 +258,7 @@ fn rescue_requires_more_than_1500_bases_no_national_vehicle_and_no_counted_struc
 fn water_beach_and_occupied_arena_convert_a_vehicle_to_cash_once() {
     for (land, width, name) in [
         (LandType::Water, 12, "HYD"),
-        (LandType::Beach, 12, "MTNK"),
+        (LandType::Beach, 12, "LCRF"),
         (LandType::Clear, 1, "MTNK"),
     ] {
         let (mut game, s) = field(0, land, width);

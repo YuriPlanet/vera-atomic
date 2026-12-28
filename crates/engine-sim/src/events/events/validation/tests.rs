@@ -1,16 +1,27 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{valid_ground_motion, valid_ground_surfaces, valid_speed};
+use super::valid_speed;
 
 #[test]
-fn ground_and_teleport_surfaces_require_ground_or_water() {
+fn ground_and_teleport_surfaces_require_contact_and_match_the_map() {
     use engine_schema::SurfaceMask;
-    for mask in [0, 4, 8, 12] {
-        assert!(!valid_ground_surfaces(SurfaceMask(mask)));
-    }
-    for mask in [1, 2, 3, 5, 6, 7] {
-        assert!(valid_ground_surfaces(SurfaceMask(mask)));
+
+    for bits in 0..=u8::MAX {
+        let mask = SurfaceMask(bits);
+        assert_eq!(
+            mask.is_valid_motion(),
+            (1..=15).contains(&bits) && bits != 4
+        );
+        if mask.is_valid() {
+            for code in 0..=u8::MAX {
+                assert_eq!(
+                    mask.allows_land(code),
+                    engine_map::TerrainCell::surface_bit(code) & bits != 0,
+                    "mask {bits}, land {code}"
+                );
+            }
+        }
     }
 }
 
@@ -38,16 +49,16 @@ fn typed_ground_slope_rejects_unrepresentable_speed_and_keeps_unit_default() {
         uphill_speed_factor: 1,
         ..Default::default()
     };
-    assert!(!valid_ground_motion(&locomotor));
+    assert!(!locomotor.valid_ground_policy());
     locomotor.uphill_speed_factor = 1_i64 << 32;
     locomotor.downhill_speed_factor = 1;
-    assert!(!valid_ground_motion(&locomotor));
+    assert!(!locomotor.valid_ground_policy());
     locomotor.downhill_speed_factor = 1_i64 << 32;
     locomotor.speed_per_tick = Some(1);
     locomotor.speed_by_land.fill(1);
-    assert!(valid_ground_motion(&locomotor));
+    assert!(locomotor.valid_ground_policy());
     locomotor.speed_per_tick = None;
-    assert!(valid_ground_motion(&locomotor));
+    assert!(locomotor.valid_ground_policy());
     assert!(!valid_speed(locomotor.speed_per_tick));
 }
 
@@ -60,11 +71,11 @@ fn nav_clearance_is_checked_for_ground_and_vector_profiles() {
     .unwrap()
     .rules;
     let mut ground = ground_rules.locomotors[0].clone();
-    assert!(valid_ground_motion(&ground));
+    assert!(ground.valid_ground_policy());
     ground.nav_clearance = 0;
-    assert!(!valid_ground_motion(&ground));
+    assert!(!ground.valid_ground_policy());
     ground.nav_clearance = u8::MAX;
-    assert!(valid_ground_motion(&ground));
+    assert!(ground.valid_ground_policy());
 
     for mode in ["Flight", "Ballistic"] {
         let compiled = engine_schema::compile_ini(
@@ -87,25 +98,25 @@ fn typed_radius_is_checked_in_ground_and_non_ground_profiles() {
     let compiled = engine_schema::compile_ini("ground-radius.ini", ini).unwrap();
     let mut straight = compiled.rules.locomotors[0].clone();
     straight.corner_arc = engine_schema::CornerArc::None;
-    assert!(valid_ground_motion(&straight));
+    assert!(straight.valid_ground_policy());
     straight.corner_arc_radius = 1;
-    assert!(!valid_ground_motion(&straight));
+    assert!(!straight.valid_ground_policy());
     for radius in [0, -1, (1_i64 << 31) + 1] {
         let mut ground = compiled.rules.locomotors[0].clone();
         ground.corner_arc_radius = radius;
-        assert!(!valid_ground_motion(&ground));
+        assert!(!ground.valid_ground_policy());
     }
     for radius in [1, 1_i64 << 31] {
         let mut ground = compiled.rules.locomotors[0].clone();
         ground.corner_arc_radius = radius;
-        assert!(valid_ground_motion(&ground));
+        assert!(ground.valid_ground_policy());
     }
     let teleport =
         engine_schema::compile_ini("teleport.ini", "[Locomotor:T]\nMode=Teleport\n").unwrap();
     let mut teleport = teleport.rules.locomotors[0].clone();
-    assert!(valid_ground_motion(&teleport));
+    assert!(teleport.valid_ground_policy());
     teleport.corner_arc_radius = 1;
-    assert!(!valid_ground_motion(&teleport));
+    assert!(!teleport.valid_ground_policy());
     let flight = engine_schema::compile_ini("flight.ini", "[Locomotor:F]\nMode=Flight\n").unwrap();
     let mut flight = flight.rules.locomotors[0].clone();
     assert!(crate::vector_motion::valid_locomotor(&flight));

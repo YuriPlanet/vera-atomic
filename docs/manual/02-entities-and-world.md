@@ -80,8 +80,8 @@ Tags=ExerciseTarget         ; 标签列表
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 实体独立声明共享容量，静止部署态也适用。共享子格禁止多格占地、蓝图和整格弯道，包括状态覆写 |
 | `OccupiesCell` | `yes \| no` | `yes` | `no` 表示非排他占格实体（工具箱、地雷等），不参与排他阻挡，通过 `OnCellContact` 交互 |
 | `Footprint` | `Rect(w,h)` / `Offset(x,y)` 列表 | 单格 `(0,0)` | 静态多格占地；`Offset` 坐标 `-64..64`，`Rect` 最大 `65` 且总格数 ≤ 256，必须含 `Offset(0,0)` |
-| `Footprint.Surfaces` | `Ground \| Water` 组合 | `Ground` | 多格或静态占位允许的地表 |
-| `Footprint.Adjacent` | `Ground \| Water` 组合 | 未设置 | 实际占格的八邻域外环至少需有一格满足该地表（例如船厂 `Ground` 要求临岸），预览、直接命令与落位共用此检查 |
+| `Footprint.Surfaces` | `Ground \| Water \| Beach` 组合 | `Ground` | 多格或静态占位允许的地表 |
+| `Footprint.Adjacent` | `Ground \| Water \| Beach` 组合 | 未设置 | 实际占格的八邻域外环至少需有一格满足该地表（例如船厂允许 `Ground\|Beach` 邻岸），预览、直接命令与落位共用此检查 |
 | `Blueprint` | `yes \| no` | 否 | 设为 `yes` 时须同时提供 `Footprint`；出生为待落位蓝图（默认半透明，客户端可配 `PendingBlueprint=Hide` 配合光标虚影预览），经 `Eff_PlaceBlueprint` / `Eff_PlaceBlueprintAt` 确认落地 |
 | `Container.Capacity` | `1..256` | 无 | 声明离图容器的总容量 |
 | `CargoSize` | `1..256` | 1 | 乘员装载时占用的容量，默认按此值计量。`Container.CountBySize=no` 按人数计量，单体尺寸检查仍生效 |
@@ -130,7 +130,7 @@ AutoNameTag=no  ; 布尔值，默认 yes
 
 [运行原稿](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/buildings.ini)将 `Adjacent` 加一后传给范围，提供者挂 `Match_BaseNormal`。墙和防御可以受邻接限制，但不能向外延伸基地。
 
-`OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；需要临岸的建筑同时声明 `Footprint.Adjacent=Ground`。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
+`OccupiesCell=no` 仅取消排他占格。多格实体和蓝图仍逐格检查地表与边界，水面对象须显式允许 `Footprint.Surfaces=Water`；船厂用 `Footprint.Adjacent=Ground|Beach` 要求邻接陆地或沙滩，地基与出口仍限水面。详见[沙滩通行](03-movement-and-pathfinding.md#shore)。待放蓝图在生产者处仅保存临时锚点，原地落位与指定位置落位都要重新检查完整地基、邻岸和基地距离。
 
 ## 标签与计数器
 

@@ -190,7 +190,7 @@ BrakeFloor=0.3
 AccelFraction=0.05555555555555
 BrakeFraction=0.03703703703703
 SlowdownDistance=1
-Surfaces=Ground|Water
+Surfaces=Ground|Water|Beach
 SpeedByLand=Clear(0.5),Road(0.75),Rough(0.5),Water(1),Beach(0.75),Rock(0),Cliff(0),Ice(1),Paving(0.75)"#,
             "[Locomotor:Float]\nHoverTravel.Speed=6\nHoverTravel.TurnRate=5",
             "[Locomotor:Float]\n@Preset=YRHoverTravel(Speed=6,TurnRate=5)",

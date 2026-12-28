@@ -19,7 +19,7 @@ const SWIMMER: &str = "
 [Locomotor:Amphibious]
 Mode=Ground
 SpeedPerTick=0.25
-Surfaces=Ground|Water
+Surfaces=Ground|Water|Beach
 SpeedByLand=Clear(1),Water(1),Beach(1)
 [Entity:Actor]
 Locomotor=Amphibious
