@@ -8,6 +8,7 @@ fn retail_anytown_raw_records() {
     use super::{load_loose_map, load_retail_map};
     use engine_assets::{ArchiveSource, DirectorySource, mix_archive::MixArchive};
     use engine_map::{CellCoord, native::read_native_map};
+    use engine_schema::{LandType, SurfaceMask};
     fn c(x: i32, y: i32) -> CellCoord {
         CellCoord { x, y }
     }
@@ -38,7 +39,19 @@ fn retail_anytown_raw_records() {
     assert_eq!(map.overlay_data.as_ref().unwrap().len(), 512 * 512);
     let loaded = load_retail_map(root, "multimd.mix", "XMP03T4.MAP").unwrap();
     assert_eq!(loaded.map.cells().count(), 10286);
-    assert_eq!(loaded.map.fingerprint(), 0xc271b0d83be996da);
+    assert_eq!(loaded.map.fingerprint(), super::fixtures::ANYTOWN_MAP);
+    // This shore used to be sealed for every locomotor by Track=0.
+    let beach = loaded.map.cell(c(63, 47)).unwrap();
+    assert_eq!(
+        (beach.land_type, beach.blocked, beach.edges),
+        (LandType::Beach as u8, false, 11)
+    );
+    assert!(!loaded.map.can_cross(c(63, 46), c(63, 47)));
+    assert!(loaded.map.can_cross_surfaces(
+        c(63, 46),
+        c(63, 47),
+        SurfaceMask::GROUND.0 | SurfaceMask::BEACH.0,
+    ));
     let mut seen = BTreeSet::new();
     let mut largest = 0;
     for (start, cell) in loaded.map.cells() {
@@ -58,7 +71,7 @@ fn retail_anytown_raw_records() {
         }
         largest = largest.max(count);
     }
-    assert!(largest >= 1000, "largest component {largest}");
+    assert_eq!(largest, 8842);
     let bytes = mix.read("XMP03T4.MAP", 16 * 1024 * 1024).unwrap().unwrap();
     let temp = std::env::temp_dir().join(format!("vera-map-smoke-{}.map", std::process::id()));
     std::fs::write(&temp, &*bytes).unwrap();
@@ -89,7 +102,7 @@ fn retail_anytown_art_and_anchors() {
     let imported = super::project_retail_entry(&sources, "multimd.mix", "XMP03T4.MAP").unwrap();
     sources.extend_for_art().unwrap();
     let art = super::art::decode_terrain(&imported, &sources).unwrap();
-    assert_eq!(imported.map.fingerprint(), 0xc271b0d83be996da);
+    assert_eq!(imported.map.fingerprint(), super::fixtures::ANYTOWN_MAP);
     assert_eq!(art.cells.len(), 10_286);
     let mut materials = std::collections::BTreeMap::new();
     for ((coord, _), index) in imported.map.cells().zip(&art.cells) {

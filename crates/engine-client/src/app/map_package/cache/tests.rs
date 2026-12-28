@@ -94,7 +94,21 @@ fn retail_map_conversion_cache_three_pack_routes_and_standalone_scene() {
     let path = pending.0.clone();
     assert!(!path.exists());
     let cell = engine_map::CellCoord { x: 99, y: 139 };
-    assert!(cold.loaded.map.fixture_anchor(cell));
+    // TREE07 is a mapped entity. An open beach no longer needs the exception
+    // reserved for fixtures on impassable substrates.
+    let beach = cold.loaded.map.cell(cell).unwrap();
+    assert_eq!(
+        (beach.land_type, beach.blocked, beach.edges),
+        (engine_schema::LandType::Beach as u8, false, 15)
+    );
+    assert!(!cold.loaded.map.fixture_anchor(cell));
+    assert!(
+        cold.loaded
+            .objects
+            .terrain
+            .iter()
+            .any(|t| { t.cell == cell && t.name == "TREE07" && t.entity_selected })
+    );
     let patch_cell = cold
         .loaded
         .visuals

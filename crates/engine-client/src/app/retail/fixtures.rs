@@ -1,6 +1,10 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+// Raw retail projection of XMP03T4. Dynamic scenery in a compiled scenario
+// has a different map fingerprint.
+pub(crate) const ANYTOWN_MAP: u64 = 0xc7ee_df74_3860_6675;
+
 pub(crate) fn mix(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut result = Vec::new();
     result.extend_from_slice(&0u16.to_le_bytes());
