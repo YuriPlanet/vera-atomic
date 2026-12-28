@@ -101,11 +101,16 @@ pub(super) fn build(
             continue;
         };
         let cell = record.cell;
-        let region = config.region_index.get(&cell).copied();
-        let (config, mut assets) = assets.at(config, cell.x, cell.y);
         let data = record.data.unwrap_or(0);
         let style = config.decks.find(name, data);
         let section = layout.section(cell);
+        // A full-width strip can store its ink in a different lane in each
+        // profile. Resolve all lanes at the same anchor as depth and fog.
+        let anchor = section
+            .filter(|_| style.is_some_and(|s| s.center_lanes))
+            .map_or(cell, |s| s.center());
+        let region = config.region_index.get(&anchor).copied();
+        let (config, mut assets) = assets.at(config, anchor.x, anchor.y);
         // Only a registered section or a native deck image belongs to a
         // switch. A rock, wall or other overlay underneath stays on the map.
         let node = section
@@ -135,11 +140,6 @@ pub(super) fn build(
             }
             continue;
         };
-        // A frame can be stored in a side lane but contain the entire width
-        // of the section. Its artwork, shadow, depth and fog share one origin.
-        let anchor = section
-            .filter(|_| style.is_some_and(|s| s.center_lanes))
-            .map_or(cell, |s| s.center());
         let position = [
             anchor.x as f32 + 0.5,
             anchor.y as f32 + 0.5,

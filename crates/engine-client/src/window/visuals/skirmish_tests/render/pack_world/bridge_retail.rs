@@ -281,18 +281,17 @@ fn repair(w: &mut World, engineer: EntityId, at: CellCoord) {
 }
 
 pub(super) fn reload(w: &mut World) {
+    reload_config(w, w.visuals.config().unwrap().clone());
+}
+
+fn reload_config(w: &mut World, config: VisualConfig) {
     let hash = w.host.sim().state_hash();
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let mut source = retail::open_visual_sources(&root).unwrap();
     source
         .mount_pack(&Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack"))
         .unwrap();
-    let mut next = SceneVisuals::load(
-        w.visuals.config().unwrap().clone(),
-        &source,
-        w.host.map().playable_bounds(),
-    )
-    .unwrap();
+    let mut next = SceneVisuals::load(config, &source, w.host.map().playable_bounds()).unwrap();
     next.copy_map_overlays(&w.visuals);
     next.copy_transients(&w.visuals);
     let refused = next

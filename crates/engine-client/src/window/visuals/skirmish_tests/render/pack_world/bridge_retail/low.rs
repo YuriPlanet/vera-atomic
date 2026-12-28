@@ -140,6 +140,50 @@ fn vertical(w: &mut World, repaired: bool) {
     );
 }
 
+// TEM stores the full span in lane two, SNO in lane one. A single strip
+// stretched across an asset boundary must never lose or double its body.
+fn mixed_head(w: &mut World) {
+    let original = w.visuals.config().unwrap().clone();
+    let center = cell(64, 103);
+    let text = VisualConfig::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack/visuals.ini"),
+    )
+    .unwrap();
+    for (snow, lane, ink) in [(cell(65, 103), 2, 3592), (center, 1, 3659)] {
+        let cfg = VisualConfig::compile_for_map(
+            "visuals.ini",
+            &text,
+            w.host.rules(),
+            w.host.symbols(),
+            "TEMPERATE",
+            &[(snow, "SNOW".to_owned())].into(),
+        )
+        .unwrap();
+        reload_config(w, cfg);
+        let mut bodies = w.visuals.sprites.instances.iter().filter(|s| {
+            s.entity == Handle(u64::MAX)
+                && s.position[..2] == [64.5, 103.5]
+                && !s.frame.darken()
+                && s.frame.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0)
+        });
+        let body = bodies
+            .next()
+            .unwrap_or_else(|| panic!("missing bridge head with snow at {snow:?}"));
+        assert!(
+            bodies.next().is_none(),
+            "duplicate bridge head with snow at {snow:?}"
+        );
+        let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
+        let (cfg, mut assets) = assets.at(cfg, center.x, center.y);
+        let expected = assets
+            .resolve_map_overlay(cfg, "LOBRDG24", lane)
+            .unwrap()
+            .unwrap();
+        check_pixels(&body.frame, &expected.frame, ink, center, "LOBRDG24");
+    }
+    reload_config(w, original);
+}
+
 #[test]
 #[ignore = "requires installed skirmish assets, map converter and a GPU adapter"]
 fn retail_xmp07t4_low_bridge_ends_and_repairs_are_lane_specific() {
@@ -162,6 +206,7 @@ fn retail_xmp07t4_low_bridge_ends_and_repairs_are_lane_specific() {
     horizontal(&mut w, true);
     // The other low bridge must still be down, including the head stored on lane two.
     vertical(&mut w, false);
+    mixed_head(&mut w);
     let engineer = spawn(&mut w, "ENGINEER", cell(64, 102));
     observe(&mut w);
     repair(&mut w, engineer, cell(62, 102));
