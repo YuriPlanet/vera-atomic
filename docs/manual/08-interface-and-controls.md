@@ -197,7 +197,8 @@ EndDelayTicks=90
 
 - 在 `[UiLayouts]` 设置 `WorldHeight` 作为战场参照高度。默认值 720 让同宽高比下的 1080p 和 2160p 保持相同的战场范围。超宽屏向两侧延伸。滚轮缩放只改变战场相机。
 - `WindowMode=Windowed` 允许用 `WindowSize=宽,高` 或 `Auto`。无边框模式 `Borderless` 跟随桌面。局内确认新显示模式后保存，未确认时倒计时结束自动恢复。
-- `UiScale`、`FontScale`、`PointerScale` 可分别选择 `Auto` 或填写 50 到 200 的整数百分比。正文与快捷键默认用高清系统字体，资金和倒计时优先使用原版 `GAME.FNT`。四个 `Font.*` 字段可分别写相对字体资源和后备列表，按书写顺序匹配。
+- `UiScale`、`FontScale`、`PointerScale` 可分别选择 `Auto` 或填写 50 到 200 的整数百分比。正文与快捷键默认用高清系统字体，资金和倒计时优先使用原版 `GAME.FNT`。各 `Font.*` 字段可分别写相对字体资源和后备列表，按书写顺序匹配。
+- `Font.Group` 单独指定战场编组角标的字体。默认使用 `GAME.FNT`，缺字时回退到内置点阵。要改用高清数字，可在 `[UiLayouts]` 写 `Font.Group=System`。角标与血条一起随战场缩放，`FontScale` 不改变角标大小。高清字形按边框内部尺寸缩放居中，视口边缘裁切时保留原位。
 - `VxlFXAA=yes` 只处理屏幕上可见的体素模型边缘。阴影、SHP、美术字、浮标和 HUD 保持原样。可在显示页关闭。
 - `[UiLayout:布局名]` 的 `DialogPanel`、`DialogButton` 引用原图。按钮普通、按下、移入分别使用第 0、1、2 帧。`DialogAccent` 和 `DialogHighlight` 用 0 至 255 的 RGBA 四元组控制按钮与滑条、标题与选中提示。盟军用蓝色，苏军用红色，尤里用紫色。外交表的玩家色块沿用房间的玩家颜色。
 - `[UiImage:图片名]` 的 `Accent` 只调整图像中有色的部分，第四项控制换色比例。可选的 `AccentFrom` 为 RGB 三元组，按色相筛选来源，须与 `Accent` 同用。透明轮廓和中性金属不会被染色。

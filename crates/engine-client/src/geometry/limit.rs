@@ -4,7 +4,112 @@
 //! Limit dynamic upload size while preserving the HUD ahead of world effects.
 use super::{Draw, Geometry};
 
+#[cfg(all(test, feature = "app"))]
+#[derive(Clone, Copy)]
+pub(super) struct EffectAudit {
+    camera: crate::Camera,
+    batches: usize,
+    beams: usize,
+    pending_beam: bool,
+}
+
+#[cfg(all(test, feature = "app"))]
+impl EffectAudit {
+    // Conservative viewport test for already-authorized world triangles. Depth and
+    // partial fog coverage still belong to the GPU, not this admission counter.
+    fn in_view(&self, vertices: &[super::Vertex]) -> bool {
+        let mut lo = [f32::INFINITY; 2];
+        let mut hi = [f32::NEG_INFINITY; 2];
+        let mut ink = false;
+        for v in vertices {
+            let p = self.camera.screen(v.position);
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(p[axis]);
+                hi[axis] = hi[axis].max(p[axis]);
+            }
+            ink |= v.color[3] > 0.;
+        }
+        ink && (0..2).all(|i| hi[i] >= 0. && lo[i] < self.camera.size[i])
+    }
+}
+
 impl<'a> Geometry<'a> {
+    pub(crate) fn world_effect_remaining(&self) -> usize {
+        super::MAX_WORLD_EFFECT_VERTICES.saturating_sub(self.world_effect_vertices)
+    }
+
+    #[cfg(all(test, feature = "app"))]
+    pub(crate) fn audit_effects(&mut self, camera: &crate::Camera) {
+        self.effect_audit = Some(EffectAudit {
+            camera: *camera,
+            beams: 0,
+            batches: 0,
+            pending_beam: false,
+        });
+    }
+
+    #[cfg(all(test, feature = "app"))]
+    pub(crate) fn effect_refusals(&self) -> (usize, usize) {
+        self.effect_audit.map_or((0, 0), |a| (a.batches, a.beams))
+    }
+
+    // Keep the original constant-time early exits unless a witness explicitly
+    // needs visibility checks before recording a refusal.
+    #[cfg(feature = "app")]
+    pub(crate) fn skip_saturated_effects(&self) -> bool {
+        #[cfg(test)]
+        if self.effect_audit.is_some() {
+            return false;
+        }
+        self.world_effect_remaining() < 6
+    }
+
+    #[cfg(all(test, feature = "app"))]
+    pub(crate) fn begin_beam(&mut self, eligible: bool) {
+        if let Some(audit) = &mut self.effect_audit {
+            audit.pending_beam = eligible;
+        }
+    }
+
+    #[cfg(feature = "app")]
+    pub(crate) fn allow_beam_vertices(&mut self, needed: usize) -> bool {
+        if self.world_effect_remaining() >= needed {
+            return true;
+        }
+        // A fork, marker, or parallel strip can hit the same limit repeatedly.
+        #[cfg(test)]
+        if let Some(audit) = &mut self.effect_audit
+            && std::mem::take(&mut audit.pending_beam)
+        {
+            audit.beams = audit.beams.saturating_add(1);
+        }
+        false
+    }
+
+    pub(super) fn allow_world_batch(
+        &mut self,
+        vertices: &[super::Vertex],
+        fog: &[[f32; 2]],
+    ) -> bool {
+        let valid = || {
+            !vertices.is_empty()
+                && vertices.len() == fog.len()
+                && vertices.iter().all(|v| v.depth.is_finite())
+                && fog.iter().flatten().all(|x| x.is_finite())
+        };
+        if vertices.len() <= self.world_effect_remaining() {
+            return valid();
+        }
+        #[cfg(all(test, feature = "app"))]
+        if let Some(audit) = &mut self.effect_audit
+            && valid()
+            && audit.in_view(vertices)
+        {
+            audit.batches = audit.batches.saturating_add(1);
+        }
+        false
+    }
+
     /// Retain complete triangles and keep overlay geometry before allocating the
     /// remaining allowance to world geometry. Commands retain their paint order.
     pub(crate) fn bounded_vertices(&self, max_vertices: usize) -> (Self, bool) {
@@ -105,6 +210,8 @@ impl<'a> Geometry<'a> {
                 fog_markers,
                 waves: self.waves.clone(),
                 dropped_waves: self.dropped_waves,
+                #[cfg(all(test, feature = "app"))]
+                effect_audit: self.effect_audit,
                 world_effect_vertices,
             },
             truncated,

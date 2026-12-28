@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "engagement/seal.rs"]
+mod seal;
+
 const OPPONENT: HouseId = HouseId(1);
 
 fn delegated() -> [Compilation; 3] {

@@ -81,7 +81,7 @@ fn pack_fog_sidebar_controls_power_reveal_expiry_and_reobservation() {
         .unwrap();
     assert_eq!(building.image, "ggcnst.shp");
     #[cfg(feature = "window")]
-    assert!(building.is_fog_memory_building());
+    assert!(building.has_building_depth());
     let cell = host.sim().position(target).unwrap().cell_floor();
     let initial = host.snapshot_for(PLAYER, None);
     assert!(initial.radar_enabled);

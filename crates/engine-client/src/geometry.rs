@@ -62,7 +62,7 @@ fn vertex(world: [f32; 2], color: [f32; 4]) -> Vertex {
     }
 }
 
-#[cfg(feature = "window")]
+#[cfg(feature = "app")]
 pub(crate) use lighting::linear_rgba;
 
 pub(crate) fn polygon(out: &mut Vec<Vertex>, points: &[[f32; 2]], color: [f32; 4]) {
@@ -223,6 +223,8 @@ pub struct Geometry<'a> {
     pub(crate) fog_markers: Vec<[f32; 3]>,
     #[cfg(feature = "window")]
     pub(crate) world_effect_vertices: usize,
+    #[cfg(all(test, feature = "window", feature = "app"))]
+    effect_audit: Option<limit::EffectAudit>,
     #[cfg(feature = "window")]
     pub(crate) waves: Vec<wave::Sample>,
     #[cfg(feature = "window")]
@@ -287,6 +289,8 @@ impl<'a> Geometry<'a> {
             fog_markers: Vec::new(),
             #[cfg(feature = "window")]
             world_effect_vertices: 0,
+            #[cfg(all(test, feature = "window", feature = "app"))]
+            effect_audit: None,
             #[cfg(feature = "window")]
             waves: Vec::new(),
             #[cfg(feature = "window")]
@@ -391,11 +395,6 @@ impl<'a> Geometry<'a> {
 
     /// Append a world effect with per-vertex world coordinates for fog sampling.
     #[cfg(feature = "window")]
-    pub(crate) fn world_effect_remaining(&self) -> usize {
-        MAX_WORLD_EFFECT_VERTICES.saturating_sub(self.world_effect_vertices)
-    }
-
-    #[cfg(feature = "window")]
     pub(crate) fn append_world_effect(&mut self, vertices: &[Vertex], fog: &[[f32; 2]]) {
         self.world_triangles(vertices, fog, Draw::WorldEffect, false);
     }
@@ -419,12 +418,7 @@ impl<'a> Geometry<'a> {
         draw: fn(std::ops::Range<u32>) -> Draw,
         emission: bool,
     ) {
-        if vertices.is_empty()
-            || vertices.len() > self.world_effect_remaining()
-            || vertices.len() != fog.len()
-            || vertices.iter().any(|v| !v.depth.is_finite())
-            || fog.iter().flatten().any(|v| !v.is_finite())
-        {
+        if !self.allow_world_batch(vertices, fog) {
             return;
         }
         let start = self.vertices.len();
@@ -676,6 +670,8 @@ fn build_inner<'a>(
         fog_markers,
         #[cfg(feature = "window")]
         world_effect_vertices: 0,
+        #[cfg(all(test, feature = "window", feature = "app"))]
+        effect_audit: None,
         #[cfg(feature = "window")]
         waves: Vec::new(),
         #[cfg(feature = "window")]

@@ -13,6 +13,7 @@ use engine_render_proto::{
 };
 use std::collections::{BTreeMap, HashMap};
 
+mod air_death;
 mod attachments;
 mod capture;
 mod deaths;
@@ -20,6 +21,39 @@ mod gestures;
 mod links;
 
 const MAX_DEATH_CLIPS: usize = 512;
+
+/// Reverse strips require a vacant site. Falling bodies also need current
+/// visibility before sampling the actual surface beneath the observed pose.
+pub(super) struct DeathSites(std::collections::BTreeSet<(i64, i64, u16)>);
+
+impl DeathSites {
+    pub(super) fn permits(
+        &self,
+        frame: &RenderFramePacket,
+        config: &VisualConfig,
+        kind: &CueKind,
+    ) -> bool {
+        let CueKind::EntityDestroyed {
+            template,
+            pose: Some(pose),
+            ..
+        } = kind
+        else {
+            return true;
+        };
+        let Point { x, y, .. } = pose.position;
+        if pose.layer == engine_render_proto::Layer::Air
+            && config
+                .definition(*template)
+                .and_then(|d| d.infantry.as_deref())
+                .is_some_and(|s| s.air_death_speed.is_some())
+            && !air_death::visible(frame, x, y)
+        {
+            return false;
+        }
+        self.0.contains(&(x, y, pose.surface_id)) || config.exit_layer(kind).is_none()
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Shot {
@@ -50,12 +84,18 @@ struct Observation {
 }
 
 #[derive(Clone, Copy)]
+enum DeathMotion {
+    Exit(usize),
+    Warhead(Option<u32>),
+    Action(u8),
+    Air(air_death::Fall),
+}
+
+#[derive(Clone, Copy)]
 struct Death {
-    exit: Option<usize>,
+    motion: DeathMotion,
     entity: Entity,
     frame: u64,
-    warhead: Option<u32>,
-    action: Option<u8>,
     duration: u64,
 }
 
@@ -128,7 +168,7 @@ impl Animation {
             .deaths
             .iter()
             .copied()
-            .filter(|d| d.exit.is_none())
+            .filter(|d| !matches!(d.motion, DeathMotion::Exit(_)))
             .collect();
     }
 
@@ -145,22 +185,21 @@ impl Animation {
                     .is_some_and(|elapsed| elapsed < death.duration)
                     && config
                         .definition(death.entity.template_id)
-                        .is_some_and(|def| {
-                            if let Some(i) = death.exit {
-                                return config
-                                    .layers(death.entity.template_id)
-                                    .get(i)
-                                    .is_some_and(|l| l.state.exit_ability.is_some());
-                            }
-                            death.action.map_or_else(
-                                || def.death_layout(death.warhead).is_some(),
-                                |action| {
-                                    def.infantry
-                                        .as_ref()
-                                        .and_then(|sequence| sequence.layout(action))
-                                        .is_some()
-                                },
-                            )
+                        .is_some_and(|def| match death.motion {
+                            DeathMotion::Exit(i) => config
+                                .layers(death.entity.template_id)
+                                .get(i)
+                                .is_some_and(|l| l.state.exit_ability.is_some()),
+                            DeathMotion::Warhead(wh) => def.death_layout(wh).is_some(),
+                            DeathMotion::Action(action) => def
+                                .infantry
+                                .as_ref()
+                                .and_then(|sequence| sequence.layout(action))
+                                .is_some(),
+                            DeathMotion::Air(fall) => def
+                                .infantry
+                                .as_deref()
+                                .is_some_and(|sequence| fall.compatible(sequence, death.duration)),
                         })
             });
         } else {
@@ -175,15 +214,35 @@ impl Animation {
         frame: &RenderFramePacket,
         host: Option<&crate::session::SessionHost>,
         config: Option<&VisualConfig>,
-    ) -> usize {
-        if self.deaths.iter().any(|d| d.exit.is_some()) {
-            // Bound the index by the number of active exits, not the scene size.
-            let mut vacant: std::collections::BTreeSet<_> = self
-                .deaths
-                .iter()
-                .filter(|d| d.exit.is_some())
-                .map(|d| (d.entity.x, d.entity.y, d.entity.surface_id))
-                .collect();
+        cues: &[Cue],
+    ) -> (usize, DeathSites) {
+        self.deaths.retain(|d| {
+            !matches!(d.motion, DeathMotion::Air(_))
+                || air_death::visible(frame, d.entity.x, d.entity.y)
+        });
+        // Index just active and incoming reverse-strip anchors. Never consult
+        // private map occupancy or scan all visible entities per request.
+        let mut vacant: std::collections::BTreeSet<_> = self
+            .deaths
+            .iter()
+            .filter(|d| matches!(d.motion, DeathMotion::Exit(_)))
+            .map(|d| (d.entity.x, d.entity.y, d.entity.surface_id))
+            .collect();
+        if let Some(config) = config {
+            for cue in cues {
+                if let CueKind::EntityDestroyed {
+                    pose: Some(pose),
+                    ability: Some(_),
+                    ..
+                } = cue.kind
+                    && cue.frame <= frame.frame
+                    && config.exit_layer(&cue.kind).is_some()
+                {
+                    vacant.insert((pose.position.x, pose.position.y, pose.surface_id));
+                }
+            }
+        }
+        if !vacant.is_empty() {
             for e in frame.entities.iter().filter(|e| !e.blueprint_pending) {
                 vacant.remove(&(e.x, e.y, e.surface_id));
                 if vacant.is_empty() {
@@ -191,10 +250,11 @@ impl Animation {
                 }
             }
             self.deaths.retain(|d| {
-                d.exit.is_none() || vacant.contains(&(d.entity.x, d.entity.y, d.entity.surface_id))
+                !matches!(d.motion, DeathMotion::Exit(_))
+                    || vacant.contains(&(d.entity.x, d.entity.y, d.entity.surface_id))
             });
         }
-        self.index_aims(frame, host, config)
+        (self.index_aims(frame, host, config), DeathSites(vacant))
     }
 
     /// Projectile birth may be observed before WeaponFired in the same frame.
@@ -232,8 +292,9 @@ impl Animation {
         config: &VisualConfig,
         mut entity: Entity,
         now: u64,
-        host: Option<&crate::session::SessionHost>,
+        context: Option<super::infantry::Context<'_>>,
     ) -> Animated {
+        let host = context.map(|c| c.host);
         let def = config
             .definition(entity.template_id)
             .expect("observed visual definition");
@@ -384,8 +445,18 @@ impl Animation {
                     }
                 }),
             );
+            let wet = context.is_some_and(|c| c.wet);
+            let working = context.is_some_and(|c| c.work.is_some());
             let mut idle_since = continuous
-                .filter(|old| moving_since.is_none() && fired.is_none() && old.stance.0 == prone)
+                .filter(|old| {
+                    !working
+                        && moving_since.is_none()
+                        && old.moving_since.is_none()
+                        && firing_since.is_none()
+                        && old.stance.0 == prone
+                        && old.entity.surface_id == entity.surface_id
+                        && old.entity.layer == entity.layer
+                })
                 .map_or(now, |old| old.idle_since);
             if let Some(max) = def.idle_ticks_max {
                 idle_since = continuous.map_or(now, |old| old.idle_since);
@@ -409,6 +480,7 @@ impl Animation {
                     super::infantry::Attack {
                         airborne: entity.layer == engine_render_proto::Layer::Air,
                         secondary,
+                        wet,
                     },
                 );
                 if moving_since.is_none()
@@ -420,6 +492,8 @@ impl Animation {
                     reaction = seq.action_pose(usize::from(action), now.saturating_sub(idle_since));
                 }
                 if !prone
+                    && !wet
+                    && !working
                     && moving_since.is_none()
                     && !self.aims.contains_key(&handle)
                     && reaction.is_none_or(|pose| {

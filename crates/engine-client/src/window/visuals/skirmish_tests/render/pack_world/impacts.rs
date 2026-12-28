@@ -186,7 +186,10 @@ fn retail_skirmish_hit_infantry_clip() {
                 death_frame = Some(i);
             }
         }
-        let p = if recording || i < 41 || [77, 127].contains(&i) {
+        // The committed lethal shot starts the cloud delay. Turning before
+        // firing need not take the same number of ticks at every start point.
+        let cloud_sample = death_frame.is_some_and(|at| [at + 17, at + 57, at + 107].contains(&i));
+        let p = if recording || i < 41 || cloud_sample {
             w.draw("infantry-hit", &format!("{i:03}"))
         } else {
             w.visuals
@@ -212,7 +215,7 @@ fn retail_skirmish_hit_infantry_clip() {
             let dx = (gas[1].x - gas[0].x) as f32 / crate::Q32 as f32;
             let dy = (gas[1].y - gas[0].y) as f32 / crate::Q32 as f32;
             spread = f32::max(spread, dx.hypot(dy));
-            if [37, 77, 127].contains(&i) {
+            if cloud_sample {
                 let saved = w.visuals.sprites.instances.clone();
                 w.visuals.sprites.instances.retain(|part| {
                     if gas.iter().any(|cloud| cloud.handle == part.entity) {

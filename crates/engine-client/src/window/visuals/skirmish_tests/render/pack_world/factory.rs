@@ -1,0 +1,484 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! From a yard order to a second factory on the same footprint.
+//! This probe consumes normal player orders and the player's actual render packets.
+use super::*;
+use crate::visuals::{AnimationTrigger, VisualPose};
+use engine_render_proto::Entity;
+use engine_sim::OperationId;
+use std::sync::Arc;
+
+fn request(w: &World, caster: EntityId, ability: &str) -> Command {
+    Command::RequestAbility {
+        house: PLAYER,
+        caster: caster.into(),
+        ability: w.host.symbols().ability(ability).unwrap(),
+    }
+}
+
+fn observe(w: &mut World, commands: &[Command]) {
+    w.host.step(commands).unwrap();
+    w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
+    let lost = w
+        .visuals
+        .update_with_terrain(
+            &w.frame,
+            &w.frame.transient_fx.cues,
+            &[],
+            Some(&w.index),
+            Some(&w.host),
+        )
+        .unwrap();
+    assert_eq!(lost, 0, "frame {}", w.frame.frame);
+}
+
+fn actor(w: &World, id: EntityId) -> Entity {
+    *w.frame
+        .entities
+        .iter()
+        .find(|e| e.handle == Handle(id.to_wire()))
+        .expect("observer has a real actor")
+}
+
+fn layer<'a>(
+    w: &'a mut World,
+    e: Entity,
+    name: &str,
+    age: u64,
+) -> Option<&'a sprite::SpriteInstance> {
+    let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
+    let index = cfg
+        .layers(e.template_id)
+        .iter()
+        .position(|l| l.name == name)
+        .unwrap();
+    let pose = if cfg.layers(e.template_id)[index].state.sync_body {
+        VisualPose::Frame {
+            index: age.try_into().unwrap(),
+        }
+    } else {
+        VisualPose::Idle {
+            elapsed_frames: age,
+        }
+    };
+    let expected = assets.resolve_layer(cfg, &e, index, pose).unwrap().frame;
+    let mut drawn = w
+        .visuals
+        .sprites
+        .instances
+        .iter()
+        .filter(|s| s.entity == e.handle && Arc::ptr_eq(&s.frame, &expected));
+    let sprite = drawn.next()?;
+    assert!(
+        drawn.next().is_none(),
+        "duplicate {name} at {}",
+        w.frame.frame
+    );
+    Some(sprite)
+}
+
+fn checkpoint(w: &mut World, name: &str) {
+    let pixels = w.render_scene();
+    capture::png(
+        "factory-cycle",
+        name,
+        w.camera.size.map(|n| n as u32),
+        &pixels,
+    );
+}
+
+// Skip only quiet queue time. Actual starts, handoffs and removals are observed.
+fn wait_before(w: &mut World, due: u64) {
+    assert!((w.host.sim().frame()..=w.host.sim().frame() + 2500).contains(&due));
+    while w.host.sim().frame() + 2 < due {
+        w.host.step(&[]).unwrap();
+    }
+}
+
+fn blueprint(w: &mut World, yard: EntityId, name: &str) -> EntityId {
+    let command = request(w, yard, &format!("{name}_Build"));
+    observe(w, &[command]);
+    let queue = w.host.sim().production_queue(yard);
+    assert_eq!(queue.len(), 1, "{name} could not start");
+    wait_before(w, queue[0].due_frame.unwrap());
+    for _ in 0..15 {
+        observe(w, &[]);
+        if let Some(plan) = collect(&w.host, PLAYER, name)
+            .into_iter()
+            .find(|&id| w.host.sim().is_blueprint_pending(id) == Some(true))
+        {
+            assert!(
+                !w.visuals
+                    .sprites
+                    .instances
+                    .iter()
+                    .any(|s| s.entity == Handle(plan.to_wire()) && s.primary)
+            );
+            return plan;
+        }
+    }
+    panic!("missing {name} blueprint");
+}
+
+fn place(w: &mut World, plan: EntityId, preferred: CellCoord, radius: i32) -> CellCoord {
+    let assign = request(w, plan, "Ability_PlaceBuilding");
+    observe(w, &[assign]);
+    let cast = w.host.sim().cast_sessions(plan)[0].id;
+    let target = (-radius..=radius)
+        .flat_map(|x| (-radius..=radius).map(move |y| cell(preferred.x + x, preferred.y + y)))
+        .filter(|&c| {
+            w.host
+                .sim()
+                .preview_blueprint_at(PLAYER, plan, c)
+                .is_ok_and(|p| p.valid)
+        })
+        .min_by_key(|c| (c.x - preferred.x).abs() + (c.y - preferred.y).abs())
+        .expect("valid build site");
+    observe(
+        w,
+        &[Command::SelectAbilityTarget {
+            house: PLAYER,
+            caster: plan.into(),
+            cast,
+            stage: 0,
+            attempt: 0,
+            target: AbilityTarget::Cell(target),
+        }],
+    );
+    assert!(w.frame.transient_fx.cues.iter().any(|cue| {
+        matches!(cue.kind, CueKind::BlueprintPlaced { factory:Some(yard),entity,.. }
+            if yard==w.yard && entity==Handle(plan.to_wire()))
+    }));
+    assert_eq!(w.host.sim().is_blueprint_pending(plan), Some(false));
+    target
+}
+
+fn construction(w: &mut World, factory: EntityId, yard: EntityId, retired: Option<Handle>) {
+    let e = actor(w, factory);
+    let crane = actor(w, yard);
+    assert!(layer(w, crane, "Layer_CraneWorking", 0).is_some());
+    let build = w
+        .visuals
+        .config()
+        .unwrap()
+        .layers(e.template_id)
+        .iter()
+        .find(|l| l.name == "Layer_BuildUp")
+        .unwrap()
+        .visual
+        .idle;
+    assert_eq!((build.frames, build.ticks_per_frame), (25, 2));
+    for age in 0..build.duration() {
+        assert!(
+            layer(w, e, "Layer_BuildUp", age).is_some_and(|s| s.primary),
+            "construction age {age}"
+        );
+        if let Some(old) = retired {
+            assert!(
+                !w.visuals.sprites.instances.iter().any(|s| s.entity == old),
+                "overlapping reverse strip"
+            );
+        }
+        if age == build.duration() / 2 {
+            checkpoint(
+                w,
+                if retired.is_some() {
+                    "reoccupied"
+                } else {
+                    "building"
+                },
+            );
+        }
+        observe(w, &[]);
+    }
+    assert!(layer(w, e, "Layer_BuildUp", build.duration() - 1).is_none());
+    assert!(
+        w.visuals
+            .sprites
+            .instances
+            .iter()
+            .any(|s| s.entity == e.handle && s.primary)
+    );
+}
+
+fn deliver(w: &mut World, factory: EntityId, product: &str, damaged: bool) -> EntityId {
+    let command = request(w, factory, &format!("{product}_Train"));
+    observe(w, &[command]);
+    let order = w.host.sim().production_queue(factory)[0];
+    let initial = order.due_frame.unwrap();
+    if !damaged {
+        let manager = w.host.rules().abilities[order.ability.0 as usize]
+            .queue_manager
+            .unwrap();
+        let hold = |held| Command::SetOperationHold {
+            house: PLAYER,
+            operation: OperationId::HouseProduction {
+                manager,
+                order: order.id,
+            },
+            held,
+        };
+        observe(w, &[hold(true)]);
+        for _ in 0..6 {
+            assert!(!w.host.sim().production_active(factory));
+            assert!(w.host.sim().releasing_product(factory).is_none());
+            observe(w, &[]);
+        }
+        observe(w, &[hold(false)]);
+        assert!(w.host.sim().production_active(factory));
+    }
+    let due = w.host.sim().production_queue(factory)[0].due_frame.unwrap();
+    assert_eq!(due > initial, !damaged);
+    wait_before(w, due);
+    let owner = Handle(factory.to_wire());
+    let template = w.host.symbols().template(product).unwrap().0;
+    let mut born = None;
+    let (name, other) = if damaged {
+        ("Layer_ExitDamaged", "Layer_Exit")
+    } else {
+        ("Layer_Exit", "Layer_ExitDamaged")
+    };
+    let door = w
+        .visuals
+        .config()
+        .unwrap()
+        .definition(actor(w, factory).template_id)
+        .unwrap()
+        .factory_exit
+        .unwrap();
+    assert_eq!((door.door_ticks, door.ticks), (39, 39));
+    let open = u64::from(door.door_ticks);
+    let close = due + 2 * open + u64::from(door.ticks);
+    while w.host.sim().frame() < close {
+        observe(w, &[]);
+        let e = actor(w, factory);
+        let now = w.frame.frame;
+        let opened = (due..close).contains(&now);
+        assert_eq!(
+            layer(w, e, name, 0).is_some_and(|s| s.primary),
+            opened,
+            "{name} tick {now}, due {due}"
+        );
+        assert_eq!(
+            layer(w, e, "Layer_UnderDoor", u64::from(damaged)).is_some(),
+            opened,
+            "floor at {now}"
+        );
+        assert!(layer(w, e, other, 0).is_none());
+        for cue in &w.frame.transient_fx.cues {
+            if let CueKind::UnitProduced {
+                factory: source,
+                template: actual,
+                entity,
+                ..
+            } = cue.kind
+                && source == owner
+            {
+                assert_eq!(actual, template);
+                assert_eq!(now, due + open);
+                assert!(born.replace(entity).is_none());
+            }
+        }
+        if now == due + open {
+            checkpoint(
+                w,
+                if damaged {
+                    "damaged-release"
+                } else {
+                    "release"
+                },
+            );
+        }
+    }
+    let id = one(&w.host, PLAYER, product);
+    assert_eq!(born, Some(Handle(id.to_wire())));
+    id
+}
+
+fn fire(w: &mut World, tank: EntityId, target: EntityId, lethal: bool) {
+    let aim = Command::ForceAttack {
+        house: PLAYER,
+        entities: vec![tank],
+        target: AbilityTarget::Entity(target),
+    };
+    let mut shot = false;
+    for tick in 0..2000 {
+        observe(
+            w,
+            if tick == 0 {
+                std::slice::from_ref(&aim)
+            } else {
+                &[]
+            },
+        );
+        shot |= w.frame.transient_fx.cues.iter().any(
+            |c| matches!(c.kind,CueKind::WeaponFired{source,..} if source==Handle(tank.to_wire())),
+        );
+        let Some((hp, max)) = w.host.sim().health(target) else {
+            assert!(lethal && shot);
+            return;
+        };
+        if !lethal && hp * 2 <= max {
+            assert!(shot);
+            observe(
+                w,
+                &[Command::Stop {
+                    house: PLAYER,
+                    entities: vec![tank],
+                }],
+            );
+            let e = actor(w, target);
+            assert!(layer(w, e, "Layer_DamagedBody", 0).is_some_and(|s| s.primary));
+            checkpoint(w, "damaged");
+            return;
+        }
+    }
+    panic!("the produced Rhino never reached its damage target");
+}
+
+fn repair(w: &mut World, id: EntityId) {
+    let start = request(w, id, "Structure_Repair");
+    observe(w, &[start]);
+    let e = actor(w, id);
+    let icon = |w: &mut World| {
+        (0..7).any(|stage| {
+            layer(w, e, "Layer_RepairIcon", stage).is_some_and(|s| !s.pickable && s.frame.unlit)
+        })
+    };
+    assert!(icon(w));
+    let (hp, max) = w.host.sim().health(id).unwrap();
+    assert!(hp * 2 <= max);
+    let mut recovered = false;
+    // With 1,000 HP and eight points per pulse, even a near-total loss has a bounded wait.
+    for _ in 0..=125 {
+        let (now, _) = w.host.sim().health(id).unwrap();
+        if !recovered && now * 2 > max {
+            assert!(layer(w, e, "Layer_DamagedBody", 0).is_none());
+            recovered = true;
+        }
+        if now == max {
+            assert!(recovered);
+            assert!(!icon(w));
+            checkpoint(w, "repaired");
+            return;
+        }
+        for _ in 1..14 {
+            w.host.step(&[]).unwrap();
+        }
+        observe(w, &[]);
+    }
+    panic!("repair did not finish");
+}
+
+fn death_clip(w: &mut World, e: Entity) {
+    let events=w.frame.transient_fx.cues.iter().filter(|cue|{
+        matches!(cue.kind, CueKind::EntityDestroyed { entity, warhead:Some(_), .. } if entity==e.handle)
+    }).count();
+    assert_eq!(events, 1);
+    let (cfg, assets) = w.visuals.assets.as_mut().unwrap();
+    let animations = &cfg.animations;
+    let bindings = &animations.by_key[&(AnimationTrigger::EntityDestroyed, e.template_id)];
+    let [id] = bindings.as_slice() else {
+        panic!("expected a single footprint binding")
+    };
+    let b = &animations.bindings[*id];
+    assert_eq!((b.footprint.len(), b.delay), (15, 2));
+    let starts = b
+        .clips
+        .iter()
+        .map(|&i| assets.resolve_animation(cfg, i, 0).unwrap().frame)
+        .collect::<Vec<_>>();
+    let tail = b
+        .clips
+        .iter()
+        .map(|&i| animations.clips[i].duration())
+        .max()
+        .unwrap();
+    let delay = u64::from(b.delay);
+    let total = (b.footprint.len() - 1) as u64 * delay + tail;
+    let anchors = b
+        .footprint
+        .iter()
+        .map(|&(x, y)| ((e.x >> 32) as i32 + x, (e.y >> 32) as i32 + y))
+        .collect::<BTreeSet<_>>();
+    let mut seen = BTreeSet::new();
+    for age in 0..=total {
+        for item in &w.visuals.sprites.instances {
+            assert_ne!(item.entity, e.handle, "stale factory at death age {age}");
+            if starts.iter().any(|f| Arc::ptr_eq(f, &item.frame)) && !item.pickable {
+                let p = (
+                    item.position[0].floor() as i32,
+                    item.position[1].floor() as i32,
+                );
+                if anchors.contains(&p) && seen.insert(p) {
+                    assert_eq!(age, (seen.len() - 1) as u64 * delay, "staggered footprint");
+                }
+            }
+        }
+        if age == 10 {
+            checkpoint(w, "destroyed");
+        }
+        if age < total {
+            observe(w, &[]);
+        }
+    }
+    assert_eq!(seen, anchors);
+}
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_animation_factory_orders_repair_sell_reoccupy_then_destroy() {
+    let mut w = World::match_view(
+        "[Settings]\nSide=5\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
+        "SMCV",
+        "SMCV_Deploy",
+        "NACNST",
+    );
+    w.host.enable_presentation();
+    w.visuals.set_animation_rate(15);
+    let yard = one(&w.host, PLAYER, "NACNST");
+    let origin = w.anchor;
+    let at = |x, y| cell(origin.x + x, origin.y + y);
+    for (name, x, y) in [("NAPOWR", -3, 0), ("NAHAND", 0, -2), ("NAREFN", -4, 4)] {
+        let plan = blueprint(&mut w, yard, name);
+        let preferred = at(x, y);
+        place(&mut w, plan, preferred, 8);
+    }
+    let factory = blueprint(&mut w, yard, "NAWEAP");
+    let preferred = at(4, 2);
+    let site = place(&mut w, factory, preferred, 8);
+    w.camera.center = project_cell(site.x + 2, site.y + 1, w.index.height(site.x, site.y));
+    w.camera.center[1] -= 32.;
+    construction(&mut w, factory, yard, None);
+    let tank = deliver(&mut w, factory, "HTNK", false);
+    fire(&mut w, tank, factory, false);
+    deliver(&mut w, factory, "HTK", true);
+    repair(&mut w, factory);
+
+    // Have a real pending product ready before selling to overlap the reverse strip.
+    let replacement = blueprint(&mut w, yard, "NAWEAP");
+    assert_ne!(replacement, factory);
+    let previous = actor(&w, factory);
+    let sell = request(&w, factory, "Structure_Sell");
+    let sale = w.host.symbols().ability("Structure_Sell").unwrap().0;
+    observe(&mut w, &[sell]);
+    assert!(w.frame.transient_fx.cues.iter().any(|cue| {
+        matches!(cue.kind, CueKind::EntityDestroyed { entity, ability:Some(a), .. }
+             if entity==previous.handle && a==sale)
+    }));
+    assert!(!w.host.sim().is_alive(factory));
+    for age in 0..8 {
+        let exit = layer(&mut w, previous, "Layer_BuildUp", 49 - age).unwrap();
+        assert!(!exit.pickable && !exit.primary && exit.pick_through);
+        if age == 5 {
+            checkpoint(&mut w, "sold");
+        }
+        observe(&mut w, &[]);
+    }
+    assert_eq!(place(&mut w, replacement, site, 0), site);
+    construction(&mut w, replacement, yard, Some(previous.handle));
+    let subject = actor(&w, replacement);
+    fire(&mut w, tank, replacement, true);
+    death_clip(&mut w, subject);
+}

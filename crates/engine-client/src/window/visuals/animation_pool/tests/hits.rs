@@ -60,15 +60,15 @@ fn impact_requires_a_live_crossing_and_stops_on_repair_or_handle_reuse() {
             };
             let mut run = |f: &RenderFramePacket, cues: &[Cue]| {
                 let mut scene = SpriteScene::default();
+                let observation = pool.begin(&config, f, None);
                 assert_eq!(
                     pool.update(
                         &config,
                         &mut assets,
                         &mut scene,
                         Input {
-                            frame: f,
+                            observation,
                             cues,
-                            sim: None,
                             muzzles: &BTreeMap::new(),
                             bounds: Some(bounds)
                         }
@@ -166,14 +166,14 @@ fn shared_damage_animation_filters_on_warhead_without_requiring_a_template_list(
             },
         })
         .collect::<Vec<_>>();
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &cues,
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },

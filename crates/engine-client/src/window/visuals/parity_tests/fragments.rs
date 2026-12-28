@@ -72,7 +72,7 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
     let c = compile_extra(&[("test", &overlay)]);
     let text = VisualConfig::read(scenario_file("visuals.ini")).unwrap();
     let text = format!(
-        "{text}\n[HiddenBody:Test_DropWeight]\n[AnimationBinding:ProbeHit]\nTrigger=ProjectileArrived\nSubject=Test_DropWeight\nContactLand=Clear\nAnimList=TWLT036\n"
+        "{text}\n[HiddenBody:Test_DropWeight]\n[HiddenBody:Test_Witness]\n[AnimationBinding:ProbeHit]\nTrigger=ProjectileArrived\nSubject=Test_DropWeight\nContactLand=Clear\nAnimList=TWLT036\n"
     );
     let cfg = VisualConfig::compile("pack", &text, &c.rules, &c.symbols).unwrap();
     let mut view = SceneVisuals::load(cfg, &source, flat_map().bounds()).unwrap();
@@ -235,6 +235,15 @@ fn retail_shatter_follows_the_physical_flights_and_only_the_reached_surface() {
             dropped += view
                 .update_with_terrain(&f, &f.transient_fx.cues, &[], None, Some(&host))
                 .unwrap();
+            // The witness only measures damage. Neither probe has battlefield art.
+            let witness = f
+                .entities
+                .iter()
+                .find(|e| e.template_id == c.symbols.template("Test_Witness").unwrap().0)
+                .unwrap()
+                .handle;
+            assert!(view.hidden_entities.contains(&witness));
+            assert!(view.sprites.instances.iter().all(|s| s.entity != witness));
             if step < 5 {
                 let drop_id = f
                     .entities

@@ -663,7 +663,13 @@ fn retail_skirmish_turret_reaction() {
                         dx.hypot(dy)
                     })
                     .fold(0.0_f32, f32::max);
-                let expected = 0.125 * (1. - ((i - start) as f32 / 4.).min(1.)).powi(2);
+                // YRBarrelStyle has no hold. The 32-lepton stroke returns
+                // eight leptons per tick (src/techno.cpp, RecoilData::Update).
+                let expected = [32., 24., 16., 8.]
+                    .get((i - start) as usize)
+                    .copied()
+                    .unwrap_or(0.)
+                    / 256.;
                 assert!(
                     (recoil - expected).abs() < 0.001,
                     "barrel {group} {i} {recoil}"

@@ -195,7 +195,7 @@ impl StaticGeometry {
     }
 }
 
-#[cfg(feature = "window")]
+#[cfg(feature = "app")]
 pub(crate) fn linear_rgba(rgb: [u8; 3]) -> [f32; 4] {
     use std::sync::OnceLock;
     static TABLE: OnceLock<[f32; 256]> = OnceLock::new();

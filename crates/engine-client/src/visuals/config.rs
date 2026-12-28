@@ -286,6 +286,35 @@ pub struct VisualLayer {
     pub recoil: Option<Recoil>,
 }
 impl VisualLayer {
+    /// A slot arbitrates geometry, never access. Future predicates must remain
+    /// private by default. This classification runs only while loading assets.
+    #[cfg(feature = "window")]
+    pub(crate) fn public_geometry(&self) -> bool {
+        self.state
+            == building::LayerState {
+                slot: self.state.slot.clone(),
+                priority: self.state.priority,
+                ..Default::default()
+            }
+    }
+
+    /// A tie keeps the first eligible layer in configuration order.
+    #[cfg(feature = "window")]
+    pub(crate) fn claim_slot<'a>(
+        &'a self,
+        index: usize,
+        winners: &mut BTreeMap<&'a str, (i32, usize)>,
+    ) -> bool {
+        let Some(name) = self.state.slot.as_deref() else {
+            return false;
+        };
+        let entry = winners.entry(name).or_insert((self.state.priority, index));
+        if self.state.priority > entry.0 {
+            *entry = (self.state.priority, index);
+        }
+        true
+    }
+
     pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
         self.visual.pose(now, firing_started)
     }
@@ -565,11 +594,7 @@ impl VisualConfig {
             .iter()
             .flatten()
             .filter_map(|def| def.infantry.as_ref())
-            .any(|sequence| {
-                [16, 17, 20, 22]
-                    .into_iter()
-                    .any(|action| sequence.layout(action).is_some())
-            })
+            .any(|sequence| sequence.uses_water())
     }
     #[cfg(feature = "window")]
     pub(crate) fn exit_layer(&self, kind: &CueKind) -> Option<usize> {

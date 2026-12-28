@@ -96,7 +96,10 @@ fn retail_pack_resources_do_not_cover_moving_units_or_steal_picks() {
         zoom: 1.0,
         size: [256.0; 2],
     };
-    let render = |sprites: &SpriteScene| gpu.sprites(&camera, &index, &cached, sprites);
+    // At a VXL edge FXAA deliberately samples nearby visible ore. Compare
+    // unfiltered body coverage to distinguish that blend from occlusion.
+    let render =
+        |sprites: &SpriteScene| gpu.sprites_with_fxaa(&camera, &index, &cached, sprites, false);
     let mut miner = base_entity;
     miner.template_id = host.symbols().template("CMIN").unwrap().0;
     miner.facing = 32768;

@@ -56,7 +56,7 @@ fn grinder_opens_only_on_committed_entry_then_restores_the_idle_door() {
         slots.begin();
         slots.observe(Some(&config), &frame);
         if slots.observe_cues(Some(&config), &frame, &frame.transient_fx.cues) {
-            slots.observe_notices(&frame, Some(&host));
+            slots.observe_notices(&frame, Some(&host), |_| {});
         }
         let selection = slots.select(layers, entity, Some(&host), frame.frame, None, None);
         if !host.sim().is_alive(rider) {

@@ -159,32 +159,38 @@ fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, 
 // A compact radial kernel is evaluated in continuous map coordinates. At each
 // diamond boundary the entering/leaving row has zero weight. The two masks
 // share the same nine state reads; no terrain colour is sampled here.
+// Three centered quadratic B-spline weights. The kernel and its first
+// derivative agree at cell boundaries. Moving the camera never changes the
+// world-space footprint and neither side samples the other side's terrain.
+fn fog_basis(t:f32) -> vec3<f32> {
+    let d=t-0.5;
+    return vec3<f32>(0.5*(1.-t)*(1.-t),0.75-d*d,0.5*t*t);
+}
 fn smooth_fog_weight(cell: vec2<i32>, local: vec2<f32>, state: u32) -> vec2<f32> {
+    let wx=fog_basis(local.x);
+    let wy=fog_basis(local.y);
     var density=vec2<f32>(0.);
-    var nearest=vec2<f32>(2.25);
-    let delta=local-vec2<f32>(0.5);
-    for(var y=-1;y<=1;y++){
-        for(var x=-1;x<=1;x++){
-            if(x==0 && y==0){continue;}
-            let offset=vec2<i32>(x,y);
-            let distance=vec2<f32>(offset)-delta;
-            let d2=dot(distance,distance);
-            let neighbor=fog_state(cell+offset);
-            let dark=vec2<bool>(neighbor==0u,neighbor!=2u);
-            let basis=max(0.,1.-d2/2.25);
-            let w=basis*basis;
-            density+=select(vec2<f32>(0.),vec2<f32>(w*w),dark);
-            nearest=min(nearest,select(vec2<f32>(2.25),vec2<f32>(d2),dark));
+    var enclosed=vec2<f32>(0.);
+    for(var y=0;y<3;y++){
+        for(var x=0;x<3;x++){
+            if(x==1 && y==1){continue;}
+            let neighbor=fog_state(cell+vec2<i32>(x-1,y-1));
+            let dark=select(vec2<f32>(0.),vec2<f32>(1.),vec2<bool>(neighbor==0u,neighbor!=2u));
+            density+=dark*wx[x]*wy[y];
+            // At the cell centre the neighbouring weights are 6/64 and 1/64.
+            enclosed+=dark*select(1.,6.,x==1 || y==1);
         }
     }
-    // The farthest point on a cell edge is sqrt(.5) from an adjacent
-    // centre. Closing that contour guarantees an opaque unexplored side.
-    // Include the footprint of edge pixels at fractional zoom in the dark band.
-    let guard=vec2<f32>(1.)-smoothstep(vec2<f32>(0.57),vec2<f32>(0.98),nearest);
-    let average=smoothstep(vec2<f32>(0.002),vec2<f32>(0.54),density);
-    // Leave a visible core even in a single isolated, uncovered cell.
-    let core=smoothstep(vec2<f32>(0.68),vec2<f32>(1.12),nearest);
-    let coverage=max(guard,average*(vec2<f32>(1.)-core*min(vec2<f32>(0.8),density*1.8)));
+    // A touching dark neighbour contributes at least 1/4 at a shared edge,
+    // even at a shared corner. The dark side itself is always fully covered.
+    let feather=smoothstep(vec2<f32>(0.),vec2<f32>(0.25),density);
+    // Preserve the centre of narrow clearings without perforating straight
+    // shores. A diagonal half-plane weighs 6+6+1, an isolated cell 4*6+4.
+    // The aperture and its derivative both vanish along the cell boundary.
+    let inner=4.*local*(vec2<f32>(1.)-local);
+    let aperture=inner.x*inner.y;
+    let island=smoothstep(vec2<f32>(13.),vec2<f32>(28.),enclosed);
+    let coverage=feather*(vec2<f32>(1.)-0.8*aperture*aperture*island);
     let fog=select(coverage.y,1.,state==1u);
     return vec2<f32>(coverage.x,select(fog,0.,fog_uniform.options.y==1u));
 }

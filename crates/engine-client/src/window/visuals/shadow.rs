@@ -61,6 +61,7 @@ pub(super) fn receiver(
     ])
 }
 
+#[cfg(test)]
 pub(super) fn append(
     scene: &mut SpriteScene,
     entity: &Entity,

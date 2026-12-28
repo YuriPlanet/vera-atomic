@@ -204,7 +204,7 @@ fn retail_slope_voxels_keep_every_opaque_body_pixel() {
                 let mut camera = camera;
                 camera.center[0] += shift;
                 camera.center[1] += shift;
-                let image = gpu.sprites(&camera, &index, &cached, &sprites);
+                let image = gpu.sprites_with_fxaa(&camera, &index, &cached, &sprites, false);
                 let mut checked = 0;
                 for (pixel, rgba) in instance.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
                     if rgba[3] != 255 {

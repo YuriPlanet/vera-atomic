@@ -108,6 +108,8 @@ DeathWarhead.HE=Motion_InfDeathDie2 ; 对应弹头使用的死亡序列
 - 地面步兵按当前占用表面的水域类型选择游泳、涉水待机、涉水攻击和涉水死亡的动作。新动作缺省时保留适用的手写动作回退。`ActionTag.<动作>` 在主视觉上绑定现有实体标签，用于作者定义的其他动作切换。 [支持的动作名](../../crates/engine-client/src/visuals/config/infantry.rs)
 
 - `IdleInterval` 需要 `Idle1`，可另加 `Idle2`。主视觉 `ProneTag` 绑定公开的姿态标签，要求序列具备 `Prone`、`Down`、`Crawl`、`Up` 和 `FireProne`，不能与 `ActionTag.*` 同用。再次看见已卧倒的对象直接显示当前姿态。
+- 步兵脚下的实际表面为水或海滩时，静止用 `Tread`，移动用 `Swim`，主武器用 `WetAttack`，闲置用 `WetIdle1` 和 `WetIdle2`。桥下有水、脚下是桥面时仍走陆地动作。海豹和谭雅的踩水和水上闲置每 3 逻辑帧换图，游泳和射击每帧换图。采矿时的 `Shovel` 和带货行走的 `Carry` 优先于闲置和欢呼。
+- 飞行步兵在序列节用 `AirDeath.Speed` 指定每逻辑帧下落的 lepton 数，取 1–65535，须同时定义 `Action.AirDeathStart`、`Action.AirDeathFalling`、`Action.AirDeathFinish`。起始段结束后仍在空中才播放下落段，提前着地直接进入收尾。落点按死亡时获准看到的承接面计算，不跟踪随后发生的断桥。参考[火箭飞行兵序列](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/allied.ini)，高度 500、速度 25 时第 20 帧触地，起始动画的最后 4 帧不会播放。独立爆点无需替换身体。
 - `Motion_YRDeployed` 指定部署完成后的动作。展开和收起的过渡动画使用 `When.Replaces` 匹配变形前的模板。替换层可只声明 Action.Deploy 或 Action.Undeploy，按变形时钟播放一次。部署态用 Action.Deployed 待机、Action.DeployedFire 射击。静止射手按开火事件的实际目标方向显示，保持到移动、重新开火或离开视野。
 
 **在 [visuals/units/infantry.ini](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/infantry.ini) 中** · 原稿节选
@@ -185,9 +187,13 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 
 `FloatHeight`、`FloatAmplitude` 为视觉基准偏移与振幅（leptons），`FloatPeriod` 为周期帧数。运动器已经提供 `RideHeight` 时只写振幅与周期，避免再次抬高主体。可用 `FloatCondition` 关联公开条件。装饰起伏不改变占格、命中或阴影接收面。见[车辆挂点](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/vehicles.ini)与[海军配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/fleet.ini)。
 
+- `When.RearmStage=Comet|SuperComet,3,4` 表示观察到两件武器中的一件开火后，在四段冷却的第 3 段显示该层。技能名用 `|` 分隔，须各不相同且有搜索区和正冷却时间。总段数取 2–255，段号从 0 起。按实际剩余冷却比例乘段数后向下取整，上限为最后一段。失去观察资格或冷却结束后回到无条件图层。它不改变射击间隔。
+- [光棱坦克](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/allied.ini)的四个炮塔共用 [YRTurretStyle](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/units.ini) 的槽。100 帧冷却中，开火后第 0–25、26–50、51–75 帧分别显示 3、2、1 号，76 帧起显示默认炮塔。分离式炮管另用独立层，整合式炮管不再挂同名旧件。
+
 ### 素材发现
 
 - 在 `[VisualAssets]` 用 `SelectedProfile=名称 | Auto` 选择 `[AssetProfile:名称]`（`Auto` 按[地图区域的素材预设](02-entities-and-world.md#mixed-tiles)选择），可选 `FallbackProfile` 指定回退档案；`[AssetProfile:名称]` 按需声明 `Extension`、`Second` 和 `FallbackSecond`。SHP 视觉可用 `ImageDiscovery=Extension`、`Letters` 或 `Both` 依次尝试特化名、已配置的备用第二字符及原始 `Image`，第一个存在的素材负责加载和报错。省略 `ImageDiscovery` 时直接使用 `Image`。
+- 默认包把必需的 VXL 炮塔和炮管逐件写成图层，缺少 VXL 或配套 HVA 时在开局前报错。给 Mod 使用的自动发现适用于可选件。声明必需图层后应移除对同一件的自动发现。
 - VXL 主体声明 `Image`，可用 `VoxelParts=yes` 发现同主干名的 `TUR` 炮塔及 `BARL` 炮管。用 `Alternate.Tag` 绑定现有实体标签，选择 `WO` 替代体素。启用任一发现选项时，可省略与主体同名的 `HVA`。各部件使用成对的 VXL/HVA，自动炮塔和炮管使用独立的单帧布局。
 
 ### 建筑主体、地基与状态槽
@@ -239,6 +245,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 工厂门层可复用 [YRBayFloorStyle、YRBayDoorStyle 和 YRBayDamagedStyle](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/structures.ini)，再用产物标签区分出口。放行等待与交接由[生产技能](05-abilities-production-and-economy.md#product-handoff)声明。
 
+- [维修臂](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/depots.ini)用 `When.ServiceClient=Structure_ServiceStarted,Begin` 观察实际停靠者的工作标签。阶段 `Begin`、`End` 配 `Playback=OnceThenHide`，`Active` 配 `Playback=Loop`。同槽的展开、收回优先于工作循环，空闲层优先级最低。若一次付款就修满并离站，只有收到对应站点通知的观察方能看到这次起动。标签不公开或访客身份不明时不推断工作状态。
 - `When.Producing=yes` 只在本建筑的工位生产时显示。`When.Delivery=Approaching` 匹配可见的回程矿车，`Docked` 匹配已经完成倒车的矿车。
 - 在矿车的主视觉节写 `DockMotion=-256,0,10`，车身在 10 逻辑帧内沿地图 X 轴负向倒退一格。朝向取自仿真。配合 [RouteCycle](05-abilities-production-and-economy.md) 的 `ReverseApproach=Offset(-1,0)`，车头先朝外对正。前两项按每格 256 单位计算。离站后逐步撤销偏移。此设置不改变占格和到账帧。
 
@@ -248,7 +255,7 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 
 ### 可见车位与射口
 
-[坦克碉堡的完整声明](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/yuri-defenses.ini)与[对应状态](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini)由零售离屏场景直接读取。单人容器的主体可以用 `VisibleSeat` 声明相对宿主的 X、Y、Z 偏移（每格 256）和局部深度偏移（像素）。示例的 `128,128,64,64` 将车放在 2×2 平台中心。座位和宿主共用拾取目标。
+[坦克碉堡的完整声明](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/yuri-defenses.ini)与[对应状态](../../crates/engine-client/scenarios/skirmish-pack/rules/garrisons.ini)由零售离屏场景直接读取。单人容器的主体可以用 `VisibleSeat` 声明相对宿主的 X、Y、Z 偏移（每格 256）和局部深度偏移（像素）。示例的 `128,128,64,64` 将车放在 2×2 平台中心。座位和宿主共用拾取目标。车位只显示公开的固定部件。只写 `Slot` 和 `Priority` 的层仍能参与同槽选择，条件层不会借用宿主状态或读取乘客私有信息。
 
 - `VisibleSeat.Facing` 为停稳时的车身朝向，0–65535 一周，8192 为屏幕向下。省略沿用进驻朝向。独立炮塔仍使用实际瞄准方向。
 - `VisibleSeat.EntryStatus` 引用宿主的有限时长公开状态。入位时钟来自这个状态。前后各四分之一时间用于转向，中段从入堡前的世界坐标驶向座位。省略时直接展示停稳姿态。
@@ -341,10 +348,11 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - VXL 用 `Debris.Voxel` 引用独立的 `[FragmentVoxel:名称]`，指定 `Image`、`HVA`、`Palette`，可配 `VPL`、`Anchor` 和 `DepthBias`。若已有 `Remap=None` 的体素模板，可改用 `Debris.Visual`，两者互斥。`Debris.Motion` 引用同一类运动组。可选 `Debris.Trail` 填动画名和间隔，`Debris.Landing` 指定落地动画，与 `Debris.SettleTicks` 和 `Debris.SettleVisual` 互斥。
 - 两种素材共用 256 个碎片名额。`Debris.MinCount` 含下界，`Debris.Count` 为排他上界，两者相同或省略下界时为固定数量。离地期间按逻辑帧号整除间隔在移动后的位置发出独立尾烟。落地片段首次触地时派发一次 `AnimationSound.Start`，重复绘制不会重播。落地片段使用动画透明度与节拍，所有速档的落地时长均不得超过 600 帧。
 
+- 主动技能通过 `Eff_Notify(Observed,Self,标签)` 通知获准观察方时，可以在 `[AnimationBinding:名称]` 用 `Trigger=Notice`、`Subject=标签` 和 `AnimList` 播放独立动画。默认锚定事件发生点，`Origin=Port(技能名)` 读取该主体的 `FireFLH.技能名`。仅当当帧主体身份已识别、模板匹配且指定发射点存在时起播。同一主体和标签在同一帧只启动一次。片段留在原位，不跟随主体。参见[心灵脉冲](../../crates/engine-client/scenarios/skirmish-pack/visuals/weapons/yuri.ini)与[实际施放规则](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini)。
 - 瞬时攻击的 `Trigger=WeaponFired` 缺省使用发射点。`Origin=Aim` 读取同一事件的瞄准点，和 `Follow=yes`、`Selection=Facing` 互斥。枪口和命中分别写两条绑定。飞行弹体仍在 `ProjectileArrived` 播命中动画。
 - [烟尾夹具](../../crates/engine-client/src/window/visuals/animation_pool/tests/smoke.ini) 的 `Trigger=FlightTrail` 配合模板 `Subject`、`AnimList`、`Interval`（1–600）和 `Offset`（三轴 leptons）。在连续可见的移动帧，按全局帧号整除间隔从前一位置发射。以句柄错开起点，按帧号整除 `Interval` 得到的发射序号轮换候选图，即使间隔与候选数有公因数也能轮换。丢失观察时停止生成，已生成片段独立到期。观察方改变时清空。
 - [分段尾迹预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/units.ini)可把 `Phase` 从缺省的 `Movement` 改为 `Mounted` 或 `Released`，后两项要求有待发关联的弹体。实战以 `YRMountPlumeStyle` 在架时每 24 帧产生起飞片段，`YRStagedTrailStyle` 在离架后每 3 帧产生尾迹。`ProjectileArrived` 可用 `ContactLand` 列出允许地类，按实际接触面筛选，不能通过弹体最后所在的空中层判断水花。见[落地分流](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/fragments.ini)。
-- `Trigger=TagEntered` 的 `Subject` 为公开标签，只在连续观察到同一实体从无到有时播放。首次看见、换观察者和复用槽位都不补发。可选 `FlashTicks`（0–3,600 帧）控制闪烁，`Follow=yes` 让片段跟随实体。见[军衔片段](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini)。
+- `Trigger=TagEntered` 的 `Subject` 为公开标签，只在连续观察到同一实体从无到有时播放。首次看见、换观察者和复用槽位都不补发。可选 `FlashTicks`（0–3,600 帧）控制闪烁，`Follow=yes` 让片段跟随实体。仅需闪烁时可给出正的 `FlashTicks` 并省略 `AnimList`，此时不能设置 `Follow=yes`，不会占用动画槽。建筑按当前光强增减 0.5，其他主体切换到 0.5 或 2。`Play_ChargeWarning` 使用 13 帧，`Play_AwardElite` 同时播放片段。见[军衔片段](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini)。
 - `Trigger=Attached` 可用 `Subject=*` 和 `When.Status` 选择带有效状态的实体。`Anchors` 可组合 `Center` 与 `OccupiedPorts`。是否有权看到已占端口仍按观察包判定，`PortDepthOffset` 只作用于端口图层。见[冻结附着原稿](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/allied.ini)。
 
 ### 体素姿态和发射者色盘

@@ -16,6 +16,7 @@ pub(super) fn parse(
         ("Font.Shortcut", FontRole::Shortcut),
         ("Font.Funds", FontRole::Funds),
         ("Font.Countdown", FontRole::Countdown),
+        ("Font.Group", FontRole::Group),
     ] {
         let Some((line, list)) = field(fields, key) else {
             continue;
@@ -77,7 +78,7 @@ mod tests {
         let read = |faces: &str| {
             let mut section = crate::ini::sections(
                 "font.ini",
-                &format!("[UiLayouts]\nFont.Body={faces}\nFont.Funds=GAME.FNT,System"),
+                &format!("[UiLayouts]\nFont.Body={faces}\nFont.Funds=GAME.FNT,System\nFont.Group=System,GAME.FNT"),
                 1,
             )
             .unwrap()
@@ -89,6 +90,10 @@ mod tests {
         assert_eq!(
             result.0[&FontRole::Funds],
             vec![FontSource::Game, FontSource::System]
+        );
+        assert_eq!(
+            result.0[&FontRole::Group],
+            vec![FontSource::System, FontSource::Game]
         );
         assert_eq!(
             result.0[&FontRole::Body][0],

@@ -16,7 +16,7 @@ use engine_render_proto::{
 };
 use std::collections::BTreeSet;
 
-fn tile() -> TileImage {
+pub(super) fn tile() -> TileImage {
     let mut rgba = vec![0; 60 * 30 * 4];
     for y in 0..30i32 {
         for x in 0..60i32 {
@@ -61,7 +61,7 @@ fn render(
     gpu.render(camera, terrain, &geo)
 }
 
-fn map(cells: Vec<u8>, width: u32) -> FogRender {
+pub(super) fn map(cells: Vec<u8>, width: u32) -> FogRender {
     let mut fog = FogRender::new(
         FogView {
             observer: 0,
@@ -155,6 +155,75 @@ fn gpu_smooth_fog_covers_all_neighborhoods_without_revealing_the_hidden_side() {
     out = render(&gpu, &camera, &packet, &terrain, map(cells, 48));
     for pixel in out.as_chunks::<4>().0 {
         assert_eq!(&pixel[..3], &[0; 3]);
+    }
+}
+
+#[test]
+#[ignore = "requires a working hardware or software GPU adapter"]
+fn gpu_smooth_fog_diagonals_keep_the_hidden_shoulder_uniform_while_panning() {
+    let packet = TerrainPacket {
+        cells: (0..24)
+            .flat_map(|y| {
+                (0..24).map(move |x| Cell {
+                    x,
+                    y,
+                    height: 0,
+                    blocked: false,
+                })
+            })
+            .collect(),
+    };
+    let art = TerrainArt {
+        palette: None,
+        cells: vec![0; packet.cells.len()],
+        tiles: vec![tile()],
+    };
+    let terrain = StaticGeometry::with_art(&packet, &art, &CacheStats::default()).unwrap();
+    let gpu = TestRenderer::new();
+    // Equal x-y runs vertically through projected cells. Sampling all rows
+    // catches the alternating peaks between diamond centres and corners.
+    for (zoom, pan) in [(0.75, -0.375), (1.0, 0.), (1.5, 0.), (2., 0.3125)] {
+        let mut center = crate::project(12., 12., 0.);
+        center[0] += pan;
+        let camera = Camera {
+            center,
+            zoom,
+            size: [240., 160.],
+        };
+        for (hidden, expected) in [(0u8, 0u8), (1, 96)] {
+            let cells = packet
+                .cells
+                .iter()
+                .map(|c| if c.x > c.y { hidden } else { 2 })
+                .collect();
+            let pixels = render(&gpu, &camera, &packet, &terrain, map(cells, 24));
+            let mut near = usize::MAX;
+            let mut far = 0;
+            for (y, row) in pixels.as_chunks::<{ 240 * 4 }>().0.iter().enumerate() {
+                let sample = |x: usize| row[x * 4];
+                let full = (120.0 + zoom * (8. - pan)).ceil() as usize;
+                let tick = (120.0 - zoom * (36. + pan)).floor() as usize;
+                assert!(sample(tick) > 175, "lost interior {zoom} {hidden} y={y}");
+                let middle = (tick..=full)
+                    .find(|&x| sample(x) <= 192 - (192 - expected) / 2)
+                    .unwrap();
+                near = near.min(middle);
+                far = far.max(middle);
+                for (x, p) in row.as_chunks::<4>().0.iter().enumerate().skip(full) {
+                    assert_eq!(
+                        p[..3],
+                        [expected; 3],
+                        "zoom={zoom} hidden={hidden} x={x} y={y}"
+                    );
+                }
+            }
+            // Bound the full spread of the contour over all row phases in
+            // logical pixels. One extra pixel allows for raster rounding.
+            assert!(
+                far - near <= (5. * zoom).ceil() as usize + 1,
+                "zoom={zoom} hidden={hidden} {near}..{far}"
+            );
+        }
     }
 }
 

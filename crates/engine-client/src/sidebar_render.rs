@@ -6,6 +6,8 @@
 mod font;
 mod glyph;
 use crate::ui_canvas::FontRole;
+#[cfg(feature = "window")]
+pub(crate) use font::native_bitmap_scale;
 pub use font::{install as install_fonts, measure as measure_role, measure_height};
 #[cfg(test)]
 mod tests;
@@ -213,17 +215,25 @@ fn append_sidebar_impl(
                 if !scale.is_finite() || scale <= 0.0 {
                     continue;
                 }
-                if use_font && let Some(image) = font::texture(role, text, scale, *color) {
+                let ink = color.map(|c| (c * 255.).round() as u8);
+                let raster = font::raster_scale(role, scale);
+                if use_font && let Some(image) = font::texture(role, text, raster, ink) {
                     let [left, top] = origin.map(f32::round);
+                    let stretch = scale / raster;
                     let bounds = [
                         left,
                         top,
-                        left + image.width as f32,
-                        top + image.height as f32,
+                        left + image.width as f32 * stretch,
+                        top + image.height as f32 * stretch,
                     ];
                     image_run(geometry, camera, &mut vertices, &bounds, &clip, &image);
                     continue;
                 }
+                // The sRGB glyph texture normally decodes RGB on sampling.
+                // Vector fallback needs that same decode before vertex blending.
+                let [r, g, b, a] = ink;
+                let mut linear = crate::geometry::linear_rgba([r, g, b]);
+                linear[3] = f32::from(a) / 255.;
                 let mut x = origin[0];
                 for ch in text.chars() {
                     if x >= clip[2] {
@@ -252,7 +262,7 @@ fn append_sidebar_impl(
                                     top + scale,
                                 ],
                                 clip,
-                                *color,
+                                linear,
                             );
                         }
                     }

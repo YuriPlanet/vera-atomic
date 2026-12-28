@@ -97,9 +97,19 @@ impl SceneVisuals {
             {
                 continue;
             }
-            // TechnoClass::Apparent_Brightness in src/techno.cpp, in scene intensity units.
+            // BuildingClass offsets the current light. TechnoClass uses fixed end values.
+            let building = self
+                .assets
+                .as_ref()
+                .and_then(|(cfg, _)| cfg.definition(item.key.template_id))
+                .is_some_and(|def| def.has_building_depth());
             let intensity = &mut part.lighting[3];
-            *intensity = if *intensity > 1.5 { 0.5 } else { 2. };
+            *intensity = match (building, *intensity > 1.5) {
+                (true, true) => *intensity - 0.5,
+                (true, false) => *intensity + 0.5,
+                (false, true) => 0.5,
+                (false, false) => 2.,
+            };
         }
     }
 }

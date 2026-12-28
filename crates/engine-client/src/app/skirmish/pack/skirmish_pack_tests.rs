@@ -205,12 +205,32 @@ fn skirmish_pack_schp_and_hind_bind_deploy_and_weapon_audio() {
         layer: RenderLayer::Ground,
         surface_id: 0,
     };
+    // An attack order gets a voice response. Firing the weapon later
+    // must play its report without repeating the crew's acknowledgement.
+    use crate::presentation::audio::AudioEvent;
+    for (template, asset) in [
+        ("SHAD", "vblhata"),
+        ("SCHP", "vchoa1a"),
+        ("SCHP_FormDeployed", "vchoa2a"),
+        ("HIND", "vgrsata"),
+    ] {
+        let id = compiled.symbols.template(template).unwrap().0;
+        let order = audio
+            .trigger_ui(AudioEvent::Attack, Some(id), 0, 0, point)
+            .unwrap();
+        assert_eq!(
+            audio.sounds[order.sound as usize].asset, asset,
+            "{template}"
+        );
+    }
     for (template, ability, asset) in [
-        ("SCHP", "SCHP_Primary", "vchoa1a"),
-        ("SCHP", "SCHP_PrimaryElite", "vchoa1a"),
+        ("SHAD", "SHAD_Primary", "vblhatta"),
+        ("SHAD", "SHAD_PrimaryElite", "vblhatta"),
+        ("SCHP", "SCHP_Primary", "vblhatta"),
+        ("SCHP", "SCHP_PrimaryElite", "vblhatta"),
         ("SCHP_FormDeployed", "160mm", "vchoat2a"),
         ("SCHP_FormDeployed", "160mmE", "vchoat2a"),
-        ("HIND", "HIND_Primary", "vchoa1a"),
+        ("HIND", "HIND_Primary", "vblhatta"),
     ] {
         let cue = Cue {
             frame: 1,

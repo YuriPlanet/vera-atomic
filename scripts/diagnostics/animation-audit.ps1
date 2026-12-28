@@ -11,11 +11,15 @@ natural timing, correct targeting, termination or coverage of other maps.
 Only report mode/profile pairs actually observed. A profile never visited in a
 room gets one InventoryOnly group, independent of how many modes exist.
 GateMatched indicates an authorized style check, independent of pixel visibility.
+-RequireClean checks that each mode and each declared profile was observed,
+with no unmatched actions or recorded refusals. Unsampled declarations stay
+visible in the summary. This switch does not require a mode by profile grid.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string]$Directory
+    [string]$Directory,
+    [switch]$RequireClean
 )
 
 Set-StrictMode -Version Latest
@@ -120,3 +124,29 @@ foreach ($key in ($rows.Keys | Sort-Object -CaseSensitive)) {
 [IO.File]::WriteAllLines((Join-Path $directoryPath 'unmatched.tsv'), $extra)
 Write-Host "Room captures $($traces.Count), rejection records $($rejected.Count), unmatched actions $($extra.Count)"
 $summary | Format-Table -AutoSize
+# Count each observation once per distinct value. The same tick can be drawn
+# more than once, so never add stage samples to infer lost entities or pixels.
+$capacity = [ordered]@{}
+foreach ($line in $rejected) {
+    $fields = $line.Split($tab)
+    $stage = $fields[7]
+    if ($fields[5] -cne 'Scene' -or $fields[6] -cne 'Capacity' -or
+        !$stage -or $fields[9] -cnotmatch '^[1-9][0-9]*$') {
+        throw "Invalid capacity record $line"
+    }
+    if (!$capacity.Contains($stage)) {
+        $capacity[$stage] = [ordered]@{ Stage = $stage; Records = 0; Peak = [uint64]0 }
+    }
+    $capacity[$stage].Records++
+    $capacity[$stage].Peak = [Math]::Max([uint64]$capacity[$stage].Peak, [uint64]$fields[9])
+}
+$limits = @($capacity.Values | ForEach-Object { [PSCustomObject]$_ } | Sort-Object Stage)
+if ($limits.Count) { $limits | Format-Table -AutoSize }
+if ($RequireClean) {
+    $missingModes = @($modes | Where-Object { $_ -cnotin $summary.Mode })
+    $unvisited = @($summary | Where-Object Mode -CEQ 'InventoryOnly' | ForEach-Object Profile)
+    if ($rejected.Count -or $extra.Count -or $missingModes.Count -or $unvisited.Count) {
+        throw ("Animation audit incomplete. Rejections={0}, unmatched={1}, missing modes={2}, unvisited profiles={3}" -f
+            $rejected.Count, $extra.Count, ($missingModes -join ','), ($unvisited -join ','))
+    }
+}

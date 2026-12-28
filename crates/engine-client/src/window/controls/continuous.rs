@@ -11,7 +11,9 @@ fn battle() -> App {
     battle_for("continuous-input.scene.ini")
 }
 fn battle_for(name: &str) -> App {
-    let session = pack::fixture(name, "");
+    battle_view(pack::fixture(name, ""), CellCoord { x: 85, y: 55 })
+}
+fn battle_view(session: ScenarioSession, focus: CellCoord) -> App {
     let host = &session.host;
     let frame = host.snapshot_for(LOCAL_HOUSE, None);
     let window_size = [1280, 800];
@@ -21,7 +23,7 @@ fn battle_for(name: &str) -> App {
     let camera = Camera {
         size: [1280., 800.],
         zoom: 1.,
-        center: project_cell(85, 55, terrain_index.height(85, 55)),
+        center: project_cell(focus.x, focus.y, terrain_index.height(focus.x, focus.y)),
     };
     let config = CanvasConfig::compile("ui.ini", "[UiLayouts]\nDefault=View\n[UiLayout:View]\nWidth=1280\nHeight=800\nRoots=Field\n[UiRegion:Field]\nType=Tactical\nDock=Fill\n",host.symbols()).unwrap();
     let mut canvas = hud::CanvasState::prepared(
@@ -323,3 +325,5 @@ fn consecutive_orders_capture_the_current_team_then_replay_every_tick() {
 mod devices;
 
 mod missions;
+
+mod retail;

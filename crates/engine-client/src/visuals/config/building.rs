@@ -6,6 +6,8 @@ use crate::ini::{Fields, IniError, diagnostic, number};
 use engine_schema::{CounterId, Rules, Scope, Symbols, TagId, TemplateId};
 
 mod placement;
+mod rearm;
+mod service;
 pub(crate) use placement::Placement;
 
 const MAX_LAYERS: usize = 64;
@@ -130,9 +132,11 @@ pub(crate) struct LayerState {
     pub variant: Option<[u8; 3]>,
     pub cycles: Option<[u16; 6]>,
     pub charging: Option<engine_schema::AbilityId>,
+    pub rearm: Option<rearm::Stage>,
     pub producing: Option<bool>,
     pub unloading: Option<ExitFilter>,
     pub servicing: Option<bool>,
+    pub service_client: Option<service::Client>,
     pub ticks_by_rate: Option<[u16; 6]>,
     pub delivery: Option<bool>,
     pub pause_tag: Option<TagId>,
@@ -500,12 +504,27 @@ pub(super) fn compile(
             "When.Event and When.Replaces are mutually exclusive",
         ));
     }
-    if (playback == Playback::OnceThenHide) != (replaces.is_some() || event.is_some()) {
+    let service_client = service::read(fields, source, section, symbols, playback)?;
+    if service_client.is_some()
+        && (replaces.is_some() || event.is_some() || sync_body || replace_body)
+    {
         return Err(diagnostic(
             source,
             section,
             line,
-            "OnceThenHide requires When.Replaces or When.Event; either requires OnceThenHide",
+            "When.ServiceClient requires an independent mounted layer without another trigger",
+        ));
+    }
+    if (playback == Playback::OnceThenHide)
+        != (replaces.is_some()
+            || event.is_some()
+            || service_client.is_some_and(|c| c.edge.is_some()))
+    {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "OnceThenHide requires When.Replaces, When.Event or a When.ServiceClient edge and vice versa",
         ));
     }
     let flag = |fields: &mut Fields, key: &str| {
@@ -715,9 +734,11 @@ pub(super) fn compile(
         variant,
         cycles,
         charging,
+        rearm: rearm::read(fields, source, section, symbols, rules)?,
         producing,
         unloading,
         servicing: flag(fields, "When.Servicing")?,
+        service_client,
         ticks_by_rate: super::animations::frame_delays(
             fields,
             source,

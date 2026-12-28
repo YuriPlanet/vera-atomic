@@ -461,6 +461,7 @@ pub enum FontRole {
     Shortcut,
     Funds,
     Countdown,
+    Group,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -9,13 +9,18 @@ use crate::{
 };
 use engine_assets::ArchiveSource;
 use engine_render_proto::fog::FogCell;
+mod air_death;
 mod beams;
+mod bridge_shadow;
+mod depot;
+mod factory;
 mod fields;
 mod impacts;
 mod lab_airstrike;
 mod lasher;
 mod motion;
 mod mounts;
+mod rearm;
 mod selection;
 mod sensors;
 mod showcase;
@@ -68,6 +73,7 @@ struct World {
     terrain: StaticGeometry,
     lighting: SceneLighting,
     camera: Camera,
+    vxl_fxaa: bool,
 }
 
 impl World {
@@ -79,6 +85,20 @@ impl World {
             "NACNST",
         )
     }
+    fn fog_match() -> Self {
+        let w = Self::match_view(
+            "[Settings]\nSide=8\nBases=Yes\nUnitCount=0\nFogOfWar=Yes\n",
+            "SMCV",
+            "SMCV_Deploy",
+            "NACNST",
+        );
+        assert_eq!(
+            w.frame.fog.as_ref().unwrap().mode,
+            engine_render_proto::fog::FogMode::ShroudAndFog
+        );
+        w
+    }
+
     fn match_view(settings: &str, mobile: &str, deploy: &str, yard: &str) -> Self {
         Self::with_visuals(settings, mobile, deploy, yard, |_| {})
     }
@@ -168,6 +188,7 @@ impl World {
             terrain,
             lighting,
             camera,
+            vxl_fxaa: true,
         }
     }
 
@@ -259,6 +280,7 @@ impl World {
             None,
             &[],
         );
+        geom.vxl_fxaa = self.vxl_fxaa;
         let style = visuals.config().unwrap().fog_visual();
         if let Some(view) = frame.fog.as_ref() {
             geom.set_fog(Some(geometry::FogRender {
@@ -269,6 +291,13 @@ impl World {
                 shroud_mask: visuals.shroud_mask().cloned(),
                 fog_mask: visuals.fog_mask().cloned(),
             }));
+        }
+        let recording = visuals
+            .audit
+            .as_ref()
+            .is_some_and(|audit| audit.recording(frame));
+        if recording {
+            geom.audit_effects(camera);
         }
         if show_lights {
             visuals.append_light_stamps(&mut geom, camera, frame, Some(host));
@@ -296,8 +325,18 @@ impl World {
                 now
             ));
         }
-        self.gpu
-            .render_cycle(camera, terrain, &geom, visuals.surface_cycle(frame.frame))
+        let result = self.gpu.render_cycle_profile(
+            camera,
+            terrain,
+            &geom,
+            visuals.surface_cycle(frame.frame),
+        );
+        if let Some(audit) = visuals.audit.as_mut().filter(|_| recording) {
+            for (stage, count) in result.scene_refusals(&geom) {
+                audit.refused_stage(stage, count);
+            }
+        }
+        result.rgba
     }
 
     fn mask(&mut self, left: FogCell, right: FogCell) {
@@ -322,7 +361,7 @@ impl World {
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_skirmish_fog_sweep() {
     use FogCell::{Fog, Unexplored, Visible};
-    let mut w = World::alamo();
+    let mut w = World::fog_match();
     w.frame
         .entities
         .iter_mut()
@@ -367,7 +406,7 @@ fn retail_skirmish_fog_sweep() {
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_skirmish_world_two_visibility_boundaries() {
     use FogCell::{Fog, Unexplored, Visible};
-    let mut w = World::alamo();
+    let mut w = World::fog_match();
     // The deployed yard is real. Change only the display packet to test a
     // foreign yard straddling two different boundaries on the same frame.
     let yard = w

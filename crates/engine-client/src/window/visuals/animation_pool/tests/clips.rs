@@ -81,14 +81,14 @@ fn flight_trail_uses_previous_position_once_then_outlives_handle() {
             ..Default::default()
         };
         let mut scene = SpriteScene::default();
+        let observation = pool.begin(&cfg, &frame, None);
         pool.update(
             &cfg,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
+                observation,
                 cues: &[],
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -163,9 +163,8 @@ fn death_substitution_is_exclusive_and_does_not_change_additive_bindings() {
                 ..Default::default()
             };
             let input = Input {
-                frame: &frame,
+                observation: pool.begin(&cfg, &frame, None),
                 cues: std::slice::from_ref(&cue),
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             };
@@ -461,14 +460,14 @@ fn trail_candidates_advance_once_per_emission_slot() {
             entities: vec![entity(2, id, ((now % 2) as i64) << 32, 0)],
             ..Default::default()
         };
+        let observation = pool.begin(&cfg, &frame, None);
         pool.update(
             &cfg,
             &mut assets,
             &mut SpriteScene::default(),
             Input {
-                frame: &frame,
+                observation,
                 cues: &[],
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },

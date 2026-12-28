@@ -71,6 +71,7 @@ GapLength=3
 ";
 
 mod feedback;
+mod seat;
 
 fn fixture() -> (SessionHost, SceneVisuals, Camera) {
     fixture_with(RULES, VISUAL)

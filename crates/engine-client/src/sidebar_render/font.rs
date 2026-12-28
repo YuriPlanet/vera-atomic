@@ -20,6 +20,7 @@ const MAX_FACE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RUN_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LABELS: usize = 1024;
 const EM: f32 = 13.;
+const MAX_HEIGHT: f32 = 128.;
 
 fn load(path: &Path) -> Option<FontArc> {
     let meta = std::fs::metadata(path).ok()?;
@@ -104,11 +105,12 @@ pub fn install(styles: &FontStyles, layout: Option<&Path>, sidebar: Option<&Path
         FontRole::Shortcut,
         FontRole::Countdown,
         FontRole::Funds,
+        FontRole::Group,
     ] {
-        let default = if matches!(role, FontRole::Countdown | FontRole::Funds) {
-            &[FontSource::Game, FontSource::System][..]
-        } else {
-            &[FontSource::System][..]
+        let default: &[FontSource] = match role {
+            FontRole::Group => &[FontSource::Game],
+            FontRole::Countdown | FontRole::Funds => &[FontSource::Game, FontSource::System],
+            FontRole::Body | FontRole::Shortcut => &[FontSource::System],
         };
         let mut stack = Vec::new();
         let sources = styles.0.get(&role).map_or(default, Vec::as_slice);
@@ -135,7 +137,8 @@ pub fn install(styles: &FontStyles, layout: Option<&Path>, sidebar: Option<&Path
                 }
             }
         }
-        if !sources.contains(&FontSource::System) {
+        // World badges stay on the built-in pixel grid unless an outline face was requested.
+        if role != FontRole::Group && !sources.contains(&FontSource::System) {
             stack.extend(installed().iter().cloned().map(Face::TrueType));
         }
         fonts.faces.insert(role, stack);
@@ -153,7 +156,7 @@ pub(super) fn ensure(sidebar: Option<&Path>) {
 
 enum Shape<'a> {
     Outline(&'a FontArc),
-    Bitmap,
+    Bitmap(f32),
     Builtin,
 }
 impl Fonts {
@@ -170,8 +173,10 @@ impl Fonts {
                     }
                 }
                 Face::Game => {
-                    if let Some(advance) = with_glyph(ch, |g, _, s| g.width as f32 * s) {
-                        return (Shape::Bitmap, advance);
+                    if let Some(metrics) =
+                        with_glyph(ch, |g, _, s| (Shape::Bitmap(s), g.width as f32 * s))
+                    {
+                        return metrics;
                     }
                 }
             }
@@ -189,7 +194,7 @@ impl Fonts {
         }
         let width = (self.width(key.role, &key.text) * scale).ceil() as usize;
         let height = (EM * scale).ceil() as usize;
-        if !(1..=4096).contains(&width) || !(1..=128).contains(&height) {
+        if !(1..=4096).contains(&width) || !(1..=MAX_HEIGHT as usize).contains(&height) {
             return None;
         }
         let mut rgba = vec![0; width * height * 4];
@@ -221,8 +226,8 @@ impl Fonts {
                         });
                     }
                 }
-                Shape::Bitmap => {
-                    with_glyph(ch, |glyph, rows, s| {
+                Shape::Bitmap(s) => {
+                    with_glyph(ch, |glyph, rows, _| {
                         let unit = scale * s;
                         for y in 0..(rows as f32 * unit).round() as usize {
                             let row = ((y as f32 + 0.5) / unit) as usize;
@@ -270,6 +275,17 @@ impl Fonts {
     }
 }
 
+/// The same resolved face drives both the group frame and the glyph. This
+/// lookup can precede the first sidebar draw, including in an offscreen scene.
+#[cfg(feature = "window")]
+pub(crate) fn native_bitmap_scale(role: FontRole, ch: char) -> Option<f32> {
+    ensure(None);
+    CURRENT.with_borrow(|book| match book.face(role, ch).0 {
+        Shape::Bitmap(unit) => Some(unit.recip()),
+        _ => None,
+    })
+}
+
 pub fn measure_height(role: FontRole, text: &str, scale: f32) -> f32 {
     CURRENT.with_borrow(|book| {
         if text
@@ -287,11 +303,21 @@ pub fn measure(role: FontRole, text: &str, scale: f32) -> f32 {
     CURRENT.with_borrow(|fonts| fonts.width(role, text) * scale)
 }
 
+// At high battlefield zoom a single group digit can exceed the label cache's
+// height limit. Scale its texture instead of silently switching to a different face.
+pub(super) fn raster_scale(role: FontRole, scale: f32) -> f32 {
+    if role == FontRole::Group {
+        scale.min(MAX_HEIGHT / EM)
+    } else {
+        scale
+    }
+}
+
 pub(super) fn texture(
     role: FontRole,
     text: &str,
     scale: f32,
-    color: [f32; 4],
+    color: [u8; 4],
 ) -> Option<Arc<SpriteFrame>> {
     if !scale.is_finite() || scale <= 0. || text.len() > 4096 {
         return None;
@@ -300,7 +326,7 @@ pub(super) fn texture(
         role,
         text: text.to_owned(),
         scale: scale.to_bits(),
-        color: color.map(|c| (c * 255.).round() as u8),
+        color,
     };
     CURRENT.with_borrow_mut(|f| f.render(key, scale))
 }
@@ -308,6 +334,23 @@ pub(super) fn texture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_glyph_cache_keeps_opaque_srgb_and_separates_colours() {
+        install(&FontStyles::default(), None, None);
+        let run = |rgba| texture(FontRole::Group, "0", 2., rgba).unwrap();
+        let yellow = [240, 248, 64, 255];
+        let green = [24, 171, 92, 255];
+        let first = run(yellow);
+        let second = run(green);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &run(yellow)));
+        for (image, expected) in [(first, yellow), (second, green)] {
+            let pixels = image.rgba().as_chunks::<4>().0;
+            assert!(pixels.contains(&expected));
+            assert!(pixels.iter().all(|&p| p == expected || p == [0; 4]));
+        }
+    }
 
     #[test]
     #[ignore = "requires an installed Windows CJK font"]
@@ -318,7 +361,7 @@ mod tests {
                 CURRENT.with_borrow(|f| matches!(f.face(FontRole::Body, ch).0, Shape::Outline(_)))
             );
         }
-        let run = |s| texture(FontRole::Body, s, 2., [1.; 4]).unwrap();
+        let run = |s| texture(FontRole::Body, s, 2., [255; 4]).unwrap();
         let first = run("中");
         let second = run("文");
         assert_ne!(first.rgba(), second.rgba());
@@ -329,7 +372,7 @@ mod tests {
         );
         assert!(!Arc::ptr_eq(
             &first,
-            &texture(FontRole::Body, "中", 1.5, [1.; 4]).unwrap()
+            &texture(FontRole::Body, "中", 1.5, [255; 4]).unwrap()
         ));
         install(&FontStyles::default(), None, None);
         assert!(!Arc::ptr_eq(&first, &run("中")));

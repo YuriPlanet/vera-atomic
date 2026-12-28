@@ -81,12 +81,7 @@ fn strips(def: &VisualDef, symbols: &Symbols) -> Vec<(String, FrameLayout)> {
 use super::{AnimationTrigger, VisualConfig};
 
 fn subject_name(symbols: &Symbols, trigger: AnimationTrigger, id: u32) -> &str {
-    let kind = match trigger {
-        AnimationTrigger::WeaponFired => RuleKind::Ability,
-        AnimationTrigger::TagEntered => RuleKind::Tag,
-        _ => RuleKind::Entity,
-    };
-    symbol(symbols, kind, id)
+    symbol(symbols, trigger.subject_kind(), id)
 }
 
 // A binding is never credited because an unrelated subject uses the same clip.

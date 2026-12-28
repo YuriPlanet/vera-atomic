@@ -216,6 +216,7 @@ pub(super) fn occupied_seat(
         ..*parent
     };
     let layers = config.layers(template.0);
+    let public = assets.seat_layers(template.0);
     let mut append = |resolved: crate::visuals::ResolvedVisual| {
         instances.push(SpriteInstance {
             position,
@@ -237,12 +238,9 @@ pub(super) fn occupied_seat(
             )?);
         }
         for (index, layer) in layers.iter().enumerate() {
-            if layer.behind != behind || !assets.has_layer(template.0, index) {
-                continue;
-            }
-            // A seat only exposes public geometry. Do not evaluate predicates
-            // against the host, or recover the guest's private handle.
-            if layer.state != Default::default() {
+            // The mask already excludes missing materials and private state.
+            // Never evaluate guest conditions on the host's handle.
+            if layer.behind != behind || public & (1 << index) == 0 {
                 continue;
             }
             let pose = layer.pose(now, None);

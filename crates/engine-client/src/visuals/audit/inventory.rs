@@ -1,14 +1,21 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[path = "sampling.rs"]
+mod sampling;
+
 use super::*;
-use crate::visuals::{AssetLimits, VisualAssets, VisualKind};
+use crate::visuals::{AssetLimits, VisualAssets, VisualKind, VisualLayer};
 use std::{collections::BTreeSet, fmt::Write, path::Path};
 
 struct Audit<'a> {
     symbols: &'a Symbols,
     profile: &'a str,
     rows: BTreeSet<String>,
+}
+
+fn material_state(loaded: bool) -> &'static str {
+    if loaded { "Mounted" } else { "OptionalAbsent" }
 }
 
 impl Audit<'_> {
@@ -60,7 +67,7 @@ impl Audit<'_> {
         loaded: bool,
         condition: &str,
     ) {
-        let material = if loaded { "Mounted" } else { "OptionalAbsent" };
+        let material = material_state(loaded);
         for (action, layout) in strips(def, self.symbols) {
             self.row(
                 subject,
@@ -70,6 +77,25 @@ impl Audit<'_> {
                 Some((def, layout)),
                 condition,
             );
+        }
+    }
+
+    fn layer(&mut self, name: &str, layer: &VisualLayer, loaded: bool) {
+        let slot = format!("Layer.{}", layer.name);
+        let condition = format!("{:?}", layer.state);
+        if layer.state.sync_body {
+            // The layer has no independent playback. Its source index is the
+            // observed body frame, including any active replacement body.
+            self.row(
+                name,
+                &slot,
+                "Frame",
+                material_state(loaded),
+                Some((&layer.visual, layer.visual.idle)),
+                &condition,
+            );
+        } else {
+            self.definition(name, &slot, &layer.visual, loaded, &condition);
         }
     }
 
@@ -115,15 +141,7 @@ impl Audit<'_> {
                 self.definition(name, "Alternate", alt, loaded, "alternate body");
             }
             for (index, layer) in config.layers(id).iter().enumerate() {
-                let slot = format!("Layer.{}", layer.name);
-                let condition = format!("{:?}", layer.state);
-                self.definition(
-                    name,
-                    &slot,
-                    &layer.visual,
-                    assets.has_layer(id, index),
-                    &condition,
-                );
+                self.layer(name, layer, assets.has_layer(id, index));
             }
             let mut weapons = BTreeSet::new();
             // Same domain as Sim's weapon_abilities. Some mounted abilities
@@ -207,6 +225,16 @@ impl Audit<'_> {
                     b.delay,
                     b.trail.is_some()
                 );
+                if b.flash_ticks > 0 {
+                    self.row(
+                        &actor,
+                        &format!("Flash.{index}"),
+                        "TagEntered",
+                        "Binding",
+                        None,
+                        &format!("duration={}", b.flash_ticks),
+                    );
+                }
                 for &clip in &b.clips {
                     let art = &anim.clips[clip];
                     self.row(
@@ -277,6 +305,37 @@ impl Audit<'_> {
 }
 
 #[test]
+fn only_synchronized_layers_use_the_observed_body_frame_as_their_action() {
+    let c = engine_schema::compile_ini("rules", "[Entity:B]\n").unwrap();
+    let text = "[Visual:B]\nKind=SHP\nImage=b.shp\nPalette=p.pal\nIdle.Frames=3\n\
+        [Layer:B:Bib]\nKind=SHP\nImage=bib.shp\nPalette=p.pal\nFrameSync=Body\n\
+        [Layer:B:Lamp]\nKind=SHP\nImage=lamp.shp\nPalette=p.pal\nIdle.Frames=2\n";
+    let cfg = VisualConfig::compile("visuals", text, &c.rules, &c.symbols).unwrap();
+    let mut audit = Audit {
+        symbols: &c.symbols,
+        profile: "P",
+        rows: BTreeSet::new(),
+    };
+    for layer in cfg.layers(c.symbols.template("B").unwrap().0) {
+        audit.layer("B", layer, true);
+    }
+    let keys = audit
+        .rows
+        .iter()
+        .map(|row| row.split('\t').take(4).collect::<Vec<_>>().join("\t"))
+        .collect::<Vec<_>>();
+    let frame = pose_name(VisualPose::Frame { index: 2 }, &c.symbols);
+    let idle = pose_name(VisualPose::Idle { elapsed_frames: 2 }, &c.symbols);
+    assert_eq!(
+        keys,
+        [
+            format!("P\tB\tLayer.Bib\t{frame}"),
+            format!("P\tB\tLayer.Lamp\t{idle}")
+        ]
+    );
+}
+
+#[test]
 #[ignore = "requires installed retail YR assets in VERA_ASSET_ROOT"]
 fn retail_animation_inventory() {
     let root = std::env::var_os("VERA_ASSET_ROOT").unwrap();
@@ -285,6 +344,9 @@ fn retail_animation_inventory() {
     source.mount_pack(&pack).unwrap();
     let compiled = crate::app::skirmish::pack::compiled_pack();
     let text = VisualConfig::read(pack.join("visuals.ini")).unwrap();
+    let mut samples = String::from(sampling::HEADER);
+    let mut profiles =
+        String::from("Profile\tStrips\tResolved\tSampleMs\tCachedFrames\tCachedBytes\n");
     let mut rows = String::from(
         "Profile\tSubject\tSlot\tAction\tMaterial\tImage\tPalette\tHVA\tStart\tFrames\tFacings\tStride\tTicks\tCondition\n",
     );
@@ -303,7 +365,7 @@ fn retail_animation_inventory() {
             Some(profile),
         )
         .unwrap();
-        let assets = VisualAssets::load(&cfg, &source, AssetLimits::default()).unwrap();
+        let mut assets = VisualAssets::load(&cfg, &source, AssetLimits::default()).unwrap();
         let mut audit = Audit {
             symbols: &compiled.symbols,
             profile,
@@ -311,6 +373,7 @@ fn retail_animation_inventory() {
         };
         audit.actors(&cfg, &assets, &compiled.rules);
         audit.bindings(&cfg);
+        sampling::check(&audit, &cfg, &mut assets, &mut samples, &mut profiles);
         eprintln!(
             "animation inventory {profile}: {} declarations, {} templates, {} clips, {} binding groups",
             audit.rows.len(),
@@ -324,5 +387,7 @@ fn retail_animation_inventory() {
     }
     if let Some(dir) = directory() {
         std::fs::write(dir.join("inventory.tsv"), rows).unwrap();
+        std::fs::write(dir.join("samples.tsv"), samples).unwrap();
+        std::fs::write(dir.join("sample-profiles.tsv"), profiles).unwrap();
     }
 }

@@ -8,8 +8,10 @@ mod delivery;
 #[path = "factory_exit.rs"]
 mod factory_exit;
 mod notice;
+mod rearm;
 #[path = "building_replacements.rs"]
 mod replacements;
+mod service;
 use crate::{
     session::SessionHost,
     visuals::{Placement, Playback, VisualConfig, VisualLayer, VisualPose},
@@ -80,10 +82,12 @@ pub(super) struct Slots {
     clocks: BTreeMap<(Handle, u32, usize), Clock>,
     epoch: u64,
     replacements: replacements::Observations,
+    rearm: BTreeMap<Handle, rearm::Release>,
     event_frame: Option<(u64, Option<u32>)>,
     event_starts: BTreeSet<(Handle, Placement, Option<u32>)>,
     notices: BTreeMap<Handle, notice::Action>,
     deliveries: delivery::Services,
+    service_work: BTreeMap<(Handle, engine_schema::TagId), service::Work>,
     exits: factory_exit::Exits,
     pub rate: Option<usize>,
 }
@@ -236,6 +240,12 @@ impl Slots {
             ..Self::default()
         };
         if let (Some(old), Some(new)) = (old, new) {
+            result.copy_releases(previous, old, new);
+            result
+                .service_work
+                .extend(previous.service_work.iter().filter_map(|(&key, &work)| {
+                    (old.layers(work.template) == new.layers(work.template)).then_some((key, work))
+                }));
             result
                 .notices
                 .extend(previous.notices.iter().filter_map(|(&handle, &action)| {
@@ -258,6 +268,11 @@ impl Slots {
                 let Some(layer) = old.layers(template).get(index) else {
                     continue;
                 };
+                if layer.state.service_client.is_some()
+                    && old.layers(template) != new.layers(template)
+                {
+                    continue;
+                }
                 if let Some(next) = new
                     .layers(template)
                     .iter()
@@ -330,7 +345,9 @@ impl Slots {
     }
     pub fn finish(&mut self) {
         self.clocks.retain(|_, clock| clock.epoch == self.epoch);
+        self.rearm.retain(|_, release| release.epoch == self.epoch);
         self.notices.retain(|_, action| action.epoch == self.epoch);
+        self.service_work.retain(|_, work| work.epoch == self.epoch);
     }
 
     pub fn observe_cues(
@@ -354,7 +371,9 @@ impl Slots {
                 .is_some_and(|(last, observer)| observer != frame.observer || frame.frame < last);
         if reset || config.is_none() {
             self.loops.clear();
+            self.rearm.clear();
             self.notices.clear();
+            self.service_work.clear();
             self.exits = Default::default();
         }
         if valid && let Some(config) = config {
@@ -363,10 +382,9 @@ impl Slots {
         }
         if reset && let Some(config) = config {
             self.clocks.retain(|&(_, template, index), _| {
-                config
-                    .layers(template)
-                    .get(index)
-                    .is_none_or(|layer| layer.state.event.is_none())
+                config.layers(template).get(index).is_none_or(|layer| {
+                    layer.state.event.is_none() && layer.state.service_client.is_none()
+                })
             });
         }
         // Remember rejected snapshots too, so correcting fog on the same frame
@@ -391,6 +409,15 @@ impl Slots {
         for cue in cues {
             if cue.frame == frame.frame {
                 match cue.kind {
+                    CueKind::WeaponFired {
+                        source,
+                        source_template,
+                        ability,
+                        port: None,
+                        ..
+                    } => {
+                        self.record_release(config, source, source_template, ability, cue.frame);
+                    }
                     CueKind::BlueprintPlaced {
                         entity,
                         factory,
@@ -425,7 +452,12 @@ impl Slots {
 
     // Called once per accepted frame. A notice carries the observed template
     // and generation, so a later replacement cannot reuse this trigger.
-    pub fn observe_notices(&mut self, frame: &RenderFramePacket, host: Option<&SessionHost>) {
+    pub fn observe_notices(
+        &mut self,
+        frame: &RenderFramePacket,
+        host: Option<&SessionHost>,
+        mut accepted: impl FnMut(engine_sim::Notice),
+    ) {
         let (Some(observer), Some(host)) = (frame.observer, host) else {
             return;
         };
@@ -433,11 +465,13 @@ impl Slots {
             return;
         }
         for notice in host.sim().notices(engine_sim::HouseId(observer)) {
-            self.event_starts.insert((
+            if self.event_starts.insert((
                 Handle(notice.anchor.to_wire()),
                 Placement::Notice(notice.tag),
                 Some(notice.template.0),
-            ));
+            )) {
+                accepted(notice);
+            }
         }
     }
 
@@ -454,6 +488,7 @@ impl Slots {
         let mut groups = BTreeMap::<&str, (i32, usize)>::new();
         let mut replacement: Option<(i32, usize)> = None;
         let mut producing = None;
+        let mut release = None;
         let progress = |ability| {
             host?
                 .sim()
@@ -481,6 +516,13 @@ impl Slots {
                     }
                     Audience::Allies => {}
                 }
+            }
+            if let Some(stage) = &layer.state.rearm
+                && !release
+                    .get_or_insert_with(|| self.release_progress(entity, host))
+                    .is_some_and(|(weapon, left, total)| stage.matches(weapon, left, total))
+            {
+                continue;
             }
             if let Some(round) = layer.state.exhausted
                 && !host
@@ -548,16 +590,26 @@ impl Slots {
             {
                 continue;
             }
+            let service_edge = if let Some(client) = layer.state.service_client {
+                let Some(start) = self.service_trigger(entity, host, client.tag, client.edge)
+                else {
+                    continue;
+                };
+                start
+            } else {
+                false
+            };
             if layer.state.playback == Playback::OnceThenHide {
                 let key = (entity.handle, entity.template_id, index);
-                let triggered = layer.state.event.is_some_and(|event| {
-                    self.event_starts.contains(&(
-                        entity.handle,
-                        event,
-                        matches!(event, Placement::Blueprint | Placement::Notice(_))
-                            .then_some(entity.template_id),
-                    ))
-                });
+                let triggered = service_edge
+                    || layer.state.event.is_some_and(|event| {
+                        self.event_starts.contains(&(
+                            entity.handle,
+                            event,
+                            matches!(event, Placement::Blueprint | Placement::Notice(_))
+                                .then_some(entity.template_id),
+                        ))
+                    });
                 if triggered {
                     self.clocks.remove(&key);
                 }
@@ -587,12 +639,7 @@ impl Slots {
                 if replacement.is_none_or(|(priority, _)| layer.state.priority > priority) {
                     replacement = Some((layer.state.priority, index));
                 }
-            } else if let Some(slot) = layer.state.slot.as_deref() {
-                let entry = groups.entry(slot).or_insert((layer.state.priority, index));
-                if layer.state.priority > entry.0 {
-                    *entry = (layer.state.priority, index);
-                }
-            } else {
+            } else if !layer.claim_slot(index, &mut groups) {
                 active[index] = true;
             }
         }
@@ -632,7 +679,10 @@ impl Slots {
                 };
                 let has_pause =
                     layer.state.pause_tag.is_some() || layer.state.pause_compare.is_some();
-                if layer.state.playback == Playback::Loop && !has_pause {
+                if layer.state.playback == Playback::Loop
+                    && !has_pause
+                    && layer.state.service_client.is_none()
+                {
                     // Include the seeded stagger in the clock so a change in rate
                     // preserves each variant's progress, even while paused.
                     let offset = layer.state.variant.map_or(0, |[_, _, offset]| {

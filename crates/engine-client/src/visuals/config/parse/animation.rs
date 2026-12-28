@@ -213,8 +213,37 @@ fn infantry(
             "IdleInterval requires Action.Idle1",
         ));
     }
+    let air_death_speed = if let Some((at, value)) = fields.remove("AirDeath.Speed") {
+        let speed = value.parse::<std::num::NonZeroU16>().map_err(|_| {
+            error(
+                source,
+                section,
+                at,
+                "AirDeath.Speed requires 1..65535 leptons per tick",
+            )
+        })?;
+        for action in [
+            InfantrySequence::AIR_DEATH_START,
+            InfantrySequence::AIR_DEATH_FALLING,
+            InfantrySequence::AIR_DEATH_FINISH,
+        ] {
+            let index = usize::from(action);
+            if actions[index].is_none() {
+                return Err(error(
+                    source,
+                    section,
+                    at,
+                    format!("AirDeath.Speed requires Action.{}", ACTION_NAMES[index]),
+                ));
+            }
+        }
+        Some(speed)
+    } else {
+        None
+    };
     Ok(Some(Arc::new(InfantrySequence {
         idle_interval,
+        air_death_speed,
         actions,
         facing_map,
     })))

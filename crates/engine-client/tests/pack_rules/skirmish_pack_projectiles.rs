@@ -58,6 +58,10 @@ fn retail_projectile_presets_use_their_muzzles_and_stock_shadow_policy() {
             assert_eq!(motion.gravity, 6 * LEPTON, "{name}");
             assert!(motion.blocked_by_terrain, "{name}");
         }
+        if name == "Combat_FlakAirShell" {
+            assert!(visuals.definition(id.0).is_none(), "{name}");
+            continue;
+        }
         let visual = visuals.definition(id.0).unwrap();
         assert_eq!(
             visual.shadow_image.as_deref(),

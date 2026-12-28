@@ -48,6 +48,22 @@ pub(super) fn check_materials(config: &VisualConfig, assets: &mut VisualAssets, 
     );
 }
 
+const FLAK_AIR: [&str; 6] = [
+    "Combat_FlakAirShell",
+    "Combat_FlakAirShellElite",
+    "HYD_Secondary_Projectile",
+    "FlakWeaponE_Projectile",
+    "FlakGuyAAGun_Projectile",
+    "NAFLAK_Primary_Projectile",
+];
+const MACHINE_GUN: [&str; 2] = ["BlackHawkCannon_Projectile", "BlackHawkCannonE_Projectile"];
+const FLAK_GROUND: [&str; 4] = [
+    "Combat_FlakGroundShell",
+    "FlakGuyGun_Projectile",
+    "CRFlakGuyGun_Projectile",
+    "HYD_Primary_Projectile",
+];
+
 #[test]
 fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     use crate::visuals::config::beam::Binding;
@@ -75,30 +91,40 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
         );
         assert_eq!(
             cfg.definition(i).is_some(),
-            ![
-                "Crate_SupplySeed",
-                "Gas_SporeSeed",
-                "ASWBomb_Wreck",
-                "HornetBomb_Wreck",
-                "Maverick_Wreck",
-                "Maverick2_Wreck",
-                "ParaDrop_Wreck",
-                "Airship_Wreck",
-                "Plane_Wreck",
-                "Rotor_Wreck",
-                "Disc_Wreck",
-                "Terrain_NeutralMarker",
-                "Terrain_SectionAnchor",
-                "Superweapon_StormOrigin",
-                "Superweapon_NukeBurst",
-                "Superweapon_NuclearFlash",
-                "Support_SurveySnapshot",
-                "Superweapon_NukeTargetSiren"
-            ]
-            .map(id)
-            .contains(&i),
+            !FLAK_AIR
+                .into_iter()
+                .chain(MACHINE_GUN)
+                .chain([
+                    "Crate_SupplySeed",
+                    "Gas_SporeSeed",
+                    "ASWBomb_Wreck",
+                    "HornetBomb_Wreck",
+                    "Maverick_Wreck",
+                    "Maverick2_Wreck",
+                    "ParaDrop_Wreck",
+                    "Airship_Wreck",
+                    "Plane_Wreck",
+                    "Rotor_Wreck",
+                    "Disc_Wreck",
+                    "Terrain_NeutralMarker",
+                    "Terrain_SectionAnchor",
+                    "Superweapon_StormOrigin",
+                    "Superweapon_NukeBurst",
+                    "Superweapon_NuclearFlash",
+                    "Support_SurveySnapshot",
+                    "Superweapon_NukeTargetSiren",
+                ])
+                .any(|name| id(name) == i),
             "template {i}"
         );
+    }
+    for name in FLAK_GROUND {
+        let def = cfg.definition(id(name)).unwrap();
+        assert_eq!(def.image, "120mm.shp", "{name}");
+        assert_eq!(def.anchor, [12, 12], "{name}");
+        assert_eq!(def.alpha.unwrap_or(1.0), 1.0, "{name}");
+        assert!(!def.pickable && def.pick_through && !def.shadow, "{name}");
+        assert!(def.shadow_image.is_none(), "{name}");
     }
     // A team link is live across ranks. Its ability selects the muzzle,
     // not a rank predicate. Two bindings would draw both rays every frame.
@@ -129,6 +155,22 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
     #[cfg(feature = "window")]
     {
         use crate::visuals::AnimationTrigger as Trigger;
+        // FlakTProj is visible. FlakProj and QuadShell have no body.
+        // All three still play the warhead effect at the recorded impact.
+        for (names, image) in [
+            (&FLAK_GROUND[..], "htrkpuff.shp"),
+            (&FLAK_AIR[..], "smkpuff.shp"),
+            (&MACHINE_GUN[..], "piffpiff.shp"),
+        ] {
+            for &name in names {
+                let key = (Trigger::ProjectileArrived, id(name));
+                let indices = &cfg.animations.by_key[&key];
+                assert_eq!(indices.len(), 1, "{name}");
+                let clips = &cfg.animations.bindings[indices[0]].clips;
+                assert_eq!(clips.len(), 1, "{name}");
+                assert_eq!(cfg.animations.clips[clips[0]].visual.image, image, "{name}");
+            }
+        }
         for name in [
             "ORCA",
             "BEAG",
@@ -184,7 +226,7 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
             assert_eq!(
                 cfg.animations.by_key[&key]
                     .iter()
-                    .filter(|&&i| cfg.animations.bindings[i].at_aim)
+                    .filter(|&&i| cfg.animations.bindings[i].at_aim())
                     .count(),
                 1,
                 "{name}"

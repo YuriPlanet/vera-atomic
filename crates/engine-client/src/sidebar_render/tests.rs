@@ -5,6 +5,66 @@ use super::*;
 use crate::{geometry::Draw, sprite::SpriteScene};
 
 #[test]
+fn over_budget_vector_labels_match_cached_srgb_and_straight_alpha() {
+    let scene = SpriteScene::default();
+    let camera = Camera {
+        center: [0.; 2],
+        zoom: 1.,
+        size: [160., 96.],
+    };
+    let color = [240. / 255., 128. / 255., 10. / 255., 0.5];
+    let clip = [4., 3., 76., 56.];
+    let label = |n| SidebarDraw::ClippedText {
+        role: FontRole::Group,
+        origin: [0., 0.],
+        text: "0".repeat(n),
+        color,
+        scale: 2.,
+        clip,
+    };
+    let render = |draw| {
+        let mut geometry = Geometry::empty(&scene);
+        append_sidebar(&mut geometry, &camera, &[draw]);
+        geometry
+    };
+    let cached = render(label(1));
+    assert_eq!(cached.textures.len(), 1);
+    let pixels = cached.textures[0].frame.rgba().as_chunks::<4>().0;
+    assert!(pixels.contains(&[240, 128, 10, 128]));
+
+    // Use the public draw path. Exceed height, raster width and UTF-8 byte
+    // limits individually, including both text variants and a fractional alpha.
+    let tall = SidebarDraw::Text {
+        origin: [0.; 2],
+        text: "0".into(),
+        scale: 10,
+        color,
+    };
+    for (draw, bounds) in [
+        (tall, [0., 0., 160., 96.]),
+        (label(2048), clip),
+        (label(4097), clip),
+    ] {
+        let geometry = render(draw);
+        assert!(geometry.textures.is_empty());
+        assert!(!geometry.vertices.is_empty());
+        for v in &geometry.vertices {
+            let [x, y] = camera.screen(v.position);
+            assert!((bounds[0]..=bounds[2]).contains(&x));
+            assert!((bounds[1]..=bounds[3]).contains(&y));
+            // The low channel also exercises the linear segment of the sRGB curve.
+            for (actual, expected) in
+                v.color
+                    .into_iter()
+                    .zip([0.8713671, 0.2158605, 0.00303527, 128. / 255.])
+            {
+                assert!((actual - expected).abs() < 0.000001, "{:?}", v.color);
+            }
+        }
+    }
+}
+
+#[test]
 fn clipped_text_uses_shared_advance_and_never_draws_outside_parent() {
     let scene = SpriteScene::default();
     let mut geometry = Geometry::empty(&scene);

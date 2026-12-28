@@ -3,6 +3,8 @@
 
 //! Bounded, observation-only independent and attached SHP animation instances.
 mod attachments;
+mod lifecycle;
+mod notice;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -73,9 +75,14 @@ pub(super) struct SoundEvent {
     pub position: Point,
 }
 
+pub(super) struct Observation<'a> {
+    frame: &'a RenderFramePacket,
+    sim: Option<&'a engine_sim::Sim>,
+    entities: BTreeMap<Handle, &'a Entity>,
+}
+
 pub(super) struct Input<'a> {
-    pub frame: &'a RenderFramePacket,
-    pub sim: Option<&'a engine_sim::Sim>,
+    pub observation: Observation<'a>,
     pub cues: &'a [Cue],
     pub muzzles: &'a BTreeMap<(u64, u32), Point>,
     pub bounds: Option<CellBounds>,
@@ -137,6 +144,7 @@ impl Pool {
         now: u64,
         entity: &engine_render_proto::Entity,
         position: [f32; 3],
+        #[cfg(test)] mut audit: Option<&mut crate::visuals::audit::Recorder>,
     ) -> (usize, u16) {
         let mut dropped = 0;
         let mut flash = 0;
@@ -147,25 +155,46 @@ impl Pool {
             for &i in &defs.by_key[&(AnimationTrigger::TagEntered, tag)] {
                 let b = &defs.bindings[i];
                 flash = flash.max(b.flash_ticks);
-                let seq = entity
-                    .handle
-                    .0
-                    .wrapping_add(now)
-                    .wrapping_add(u64::from(tag));
-                let clip = b.clips[(seq % b.clips.len() as u64) as usize];
-                let lost = self.emit(clip, now, position, seq as u32);
                 #[cfg(test)]
-                if lost == 0 {
-                    self.instances.last_mut().unwrap().observed_binding = Some((i, tag));
+                if b.flash_ticks != 0
+                    && let Some(audit) = audit.as_deref_mut()
+                {
+                    audit.flash(config, entity, i, tag);
                 }
-                if lost == 0 && b.follow {
-                    self.instances.last_mut().unwrap().owner = Some(entity.observed_key());
+                if !b.clips.is_empty() {
+                    dropped += self.emit_tagged(config, i, tag, now, entity, position);
                 }
-                dropped += lost;
             }
         }
         (dropped, flash)
     }
+    fn emit_tagged(
+        &mut self,
+        config: &VisualConfig,
+        index: usize,
+        tag: u32,
+        now: u64,
+        entity: &Entity,
+        position: [f32; 3],
+    ) -> usize {
+        let b = &config.animations.bindings[index];
+        let seq = entity
+            .handle
+            .0
+            .wrapping_add(now)
+            .wrapping_add(u64::from(tag));
+        let clip = b.clips[(seq % b.clips.len() as u64) as usize];
+        let lost = self.emit(clip, now, position, seq as u32);
+        #[cfg(test)]
+        if lost == 0 {
+            self.instances.last_mut().unwrap().observed_binding = Some((index, tag));
+        }
+        if lost == 0 && b.follow {
+            self.instances.last_mut().unwrap().owner = Some(entity.observed_key());
+        }
+        lost
+    }
+
     pub fn retime(&mut self, cfg: &VisualConfig, now: u64, rate: Option<usize>) {
         for item in &mut self.instances {
             if let Some(age) = now.checked_sub(item.start) {
@@ -201,108 +230,21 @@ impl Pool {
         input: Input<'_>,
     ) -> Result<usize, VisualError> {
         let Input {
-            frame,
-            sim,
+            observation:
+                Observation {
+                    frame,
+                    sim,
+                    entities,
+                },
             cues,
             muzzles,
             bounds,
         } = input;
         let defs = &config.animations;
-        self.replaced.clear();
-        self.stamps.clear();
         if defs.clips.is_empty() {
-            self.instances.clear();
             return Ok(0);
         }
         let now = frame.frame;
-        if self
-            .last_frame
-            .is_some_and(|(who, t)| who != frame.observer || now < t)
-        {
-            self.instances.clear();
-            self.sounds.clear();
-            self.previous.clear();
-        }
-        let needs_entities = self.instances.iter().any(|item| item.owner.is_some())
-            || defs
-                .bindings
-                .iter()
-                .any(|binding| binding.follow || binding.trigger == AnimationTrigger::Attached);
-        let entities: BTreeMap<_, _> = if needs_entities {
-            frame
-                .entities
-                .iter()
-                .map(|entity| (entity.handle, entity))
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
-        let active = |binding: usize, entity: &engine_render_proto::Entity| {
-            defs.bindings[binding].status.is_none_or(|status| {
-                entity.identity.identified()
-                    && !entity.blueprint_pending
-                    && sim
-                        .zip(engine_sim::EntityId::from_wire(entity.handle.0))
-                        .is_some_and(|(s, id)| {
-                            s.status_visible_to(frame.observer.map(engine_sim::HouseId), id, status)
-                        })
-            })
-        };
-        let sounds = &mut self.sounds;
-        self.instances.retain_mut(|item| {
-            let Some(clip) = defs.clips.get(item.clip) else {
-                return false;
-            };
-            if let Some(owner) = item.owner {
-                let Some(entity) = entities.get(&owner.handle).filter(|e| {
-                    e.observed_key() == owner
-                        && below(e.health, item.until_healed)
-                        && item.attached.is_none_or(|a| {
-                            active(a.binding, e)
-                                && a.seat.is_none_or(|(seat, member)| {
-                                    attachments::member(frame, sim, e, seat) == Some(member)
-                                })
-                        })
-                }) else {
-                    if item.started && sounds.len() < MAX_ANIMATIONS * 2 {
-                        sounds.push(sound(
-                            clip.name.clone(),
-                            false,
-                            now,
-                            item.sequence,
-                            item.position,
-                        ));
-                    }
-                    return false;
-                };
-                if let Some(a) = &mut item.attached {
-                    a.facing = entity.facing;
-                }
-                let pos = [entity.x, entity.y, entity.z].map(|v| (v as f64 / CELL) as f32);
-                item.position = std::array::from_fn(|axis| pos[axis] + item.offset[axis]);
-            }
-            let duration = clip.duration();
-            if item
-                .attached
-                .is_none_or(|a| defs.bindings[a.binding].pulse.is_some())
-                && now >= item.start
-                && item.phase.elapsed(now - item.start) >= duration
-            {
-                // A skipped draw must still consume a crossed mark at most once.
-                item.stamp(clip, duration, &mut self.stamps);
-                if item.started && sounds.len() < MAX_ANIMATIONS * 2 {
-                    sounds.push(sound(
-                        clip.name.clone(),
-                        false,
-                        now,
-                        item.sequence,
-                        item.position,
-                    ));
-                }
-                return false;
-            }
-            true
-        });
         let mut dropped = 0;
         let advance = self.last_frame != Some((frame.observer, now));
         if advance
@@ -381,7 +323,7 @@ impl Pool {
             }
             self.previous = next;
         }
-        dropped += self.attach(frame, sim, config, advance, active);
+        dropped += self.attach(frame, sim, config, advance);
         self.last_frame = Some((frame.observer, now));
         for cue in cues {
             let key = match cue.kind {
@@ -437,7 +379,7 @@ impl Pool {
                     } if binding.trigger == AnimationTrigger::WeaponFired
                         && in_bounds(bounds, source_pose.position) =>
                     {
-                        if binding.at_aim {
+                        if binding.at_aim() {
                             (aim.position, None)
                         } else {
                             (
@@ -561,6 +503,13 @@ impl Pool {
                     }) {
                         continue;
                     }
+                    let start = cue
+                        .frame
+                        .saturating_add(index as u64 * u64::from(binding.delay));
+                    let duration = defs.clips[clip].duration();
+                    if now >= start && now - start >= duration {
+                        continue;
+                    }
                     if self.instances.len() >= MAX_ANIMATIONS {
                         dropped += 1;
                         continue;
@@ -580,13 +529,6 @@ impl Pool {
                         let p = [entity.x, entity.y, entity.z].map(|v| (v as f64 / CELL) as f32);
                         std::array::from_fn(|axis| position[axis] - p[axis])
                     });
-                    let start = cue
-                        .frame
-                        .saturating_add(index as u64 * u64::from(binding.delay));
-                    let duration = defs.clips[clip].duration();
-                    if now >= start && now - start >= duration {
-                        continue;
-                    }
                     self.instances.push(Instance {
                         #[cfg(test)]
                         observed_binding: Some((binding_id, key.1)),

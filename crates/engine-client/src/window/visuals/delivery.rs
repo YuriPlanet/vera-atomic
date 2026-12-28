@@ -31,6 +31,7 @@ impl Visit {
 #[derive(Clone, Default)]
 pub(super) struct Services {
     pub(super) depots: BTreeMap<Handle, bool>,
+    pub(super) parked: BTreeMap<Handle, Vec<engine_sim::EntityId>>,
     visits: BTreeMap<Handle, Visit>,
     observer: Option<u32>,
 }
@@ -42,6 +43,7 @@ impl Services {
         config: Option<&VisualConfig>,
     ) {
         self.depots.clear();
+        self.parked.clear();
         let Some((host, config)) = host.zip(config).filter(|(_, c)| c.delivery_layers) else {
             self.visits.clear();
             return;
@@ -51,10 +53,23 @@ impl Services {
             self.observer = frame.observer;
         }
         let now = frame.frame;
+        let current = now == host.sim().frame()
+            && frame
+                .fog
+                .as_ref()
+                .is_none_or(|fog| frame.observer == Some(fog.observer));
         for actor in frame.entities.iter().filter(|e| e.identity.identified()) {
             let Some(id) = engine_sim::EntityId::from_wire(actor.handle.0) else {
                 continue;
             };
+            // Reuse the authorized traversal. Ground visits never borrow
+            // the collector's delivery timer or its animated reverse pose.
+            if current && let Some(site) = host.sim().parked_service_site(id) {
+                self.parked
+                    .entry(Handle(site.to_wire()))
+                    .or_default()
+                    .push(id);
+            }
             if let Some((depot, docked)) = host.sim().route_delivery(id) {
                 let mut ready = docked;
                 if let Some([x, y, ticks]) = config

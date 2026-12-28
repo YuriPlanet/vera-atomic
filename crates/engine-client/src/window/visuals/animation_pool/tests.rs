@@ -9,15 +9,18 @@ use engine_render_proto::{Layer, fx::Pose};
 use engine_schema::compile_ini;
 use std::sync::Arc;
 
+mod boundary;
 mod capacity;
 mod marks;
+mod notices;
 mod status;
 struct Source;
 impl ArchiveSource for Source {
     fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
         let bytes = match name {
             "anim.pal" => vec![63; 768],
-            "anim.shp" => {
+            // The building depth reader takes the first raw SHP frame.
+            "anim.shp" | "buildngz.sha" => {
                 let mut bytes: Vec<u8> = [0_u16, 1, 1, 2]
                     .into_iter()
                     .flat_map(u16::to_le_bytes)
@@ -103,14 +106,14 @@ fn authored_stepped_opacity_drives_sprite_and_rejects_invalid_value() {
             ..Default::default()
         };
         let mut scene = SpriteScene::default();
+        let observation = pool.begin(&config, &frame, None);
         pool.update(
             &config,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
+                observation,
                 cues: &cues,
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -151,15 +154,15 @@ fn arrivals_targeted_and_untargeted_start_and_expire_once() {
             },
         })
         .collect();
+    let observation = pool.begin(&config, &frame, None);
     assert_eq!(
         pool.update(
             &config,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
+                observation,
                 cues: &cues,
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds)
             },
@@ -181,14 +184,14 @@ fn arrivals_targeted_and_untargeted_start_and_expire_once() {
         frame: 6,
         ..Default::default()
     };
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -332,15 +335,15 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
     };
     let mut scene = SpriteScene::default();
     let positions = BTreeMap::from([((2, 99), muzzle)]);
+    let observation = pool.begin(&config, &frame, None);
     assert_eq!(
         pool.update(
             &config,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
+                observation,
                 cues: &[cue],
-                sim: None,
                 muzzles: &positions,
                 bounds: Some(bounds)
             },
@@ -361,14 +364,14 @@ fn muzzle_uses_displayed_pose_and_exact_expiry_frees_capacity() {
         *source_pose = pose(20, 20);
     }
     scene.instances.clear();
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[outside],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -408,14 +411,14 @@ fn muzzle_animation_binding_ignores_a_different_ability() {
     };
     let mut pool = Pool::default();
     let mut scene = SpriteScene::default();
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[cue],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -447,14 +450,14 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
             frame: 1,
             ..Default::default()
         };
+        let observation = pool.begin(&config, &frame, None);
         pool.update(
             &config,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
+                observation,
                 cues: &[cue],
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },
@@ -483,14 +486,14 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
         entities: vec![owner],
         ..Default::default()
     };
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -508,14 +511,14 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
     frame.frame = 2;
     frame.entities[0] = owner;
     scene.instances.clear();
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -526,14 +529,14 @@ fn flat_tiled_and_attached_instances_have_bounded_lifetimes() {
     frame.frame = 3;
     frame.entities.clear();
     scene.instances.clear();
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -581,14 +584,14 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
         frame: 2,
         ..Default::default()
     };
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[cue],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -597,14 +600,14 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
     assert_eq!(scene.instances.len(), 1);
     frame.frame = 3;
     scene.instances.clear();
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -614,14 +617,14 @@ fn death_footprint_uses_known_warhead_and_delays_each_cell() {
     assert_ne!(scene.instances[0].position, scene.instances[1].position);
     frame.frame = 4;
     scene.instances.clear();
+    let observation = pool.begin(&config, &frame, None);
     pool.update(
         &config,
         &mut assets,
         &mut scene,
         Input {
-            frame: &frame,
+            observation,
             cues: &[],
-            sim: None,
             muzzles: &BTreeMap::new(),
             bounds: Some(bounds),
         },
@@ -708,14 +711,14 @@ fn gpu_flat_and_tiled_animations_draw_bounded_columns_offscreen() {
         };
         let mut pool = Pool::default();
         let mut scene = SpriteScene::default();
+        let observation = pool.begin(&config, &frame, None);
         pool.update(
             &config,
             &mut assets,
             &mut scene,
             Input {
-                frame: &frame,
+                observation,
                 cues: &[cue],
-                sim: None,
                 muzzles: &BTreeMap::new(),
                 bounds: Some(bounds),
             },

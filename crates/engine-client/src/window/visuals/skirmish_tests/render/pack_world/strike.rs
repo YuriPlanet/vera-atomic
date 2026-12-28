@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod actors;
+mod battering;
 use super::*;
 use engine_render_proto::fx::CueKind;
 use std::sync::Arc;
@@ -135,89 +136,16 @@ fn retail_battering_plays_one_ground_death_for_one_actual_kill() {
         .map(|n| assets.animation_frame(config, id, n).unwrap().frame)
         .collect::<Vec<_>>();
     let attacker = beams::spawn(&mut w, "BRUTE", PLAYER, [5, 4]);
-    let target = beams::spawn(&mut w, "E2", OPPONENT, [6, 4]);
-    let handle = Handle(target.to_wire());
-    let command = [Command::ForceAttack {
-        house: PLAYER,
-        entities: vec![attacker],
-        target: AbilityTarget::Entity(target),
-    }];
-    let mut killed = None;
-    let mut site = None;
-    let mut starts = 0;
-    let mut stops = 0;
-    for tick in 0..164 {
-        w.host.step(if tick == 0 { &command } else { &[] }).unwrap();
-        w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
-        for cue in &w.frame.transient_fx.cues {
-            if let CueKind::EntityDestroyed {
-                entity,
-                pose: Some(pose),
-                ..
-            } = cue.kind
-                && entity == handle
-            {
-                assert!(killed.replace(cue.frame).is_none());
-                site = Some((
-                    (pose.position.x >> 32) as i32,
-                    (pose.position.y >> 32) as i32,
-                ));
-            }
-        }
-        for _ in 0..2 {
-            sample(&mut w);
-            for event in w
-                .visuals
-                .animation_pool
-                .take_sounds()
-                .into_iter()
-                .filter(|ev| ev.name == "Anim_InfBattering")
-            {
-                starts += usize::from(event.start);
-                stops += usize::from(!event.start);
-            }
-            let age = killed.map(|frame| w.frame.frame - frame);
-            if let (Some((x, y)), Some(start)) = (site, killed) {
-                let expected = w.frame.frame >= start + 30;
-                assert_eq!(
-                    w.visuals.smudges.has_ground_art(
-                        (x, y),
-                        &mark_name,
-                        start + 30,
-                        &w.visuals.sprites
-                    ),
-                    expected,
-                    "mark at {x},{y} age {age:?}, tile {:?}",
-                    w.host.map().cell(engine_map::CellCoord { x, y })
-                );
-            }
-            if age.is_some() {
-                assert!(
-                    !w.visuals
-                        .sprites
-                        .instances
-                        .iter()
-                        .any(|p| p.entity == handle && p.primary),
-                    "normal death under replacement"
-                );
-            }
-            let frames = w
-                .visuals
-                .sprites
-                .instances
-                .iter()
-                .filter(|p| art.iter().any(|image| Arc::ptr_eq(image, &p.frame)))
-                .collect::<Vec<_>>();
-            let expected = age.filter(|&age| age < 60);
-            assert_eq!(frames.len(), usize::from(expected.is_some()), "age {age:?}");
-            if let Some(age) = expected {
-                let part = frames[0];
-                assert_eq!(part.band, crate::sprite::DisplayBand::Ground);
-                assert!(Arc::ptr_eq(&part.frame, &art[age as usize]));
-                assert!(!part.primary && !part.pickable);
-            }
-        }
-    }
-    assert!(killed.is_some());
-    assert_eq!((starts, stops), (1, 1));
+    let land = [6, 4];
+    let death = battering::Battering { art, mark_name };
+    use battering::Case;
+    // Keep the same tile for the negative and positive controls, then
+    // challenge the existing burn with another kill on that exact site.
+    death.fight(&mut w, attacker, land, Case::Dog);
+    let first = death.fight(&mut w, attacker, land, Case::Open);
+    battering::promote(&mut w, attacker);
+    death.fight(&mut w, attacker, land, Case::Burned(first + 30));
+    let ore = battering::ore(&w);
+    let other = beams::spawn(&mut w, "BRUTE", PLAYER, [ore[0] - 1, ore[1]]);
+    death.fight(&mut w, other, ore, Case::Ore);
 }

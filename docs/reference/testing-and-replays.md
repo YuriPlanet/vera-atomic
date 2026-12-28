@@ -138,6 +138,37 @@ pwsh -File ./.github/scripts/test.ps1 -Tier ci,gpu,retail -IncludeFont
 
 默认保留仿真、表现更新与所有像素断言。需要连续画面时，在运行相应专项前设置 `VERA_TEST_ARTIFACT_DIR`，结束后清除此变量。已有原尺寸截图可用 [HUD 像素诊断](../../scripts/diagnostics/compare-hud-pixels.ps1)。
 
+<a id="animation-audit"></a>
+
+**动画声明与实战观察**
+
+设置 `VERA_ASSET_ROOT` 后，在 PowerShell 中为本次构建指定独立目录。以下命令保留默认遭遇战与自由交战的房间条件，使用同图混合地表核对实际经过的素材区域。两种房间均使用同一套战区素材声明。
+
+```powershell
+$audit = Join-Path (Get-Location) ("target/animation-audit/" + [guid]::NewGuid().ToString("N"))
+$previous = $env:VERA_ANIMATION_AUDIT_DIR
+try {
+    $env:VERA_ANIMATION_AUDIT_DIR = $audit
+    & ./.github/scripts/test.ps1 -Tier retail -Filter retail_animation_,retail_mixed_theater_geometry_and_regions,retail_displacement_,retail_battering_plays_one_ground_death
+    & ./scripts/diagnostics/animation-audit.ps1 -Directory $audit -RequireClean
+} finally {
+    $env:VERA_ANIMATION_AUDIT_DIR = $previous
+}
+```
+
+| 输出 | 可核对的内容 |
+| --- | --- |
+| `inventory.tsv` | 各套素材的主体、动作、图层、武器、样式和绑定。显式隐藏、可选缺件单列。缺少必需素材会在装载时报告错误。 |
+| `samples.tsv` | 逐素材区域按主体、槽和动作调用正式帧解析器，记录合成朝向、步数、解析帧、完全透明帧、主体末帧钳制和无法跟随主体的短图层。仅直接索引能取到的阶段单列。 |
+| `sample-profiles.tsv` | 每个素材区域的片段数、合成输入解析数、采样用时和帧缓存占用。该时间不含装载，不代表对局耗时。 |
+| `witness-*.tsv` | 地图、房间、观察方、主体和动作的首次及最后采样帧、段数、最大间隔。事件、样式条件、透明帧与实际提交的精灵或片段各有标记。 |
+| `summary.tsv`、`coverage.tsv` | 按实际访问的房间和素材区域汇总。未访问的区域只记一次 `InventoryOnly`。没有采样的声明保留为 `NoSample`，不能据此断言动作未触发或已正常播放。 |
+| `unmatched.tsv`、`rejected.tsv` | 分别记录对不上声明的动作和预算拒绝。后者的 `Action` 列区分场景、光束、世界三角形、波面、光照贴片和未提交的世界精灵。`Instance` 列记录这次观察的数量，重复绘制会合并。 |
+
+合成采样不能证明房间中实际触发过该动作。`samples.tsv` 不进入实战统计，也不能用来消除 `NoSample`。对 `FrameSync=Body` 图层，用选中主体的实际帧下标核对 `Frame` 行。短底图没有对应下标时记录 `Absent`，与必需素材缺失分开处理。
+
+`-RequireClean` 检查两种房间和各声明区域都留下观察记录，并要求没有未匹配动作和拒绝记录。关闭该选项可以分析局部样本。各阶段的峰值用于定位预算瓶颈，不能相加推算屏内丢失的像素。离屏遮挡、玩家看到的持续时间和实际声音仍按各自用例复核。
+
 **L3 · 阶段验收**
 
 在 [M2 scale replay](../../.github/workflows/m2-scale.yml) 选择提交所在分支，或运行 `gh workflow run m2-scale.yml --ref (git branch --show-current) -f suite=standard`。工作流传入 Release 无头程序和空输出目录，按[同一清单](../../.github/scripts/scale-plan.ps1)生成并核对结果。

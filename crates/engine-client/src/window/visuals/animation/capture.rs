@@ -199,16 +199,43 @@ impl Animation {
                 turret_facing: None,
                 teleport_seq: None,
             };
-            let Some((action, duration)) = (if let Some(i) = exit {
-                let strip = config.layers(template)[i].visual.idle;
-                Some((
-                    None,
-                    u64::from(strip.frames) * u64::from(strip.ticks_per_frame),
-                ))
+            let (motion, duration) = if let Some(i) = exit {
+                (
+                    DeathMotion::Exit(i),
+                    config.layers(template)[i].visual.idle.duration(),
+                )
+            } else if entity.layer == Layer::Air
+                && let Some(sequence) = def
+                    .infantry
+                    .as_deref()
+                    .filter(|s| s.air_death_speed.is_some())
+            {
+                // The filtered cue discloses a pose, not a new identity. Require a
+                // witnessed owner before retaining the full body beyond its lifetime.
+                if previous.is_none_or(|p| {
+                    p.frame > cue.frame
+                        || p.entity.blueprint_pending
+                        || !p.entity.identity.identified()
+                }) {
+                    return 0;
+                }
+                let Some((fall, duration)) = host
+                    .filter(|h| h.sim().frame() == now)
+                    .and_then(|h| air_death::Fall::observe(h, &entity, sequence))
+                else {
+                    return 0;
+                };
+                (DeathMotion::Air(fall), duration)
             } else {
-                infantry::death_selection(host, water, def, &entity, warhead)
-            }) else {
-                return 0;
+                let Some((action, duration)) =
+                    infantry::death_selection(host, water, def, &entity, warhead)
+                else {
+                    return 0;
+                };
+                (
+                    action.map_or(DeathMotion::Warhead(warhead), DeathMotion::Action),
+                    duration,
+                )
             };
             if elapsed >= duration {
                 return 0;
@@ -217,11 +244,9 @@ impl Animation {
                 return 1;
             }
             self.deaths.push(Death {
-                exit,
+                motion,
                 entity,
                 frame: cue.frame,
-                warhead,
-                action,
                 duration,
             });
         }

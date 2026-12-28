@@ -73,6 +73,9 @@ fn retail_skirmish_air_height_and_turret_shadow_masks() {
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_skirmish_flight_clock_and_impact() {
     let mut w = World::alamo();
+    // Compare exact frontmost texels. FXAA taps deliberately include nearby
+    // terrain, which differs when the rest of the scene is removed.
+    w.vxl_fxaa = false;
     w.mask(FogCell::Visible, FogCell::Visible);
     let jet = w.add_display("SHAD", [1.5, 6.5, 500. / 256.], 57344, Layer::Air);
     let tank = w.add_display("MTNK", [5.5, 2.5, 0.], 8192, Layer::Ground);
@@ -236,7 +239,9 @@ fn check_flyover(w: &mut World, handle: Handle, pixels: &[u8]) -> usize {
             .cloned(),
     );
     let body = &only.instances[0];
-    let reference = w.gpu.sprites(&w.camera, &w.index, &w.terrain, &only);
+    let reference = w
+        .gpu
+        .sprites_with_fxaa(&w.camera, &w.index, &w.terrain, &only, w.vxl_fxaa);
     let screen = |s: &crate::sprite::SpriteInstance| {
         let [x, y, z] = s.position;
         project(x, y, z)

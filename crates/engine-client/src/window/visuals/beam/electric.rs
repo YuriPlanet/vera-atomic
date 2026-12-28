@@ -50,7 +50,7 @@ impl Bolt {
         span: f32,
         level: u8,
     ) {
-        if geometry.world_effect_remaining() < 6 {
+        if !geometry.allow_beam_vertices(6) {
             return;
         }
         let count = usize::from(self.style.strands);
@@ -58,7 +58,7 @@ impl Bolt {
             // Draw forks, then the bright core for each span. A single 1px
             // stroke per strand keeps the final pass from bleaching the forks.
             for i in (1..count).chain(std::iter::once(0)) {
-                if geometry.world_effect_remaining() < 6 {
+                if !geometry.allow_beam_vertices(6) {
                     return;
                 }
                 let point = |world: [f32; 3], lift| Point {

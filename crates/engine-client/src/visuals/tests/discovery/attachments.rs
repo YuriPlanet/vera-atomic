@@ -64,6 +64,14 @@ fn discovered_parts_are_optional_but_present_parts_require_hva() {
         Source(map)
     };
     assert!(VisualAssets::load(&config, &source(false), AssetLimits::default()).is_err());
+    let mut missing_turret = source(true);
+    missing_turret.0.remove("tanktur.vxl");
+    assert!(VisualAssets::load(&config, &missing_turret, AssetLimits::default()).is_ok());
+    let missing = VisualAssets::load(&explicit, &missing_turret, AssetLimits::default())
+        .err()
+        .expect("a declared turret must stop assembly before entering play");
+    assert!(missing.to_string().contains("tanktur.vxl"), "{missing}");
+    assert!(VisualAssets::load(&explicit, &source(true), AssetLimits::default()).is_ok());
     let mut missing_main = source(true);
     missing_main.0.remove("tank.vxl");
     assert!(VisualAssets::load(&config, &missing_main, AssetLimits::default()).is_err());
@@ -97,6 +105,48 @@ fn discovered_parts_are_optional_but_present_parts_require_hva() {
         .resolve_frame_variant_on_ramp(&config, &tank, pose, None, false)
         .unwrap();
     assert!(Arc::ptr_eq(&normal.frame, &normal_again.frame));
+}
+
+#[cfg(feature = "window")]
+#[test]
+fn visible_seat_masks_are_local_to_loaded_optional_voxel_parts() {
+    let c = compile_ini("r", "[Entity:Tank]\n[Entity:Host]\nContainer.Capacity=1\n").unwrap();
+    let guest = c.symbols.template("Tank").unwrap().0;
+    let ini = "[Visual:Host]\nKind=VXL\nImage=tank.vxl\nHVA=tank.hva\nPalette=unit.pal\nVisibleSeat=0,0,0,0\n\
+        [Visual:Tank]\nKind=VXL\nImage=tank.vxl\nPalette=unit.pal\nVoxelParts=yes\n";
+    let mut config = VisualConfig::compile("v", ini, &c.rules, &c.symbols).unwrap();
+    // The second cell requires an owner's-only turret rather than the default
+    // generated public one. Both share a model, but not a visibility policy.
+    let region = format!(
+        "{ini}[Layer:Tank:Private]\nKind=VXL\nImage=tanktur.vxl\nHVA=tanktur.hva\nPalette=unit.pal\nFacing=Turret\nWhen.Audience=Owner\n"
+    );
+    config
+        .regions
+        .push(VisualConfig::compile("v", &region, &c.rules, &c.symbols).unwrap());
+    config
+        .region_index
+        .insert(engine_map::CellCoord { x: 1, y: 0 }, 0);
+    let mut source = Source(BTreeMap::from([
+        ("tank.vxl".into(), voxel_bytes()),
+        ("tank.hva".into(), voxel_hva()),
+        ("tanktur.vxl".into(), voxel_bytes()),
+        ("tanktur.hva".into(), voxel_hva()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    for (loaded, expected) in [(false, 0b01), (true, 0b11)] {
+        if loaded {
+            source.0.insert("tankbarl.vxl".into(), voxel_bytes());
+            source.0.insert("tankbarl.hva".into(), voxel_hva());
+        }
+        let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+        assert_eq!(assets.seat_layers(guest), expected);
+        {
+            let (_, local) = assets.at(&config, 1, 0);
+            assert!(local.has_layer(guest, 0));
+            assert_eq!(local.seat_layers(guest), expected & !1);
+        }
+        assert_eq!(assets.seat_layers(guest), expected);
+    }
 }
 
 #[test]

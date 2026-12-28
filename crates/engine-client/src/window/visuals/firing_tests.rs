@@ -33,7 +33,6 @@ fn observed_pose(
     sprite.reaction.unwrap_or_else(|| {
         infantry::pose(
             None,
-            None,
             config.definition(actor.template_id).unwrap(),
             &sprite.entity,
             frame,
@@ -122,9 +121,11 @@ fn a_secondary_prone_clip_takes_priority_over_the_wet_attack() {
     assert_eq!(seq.firing_action(false, false, false, true), 22);
     assert_eq!(seq.firing_action(false, false, true, true), 40);
     assert_eq!(seq.firing_action(false, true, true, true), 41);
+    assert_eq!(seq.firing_action(false, true, false, true), 22);
     let attack = infantry::Attack {
         airborne: false,
         secondary: true,
+        wet: true,
     };
     assert_eq!(
         infantry::reaction(seq, 77, (true, None), 0, None, Some(75), attack),

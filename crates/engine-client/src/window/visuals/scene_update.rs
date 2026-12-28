@@ -29,10 +29,8 @@ impl SceneVisuals {
             self.assets.as_ref().map(|(config, _)| config),
             self.bounds,
         );
-        self.debris.retain_at(now);
-        self.smudges.retain_at(now);
-        self.animation
-            .begin(now, self.assets.as_ref().map(|(config, _)| config));
+        let mut observation = self.begin_transient(frame, host);
+        let mut dropped = 0;
         self.building.begin();
         self.building
             .observe(self.assets.as_ref().map(|(config, _)| config), frame);
@@ -40,37 +38,18 @@ impl SceneVisuals {
             .building
             .observe_cues(self.assets.as_ref().map(|(config, _)| config), frame, cues)
         {
-            self.building.observe_notices(frame, host);
+            self.building.observe_notices(frame, host, |notice| {
+                if let (Some((config, _)), Some(obs)) = (&self.assets, observation.as_mut()) {
+                    dropped += self
+                        .animation_pool
+                        .accept_notice(config, obs, notice, self.bounds);
+                }
+            });
         }
         self.building
             .index_deliveries(host, frame, self.assets.as_ref().map(|(config, _)| config));
-        let mut dropped = self.animation.accept_reactions(&self.impact.feedback);
-        if let Some((config, _)) = &self.assets {
-            for cue in original {
-                let death_on_map = matches!(cue.kind, CueKind::EntityDestroyed { pose: Some(pose), .. }
-                    if self.in_map(pose.position));
-                if let CueKind::EntityDestroyed {
-                    entity,
-                    pose: Some(pose),
-                    ..
-                } = cue.kind
-                    && death_on_map
-                    && wake::water(host, pose.surface_id, pose.position.x, pose.position.y)
-                {
-                    self.sinking
-                        .observe(config, cue, self.animation.observed_entity(entity), now);
-                }
-                dropped += self.animation.capture(
-                    config,
-                    cue,
-                    now,
-                    death_on_map,
-                    host,
-                    self.infantry_water.as_ref(),
-                );
-            }
-            self.animation.observe_offset_launches(cues, now);
-        }
+        dropped += self.animation.accept_reactions(&self.impact.feedback);
+        dropped += self.capture_actions(frame, original, cues, host);
 
         self.sprites.instances.clear();
         self.hidden_entities.clear();
@@ -106,9 +85,6 @@ impl SceneVisuals {
         self.environment.begin(host, surface_styles);
 
         self.append_resources(frame, terrain)?;
-        dropped +=
-            self.animation
-                .index_targets(frame, host, self.assets.as_ref().map(|(cfg, _)| cfg));
         if let Some((config, _)) = &self.assets
             && config.has_connectivity()
         {
@@ -116,8 +92,15 @@ impl SceneVisuals {
         }
 
         if let Some((config, assets)) = &mut self.assets {
-            self.animation
-                .append_deaths(config, assets, &mut self.sprites, now)?;
+            self.animation.append_deaths(
+                config,
+                assets,
+                &mut self.sprites,
+                now,
+                terrain,
+                #[cfg(test)]
+                self.audit.as_mut(),
+            )?;
         }
         self.emitters.begin_observation();
         for (entity_index, entity) in frame.entities.iter().enumerate() {
@@ -191,7 +174,10 @@ impl SceneVisuals {
                         .animation_pool
                         .emit(clip, now, origin, entity.handle.0 as u32);
                 }
-                let mut sprite = self.animation.sample(config, *entity, now, host);
+                let context = host.map(|host| {
+                    infantry::Context::observe(host, self.infantry_water.as_ref(), def, entity, now)
+                });
+                let mut sprite = self.animation.sample(config, *entity, now, context);
                 let playback = self.state_tints.playback(&mut sprite, now);
                 let draw_frame = playback.frame;
                 let entity = &sprite.entity;
@@ -202,6 +188,8 @@ impl SceneVisuals {
                         now,
                         entity,
                         position,
+                        #[cfg(test)]
+                        self.audit.as_mut(),
                     );
                     dropped += lost;
                     self.flashes.start(entity, now, flash);
@@ -269,8 +257,7 @@ impl SceneVisuals {
                     .or(sprite.reaction)
                     .unwrap_or_else(|| {
                         infantry::pose(
-                            host,
-                            self.infantry_water.as_ref(),
+                            context,
                             def,
                             entity,
                             draw_frame,
@@ -734,7 +721,7 @@ impl SceneVisuals {
                         );
                     }
                 }
-                if def.is_fog_memory_building() {
+                if def.has_building_depth() {
                     self.fog_memory
                         .observe(frame, entity, &self.sprites.instances[parts_start..]);
                 }
@@ -775,7 +762,7 @@ impl SceneVisuals {
         self.ground_poses.retain_frame(now);
         self.animation.finish(now);
         dropped += self.append_channels(frame);
-        dropped += self.update_transient(frame, cues, visual_alpha, terrain, host)?;
+        dropped += self.update_transient(frame, cues, visual_alpha, terrain, host, observation)?;
         if let (Some((config, _)), Some(terrain)) = (&self.assets, terrain) {
             shade::apply(&mut self.sprites, frame, config, host.map(|h| h.map()));
             depth_support::apply(

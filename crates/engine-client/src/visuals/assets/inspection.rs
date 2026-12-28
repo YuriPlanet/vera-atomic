@@ -6,6 +6,17 @@ use crate::visuals::VisualConfig;
 use engine_assets::ArchiveSource;
 
 impl VisualAssets {
+    #[cfg(feature = "window")]
+    pub(crate) fn primary_shp_frame_count(&self, template: u32) -> Option<usize> {
+        let binding = self
+            .bindings
+            .material_by_template
+            .get(template as usize)?
+            .as_ref()?;
+        let image = &self.materials[binding.id as usize].image;
+        Some(self.shps.get(image)?.frames.len())
+    }
+
     pub(crate) fn check_projection_assets(
         &self,
         cfg: &VisualConfig,

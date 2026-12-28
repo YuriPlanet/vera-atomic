@@ -6,7 +6,7 @@ use super::*;
 
 impl VisualDef {
     #[cfg(feature = "window")]
-    pub(crate) fn is_fog_memory_building(&self) -> bool {
+    pub(crate) fn has_building_depth(&self) -> bool {
         matches!(self.depth_mode, ShpDepthMode::Building(_))
     }
 

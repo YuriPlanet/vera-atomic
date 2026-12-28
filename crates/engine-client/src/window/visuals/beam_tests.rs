@@ -14,6 +14,9 @@ use engine_render_proto::{
 };
 use std::collections::BTreeSet;
 
+#[path = "beam_capacity_tests.rs"]
+mod capacity;
+
 fn style(kind: BeamKind) -> BeamStyle {
     BeamStyle {
         solid: false,
@@ -135,6 +138,7 @@ fn maximum_ini_beam_load_respects_shared_frame_budget_and_preserves_hud() {
     };
     let sprites = SpriteScene::default();
     let mut geometry = Geometry::empty(&sprites);
+    geometry.audit_effects(&camera);
     for seed in 0..2048 {
         draw_in_view(
             &mut geometry,
@@ -156,6 +160,9 @@ fn maximum_ini_beam_load_respects_shared_frame_budget_and_preserves_hud() {
     );
     assert_eq!(geometry.fog_markers.len(), geometry.vertices.len());
     let last = geometry.vertices.len();
+    let (batches, beams) = geometry.effect_refusals();
+    assert_eq!(batches, 0);
+    assert!((1..=2048).contains(&beams));
     let vertex = Vertex {
         position: [0.0; 2],
         color: [1.0; 4],
@@ -163,6 +170,7 @@ fn maximum_ini_beam_load_respects_shared_frame_budget_and_preserves_hud() {
     };
     geometry.append_world_surface_effect(&[vertex; 6], &[[0.0; 2]; 6]);
     assert_eq!(geometry.vertices.len(), last);
+    assert_eq!(geometry.effect_refusals(), (1, beams));
     geometry.append_overlay(&[vertex; 3]);
     assert_eq!(
         geometry.vertices.len(),

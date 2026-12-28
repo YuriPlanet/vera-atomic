@@ -37,7 +37,7 @@ fn removal_by_bound_ability_plays_one_non_pickable_reverse_strip() {
     for now in 2..=5 {
         anim.begin(now, Some(&cfg));
         let mut scene = SpriteScene::default();
-        anim.append_deaths(&cfg, &mut assets, &mut scene, now)
+        anim.append_deaths(&cfg, &mut assets, &mut scene, now, None, None)
             .unwrap();
         assert_eq!(scene.instances.len(), usize::from(now < 5));
         if now < 5 {
@@ -63,9 +63,9 @@ fn removal_by_bound_ability_plays_one_non_pickable_reverse_strip() {
     for (tick, pending) in [(7, true), (8, false)] {
         new.blueprint_pending = pending;
         anim.begin(tick, Some(&cfg));
-        anim.index_targets(&packet(tick, &[new]), None, None);
+        anim.index_targets(&packet(tick, &[new]), None, None, &[]);
         let mut scene = SpriteScene::default();
-        anim.append_deaths(&cfg, &mut assets, &mut scene, tick)
+        anim.append_deaths(&cfg, &mut assets, &mut scene, tick, None, None)
             .unwrap();
         assert_eq!(scene.instances.len(), usize::from(pending));
     }

@@ -204,6 +204,7 @@ pub(super) fn parse(
         "Funds" => FontRole::Funds,
         "Countdown" => FontRole::Countdown,
         "Shortcut" => FontRole::Shortcut,
+        "Group" => FontRole::Group,
         _ => return Err(fail(source, section, at, "invalid FontRole")),
     };
     Ok(Widget::CounterText(CounterText {

@@ -7,14 +7,14 @@ use crate::sprite::{SpriteFrame, SpriteInstance, SpriteScene};
 use engine_render_proto::{Handle, TerrainPacket};
 use std::sync::Arc;
 
-fn item(id: u64, frame: SpriteFrame) -> SpriteInstance {
+pub(super) fn item(id: u64, frame: impl Into<Arc<SpriteFrame>>) -> SpriteInstance {
     SpriteInstance {
         entity: Handle(id),
         position: [2., 2., 0.],
         opacity: 1.,
         tint: [1.; 3],
         lighting: [1.; 4],
-        frame: Arc::new(frame),
+        frame: frame.into(),
         primary: true,
         pickable: true,
         pick_through: false,

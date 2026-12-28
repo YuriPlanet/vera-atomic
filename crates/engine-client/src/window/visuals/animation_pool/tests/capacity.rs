@@ -32,15 +32,15 @@ fn a_live_attachment_and_an_arrival_share_the_last_slot_and_recover() {
                 },
             };
             let mut scene = SpriteScene::default();
+            let observation = pool.begin(&config, &packet, None);
             let refused = pool
                 .update(
                     &config,
                     &mut assets,
                     &mut scene,
                     Input {
-                        frame: &packet,
+                        observation,
                         cues: &[event],
-                        sim: None,
                         muzzles: &BTreeMap::new(),
                         bounds: Some(bounds),
                     },

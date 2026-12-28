@@ -3,17 +3,29 @@
 
 use super::*;
 
+mod flak;
+mod psychic;
+mod seal;
+
 fn shows(w: &mut World, id: EntityId, name: &str) -> bool {
+    body_showing(w, id, name, None).is_some()
+}
+
+fn body_showing(
+    w: &mut World,
+    id: EntityId,
+    name: &str,
+    stage: Option<(u32, u32)>,
+) -> Option<usize> {
     let handle = Handle(id.to_wire());
-    let Some(entity) = w.frame.entities.iter().find(|e| e.handle == handle) else {
-        return false;
-    };
-    let body = w
+    let entity = w.frame.entities.iter().find(|e| e.handle == handle)?;
+    let (index, body) = w
         .visuals
         .sprites
         .instances
         .iter()
-        .find(|p| p.entity == handle && p.primary)
+        .enumerate()
+        .find(|(_, p)| p.entity == handle && p.primary)
         .unwrap();
     let (config, assets) = w.visuals.assets.as_mut().unwrap();
     let seq = config
@@ -24,15 +36,25 @@ fn shows(w: &mut World, id: EntityId, name: &str) -> bool {
         .unwrap();
     let action = seq.action(name).unwrap();
     let layout = seq.layout(action).unwrap();
-    (0..u32::from(layout.facings)).any(|facing| {
-        (0..layout.frames).any(|phase| {
-            let index = layout.start + layout.facing_stride * facing + phase;
-            let image = assets
-                .resolve_frame(config, entity, crate::visuals::VisualPose::Frame { index })
-                .unwrap();
-            Arc::ptr_eq(&image.frame, &body.frame)
+    let phases = match stage {
+        Some((start, phase)) => {
+            assert_eq!(layout.start, start, "{name} first frame");
+            assert!(phase < layout.frames, "{name} phase {phase}");
+            phase..phase + 1
+        }
+        None => 0..layout.frames,
+    };
+    (0..u32::from(layout.facings))
+        .any(|facing| {
+            phases.clone().any(|phase| {
+                let index = layout.start + layout.facing_stride * facing + phase;
+                let image = assets
+                    .resolve_frame(config, entity, crate::visuals::VisualPose::Frame { index })
+                    .unwrap();
+                Arc::ptr_eq(&image.frame, &body.frame)
+            })
         })
-    })
+        .then_some(index)
 }
 
 fn inspect(w: &mut World) {

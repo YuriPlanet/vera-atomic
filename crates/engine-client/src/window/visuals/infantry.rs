@@ -13,9 +13,15 @@ use std::collections::HashMap;
 
 const CHUNK_SIDE: i32 = 64;
 
+#[derive(Clone, Copy)]
+struct SurfaceSpan {
+    bounds: [i32; 4],
+    beach: bool,
+}
+
 #[derive(Default)]
 pub(super) struct WaterIndex {
-    chunks: HashMap<(u16, i32, i32), Vec<[i32; 4]>>,
+    chunks: HashMap<(u16, i32, i32), Vec<SurfaceSpan>>,
 }
 
 impl WaterIndex {
@@ -28,9 +34,12 @@ impl WaterIndex {
             .rules()
             .surface_spans
             .iter()
-            .filter(|span| span.land_type == LandType::Water)
+            .filter(|span| matches!(span.land_type, LandType::Water | LandType::Beach))
         {
-            let rect = [span.from.0, span.from.1, span.to.0, span.to.1];
+            let rect = SurfaceSpan {
+                bounds: [span.from.0, span.from.1, span.to.0, span.to.1],
+                beach: span.land_type == LandType::Beach,
+            };
             for y in span.from.1.div_euclid(CHUNK_SIDE)..=span.to.1.div_euclid(CHUNK_SIDE) {
                 for x in span.from.0.div_euclid(CHUNK_SIDE)..=span.to.0.div_euclid(CHUNK_SIDE) {
                     result
@@ -44,7 +53,7 @@ impl WaterIndex {
         result
     }
 
-    fn contains(&self, surface: u16, cell: CellCoord) -> bool {
+    fn contains(&self, surface: u16, cell: CellCoord, include_beach: bool) -> bool {
         self.chunks
             .get(&(
                 surface,
@@ -52,20 +61,29 @@ impl WaterIndex {
                 cell.y.div_euclid(CHUNK_SIDE),
             ))
             .is_some_and(|rects| {
-                rects
-                    .iter()
-                    .any(|r| (r[0]..=r[2]).contains(&cell.x) && (r[1]..=r[3]).contains(&cell.y))
+                rects.iter().any(|span| {
+                    let [left, top, right, bottom] = span.bounds;
+                    (!span.beach || include_beach)
+                        && (left..=right).contains(&cell.x)
+                        && (top..=bottom).contains(&cell.y)
+                })
             })
     }
 }
 
 fn wet(host: Option<&SessionHost>, water: Option<&WaterIndex>, entity: &Entity) -> bool {
+    host.is_some_and(|host| on_surface(host, water, entity, false))
+}
+
+fn on_surface(
+    host: &SessionHost,
+    water: Option<&WaterIndex>,
+    entity: &Entity,
+    include_beach: bool,
+) -> bool {
     if entity.layer != Layer::Ground {
         return false;
     }
-    let Some(host) = host else {
-        return false;
-    };
     let cell = CellCoord {
         x: (entity.x >> 32) as i32,
         y: (entity.y >> 32) as i32,
@@ -75,18 +93,52 @@ fn wet(host: Option<&SessionHost>, water: Option<&WaterIndex>, entity: &Entity) 
         cell,
     };
     if let Some(terrain) = host.map().surface_cell(node) {
-        return terrain.land_type == LandType::Water as u8;
+        return terrain.land_type == LandType::Water as u8
+            || (include_beach && terrain.land_type == LandType::Beach as u8);
     }
     if entity.surface_id == 0 {
         return false;
     }
-    water.is_some_and(|index| index.contains(entity.surface_id, cell))
+    water.is_some_and(|index| index.contains(entity.surface_id, cell, include_beach))
+}
+
+/// The reaction and base pose must use the same authorized surface and work sample.
+#[derive(Clone, Copy)]
+pub(super) struct Context<'a> {
+    pub host: &'a SessionHost,
+    pub wet: bool,
+    pub work: Option<(Option<u64>, bool)>,
+}
+
+impl<'a> Context<'a> {
+    pub(super) fn observe(
+        host: &'a SessionHost,
+        water: Option<&WaterIndex>,
+        def: &VisualDef,
+        entity: &Entity,
+        now: u64,
+    ) -> Self {
+        let seq = def.infantry.as_deref();
+        let wet = seq.is_some_and(|seq| seq.uses_water()) && on_surface(host, water, entity, true);
+        let work = seq
+            .filter(|seq| seq.layout(38).is_some() || seq.layout(39).is_some())
+            .filter(|_| entity.identity.identified() && host.sim().frame() == now)
+            .and_then(|_| engine_sim::EntityId::from_wire(entity.handle.0))
+            .filter(|&id| {
+                host.sim()
+                    .template(id)
+                    .is_some_and(|t| t.0 == entity.template_id)
+            })
+            .and_then(|id| host.sim().route_activity(id));
+        Self { host, wet, work }
+    }
 }
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Attack {
     pub airborne: bool,
     pub secondary: bool,
+    pub wet: bool,
 }
 
 /// Reactions use only successive visible observations. Losing sight resets the clock.
@@ -100,7 +152,7 @@ pub(super) fn reaction(
     attack: Attack,
 ) -> Option<VisualPose> {
     let duration = |action| seq.layout(action).map_or(0, |l| l.duration());
-    let action = seq.firing_action(attack.airborne, stance.0, attack.secondary, false);
+    let action = seq.firing_action(attack.airborne, stance.0, attack.secondary, attack.wet);
     let elapsed = firing.and_then(|start| now.checked_sub(start));
     let fire = elapsed.filter(|&elapsed| elapsed < duration(action));
     if attack.airborne && seq.layout(23).is_some() {
@@ -114,7 +166,7 @@ pub(super) fn reaction(
         }
         return seq.action_pose(23, now.saturating_sub(idle_since));
     }
-    {
+    if !attack.wet {
         let (prone, since) = stance;
         let age = since.map_or(now.saturating_add(duration(5).max(duration(7))), |start| {
             now.saturating_sub(start)
@@ -147,13 +199,16 @@ pub(super) fn reaction(
         return seq.action_pose(usize::from(action), elapsed);
     }
     let delay = u64::from(seq.idle_interval);
-    if delay > 0 && moving.is_none() && fire.is_none() {
+    if delay > 0 && !stance.0 && moving.is_none() && fire.is_none() {
+        let [first, second] = if attack.wet { [18, 19] } else { [9, 10] };
         let elapsed = now.saturating_sub(idle_since);
-        let cycle = delay + duration(9).max(duration(10));
-        let action = if elapsed / cycle % 2 == 1 && seq.layout(10).is_some() {
-            10
+        let cycle = delay + duration(first).max(duration(second));
+        let action = if seq.layout(first).is_none()
+            || (elapsed / cycle % 2 == 1 && seq.layout(second).is_some())
+        {
+            second
         } else {
-            9
+            first
         };
         let stage = (elapsed % cycle).checked_sub(delay)?;
         if stage < duration(action) {
@@ -164,8 +219,7 @@ pub(super) fn reaction(
 }
 
 pub(super) fn pose(
-    host: Option<&SessionHost>,
-    water: Option<&WaterIndex>,
+    context: Option<Context<'_>>,
     def: &VisualDef,
     entity: &Entity,
     now: u64,
@@ -175,24 +229,16 @@ pub(super) fn pose(
     if let Some(&(action, _)) = def
         .action_tags
         .iter()
-        .find(|(_, tag)| super::observe::has_tag(host, entity, *tag))
+        .find(|(_, tag)| super::observe::has_tag(context.map(|c| c.host), entity, *tag))
     {
         return VisualPose::Action {
             action,
             elapsed_frames: now,
         };
     }
-    let uses_water = def.infantry.as_ref().is_some_and(|sequence| {
-        [16, 17, 22]
-            .into_iter()
-            .any(|action| sequence.layout(action).is_some())
-    });
-    let base = def.pose_on_surface(now, firing, moving, uses_water && wet(host, water, entity));
+    let base = def.pose_on_surface(now, firing, moving, context.is_some_and(|c| c.wet));
     if let Some(seq) = &def.infantry
-        && (seq.layout(38).is_some() || seq.layout(39).is_some())
-        && let Some(host) = host
-        && let Some(id) = engine_sim::EntityId::from_wire(entity.handle.0)
-        && let Some((loading, loaded)) = host.sim().route_activity(id)
+        && let Some((loading, loaded)) = context.and_then(|c| c.work)
     {
         match base {
             VisualPose::Action { action: 0 | 1, .. } if loading.is_some() => {
@@ -233,5 +279,7 @@ pub(super) fn death_selection(
     def.inf_death.map(|layout| (None, layout.duration()))
 }
 
+#[cfg(test)]
+mod activity_tests;
 #[cfg(test)]
 mod tests;

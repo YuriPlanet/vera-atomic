@@ -229,7 +229,7 @@ fn visual_mount_uses_committed_bearing_then_resumes_the_visible_order() {
             frame.entities[0].handle = Handle(target.handle.0 + (1 << 32));
         }
         animation.begin(tick, Some(&config));
-        animation.index_targets(&frame, None, None);
+        animation.index_targets(&frame, None, None, &[]);
         let observed = animation.sample(&config, tank, tick, None);
         assert_eq!(observed.entity.turret_facing, Some(expected), "tick {tick}");
         animation.finish(tick);

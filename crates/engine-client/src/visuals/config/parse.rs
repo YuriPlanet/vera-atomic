@@ -694,6 +694,9 @@ impl VisualConfig {
             }
             validate_debris(effect.debris, "VisualEffects")?;
         }
+        result
+            .animations
+            .validate_notice_ports(&result.defs, symbols)?;
         super::discovery::expand(&mut result);
         for (index, layers) in result.layers.iter().enumerate() {
             let mut exits = std::collections::BTreeSet::new();
@@ -737,9 +740,11 @@ impl VisualConfig {
             .flatten()
             .any(|d| d.dock_motion.is_some());
         for (flag, layers) in result.stateful_layers.iter_mut().zip(&result.layers) {
-            result.delivery_layers |= layers
-                .iter()
-                .any(|l| l.state.delivery.is_some() || l.state.servicing.is_some());
+            result.delivery_layers |= layers.iter().any(|l| {
+                l.state.delivery.is_some()
+                    || l.state.servicing.is_some()
+                    || l.state.service_client.is_some()
+            });
             *flag = layers.iter().any(|layer| layer.state != Default::default());
         }
         if result.asset_profile.is_none()

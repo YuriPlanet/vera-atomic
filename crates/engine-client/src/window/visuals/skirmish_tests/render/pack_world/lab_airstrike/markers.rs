@@ -3,6 +3,7 @@
 
 //! A shared-target line is live, authorized state. A transient weapon cue,
 //! the presence of an aircraft or a private order alone is insufficient.
+mod charge;
 mod temporal;
 use super::*;
 

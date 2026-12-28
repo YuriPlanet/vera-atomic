@@ -179,9 +179,9 @@ fn water_uses_the_actual_surface_and_never_water_beneath_a_deck() {
     .unwrap();
     let water = WaterIndex::new(&host, true);
     assert!(WaterIndex::new(&host, false).chunks.is_empty());
-    assert!(water.contains(8, CellCoord { x: 0, y: 0 }));
-    assert!(!water.contains(7, CellCoord { x: 0, y: 0 }));
-    assert!(!water.contains(8, CellCoord { x: 1, y: 0 }));
+    assert!(water.contains(8, CellCoord { x: 0, y: 0 }, false));
+    assert!(!water.contains(7, CellCoord { x: 0, y: 0 }, false));
+    assert!(!water.contains(8, CellCoord { x: 1, y: 0 }, false));
     assert!(wet(Some(&host), Some(&water), &entity(0)));
     assert!(!wet(Some(&host), Some(&water), &entity(7)));
     assert!(wet(Some(&host), Some(&water), &entity(8)));
@@ -496,11 +496,11 @@ fn visible_tag_selects_authored_action_in_the_scene() {
     let text = "[Visual:Scout]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nSequence=Rig\nActionTag.Cheer=Perform\n[Sequence:Rig]\nAction.Ready.Start=0\nAction.Ready.Stride=0\nAction.Cheer.Start=1\nAction.Cheer.Stride=0\n";
     let config = VisualConfig::compile("visual.ini", text, host.rules(), host.symbols()).unwrap();
     let entity = host.snapshot().entities[0];
+    let def = config.definition(template.0).unwrap();
     assert_eq!(
         pose(
-            Some(&host),
-            None,
-            config.definition(template.0).unwrap(),
+            Some(Context::observe(&host, None, def, &entity, 1)),
+            def,
             &entity,
             1,
             None,

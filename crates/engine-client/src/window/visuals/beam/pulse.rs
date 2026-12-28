@@ -84,7 +84,7 @@ pub(super) fn draw(g: &mut Geometry<'_>, ray: Segment, style: BeamStyle, age: u6
     };
     let mut a = wave.sample(0).0;
     for i in 1..=wave.segments {
-        if g.world_effect_remaining() < 6 {
+        if !g.allow_beam_vertices(6) {
             break;
         }
         let (b, brightness) = wave.sample(i);

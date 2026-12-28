@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
 mod cursors;
+mod mounts;
 mod roster;
 use roster::SKIRMISH_UNITS_AND_BUILDINGS;
 
@@ -139,6 +140,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             assert!(!visual.writes_depth);
         }
         cursors::check(&config, &compiled.symbols, theater);
+        mounts::check(&config, &compiled.symbols, theater);
         // The Lasher's turret includes the barrel. Discovery also sees an older,
         // separate gun in the archive, unlike the two independent mounts below.
         let id = compiled.symbols.template("LTNK").unwrap().0;
@@ -295,7 +297,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 "{theater} YAGRND {name}"
             );
         }
-        assert_eq!(mounted, [153, 8], "{theater} SHP/VXL building mounts");
+        assert_eq!(mounted, [171, 8], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"
@@ -381,6 +383,40 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 27
             );
         }
+        // A single independent blast applies to every warhead. A replacement
+        // would suppress the detached descent before its first stage.
+        let flyer = compiled.symbols.template("JUMPJET").unwrap().0;
+        let animations = &config.animations;
+        let [binding] = animations.by_key[&(
+            crate::visuals::config::animations::Trigger::EntityDestroyed,
+            flyer,
+        )]
+            .as_slice()
+        else {
+            panic!("{theater} expected one airborne death effect")
+        };
+        let blast = &animations.bindings[*binding];
+        assert!(blast.warhead.is_none() && !blast.replaces_body);
+        assert_eq!(blast.clips.len(), 1);
+        assert_eq!(animations.clips[blast.clips[0]].name, "Anim_InfBlast");
+        let sequence = config.definition(flyer).unwrap().infantry.as_ref().unwrap();
+        assert_eq!(sequence.air_death_speed.unwrap().get(), 25);
+        for (name, start, frames, ticks) in [
+            ("AirDeathStart", 340, 8, 3),
+            ("AirDeathFalling", 348, 1, 1),
+            ("AirDeathFinish", 349, 6, 3),
+        ] {
+            let layout = sequence.layout(sequence.action(name).unwrap()).unwrap();
+            assert_eq!(
+                (
+                    layout.start,
+                    layout.frames,
+                    layout.ticks_per_frame,
+                    layout.facing_stride
+                ),
+                (start, frames, ticks, 0)
+            );
+        }
         for cause in ["Virus", "VirusGas"] {
             let virus = compiled
                 .symbols
@@ -391,7 +427,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             for (name, expected) in [
                 ("E1", Some("Anim_InfVirus")),
                 ("SENGINEER", Some("Anim_InfVirus")),
-                ("JUMPJET", Some("Anim_InfBlast")),
+                ("JUMPJET", None),
                 ("DOG", None),
                 ("ADOG", None),
             ] {
@@ -460,7 +496,9 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             "105mm_Projectile",
             "120mm_Projectile",
             "Combat_FlakGroundShell",
-            "Combat_FlakAirShell",
+            "FlakGuyGun_Projectile",
+            "CRFlakGuyGun_Projectile",
+            "HYD_Primary_Projectile",
             "HoverMissile_Projectile",
             "Maverick_Projectile",
             "Maverick2_Projectile",
@@ -710,4 +748,5 @@ fn skirmish_infantry_walk_uses_all_eight_authored_directions() {
 }
 
 mod bindings;
+mod gatling;
 mod library;

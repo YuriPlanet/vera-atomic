@@ -75,7 +75,7 @@ pub(super) fn draw_in_view(
     age: u64,
     opacity: f32,
 ) {
-    if geometry.world_effect_remaining() < 6 {
+    if geometry.skip_saturated_effects() {
         return;
     }
     let ray = ray.into();
@@ -106,7 +106,7 @@ pub(super) fn legacy(
     to: [f32; 3],
     color: [f32; 4],
 ) {
-    if geometry.world_effect_remaining() < 6 {
+    if geometry.skip_saturated_effects() {
         return;
     }
     let a = project(from[0], from[1], from[2]);
@@ -116,6 +116,11 @@ pub(super) fn legacy(
     }
     let length = (b[0] - a[0]).hypot(b[1] - a[1]);
     if length < 0.1 {
+        return;
+    }
+    #[cfg(test)]
+    geometry.begin_beam(color[3] > 0.);
+    if !geometry.allow_beam_vertices(6) {
         return;
     }
     let count = ((length / 20.0).ceil() as usize).clamp(1, 16);
@@ -202,7 +207,7 @@ fn strip(
     emission: bool,
 ) {
     for pair in points.windows(2) {
-        if geometry.world_effect_remaining() < 6 {
+        if !geometry.allow_beam_vertices(6) {
             break;
         }
         let [a, b] = [pair[0], pair[1]];
@@ -293,7 +298,9 @@ fn draw_segment(
         }
         points
     };
-    if geometry.world_effect_remaining() < 6 {
+    #[cfg(test)]
+    geometry.begin_beam(opacity > 0. && from != to);
+    if !geometry.allow_beam_vertices(6) {
         return;
     }
     let rgb = |color: [u8; 3], alpha: f32| {
@@ -321,7 +328,7 @@ fn draw_segment(
             if style.marker > 0
                 && let Some(endpoint) = points.last()
                 && endpoint.screen[1] < points[0].screen[1]
-                && geometry.world_effect_remaining() >= 12
+                && geometry.allow_beam_vertices(12)
             {
                 // Rearward designations need a foreground reticle. Pin just the
                 // marker to the front of this depth band, preserving fog sampling
@@ -490,9 +497,11 @@ pub(super) fn ground(
     if radius == 0 {
         return;
     }
+    #[cfg(test)]
+    geometry.begin_beam(opacity > 0. && style.ground_opacity > 0);
     for dy in -radius..=radius {
         for dx in -radius..=radius {
-            if *visited >= MAX_GROUND_CELLS || geometry.world_effect_remaining() < 6 {
+            if *visited >= MAX_GROUND_CELLS || geometry.skip_saturated_effects() {
                 return;
             }
             let distance = ((dx * dx + dy * dy) as f32).sqrt();
@@ -528,7 +537,7 @@ pub(super) fn ground(
             // Four-by-four sampling follows the same visible per-pixel terrain depth.
             for row in 0..4 {
                 for col in 0..4 {
-                    if geometry.world_effect_remaining() < 6 {
+                    if !geometry.allow_beam_vertices(6) {
                         return;
                     }
                     let uv = |n: i32| (n as f32 / 4.0).clamp(0.001, 0.999);

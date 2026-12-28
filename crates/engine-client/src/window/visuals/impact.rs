@@ -373,11 +373,11 @@ impl Impacts {
 
     pub fn append_trails(&self, geometry: &mut Geometry<'_>, now: u64) {
         for trail in self.trails.values() {
-            if geometry.world_effect_remaining() < 6 {
+            if geometry.skip_saturated_effects() {
                 break;
             }
             for (index, newer) in trail.samples.iter().skip(1).enumerate() {
-                if geometry.world_effect_remaining() < 6 {
+                if geometry.skip_saturated_effects() {
                     break;
                 }
                 let from = world(smooth(&trail.samples, index));
@@ -420,4 +420,43 @@ impl Impacts {
             }
         }
     }
+}
+
+#[test]
+fn trail_refusals_ignore_distant_and_faded_segments_at_saturation() {
+    let sprites = crate::sprite::SpriteScene::default();
+    let mut g = Geometry::empty(&sprites);
+    g.audit_effects(&Camera {
+        center: [0.; 2],
+        zoom: 1.,
+        size: [160.; 2],
+    });
+    g.world_effect_vertices = crate::geometry::MAX_WORLD_EFFECT_VERTICES;
+    let mut impacts = Impacts::default();
+    let segment = |x: i64, frame| Trail {
+        style: crate::visuals::TrailStyle {
+            color: [255; 3],
+            ticks: 10,
+            width: 2,
+            spacing: 64,
+            depth_bias: 0,
+        },
+        samples: VecDeque::from([x, x + 1].map(|cell| Sample {
+            point: Point {
+                x: cell << 32,
+                y: 0,
+                z: 0,
+            },
+            frame,
+        })),
+        teleport_seq: None,
+    };
+    impacts.trails.insert(Handle(1), segment(1_000, 10));
+    impacts.trails.insert(Handle(2), segment(0, 0));
+    impacts.append_trails(&mut g, 10);
+    assert_eq!(g.effect_refusals(), (0, 0));
+    impacts.trails.insert(Handle(3), segment(0, 10));
+    impacts.append_trails(&mut g, 10);
+    assert_eq!(g.effect_refusals(), (1, 0));
+    assert!(g.vertices.is_empty());
 }

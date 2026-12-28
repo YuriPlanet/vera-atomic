@@ -296,6 +296,29 @@ impl Recorder {
             entity.handle.0,
         );
     }
+    // A detached fall keeps the observed identity from capture. The original
+    // handle may already have been released or its slot reused by the sim.
+    pub fn death_sprite(
+        &mut self,
+        config: &VisualConfig,
+        entity: &Entity,
+        pose: VisualPose,
+        sprite: &SpriteInstance,
+    ) {
+        if !self.live || !entity.identity.identified() || sprite.entity != entity.handle {
+            return;
+        }
+        let subject = symbol(&self.symbols, RuleKind::Entity, entity.template_id).to_owned();
+        let cell = ((entity.x >> 32) as i32, (entity.y >> 32) as i32);
+        self.note(
+            Some((config, cell)),
+            &subject,
+            "Body",
+            &pose_name(pose, &self.symbols),
+            sample_kind(sprite),
+            entity.handle.0,
+        );
+    }
     pub fn clip(
         &mut self,
         config: &VisualConfig,
@@ -316,6 +339,18 @@ impl Recorder {
             let slot = format!("{:?}.{index}", config.animations.bindings[index].trigger);
             self.note(None, &actor, &slot, name, kind, instance);
         }
+    }
+    // A flash edge is an event, not evidence that any pixel changed.
+    pub fn flash(&mut self, config: &VisualConfig, entity: &Entity, index: usize, tag: u32) {
+        let actor = binding_key(config, &self.symbols, index, tag);
+        self.note(
+            None,
+            &actor,
+            &format!("Flash.{index}"),
+            "TagEntered",
+            "Event",
+            entity.handle.0,
+        );
     }
     pub fn ground_mark(
         &mut self,
@@ -341,17 +376,56 @@ impl Recorder {
         );
     }
     pub fn refused(&mut self, count: usize) {
+        self.refused_stage("Refused", count);
+    }
+
+    pub fn recording(&self, frame: &RenderFramePacket) -> bool {
+        self.live && self.now == frame.frame && self.viewer == frame.observer
+    }
+
+    pub fn refused_stage(&mut self, stage: &'static str, count: usize) {
         if count != 0 {
-            self.note(
-                None,
-                "Scene",
-                "Capacity",
-                "Refused",
-                "Rejected",
-                count as u64,
-            );
+            self.note(None, "Scene", "Capacity", stage, "Rejected", count as u64);
         }
     }
+}
+
+#[test]
+fn a_redraw_cannot_transfer_capacity_evidence_across_observers_or_ticks() {
+    let mut audit = Recorder {
+        path: Default::default(),
+        room: String::new(),
+        primary: "URBAN".into(),
+        regions: Regions::default(),
+        viewer: Some(1),
+        now: 3,
+        symbols: Symbols::default(),
+        live: true,
+        samples: BTreeMap::new(),
+    };
+    let mut frame = RenderFramePacket {
+        observer: Some(1),
+        frame: 3,
+        ..Default::default()
+    };
+    assert!(audit.recording(&frame));
+    audit.refused_stage("BeamLimit", 0);
+    audit.refused_stage("BeamLimit", 2);
+    audit.refused_stage("BeamLimit", 2);
+    assert_eq!(audit.samples.len(), 1);
+    assert_eq!(
+        audit.samples["URBAN\t1\tScene\tCapacity\tBeamLimit\tRejected\t2"].ticks,
+        1
+    );
+    audit.samples.clear();
+    frame.observer = Some(0);
+    assert!(!audit.recording(&frame));
+    frame.observer = Some(1);
+    frame.frame += 1;
+    assert!(!audit.recording(&frame));
+    frame.frame -= 1;
+    audit.live = false;
+    assert!(!audit.recording(&frame));
 }
 
 fn sample_kind(sprite: &SpriteInstance) -> &'static str {
