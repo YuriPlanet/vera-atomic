@@ -125,7 +125,7 @@ impl VisualAssets {
             return Ok(None);
         }
         let material = binding.id;
-        self.resolve_def(
+        let mut visual = self.resolve_def(
             config,
             None,
             VisualPose::Frame {
@@ -138,8 +138,15 @@ impl VisualAssets {
                 ramp: None,
                 overrides: super::VoxelOverrides::default(),
             },
-        )
-        .map(Some)
+        )?;
+        // Empty paired SHP frames share a transparent cache sentinel. It has
+        // ordinary colour/depth defaults, so never publish it as a map shadow.
+        if let (Some(shadow), Some(blank)) = (&visual.shadow, &self.blank)
+            && Arc::ptr_eq(shadow, blank)
+        {
+            visual.shadow = None;
+        }
+        Ok(Some(visual))
     }
     /// Resolve a positive resource amount to its authored SHP stage.
     pub fn resolve_resource(

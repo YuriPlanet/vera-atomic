@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Exercise real GPU rasterization, including the final tile ownership check.
+mod cliffs;
+mod tips;
 use super::*;
 use crate::{
     geometry::{self, FogRender},

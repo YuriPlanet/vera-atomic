@@ -57,16 +57,16 @@ impl SceneVisuals {
         if self.map_overlay_cache.is_none()
             && let Some(terrain) = terrain
         {
-            self.map_overlay_cache = Some(map_overlays::build(
-                &self.map_overlays,
-                self.assets.as_mut(),
-                terrain,
-                host,
-            )?);
+            let mut cache =
+                map_overlays::build(&self.map_overlays, self.assets.as_mut(), terrain, host)?;
+            if let Some(history) = self.overlay_history.take() {
+                cache.restore(history);
+            }
+            self.map_overlay_cache = Some(cache);
         }
         map_overlays::append(
             self.map_overlay_cache.as_mut(),
-            frame.fog.as_ref(),
+            frame,
             &mut self.sprites,
             host,
             #[cfg(test)]

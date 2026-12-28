@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Convert legacy cross sections or native rectangles into the same map graph.
-//! VERA reference: map/bridge_facts.rs, sim/bridge_state/ordinary.rs,
-//! map/tubes.rs and sim/movement/tube_movement.rs (2b49b6823).
+//! Bridge references: src/overlay.cpp::Read_INI, src/cell.cpp::Set_Under_Bridge
+//! and src/map.cpp::Damage_High_Bridge, Repair_High_Bridge_Span.
 use super::{tiles::*, *};
 use engine_client::ini::Section;
 use engine_map::{
@@ -11,6 +11,11 @@ use engine_map::{
     TerrainCell,
     retail::{LoadedMap, OverlayRecord},
 };
+
+mod legacy;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 pub(super) struct Routes {
@@ -339,71 +344,15 @@ impl Routes {
         Ok(())
     }
 
-    pub fn project(&mut self, loaded: &mut LoadedMap, mapping: &Mapping) -> Result<()> {
+    pub fn project(
+        &mut self,
+        loaded: &mut LoadedMap,
+        mapping: &Mapping,
+        registry: &audit::Registry,
+        receipt: &mut Receipt,
+    ) -> Result<()> {
         self.legacy = true;
-        let mut rows = vec![];
-        for o in &mut loaded.objects.overlays {
-            let d = o.data.unwrap_or(0);
-            let (horizontal, high, enabled) = match o.id {
-                24 | 237 => (true, true, d % 9 < 6),
-                25 | 238 => (false, true, d % 9 < 6),
-                74..=101 | 205..=232 if d == 1 => (
-                    matches!(o.id,74..=82|92..=95|100|205..=213|223..=226|231),
-                    false,
-                    !matches!(o.id, 100 | 101 | 231 | 232),
-                ),
-                _ => continue,
-            };
-            // The overlay marks the centre lane, in line with both TMP abutments.
-            let middle = o.cell;
-            if [-1, 0, 1]
-                .iter()
-                .any(|&n| loaded.map.cell(shift(middle, !horizontal, n)).is_none())
-            {
-                continue;
-            }
-            let height = loaded.map.cell(o.cell).unwrap().height + if high { 4 } else { 0 };
-            // Store the body at the deck centre. Keep the raw record in the audit.
-            if high {
-                let phase = if horizontal { 0 } else { 9 };
-                let variant = if d % 9 == 0 || !enabled {
-                    [[0, 1, 2, 3], [3, 2, 1, 0], [2, 3, 0, 1], [1, 0, 3, 2]]
-                        [(o.cell.y & 3) as usize][(o.cell.x & 3) as usize]
-                } else {
-                    d % 9
-                };
-                o.data = Some(phase + variant);
-            } else if !enabled {
-                o.name = Some(
-                    match o.id {
-                        100 => "LOBRDG01",
-                        101 => "LOBRDG10",
-                        231 => "LOBRDB01",
-                        _ => "LOBRDB10",
-                    }
-                    .into(),
-                );
-            }
-            rows.push((horizontal, high, middle, height, enabled));
-        }
-        rows.sort_by_key(|&(x, high, c, ..)| (x, high, if x { (c.y, c.x) } else { (c.x, c.y) }));
-        let mut id = 0u16;
-        let mut next = None;
-        for (horizontal, high, middle, height, enabled) in rows {
-            if next != Some((horizontal, high, middle)) {
-                id = id.checked_add(1).ok_or("surface overflow")?;
-            }
-            next = Some((horizontal, high, shift(middle, horizontal, 1)));
-            self.rows.push(Row {
-                middle,
-                horizontal,
-                radius: 1,
-                height,
-                enabled,
-                surface: SurfaceId(id),
-                image: None,
-            });
-        }
+        let id = legacy::project(self, loaded, registry, receipt)?;
         self.portals(loaded, id, mapping)
     }
 

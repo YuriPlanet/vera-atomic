@@ -193,6 +193,9 @@ impl VisualConfig {
             .partition(|entry| entry.name.starts_with("StateTint:"));
         state_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let state_styles = super::state_tint::compile(source, state_sections, rules, symbols)?;
+        let (deck_sections, sections): (Vec<_>, Vec<_>) = sections
+            .into_iter()
+            .partition(|s| s.name.starts_with("DeckVisual:"));
         let (cursor_sections, mut sections): (Vec<_>, Vec<_>) = sections
             .into_iter()
             .partition(|s| s.name == "CursorAssets" || s.name.starts_with("Cursor:"));
@@ -250,6 +253,7 @@ impl VisualConfig {
             hidden_body: vec![false; rules.templates().len()],
             cast_shadows: [0, 0],
             map_overlays: BTreeMap::new(),
+            decks: Default::default(),
             meter_colors: vec![None; rules.ui_slots.len()],
             houses: [None; 32],
         };
@@ -568,6 +572,8 @@ impl VisualConfig {
                 ));
             }
         }
+        result.decks =
+            super::deck::compile(source, deck_sections, &result.map_overlays, rules, symbols)?;
         super::smudge::require_clip_art(source, &mut result)?;
         for (template, binding) in result.smudge_bindings.iter().enumerate() {
             if let Some(name) = binding

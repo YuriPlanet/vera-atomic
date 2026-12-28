@@ -356,6 +356,7 @@ impl Gpu {
             &self.queue,
             geometry.fog.as_ref(),
             &geometry.light_stamps,
+            self.terrain_texture.as_ref().map(|_| camera),
         )?;
         if geometry.needs_markers() {
             let coordinates = marker_coordinates(geometry);
@@ -439,6 +440,7 @@ impl Gpu {
                     terrain_buffer: &self.terrain_buffer,
                     terrain_fog_buffer: &self.terrain_fog_buffer,
                     fog: &self.fog.bind,
+                    projection: &mut self.fog.projection,
                     terrain_texture: self.terrain_texture.as_ref(),
                     dynamic_buffer: &self.buffer,
                     sprites: &self.sprites,

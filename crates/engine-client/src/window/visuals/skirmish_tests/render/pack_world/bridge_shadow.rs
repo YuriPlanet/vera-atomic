@@ -7,6 +7,8 @@
 //! Use the near lane on the three-cell deck. In the middle lane the next
 //! section's opaque parapet physically occludes the river directly below.
 use super::*;
+
+mod damage;
 use engine_render_proto::{Entity, Layer};
 
 const CENTER: CellCoord = cell(15, 12);
@@ -14,6 +16,10 @@ const LANE: i32 = CENTER.y + 1;
 const DECK: f32 = 4. * 13. / 32.;
 
 fn crossing() -> World {
+    with_deck("BRIDGE1")
+}
+
+fn with_deck(image: &str) -> World {
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
     let pack = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/skirmish-pack");
     // Use the working bridge and both control huts from the map example.
@@ -21,6 +27,7 @@ fn crossing() -> World {
     let map = std::fs::read_to_string(pack.join("examples/crossings.amap"))
         .unwrap()
         .replace("\r\n", "\n")
+        .replace("Image=BRIDGE1", &format!("Image={image}"))
         .replace(
             "Rect=13,0,6,19\nTile=Temperate.Rough\nLandType=Clear",
             "Rect=14,11,3,3\nTile=Temperate.Water\nSubtile=0\nLandType=Water",

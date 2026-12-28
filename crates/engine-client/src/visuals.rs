@@ -19,6 +19,8 @@ pub(crate) use config::beam::{BeamKind, BeamStyle, ChargeArc};
 #[cfg(feature = "window")]
 pub(crate) use config::building::{Audience, Placement, Playback};
 #[cfg(feature = "window")]
+pub(crate) use config::deck;
+#[cfg(feature = "window")]
 pub(crate) use config::emitter::ParticleMotion;
 #[cfg(feature = "window")]
 pub(crate) use config::environment::{Glint, Styles as SurfaceStyles, Twinkle};

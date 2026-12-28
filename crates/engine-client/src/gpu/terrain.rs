@@ -70,7 +70,7 @@ struct Output {
     @location(7) @interpolate(flat) slope:u32,
 };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
-@vertex fn vs_main(v: Input) -> Output {
+fn vertex(v: Input) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
@@ -82,6 +82,15 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     o.fog_owner = v.fog_owner;
     o.corners=v.corners;
     o.slope=v.slope;
+    return o;
+}
+@vertex fn vs_main(v: Input) -> Output { return vertex(v); }
+
+@vertex fn vs_visibility(v: Input) -> Output {
+    var o = vertex(v);
+    let p = (v.position - fog_uniform.projection.xy) * fog_uniform.projection.zw;
+    let unit = p / vec2<f32>(fog_uniform.stamp_mode.zw);
+    o.position = vec4<f32>(unit * vec2<f32>(2., -2.) + vec2<f32>(-1., 1.), 0., 1.);
     return o;
 }
 fn map_coordinate(v:Output)->vec2<f32> {
@@ -118,14 +127,32 @@ fn terrain_light(v:Output,position:vec2<f32>)->vec3<f32>{
     let factor=16.*uv.x*(1.-uv.x)*uv.y*(1.-uv.y);
     return clamp(gradient+(middle-(a+b+c+d)*0.25)*factor,vec3<f32>(0.),vec3<f32>(4.));
 }
-fn shade(v: Output) -> Fragment {
-    var out: Fragment;
-    // All tiles sample the same integer world pixel, even when rasterized at
-    // fractional zoom. The atlas-to-world offset is integral per tile.
-    let world = (v.position.xy - camera.size.xy * 0.5) / camera.center_zoom.z + camera.center_zoom.xy;
+// The visibility and colour passes use identical alpha and depth tests.
+// Atlas-to-world offsets are integral even at fractional camera positions.
+fn tile_texel(v: Output, world: vec2<f32>) -> vec2<i32> {
     let atlas_size = vec2<f32>(textureDimensions(terrain));
     let offset = vec2<i32>(round(v.anchor_uv * atlas_size - v.anchor_world));
-    let texel = vec2<i32>(floor(world)) + offset;
+    return vec2<i32>(floor(world)) + offset;
+}
+fn tile_depth(depth: f32, texel: vec2<i32>) -> f32 {
+    // TMP Z grows away from the viewer; the flat 30-row diamond centre is 15.
+    let local = round(textureLoad(terrain_depth, texel, 0).r * 255.0);
+    return clamp(1.0 - (depth + 15.0 - local - camera.size.z) * camera.size.w, 0.0, 1.0);
+}
+struct Visibility { @location(0) levels: vec2<f32>, @builtin(frag_depth) depth: f32 };
+@fragment fn fs_visibility(v: Output) -> Visibility {
+    let world = fog_uniform.projection.xy + v.position.xy / fog_uniform.projection.zw;
+    let texel = tile_texel(v, world);
+    if (textureLoad(terrain, texel, 0).a == 0.) { discard; }
+    let state = fog_state(vec2<i32>(floor(v.fog_owner)));
+    let levels = select(vec2<f32>(0.), vec2<f32>(1.),
+        vec2<bool>(state == 0u, state != 2u && fog_uniform.options.y != 1u));
+    return Visibility(levels, tile_depth(v.depth, texel));
+}
+fn shade(v: Output) -> Fragment {
+    var out: Fragment;
+    let world = (v.position.xy - camera.size.xy * 0.5) / camera.center_zoom.z + camera.center_zoom.xy;
+    let texel = tile_texel(v, world);
     out.color = textureLoad(terrain, texel, 0);
     let water_cycle=motion.cycle;
     let wave=motion.shore;
@@ -162,9 +189,7 @@ fn shade(v: Output) -> Fragment {
         out.color = fog_ground(out.color,select(v.fog_pos,position,fog_uniform.stamp_mode.y!=0u), v.position.xy);
     }
     if (out.color.a == 0.0) { discard; }
-    // TMP Z grows away from the viewer; the flat 30-row diamond centre is 15.
-    let local = round(textureLoad(terrain_depth, texel, 0).r * 255.0);
-    out.depth = clamp(1.0 - (v.depth + 15.0 - local - camera.size.z) * camera.size.w, 0.0, 1.0);
+    out.depth = tile_depth(v.depth, texel);
     return out;
 }
 struct TaggedTile { @location(0) color: vec4<f32>, @location(1) tag:f32, @builtin(frag_depth) depth:f32 };
@@ -178,6 +203,7 @@ struct TaggedTile { @location(0) color: vec4<f32>, @location(1) tag:f32, @builti
 
 pub(super) struct TexturedTerrain {
     pub pipeline: super::fxaa::Pipeline,
+    pub visibility: wgpu::RenderPipeline,
     pub bind_group: wgpu::BindGroup,
     pub buffer: wgpu::Buffer,
     cycle_buffer: wgpu::Buffer,
@@ -440,13 +466,13 @@ impl TexturedTerrain {
                 format!("{SHADER}{}{}", super::fog::SHADER, super::light::SHADER).into(),
             ),
         });
-        let pipeline = super::fxaa::Pipeline::new(true, |masked| {
+        let create = |vertex, fragment, targets: &[Option<wgpu::ColorTargetState>]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("textured terrain"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some(vertex),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<TextureVertex>() as u64,
@@ -460,13 +486,9 @@ impl TexturedTerrain {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(if masked{"fs_masked"}else{"fs_main"}),
+                entry_point: Some(fragment),
                 compilation_options: Default::default(),
-                targets: &super::fxaa::targets(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                },masked),
+                targets,
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(super::depth_state(true, wgpu::CompareFunction::LessEqual)),
@@ -474,7 +496,26 @@ impl TexturedTerrain {
             multiview_mask: None,
             cache: None,
         })
+        };
+        let pipeline = super::fxaa::Pipeline::new(true, |masked| {
+            create(
+                "vs_main",
+                if masked { "fs_masked" } else { "fs_main" },
+                &super::fxaa::targets(
+                    wgpu::ColorTargetState {
+                        format: target_format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    },
+                    masked,
+                ),
+            )
         });
+        let visibility = create(
+            "vs_visibility",
+            "fs_visibility",
+            &[Some(super::fog::projection::FORMAT.into())],
+        );
         let contents = bytemuck::cast_slice(terrain.texture_vertices());
         super::buffer_limit::capacity(contents.len() as u64, 0, device.limits().max_buffer_size)?;
         let buffer = if contents.is_empty() {
@@ -493,6 +534,7 @@ impl TexturedTerrain {
         };
         Ok(Some(Self {
             pipeline,
+            visibility,
             bind_group,
             buffer,
             cycle_buffer,

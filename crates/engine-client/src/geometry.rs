@@ -8,6 +8,9 @@ mod limit;
 mod markers;
 mod terrain_geometry;
 pub use markers::{UNOWNED_RGB, marker_offsets, marker_opacity, marker_rgb};
+use terrain_geometry::draw_terrain;
+#[cfg(feature = "window")]
+pub(crate) use terrain_geometry::{FOG_GUARD, fog_steps};
 #[cfg(feature = "window")]
 pub(crate) mod wave;
 use crate::terrain::TerrainIndex;
@@ -471,30 +474,6 @@ fn push_draw(commands: &mut Vec<Draw>, draw: Draw) {
             a.end = b.end
         }
         _ => commands.push(draw),
-    }
-}
-fn draw_terrain(
-    commands: &mut Vec<Draw>,
-    terrain: &StaticGeometry,
-    camera: &Camera,
-    start: usize,
-    end: usize,
-) {
-    if start >= end {
-        return;
-    }
-    let lo = camera.world([0.0, 0.0]);
-    let hi = camera.world(camera.size);
-    let start_chunk = start / 128;
-    let end_chunk = (end - 1) / 128;
-    for (offset, &(min, max)) in terrain.bounds[start_chunk..=end_chunk].iter().enumerate() {
-        if max[0] < lo[0] || max[1] < lo[1] || min[0] > hi[0] || min[1] > hi[1] {
-            continue;
-        }
-        let chunk = start_chunk + offset;
-        let a = start.max(chunk * 128);
-        let b = end.min((chunk + 1) * 128);
-        push_draw(commands, Draw::Terrain((a * 6) as u32..(b * 6) as u32));
     }
 }
 /// Build dynamic world-space geometry and merge its draw ranges with static terrain.

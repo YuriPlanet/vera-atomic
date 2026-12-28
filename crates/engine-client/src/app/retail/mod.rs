@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod art;
-#[cfg(test)]
+#[cfg(all(test, feature = "window"))]
 pub(crate) use art::tile_ramp;
 mod catalog;
 mod config;

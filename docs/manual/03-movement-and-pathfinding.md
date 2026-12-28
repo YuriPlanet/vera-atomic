@@ -199,7 +199,16 @@ To=83,54,0
 
 **定时通行**。规则 `SurfaceLink.TransitTicks` 缺省为 0，相邻正交通行边连续步进。非零时先取得出口租约，再离开普通空间，计时结束恢复。入口或出口无效时不入洞。容器中的乘员随宿主通行。有在图附着物或非排他占位的对象在规划时就排除定时边。在途改令、追加、指定表面和停止仍使用原移动队列，出洞后执行。无效改令保留原队列，销毁释放预约。纯 INI 回归见 [surface_link_motion.rs](../../crates/engine-sim/tests/topology_and_objects/surface_link_motion.rs)。
 
-[实战包示例](../../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)使用 `[Deck:名称]` 从 `From` 到 `To` 沿递增正交轴生成桥面。设 `Height`、奇数宽度 `Width`（1、3、5）、`Image` 与竖线分隔的 `Controls`。一条 `[Passage:名称]` 只表达一个方向，`Entry` 限制入向，`Ticks` 为正逻辑帧数。洞顶后退一格的入口或出口可用 `FromInset`、`ToInset` 指定相邻的高地坐标，往返两条连接共用高地下的通行格。计时只包括隐藏段。
+**原生地图的桥面。** [实战包示例](../../crates/engine-client/scenarios/skirmish-pack/examples/crossings.amap)用 `[Deck:名称]` 从 `From` 到 `To` 沿 X 或 Y 递增铺桥，包含两端。`Height` 指桥面的绝对高度级，`Width` 可取 1、3、5。每前进一格算一节，整节横跨全部车道。
+
+- `Image` 选覆盖物图，`Frame` 选初始图号，缺省为 0。图号本身不改变通行。实战包的 [桥面外观](../../crates/engine-client/scenarios/skirmish-pack/visuals/world/ecology.ini)用 `BRIDGE1` 沿 X、`BRIDGE2` 沿 Y。后者也可省略 `Frame`，由外观配置映射到基帧 9。
+- `Broken` 指定开局关闭的一个桥节，从 `From` 算第 0 节，省略时全桥开放。示例的桥从 `12,12` 到 `18,12`，加上 `Broken=3` 就会关闭 `X=15` 的三条车道。用 `Controls` 关联维修屋坐标，多处用竖线分隔。示例在 `[Structures]` 中另行放置两座 `CABHUT`。
+
+**旧图转换。** `vera-yr map` 保留高桥的裂纹和断头，这些桥节仍能通行。只有同轴、同材质、同高度的相向断头之间，三道地形完整且没有冲突，才会补记可修复的关闭桥节。孤立断头保留原图并报告警告。桥下地形和地面岩石的阻挡保持原样。低桥图号 0、1、2 分别对应三条车道，`LOBRDG` 和 `LOBRDB` 名称末尾的 27、28 分别表示沿 X、Y 的缺口。这套识别规则只用于旧图转换。
+
+**实战包的修复。** [桥节规则](../../crates/engine-client/scenarios/skirmish-pack/rules/terrain.ini)按累计伤害关闭桥节。仅有裂纹时，维修屋不接受修桥指令。出现缺口后，工程师进入关联的维修屋，[修桥技能](../../crates/engine-client/scenarios/skirmish-pack/rules/economy.ini)恢复该跨通行，画面随之补回桥身，清除原有裂纹和断头。实战包按配置选图，原版随机毁桥和修复时随机选图的差异见[地图行为审计](../reference/skirmish-behavior-audit.md#sim-map-physics)。
+
+**隧道入口。** 一条 `[Passage:名称]` 只表达一个方向，`Entry` 限制入向，`Ticks` 为正逻辑帧数。洞顶后退一格的入口或出口可用 `FromInset`、`ToInset` 指定相邻的高地坐标，往返两条连接共用高地下的通行格。计时只包括隐藏段。
 
 旧地图转换时，[实战包](../../crates/engine-client/scenarios/skirmish-pack/skirmish.ini)用 `[RetailPortal:地块文件名主干]` 声明洞口。`Cover` 引用地图覆盖图层，`Subtile` 是挂接子格，`Inward` 取 `+X`、`-X`、`+Y` 或 `-Y`。`MaxApproach` 限制洞口记录后允许继续步进的同高道路格数，紧接山壁时填 0。只在范围内找到更高地形时才延长明路，每一格从隐藏段扣除对应通行时间。
 

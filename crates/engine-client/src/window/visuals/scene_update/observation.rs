@@ -127,6 +127,7 @@ impl SceneVisuals {
         if discontinuity {
             self.state_tints = Default::default();
             self.map_overlay_cache = None;
+            self.overlay_history = None;
             self.effects.clear();
             self.emitters = Default::default();
             self.impact.reset();

@@ -12,6 +12,7 @@ pub(crate) struct Stage {
     count: u8,
 }
 
+#[cfg(feature = "window")]
 impl Stage {
     pub(crate) fn watches(&self, id: AbilityId) -> bool {
         self.abilities.binary_search(&id).is_ok()

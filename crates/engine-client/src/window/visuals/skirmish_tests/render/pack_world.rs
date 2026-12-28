@@ -11,6 +11,7 @@ use engine_assets::ArchiveSource;
 use engine_render_proto::fog::FogCell;
 mod air_death;
 mod beams;
+mod bridge_retail;
 mod bridge_shadow;
 mod depot;
 mod factory;

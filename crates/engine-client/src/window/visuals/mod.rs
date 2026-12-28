@@ -116,6 +116,7 @@ pub struct SceneVisuals {
     markers: markers::MarkerFrames,
     map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
     map_overlay_cache: Option<map_overlays::Cache>,
+    overlay_history: Option<map_overlays::History>,
     pub sprites: SpriteScene,
     pub hidden_entities: BTreeSet<Handle>,
     pub authored_sprites: usize,
@@ -316,6 +317,7 @@ impl SceneVisuals {
     ) {
         self.map_overlays = records;
         self.map_overlay_cache = None;
+        self.overlay_history = None;
     }
     pub fn config(&self) -> Option<&VisualConfig> {
         self.assets.as_ref().map(|(config, _)| config)
@@ -354,8 +356,7 @@ impl SceneVisuals {
     }
 
     pub fn copy_map_overlays(&mut self, previous: &Self) {
-        self.map_overlays = previous.map_overlays.clone();
-        self.map_overlay_cache = None;
+        self.set_map_overlays(previous.map_overlays.clone());
     }
 
     pub fn copy_transients(&mut self, previous: &Self) {
@@ -388,6 +389,12 @@ impl SceneVisuals {
             });
         }
         self.last_effect_observation = previous.last_effect_observation;
+        if std::sync::Arc::ptr_eq(&self.map_overlays, &previous.map_overlays) {
+            self.overlay_history = previous
+                .map_overlay_cache
+                .as_ref()
+                .map(map_overlays::Cache::history);
+        }
         self.observed_cues.clone_from(&previous.observed_cues);
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(

@@ -13,6 +13,7 @@ pub(crate) mod building;
 mod connectivity;
 mod cues;
 mod cursor;
+pub(crate) mod deck;
 pub(crate) mod fragments;
 mod insignia;
 #[cfg(feature = "window")]
@@ -390,6 +391,7 @@ pub struct VisualConfig {
     pub(crate) hidden_body: Vec<bool>,
     pub(crate) cast_shadows: [u8; 2],
     pub(crate) map_overlays: BTreeMap<String, VisualDef>,
+    pub(crate) decks: deck::Catalog,
     pub(crate) meter_colors: Vec<Option<[f32; 3]>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }

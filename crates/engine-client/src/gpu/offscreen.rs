@@ -16,6 +16,8 @@ mod lighting_tests;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OffscreenDrawCalls {
     pub terrain: usize,
+    /// Projected terrain visibility and the two separable filter passes.
+    pub fog_projection: usize,
     pub opaque_sprites: usize,
     pub transparent_sprites: usize,
     pub effects: usize,
@@ -427,7 +429,13 @@ async fn render_profile(
         };
         #[cfg(test)]
         let fog_started = Instant::now();
-        fog.update(&device, &queue, current_fog, &geometry.light_stamps)?;
+        fog.update(
+            &device,
+            &queue,
+            current_fog,
+            &geometry.light_stamps,
+            textured.as_ref().map(|_| camera),
+        )?;
         #[cfg(test)]
         if let Some(start) = mark {
             segment.fog = start.elapsed();
@@ -494,6 +502,7 @@ async fn render_profile(
                     terrain_buffer: &static_buffer,
                     terrain_fog_buffer: &terrain_fog_buffer,
                     fog: &fog.bind,
+                    projection: &mut fog.projection,
                     terrain_texture: textured.as_ref(),
                     dynamic_buffer: &dynamic_buffer,
                     sprites: &sprites,
@@ -540,6 +549,7 @@ async fn render_profile(
         materials,
     };
     let mut draw_calls = OffscreenDrawCalls {
+        fog_projection: fog.projection.draw_calls,
         opaque_sprites,
         transparent_sprites,
         dynamic: usize::from(draw::backdrop(geometry).is_some()),

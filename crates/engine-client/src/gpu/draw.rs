@@ -15,6 +15,7 @@ pub(super) struct DrawResources<'a> {
     pub(super) terrain_buffer: &'a wgpu::Buffer,
     pub(super) terrain_fog_buffer: &'a wgpu::Buffer,
     pub(super) fog: &'a wgpu::BindGroup,
+    pub(super) projection: &'a mut fog::projection::Projection,
     pub(super) terrain_texture: Option<&'a terrain::TexturedTerrain>,
     pub(super) dynamic_buffer: &'a wgpu::Buffer,
     pub(super) sprites: &'a sprite::Sprites,
@@ -107,6 +108,7 @@ pub(super) fn draw_geometry(
         terrain_buffer,
         terrain_fog_buffer,
         fog,
+        projection,
         terrain_texture,
         dynamic_buffer,
         sprites,
@@ -119,6 +121,11 @@ pub(super) fn draw_geometry(
     ));
     let (world, overlay) = geometry.commands.split_at(end.min(geometry.commands.len()));
     let rect = scissor(clip, extent);
+    if rect.is_some()
+        && let Some(terrain) = terrain_texture
+    {
+        projection.encode(encoder, terrain, terrain_fog_buffer, world, camera, fog);
+    }
     let blur = backdrop(geometry);
     let masked = geometry.vxl_fxaa && rect.is_some() && sprites.has_voxels();
     let capture = target.prepare(

@@ -57,7 +57,7 @@ M10.5 至 M14 使用内部构建。默认玩法遵循[标准包及源码核对�
 
 ### M10.5 · 局内操控、画面与标准包
 
-M10 在 [G 批](milestones/m10-skirmish-acceptance.md#batch-g)冻结本轮范围。M10.5 的[分批记录](milestones/m10-5-in-game.md)覆盖连续输入、分辨率与缩放、观察权限、武器和建筑演出、弹窗及[配置迁移](milestones/m10-5-in-game.md#pack)。目录调整和标识符调整分别验证，后者更新规则指纹。[交火与建筑联验](milestones/m10-5-in-game.md#integration)另列海豹部队、心灵波的规则首差和三路录像。[海岸联验](milestones/m10-5-in-game.md#shore)覆盖原图转入、双向通行、建筑地基与船厂出厂。实战事件与分区素材取样分别核对。[差异总表](reference/skirmish-behavior-audit.md#priority-checks)按原顺序保留 31 个问题的交叉验证与待测组合。
+M10 在 [G 批](milestones/m10-skirmish-acceptance.md#batch-g)冻结本轮范围。M10.5 的[分批记录](milestones/m10-5-in-game.md)覆盖连续输入、分辨率与缩放、观察权限、武器和建筑演出、弹窗及[配置迁移](milestones/m10-5-in-game.md#pack)。目录调整和标识符调整分别验证，后者更新规则指纹。[交火与建筑联验](milestones/m10-5-in-game.md#integration)另列海豹部队、心灵波的规则首差和三路录像。[海岸联验](milestones/m10-5-in-game.md#shore)覆盖原图转入、双向通行、建筑地基与船厂出厂。[桥面断修与雾边](milestones/m10-5-in-game.md#bridge)覆盖实弹开裂、桥头对齐、工程师修复及高岸与水面交界。实战事件与分区素材取样分别核对。[差异总表](reference/skirmish-behavior-audit.md#priority-checks)按原顺序保留 31 个问题的交叉验证与待测组合。
 
 先核对会影响生死、结算和情报权限的行为，再处理设施、武器与操作反馈，最后对照连续帧和实际声音。每项在同一行留下标准配置、源码路径、重现条件、修前修后差异及对应回归。明确保留的配置选择单列。已排期的 AI、存档、联机和传统 Mod 迁移仍分别归 M11–M14。
 

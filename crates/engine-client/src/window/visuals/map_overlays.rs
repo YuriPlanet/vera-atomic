@@ -1,7 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Imported static map overlays, without authority over the simulation.
+//! Map overlays and observer-local section artwork. Never change passability.
+mod deck;
 use crate::{
     sprite::{SpriteInstance, SpriteScene},
     terrain::TerrainIndex,
@@ -15,15 +16,45 @@ pub(super) struct Cached {
     name: String,
     body: SpriteInstance,
     shadow: Option<SpriteInstance>,
-    node: Option<engine_map::SurfaceNode>,
+    switch: Option<engine_map::SurfaceNode>,
     visible: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Cache {
     items: Vec<Cached>,
+    decks: deck::Decks,
     // Index only the depth-writing bodies for the requested surface.
     spans: std::collections::HashMap<u16, Vec<usize>>,
+}
+
+pub(super) struct History {
+    decks: deck::History,
+    switches: std::collections::HashMap<engine_map::SurfaceNode, bool>,
+}
+
+impl Cache {
+    pub(super) fn history(&self) -> History {
+        History {
+            decks: self.decks.history(),
+            switches: self
+                .items
+                .iter()
+                .filter_map(|i| Some((i.switch?, i.visible)))
+                .collect(),
+        }
+    }
+
+    pub(super) fn restore(&mut self, history: History) {
+        self.decks.restore(&mut self.items, &history.decks);
+        for item in &mut self.items {
+            if let Some(node) = item.switch
+                && let Some(&visible) = history.switches.get(&node)
+            {
+                item.visible = visible;
+            }
+        }
+    }
 }
 
 impl super::SceneVisuals {
@@ -61,6 +92,7 @@ pub(super) fn build(
         return Ok(Cache::default());
     };
     let mut cache = Cache::default();
+    let mut layout = deck::Layout::new(host);
     for record in records {
         if record.tiberium || record.entity_selected.is_some() {
             continue;
@@ -68,16 +100,50 @@ pub(super) fn build(
         let Some(name) = record.name.as_deref() else {
             continue;
         };
-        let (config, mut assets) = assets.at(config, record.cell.x, record.cell.y);
-        let Some(visual) = assets.resolve_map_overlay(config, name, record.data.unwrap_or(0))?
-        else {
+        let cell = record.cell;
+        let region = config.region_index.get(&cell).copied();
+        let (config, mut assets) = assets.at(config, cell.x, cell.y);
+        let data = record.data.unwrap_or(0);
+        let style = config.decks.find(name, data);
+        let section = layout.section(cell);
+        // Only a registered section or a native deck image belongs to a
+        // switch. A rock, wall or other overlay underneath stays on the map.
+        let node = section
+            .filter(|s| style.is_some() || (s.center() == cell && record.id == u8::MAX))
+            .map(|s| engine_map::SurfaceNode {
+                surface: s.surface,
+                cell,
+            });
+        let mut switch = node;
+        let mut visible = true;
+        if let (Some(style), Some(section)) = (style, section) {
+            let strip = layout.load(&mut cache.decks, region, style, config, &mut assets)?;
+            cache
+                .decks
+                .bind(section, strip, style, record, cache.items.len());
+            switch = None;
+            visible = false;
+        }
+        let Some(visual) = assets.resolve_map_overlay(config, name, data)? else {
+            if style.is_some() {
+                return Err(VisualError {
+                    source: name.into(),
+                    section: format!("MapOverlayVisual:{name}"),
+                    line: 0,
+                    message: format!("missing deck frame {data} at {},{}", cell.x, cell.y),
+                });
+            }
             continue;
         };
-        let cell = record.cell;
+        // A frame can be stored in a side lane but contain the entire width
+        // of the section. Its artwork, shadow, depth and fog share one origin.
+        let anchor = section
+            .filter(|_| style.is_some_and(|s| s.center_lanes))
+            .map_or(cell, |s| s.center());
         let position = [
-            cell.x as f32 + 0.5,
-            cell.y as f32 + 0.5,
-            f32::from(terrain.height(cell.x, cell.y)) * (13.0 / 32.0),
+            anchor.x as f32 + 0.5,
+            anchor.y as f32 + 0.5,
+            f32::from(terrain.height(anchor.x, anchor.y)) * (13.0 / 32.0),
         ];
         let body = SpriteInstance {
             entity: Handle(u64::MAX),
@@ -98,9 +164,6 @@ pub(super) fn build(
             frame,
             ..body.clone()
         });
-        let node = host
-            .and_then(|h| h.map().additional_surface_cells_at(cell).next())
-            .map(|c| c.node);
         if let Some(node) = node
             && body.frame.writes_depth()
             && !body.frame.depth_only
@@ -116,22 +179,26 @@ pub(super) fn build(
             name: name.to_owned(),
             body,
             shadow,
-            node,
-            visible: true,
+            switch,
+            visible,
         });
     }
+    cache.decks.finish(host);
     Ok(cache)
 }
 
 pub(super) fn append(
     cached: Option<&mut Cache>,
-    fog: Option<&engine_render_proto::fog::FogView>,
+    frame: &engine_render_proto::RenderFramePacket,
     scene: &mut SpriteScene,
     host: Option<&crate::session::SessionHost>,
     #[cfg(test)] mut audit: Option<(&VisualConfig, &mut crate::visuals::audit::Recorder)>,
 ) {
     use engine_render_proto::fog::FogCell;
-    for item in cached.into_iter().flat_map(|cache| &mut cache.items) {
+    let Some(cache) = cached else { return };
+    cache.decks.update(&mut cache.items, frame, host);
+    let fog = frame.fog.as_ref();
+    for item in &mut cache.items {
         let [x, y, _] = item.body.position;
         let state = fog.map_or(FogCell::Visible, |f| {
             f.get(x.floor() as i32, y.floor() as i32)
@@ -140,7 +207,7 @@ pub(super) fn append(
             continue;
         }
         if state == FogCell::Visible
-            && let (Some(h), Some(n)) = (host, item.node)
+            && let (Some(h), Some(n)) = (host, item.switch)
         {
             item.visible = h.sim().surface_enabled(n);
         }
