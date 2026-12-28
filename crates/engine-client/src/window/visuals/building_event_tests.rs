@@ -394,6 +394,9 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
             .unwrap();
         let target = ScopeTarget::Entity(worker);
         let counter = host.symbols().counter(counter).unwrap();
+        let house = ScopeTarget::House(engine_sim::HouseId(0));
+        let credits = host.symbols().counter("Economy_Credits").unwrap();
+        let initial = host.sim().counter(house, credits).unwrap();
         host.step(&[Command::AddCounter {
             target,
             counter,
@@ -409,6 +412,18 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
             slots.index_deliveries(Some(&host), &frame, Some(&config));
             let age = host.sim().route_service_ticks(worker);
             let unloading = age.is_some_and(|t| t >= 10);
+            if let Some(t) = age {
+                let delivered = if t == 29 { amount } else { 0 };
+                assert_eq!(
+                    host.sim().counter(house, credits),
+                    Some(initial + 25 * delivered),
+                    "{truck} service {t}"
+                );
+                assert_eq!(
+                    host.sim().counter(target, counter),
+                    Some(amount - delivered)
+                );
+            }
             for id in [worker, depot] {
                 let actor = frame
                     .entities
@@ -441,8 +456,12 @@ fn skirmish_pack_first_load_uses_the_ramp_then_the_unloading_body_and_lights() {
                 break;
             }
         }
-        // The last image remains visible through the settlement tick.
-        assert_eq!(elapsed, (0..19).chain([18]).collect::<Vec<_>>());
+        // The last of 20 distinct frames coincides with the settlement.
+        assert_eq!(elapsed, (0..20).collect::<Vec<_>>());
+        assert_eq!(
+            host.sim().counter(house, credits),
+            Some(initial + 25 * amount)
+        );
         assert_eq!(host.sim().counter(target, counter), Some(0));
     }
 }

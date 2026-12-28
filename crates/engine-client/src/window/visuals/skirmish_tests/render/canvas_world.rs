@@ -19,8 +19,9 @@ pub(super) fn scene(
     art: &RetailArt,
     index: &TerrainIndex,
     text: &str,
+    colors: &[u32],
 ) -> (StaticGeometry, SceneVisuals, SpriteScene) {
-    let config = VisualConfig::compile_for_theater(
+    let mut config = VisualConfig::compile_for_theater(
         "skirmish-pack/visuals.ini",
         text,
         host.rules(),
@@ -28,6 +29,7 @@ pub(super) fn scene(
         Some(&art.theater),
     )
     .unwrap();
+    config.apply_house_color_indices(colors);
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
     visuals.set_map_overlays(art.map_overlays.clone());
     visuals
@@ -61,7 +63,7 @@ pub(super) fn prepare(
     index: &TerrainIndex,
     text: &str,
 ) -> (StaticGeometry, SceneVisuals, SpriteScene) {
-    let (terrain, visuals, sprites) = scene(host, frame, art, index, text);
+    let (terrain, visuals, sprites) = scene(host, frame, art, index, text, &[]);
     // XMP29U2 has non-neutral lighting. Other retail maps used by scene()
     // can legitimately leave every vertex and sprite at unit intensity.
     assert!(

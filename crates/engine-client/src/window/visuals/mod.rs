@@ -294,9 +294,10 @@ impl SceneVisuals {
         bounds: Option<CellBounds>,
     ) -> Result<Self, VisualError> {
         let mut limits = AssetLimits::default();
-        // Regional variants share one bounded pool, independent of region count.
+        // Six retail profiles share one pool. Their distinct file names account
+        // for about 163 MiB before SHP deduplication. Keep decode limits fixed.
         if !config.regions.is_empty() {
-            limits.max_source_bytes = 160 * 1024 * 1024;
+            limits.max_source_bytes = 192 * 1024 * 1024;
         }
         let assets = VisualAssets::load(&config, source, limits)?;
         Ok(Self {

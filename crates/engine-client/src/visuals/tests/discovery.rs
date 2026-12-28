@@ -204,15 +204,35 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
             (style.names.len(), style.line_ticks, style.limit),
             (SKIRMISH_UNITS_AND_BUILDINGS.len() - 3, 25, 6)
         );
-        // YR 1.001 ART. AMRADR shares GAAIRC, while the two depots differ.
+        // Standard ART. AMRADR shares GAAIRC, while the two depots differ.
         use crate::visuals::config::ShpDepthMode::{Building, Mounted};
         let mut mounted = [0; 2];
+        let mut brackets = 0;
+        for (&id, bar) in &config.insignia.health {
+            if bar.bracket.is_some() {
+                let height = compiled.rules.templates()[id as usize].collision_height;
+                assert_eq!(
+                    i64::from(bar.rise) * engine_math::TERRAIN_LEVEL_Q32,
+                    height * crate::HEIGHT_STEP as i64,
+                    "{theater} bracket for {id}"
+                );
+                brackets += 1;
+            }
+        }
+        assert_eq!(brackets, 206, "{theater}");
         let mut offsets = BTreeMap::from([
             ("GAWEAP", [30, 15]),
             ("NAWEAP", [30, 15]),
             ("YAWEAP", [30, 15]),
-            ("GAREFN", [30, 15]),
-            ("NAREFN", [30, 15]),
+            ("GAREFN", [25, 25]),
+            ("NAREFN", [35, 10]),
+            ("GACNST", [35, 10]),
+            ("NACNST", [35, 10]),
+            ("GAPILE", [3, -5]),
+            ("GACSPH", [50, 0]),
+            ("GAWEAT", [30, 15]),
+            ("NATECH", [35, 10]),
+            ("NAINDP", [5, -5]),
             ("YAREFN", [30, 15]),
             ("GAAIRC", [60, 30]),
             ("AMRADR", [60, 30]),
@@ -297,7 +317,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 "{theater} YAGRND {name}"
             );
         }
-        assert_eq!(mounted, [171, 8], "{theater} SHP/VXL building mounts");
+        assert_eq!(mounted, [209, 8], "{theater} SHP/VXL building mounts");
         assert!(
             offsets.is_empty(),
             "{theater} missing building depth: {offsets:?}"

@@ -304,7 +304,7 @@ impl Probe<'_> {
             for data in 0..def.idle.frames {
                 match self
                     .assets
-                    .resolve_map_overlay(cfg, name, data.try_into().unwrap())
+                    .resolve_overlay_frames(cfg, name, data.try_into().unwrap())
                     .unwrap()
                 {
                     Some(sprite) => {

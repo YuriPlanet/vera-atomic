@@ -192,7 +192,7 @@ cargo test --locked -p engine-client --no-default-features --features app --test
 ```
 
 - [手册检查](../../crates/engine-schema/tests/movement_manual.rs) · [原生字段检查](../../crates/engine-schema/src/rule_compiler/schema.rs) · [实战名录检查](../../crates/engine-client/tests/yr_core_equivalence/pack_layout.rs)
-- 本机有原版 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 时，可运行 `python scripts/check-yr-roster.py '<原版 INI 所在目录>'` 对照[原始登记](unit-registry.csv)、[附属形态](unit-forms.csv)及包内字段。`--print-matrix` 与 `--print-forms` 用于输出对照，不能替代默认校验。
+- 运行 `python -B scripts/check-yr-roster.py '<原版 INI 所在目录>' --standard '<标准化八文件目录>'`。原版 `rulesmd.ini`、`artmd.ini`、`soundmd.ini` 用于核对[原始登记](unit-registry.csv)、[附属形态](unit-forms.csv)和引用。默认包的训练时间、建筑深度、选框和动画段使用[标准表与正式扩展](../milestones/m10-skirmish-acceptance.md#sources)。省略 `--standard` 会按零售原表严格比较，已知差异会报错。`--print-matrix` 与 `--print-forms` 只输出登记。`python -B scripts/diagnostics/test_yr_roster.py` 可在无游戏文件时测试检查器。
 
 <a id="playtest"></a>
 

@@ -53,7 +53,7 @@ yr_core_fragments=yr-core/visuals/fragments.ini
 
 - `[VisualPreset:名称]` 的 `Host` 可为 `Visual`、`Layer`、`Sequence`、`HealthBar`、`Pips`、`Cursor`、`Emitter`、`BeamVisual`、`Animation` 或 `VisualEffects`。在对应的节中写 `@Preset=预设名`。同一节只允许使用一次，本节填写的值优先。预设之间不能嵌套。
 - 视觉预设不使用参数括号。导出 `.vrules` 时，请另外分发 [视觉库](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals.ini) 及其入口文件。
-- 单一外观和混合外观场景均使用一份 **256 MiB** 的 SHP 索引像素与 VPL 表字节解码预算，不随分区数累加。源文件总预算分别为 128 MiB 和 160 MiB。相同的 SHP 逐字节核对后共享整张图集。不同文件里内容完全相同的帧也可共享索引数据，偏移、雷达色、调色板和绘制参数各自保留。单个文件、帧数和图像尺寸仍有各自的限制。
+- 单一外观和混合外观场景均使用一份 **256 MiB** 的 SHP 索引像素与 VPL 表字节解码预算，不随分区数累加。源文件总预算分别为 128 MiB 和 192 MiB，按读取到的不同文件名累计，命中同名缓存不再次计费。相同的 SHP 逐字节核对后共享整张图集。不同文件里内容完全相同的帧也可共享索引数据，偏移、雷达色、调色板和绘制参数各自保留。单个文件、帧数和图像尺寸仍有各自的限制。
 
 | 需要的外观 | 预设 | 需要自行指定的内容 |
 | --- | --- | --- |
@@ -600,9 +600,13 @@ PlaceWithPreviewOpacity=25
 
 ### 分格血条与战术反馈
 
+<a id="building-brackets"></a>
+
 复用 [YR-Core 指示器预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/indicators.ini)的 `YRMobileBarStyle` 或 `YRStructureBarStyle`。在 `[HealthBar:名称]` 中以 `Templates` 指定适用对象，`Slots` 指定总格数，`Spacing` 支持斜排。`Offset` 定首格，`BoardOffset` 定选中时的边框。`ShiftY` 统一移动血条、边框与编队标签，负数上移。`GroupOffset` 覆写编队号字形原点。血量向下取整，存活时至少一格。默认预设在 50% 及以下变黄、25% 及以下变红。
 
-建筑填写 `BracketLevels`（1–64）即可按模板实际占地和高度画立体选框，`Slots=Edge` 按左上边长度与斜向间距计算格数。此时 `Offset` 相对沿屋顶左端逆推一排后的起点，`GroupOffset` 相对最末格。血条、编队、军衔和载荷共用世界缩放。
+建筑预设使用 `BracketLevels=Collider`。同一个 `[HealthBar:名称]` 可以列出不同高度的建筑。每个模板按自己的占地和 `Collider.Height` 计算立体选框。高度须在 1 至 64 个地形高度层之间，每层 15 个逻辑像素，不足一像素的部分四舍五入。使用 `YRBuildingRoof` 时只需写 `BuildingRoof.Levels`。缺少合法高度会报告模板名。填写整数 `BracketLevels=1` 至 `64` 可独立指定选框高度，不改变碰撞体。
+
+`Slots=Edge` 按左上边长度与斜向间距计算格数。此时 `Offset` 相对沿屋顶左端逆推一排后的起点，`GroupOffset` 相对最末格。血条、编队、军衔和载荷共用世界缩放。
 
 以下字段属于[战术反馈配置](../../crates/engine-client/scenarios/skirmish-pack/visuals/hud/tactical.ini)中的 `[TacticalFeedback]`。模板、计数器、技能及区域须公开绑定。
 

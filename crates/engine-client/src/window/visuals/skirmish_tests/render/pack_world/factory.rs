@@ -426,6 +426,66 @@ fn death_clip(w: &mut World, e: Entity) {
     assert_eq!(seen, anchors);
 }
 
+// Standard ART YACNST_B / YACNST_C. Finishing a product leaves the
+// crane parked at the end of the strip even though its draw depth changes.
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_animation_yuri_crane_hands_off_to_its_actual_last_frame() {
+    let mut w = World::match_view(
+        "[Settings]\nSide=9\nColor=6\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
+        "PCV",
+        "PCV_Deploy",
+        "YACNST",
+    );
+    w.host.enable_presentation();
+    w.visuals.set_animation_rate(15);
+    let [r, g, b] = w
+        .visuals
+        .config()
+        .unwrap()
+        .representative_color(PLAYER.0)
+        .unwrap();
+    assert!(b > r && r > g, "expected the selected purple remap");
+    let yard = one(&w.host, PLAYER, "YACNST");
+    let plan = blueprint(&mut w, yard, "YAPOWR");
+    let rest = "Layer_Idleanim";
+    let work = "Layer_Productionanim";
+    let before = actor(&w, yard);
+    assert!(layer(&mut w, before, rest, 0).is_some());
+    assert!(layer(&mut w, before, work, 0).is_none());
+    let preferred = cell(w.anchor.x - 3, w.anchor.y);
+    place(&mut w, plan, preferred, 8);
+    let mut parked = None;
+    for age in 0..=72 {
+        let crane = actor(&w, yard);
+        let moving = age < 72;
+        let frame = layer(&mut w, crane, work, age.min(71)).map(|s| Arc::clone(&s.frame));
+        let idle = layer(&mut w, crane, rest, 0).map(|s| Arc::clone(&s.frame));
+        assert_eq!(frame.is_some(), moving, "production at {age}");
+        assert_eq!(idle.is_some(), !moving, "rest at {age}");
+        match age {
+            36 => checkpoint(&mut w, "yuri-moving"),
+            71 => {
+                parked = frame;
+                checkpoint(&mut w, "yuri-last");
+            }
+            72 => {
+                let last = parked.take().unwrap();
+                let idle = idle.unwrap();
+                assert_eq!(
+                    (last.offset_x, last.offset_y),
+                    (idle.offset_x, idle.offset_y)
+                );
+                assert!(last.rgba() == idle.rgba());
+                checkpoint(&mut w, "yuri-parked");
+                break;
+            }
+            _ => {}
+        }
+        observe(&mut w, &[]);
+    }
+}
+
 #[test]
 #[ignore = "requires installed skirmish assets and a GPU adapter"]
 fn retail_animation_factory_orders_repair_sell_reoccupy_then_destroy() {

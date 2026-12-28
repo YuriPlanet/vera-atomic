@@ -1,11 +1,12 @@
 # Copyright (c) 2026 VERA Atomic Contributors
 # SPDX-License-Identifier: GPL-3.0-only
-"""Read-only comparison against a locally supplied YR 1.001 reference directory."""
+"""Compare the YR 1.001 registry and the default pack against their respective reference tables."""
 
 import argparse
 import csv
 import io
 import re
+import runpy
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -30,6 +31,20 @@ def read(path):
             key, value = line.split("=", 1)
             section[key.strip().lower()] = value.strip()
     return sections
+
+
+def standard_tables(directory):
+    audit = runpy.run_path(str(Path(__file__).with_name("check-yr-standard.py")))
+    try:
+        _, _, tables = audit["load_tables"](directory)
+    except audit["AuditError"] as exc:
+        raise SystemExit(f"Standard package: {exc}") from exc
+
+    def fields(ledger):
+        return {name: {key.lower(): row.value for key, row in section.items()}
+                for name, section in ledger.values.items()}
+
+    return fields(tables["rules"]), fields(tables["art"])
 
 
 def pack_sources(entry):
@@ -184,22 +199,35 @@ def check_training(definitions, rows, rules):
     return products
 
 
-def slot_depth(body, art, image):
+def slot_depth(body, art, image, start, frames, damaged):
     # Theater discovery replaces the second letter. Damaged art uses the same
     # slot adjustment, even if the referenced animation has its own ZAdjust.
     def key(name):
         return (name[:1] + name[2:]).upper()
 
-    candidates = set()
+    slots = []
     for slot, animation in body.items():
         if not re.fullmatch(r"(active|special|idle|production|super)anim(two|three|four)?(damaged)?", slot):
             continue
-        sprite = art.get(animation, {}).get("image", animation)
-        if key(sprite) == key(Path(image).stem):
-            stem = slot.removesuffix("damaged")
-            candidates.add((int(body.get(stem + "zadjust", 0)), int(body.get(stem + "ysort", 0))))
-    if not candidates:
+        clip = art.get(animation, {})
+        if key(clip.get("image", animation)) == key(Path(image).stem):
+            slots.append((slot, clip))
+    if not slots:
         raise SystemExit(f"{image}: missing ART slot depth")
+    # An idle pose, a production strip and both damage states can share the
+    # same image. A repeating clip can skip its lead-in. LoopEnd is exclusive.
+    same_band = [(slot, clip) for slot, clip in slots if slot.endswith("damaged") == damaged]
+    candidates = set()
+    for slot, clip in same_band or slots:
+        first = int(clip.get("start", 0))
+        repeat = int(clip.get("loopstart", first))
+        end = int(clip.get("loopend", -1))
+        if start not in (first, repeat) or (end > repeat and start + frames != end):
+            continue
+        stem = slot.removesuffix("damaged")
+        candidates.add((int(body.get(stem + "zadjust", 0)), int(body.get(stem + "ysort", 0))))
+    if not candidates:
+        raise SystemExit(f"{image}: no matching ART frame range [{start}, {start + frames})")
     if len(candidates) > 1:
         return None  # One sprite can serve different forward and reverse slots.
     z, sort = candidates.pop()
@@ -245,7 +273,8 @@ def check_layer_depths(visuals, buildings, rules, art):
                 continue
             else:
                 group = "animation"
-                depth = slot_depth(body, art, effective["image"])
+                depth = slot_depth(body, art, effective["image"], int(effective.get("idle.start", 0)),
+                                   int(effective.get("idle.frames", 1)), "when.healthatmost" in effective)
                 if depth is None:
                     # Multi-slot composites have a client-defined back/front pair.
                     # Validate both passes without claiming a unique ART ZAdjust.
@@ -273,7 +302,30 @@ def check_layer_depths(visuals, buildings, rules, art):
     print("Checked building layers (composite = relative order only):", counts)
 
 
-def check_building_offsets(rules, art):
+def check_brackets(visuals, definitions, buildings, rules, art):
+    """Check the authored source of the projected height. The client tests verify pixel rounding."""
+    checked = 0
+    for section, fields in visuals.items():
+        if not section.startswith("HealthBar:"):
+            continue
+        style = visuals.get("VisualPreset:" + fields.get("@preset", ""), {}) | fields
+        for template in map(str.strip, style["templates"].split(",")):
+            name = template.removesuffix("_OnMap")
+            if name not in buildings:
+                continue
+            image = rules[name].get("image", name)
+            expected = int(art[image].get("height", 2))
+            actual = style.get("bracketlevels")
+            if actual == "Collider":
+                actual = definitions.get("Entity:" + template, {}).get("buildingroof.levels")
+            if actual is None or int(actual) != expected:
+                raise SystemExit(f"[{section}] {template} bracket height {actual}, "
+                                 f"expected {expected} from ART [{image}]")
+            checked += 1
+    print(f"Matched building bracket heights: {checked}")
+
+
+def check_building_offsets(rules, art, definitions):
     """Audit primary declarations. The client tests also verify expanded layer inheritance."""
     buildings = set(rules["BuildingTypes"].values())
     sources = pack_sources(PACK / "visuals.ini")
@@ -301,12 +353,12 @@ def check_building_offsets(rules, art):
                 checked += 1
                 shifted += expected != "0,0"
     check_layer_depths(visuals, buildings, rules, art)
+    check_brackets(visuals, definitions, buildings, rules, art)
     print(f"Matched building ZShapePointMove and NormalZAdjust: {checked} ({shifted} shifted)")
 
 
-def inventory(rows, rules):
+def inventory(rows, rules, definitions):
     """Report declarations only. Admission and successful production require runtime tests."""
-    definitions = pack_sections(pack_sources(PACK / "rules.ini"))
     products = check_training(definitions, rows, rules)
     # Validate country and prerequisite references against the supplied registry.
     countries = set(rules["Countries"].values())
@@ -368,6 +420,7 @@ def inventory(rows, rules):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path, help="Original INI directory, outside the project")
+    parser.add_argument("--standard", type=Path, help="Pinned standard INIs with all formal extensions")
     report = parser.add_mutually_exclusive_group()
     report.add_argument("--print-matrix", action="store_true", help="Print the reference CSV")
     report.add_argument("--print-forms", action="store_true", help="Print attached objects and deployed modes")
@@ -398,8 +451,13 @@ def main():
         raise SystemExit("Auxiliary references differ. Compare --print-forms with " + other.name)
     print(f"Related forms: {len(forms) - 1}")
     check_reference_links(rows, rules, art, read(args.reference / "soundmd.ini"))
-    check_building_offsets(rules, art)
-    inventory(rows, rules)
+    if args.standard:
+        rules, art = standard_tables(args.standard)
+    else:
+        print("Comparing pack against raw retail INIs. Use --standard for the default pack.")
+    definitions = pack_sections(pack_sources(PACK / "rules.ini"))
+    check_building_offsets(rules, art, definitions)
+    inventory(rows, rules, definitions)
 
 
 if __name__ == "__main__":

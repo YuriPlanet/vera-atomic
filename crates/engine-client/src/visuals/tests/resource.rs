@@ -134,6 +134,37 @@ fn resource_shadow_uses_paired_half_for_each_amount() {
 }
 
 #[test]
+#[cfg(feature = "window")]
+fn map_overlay_requires_the_paired_mask_but_skips_blank_shadows_in_the_scene() {
+    let rules = rules();
+    let text = "[MapOverlayVisual:Span]\nImage=deck.shp\nPalette=iso.pal\nFrames=1\nShadow=yes\n";
+    let cfg = VisualConfig::compile("v", text, &rules.rules, &rules.symbols).unwrap();
+    let load = |sheet| {
+        let source = Source(BTreeMap::from([
+            ("deck.shp".into(), sheet),
+            ("iso.pal".into(), vec![1; 768]),
+        ]));
+        VisualAssets::load(&cfg, &source, AssetLimits::default())
+    };
+    assert!(load(shp_frames(&[[1, 1]])).is_err());
+    for visible in [false, true] {
+        let mut sheet = shp_frames(&[[1, 1]; 2]);
+        *sheet.last_mut().unwrap() = u8::from(visible);
+        let mut bank = load(sheet).unwrap();
+        let mask = bank
+            .resolve_overlay_frames(&cfg, "Span", 0)
+            .unwrap()
+            .unwrap()
+            .shadow
+            .unwrap();
+        assert_eq!(mask.rgba()[3] != 0, visible);
+        let drawn = bank.resolve_map_overlay(&cfg, "Span", 0).unwrap().unwrap();
+        assert_eq!(drawn.shadow.is_some(), visible);
+        assert_ne!(drawn.frame.rgba()[3], 0);
+    }
+}
+
+#[test]
 fn empty_paired_ground_shadow_uses_only_an_authored_fallback() {
     let compiled = compile_ini("rules.ini", "[Entity:Tank]\n").unwrap();
     let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nShadow=yes\nShadowImage=infshdw.shp\nShadowFrame=1\n";

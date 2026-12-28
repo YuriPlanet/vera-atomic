@@ -48,6 +48,7 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
         #[cfg(feature = "window")]
         bindings::check_materials(&config, &mut assets, theater);
         assets.check_projection_assets(&config, &source, theater);
+        check_building_strips(&config, &mut assets, &compiled.symbols, theater);
         let digits = &config.insignia.digits.as_ref().unwrap().art;
         assert_eq!(digits.image, "digits.shp");
         let mut glyphs = 0;
@@ -255,11 +256,16 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
             let idle = layers[index].visual.idle;
             assert_eq!(
                 (idle.start, idle.frames, idle.ticks_per_frame),
-                (start, 45, 4)
+                (start, 46, 4)
             );
-            for elapsed_frames in [0, 176, 180] {
+            for (elapsed_frames, index_in_strip) in [(0, 0), (180, 45), (183, 45), (184, 0)] {
                 let pose = VisualPose::Idle { elapsed_frames };
                 let resolved = assets.resolve_layer(&config, &radar, index, pose).unwrap();
+                assert_eq!(
+                    resolved.frame_index,
+                    start + index_in_strip,
+                    "{theater} {name}"
+                );
                 let shadow = resolved.shadow.unwrap();
                 assert!(
                     shadow.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
@@ -284,6 +290,58 @@ fn retail_skirmish_pack_loads_retail_visuals_when_assets_available() {
                     .any(|pixel| pixel[3] != 0),
                 "{theater} {name} shadow empty"
             );
+        }
+    }
+}
+
+// Several ART slots share one SHP. Check the actual resolved boundary on both
+// sides of the damage threshold, including the rest pose after construction.
+fn check_building_strips(
+    cfg: &VisualConfig,
+    assets: &mut VisualAssets,
+    symbols: &engine_schema::Symbols,
+    theater: &str,
+) {
+    for (name, slot, frames) in [
+        ("GAOREP", "Activity", 8),
+        ("GASPYSAT", "Activity", 16),
+        ("NAINDP", "Activity", 13),
+        ("YAPPET", "Activity", 5),
+        ("CAHOSP", "Activity", 2),
+        ("CATHOSP", "Activity", 2),
+        ("CAMOV02", "Activity", 2),
+        ("CASEAT02", "Activity", 20),
+        ("YACNST", "Productionanim", 18),
+        ("GAYARD", "Delivery", 42),
+        ("NAYARD", "Delivery", 41),
+        ("YAYARD", "Delivery", 16),
+        ("YAYARD", "Idle", 16),
+        ("YAYARD", "ActiveThree", 16),
+    ] {
+        let e = entity(symbols.template(name).unwrap().0, false);
+        let layers = cfg.layers(e.template_id);
+        for (suffix, start) in [("", 0), ("Damaged", frames)] {
+            let mut resolve = |slot: &str, count: u32| {
+                let key = format!("Layer_{slot}{suffix}");
+                let i = layers.iter().position(|l| l.name == key).unwrap();
+                let layout = layers[i].visual.idle;
+                assert_eq!(layout.frames, count, "{theater} {name} {key}");
+                let elapsed_frames = layout.duration() - 1;
+                let v = assets
+                    .resolve_layer(cfg, &e, i, VisualPose::Idle { elapsed_frames })
+                    .unwrap();
+                assert_eq!(v.frame_index, start + frames - 1, "{theater} {name} {key}");
+                v
+            };
+            let last = resolve(slot, frames);
+            if name == "YACNST" {
+                let rest = resolve("Idleanim", 1);
+                assert!(
+                    last.frame.rgba() == rest.frame.rgba(),
+                    "{theater} {name} {suffix}"
+                );
+                assert!(last.shadow.is_some() && last.shadow == rest.shadow);
+            }
         }
     }
 }
@@ -429,6 +487,22 @@ fn retail_storage_profile_light_tiers() {
                     let v = assets
                         .resolve_layer(&cfg, &e, index, VisualPose::Idle { elapsed_frames })
                         .unwrap();
+                    if matches!(layer.name.as_str(), "Layer_Lights" | "Layer_LightsDamaged") {
+                        let tier = format!("{}3", layer.name);
+                        let i = cfg
+                            .layers(e.template_id)
+                            .iter()
+                            .position(|l| l.name == tier)
+                            .unwrap();
+                        let other = assets
+                            .resolve_layer(&cfg, &e, i, VisualPose::Idle { elapsed_frames })
+                            .unwrap();
+                        assert!(layer.visual.image.ends_with("refnl3.shp"));
+                        assert!(
+                            v.frame == other.frame && v.shadow == other.shadow,
+                            "{theater} {name} {tier}"
+                        );
+                    }
                     assert!(
                         v.frame.rgba().as_chunks::<4>().0.iter().any(|p| p[3] != 0),
                         "{theater} {name} {} {elapsed_frames}",

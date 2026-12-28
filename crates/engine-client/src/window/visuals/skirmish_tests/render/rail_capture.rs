@@ -91,7 +91,7 @@ fn retail_support_rail_real_capture() {
     let selected = BTreeSet::new();
     camera.center[0] += 88.;
     let (terrain, mut visuals, display_sprites) =
-        super::canvas_world::scene(host, &frame, &art, &index, &visual_ini);
+        super::canvas_world::scene(host, &frame, &art, &index, &visual_ini, &[]);
     // Isolate the cursor preview from the placed structure in the real match.
     // Only this projection is marked pending. The captured frame is unmodified.
     {

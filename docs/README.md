@@ -8,7 +8,7 @@
 
 | 你的目标 | 建议阅读顺序 |
 | --- | --- |
-| 操控、显示和武器动画 | [局内操作](manual/08-interface-and-controls.md#鼠标操作) → [画面设置](manual/06-battlefield-visuals.md) → [M10.5 复核](milestones/m10-5-in-game.md) · [桥面选图](manual/06-battlefield-visuals.md#deck-visual) · [桥面断修与雾边](milestones/m10-5-in-game.md#bridge) · [沙滩通行与游泳](manual/03-movement-and-pathfinding.md#shore) · [动画清单、逐帧取样与实战记录](reference/testing-and-replays.md#animation-audit) |
+| 操控、显示和武器动画 | [局内操作](manual/08-interface-and-controls.md#鼠标操作) → [画面设置](manual/06-battlefield-visuals.md) → [M10.5 复核](milestones/m10-5-in-game.md) · [建筑动画与选框](milestones/m10-5-in-game.md#building-art) · [桥面选图](manual/06-battlefield-visuals.md#deck-visual) · [桥面断修与雾边](milestones/m10-5-in-game.md#bridge) · [沙滩通行与游泳](manual/03-movement-and-pathfinding.md#shore) · [动画清单、逐帧取样与实战记录](reference/testing-and-replays.md#animation-audit) |
 | 启动或排查一场对局 | [同步客户端](reference/testing-and-replays.md#cncnet-客户端配置文件设置) → [选择默认、全科技或扩展包](reference/testing-and-replays.md#pack-options) → [真人手测](reference/testing-and-replays.md#playtest) → [F9 复现](reference/testing-and-replays.md#bug-bundle) |
 | 修改遭遇战 | [包内目录与生产链](../crates/engine-client/scenarios/skirmish-pack/README.md) → [命名与回放对照](milestones/m10-5-in-game.md#pack) → [INI 说明书](manual/README.md) → [三路等价验证](reference/testing-and-replays.md#rule-pack-tests) |
 | 查一个对象的实际行为 | [实战名录](reference/skirmish-roster.md#summary)查准入 → [参数对照](reference/skirmish-parameters.md)查数值与条件 → [差异总表](reference/skirmish-behavior-audit.md)查未覆盖场景 |

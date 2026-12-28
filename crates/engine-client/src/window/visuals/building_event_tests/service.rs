@@ -50,6 +50,7 @@ struct Visit {
     config: VisualConfig,
     bay: EntityId,
     guest: EntityId,
+    arm_slot: &'static str,
 }
 
 impl Visit {
@@ -59,6 +60,7 @@ impl Visit {
         let c = compile_layers(&src.layers().collect::<Vec<_>>()).unwrap();
         let text = VisualConfig::read(pack.join("visuals.ini")).unwrap();
         let config = VisualConfig::compile("pack", &text, &c.rules, &c.symbols).unwrap();
+        let marine = matches!(name, "GAYARD" | "NAYARD" | "YAYARD");
         let cell = TerrainCell {
             ramp: 0,
             height: 0,
@@ -68,15 +70,29 @@ impl Visit {
         };
         let map = StaticMap::from_cells(
             (0..32)
-                .flat_map(|y| (0..32).map(move |x| (CellCoord { x, y }, cell)))
+                .flat_map(|y| {
+                    (0..32).map(move |x| {
+                        let water = marine && x >= 8;
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                land_type: if water { 3 } else { 0 },
+                                ..cell
+                            },
+                        )
+                    })
+                })
                 .collect(),
         )
         .unwrap();
         let site = c.symbols.template(name).unwrap();
-        let tank = c.symbols.template("HTNK").unwrap();
+        let client = c
+            .symbols
+            .template(if marine { "HYD" } else { "HTNK" })
+            .unwrap();
         let units = [
             (site, 8, 5, damaged.then_some(300)),
-            (tank, 14, 6, Some(hp)),
+            (client, 14, 6, Some(hp)),
         ];
         let initial = InitialScene {
             spawns: units
@@ -122,7 +138,7 @@ impl Visit {
                 .unwrap()
         };
         let bay = id(site);
-        let guest = id(tank);
+        let guest = id(client);
         let counter = host.symbols().counter("Structure_Placed").unwrap();
         let target = ScopeTarget::Entity(bay);
         if host.sim().counter(target, counter) == Some(0) {
@@ -158,6 +174,11 @@ impl Visit {
             config,
             bay,
             guest,
+            arm_slot: if marine {
+                "LayerSlot_Work"
+            } else {
+                "LayerSlot_ServiceArm"
+            },
         }
     }
 
@@ -178,7 +199,7 @@ impl Visit {
         let result = slots.select(layers, site, Some(&self.host), frame.frame, None, None);
         slots.finish();
         let mut visible = layers.iter().zip(result.poses).filter_map(|(layer, pose)| {
-            if layer.state.slot.as_deref() != Some("LayerSlot_ServiceArm") {
+            if layer.state.slot.as_deref() != Some(self.arm_slot) {
                 return None;
             }
             let VisualPose::Idle { elapsed_frames } = pose? else {
@@ -208,11 +229,15 @@ impl Visit {
 }
 
 #[test]
-fn all_three_bays_play_every_service_strip_in_both_health_bands() {
-    for (name, travel, work, ticks) in [
-        ("GADEPT", 10, 20, 4),
-        ("NADEPT", 22, 6, 2),
-        ("CAOUTP", 10, 20, 4),
+fn land_and_naval_bays_play_every_service_strip_in_both_health_bands() {
+    // Travel length, work length, ticks per frame, work/retract starts and damage offset.
+    for (name, travel, work, ticks, loop_start, retract_start, damage) in [
+        ("GADEPT", 10, 20, 4, 0, 0, None),
+        ("NADEPT", 22, 6, 2, 22, 28, Some(50)),
+        ("CAOUTP", 10, 20, 4, 0, 0, None),
+        ("GAYARD", 6, 6, 4, 6, 12, Some(18)),
+        ("NAYARD", 6, 6, 4, 6, 12, Some(18)),
+        ("YAYARD", 16, 16, 4, 0, 0, Some(16)),
     ] {
         for damaged in [false, true] {
             let mut visit = Visit::new(name, damaged, 319, 100);
@@ -237,12 +262,7 @@ fn all_three_bays_play_every_service_strip_in_both_health_bands() {
                         assert!(!layer.starts_with("Layer_Service"));
                         break;
                     }
-                    (
-                        "Retract",
-                        now - end,
-                        if name == "NADEPT" { 28 } else { 0 },
-                        travel,
-                    )
+                    ("Retract", now - end, retract_start, travel)
                 } else if let Some(start) = started {
                     assert_eq!(
                         visit.host.sim().parked_service_site(visit.guest),
@@ -251,12 +271,7 @@ fn all_three_bays_play_every_service_strip_in_both_health_bands() {
                     if now - start < duration {
                         ("Extend", now - start, 0, travel)
                     } else {
-                        (
-                            "Work",
-                            now - start - duration,
-                            if name == "NADEPT" { 22 } else { 0 },
-                            work,
-                        )
+                        ("Work", now - start - duration, loop_start, work)
                     }
                 } else {
                     assert!(!layer.starts_with("Layer_Service"));
@@ -269,13 +284,7 @@ fn all_three_bays_play_every_service_strip_in_both_health_bands() {
                     format!("Layer_Service{phase}{suffix}"),
                     "{name} {now}"
                 );
-                let damaged_offset = if !damaged {
-                    0
-                } else if name == "NADEPT" {
-                    50
-                } else {
-                    frames
-                };
+                let damaged_offset = if damaged { damage.unwrap_or(frames) } else { 0 };
                 assert_eq!(
                     u64::from(index),
                     base + damaged_offset + (offset / ticks) % frames,

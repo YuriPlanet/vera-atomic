@@ -143,8 +143,9 @@ impl World {
         }
         config.switches.push(("crates".into(), false));
         let mode = config.mode;
-        let (_, session, art) =
+        let (config, session, art) =
             cncnet::load_session_with_art_from_inputs(&root, config, &map, Some(&pack)).unwrap();
+        let colors: Vec<_> = config.players.iter().map(|p| p.color).collect();
         crate::sidebar::bitmap::install_font(Some(art.source()));
         let mut host = session.host;
         let mcv = one(&host, PLAYER, mobile);
@@ -167,7 +168,7 @@ impl World {
         edit(&mut visual_ini);
         // The Allied canvas test already runs the isolated airfield pad probes.
         let (terrain, mut visuals, _) =
-            super::canvas_world::scene(&host, &frame, &art, &index, &visual_ini);
+            super::canvas_world::scene(&host, &frame, &art, &index, &visual_ini, &colors);
         if visual_ini == original {
             visuals.audit =
                 crate::visuals::audit::Recorder::open(mode, &art.theater, entry, host.symbols());
