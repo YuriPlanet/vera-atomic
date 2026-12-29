@@ -173,19 +173,19 @@ impl ConfigFiles {
         &self,
         host: &SessionHost,
         symbols: &Symbols,
+        watch: bool,
     ) -> Result<Option<crate::session::ai::AiPlan>, ini::IniError> {
-        self.ai
-            .as_ref()
-            .map(|file| {
-                crate::session::ai::AiPlan::compile(
-                    &file.name,
-                    &file.text,
-                    host.rules(),
-                    symbols,
-                    host.houses().len(),
-                )
-            })
-            .transpose()
+        let Some(file) = &self.ai else {
+            return Ok(None);
+        };
+        crate::session::ai::AiPlan::for_scene(
+            &file.name,
+            &file.text,
+            host.rules(),
+            symbols,
+            host.houses(),
+            watch,
+        )
     }
 
     fn string_table(&self) -> Result<StringTable, crate::ini::IniError> {
@@ -344,8 +344,15 @@ impl ScenarioReload {
                         self.scene.as_ref(),
                     )?
                 };
-                let ai = files.ai(&session.host, session.host.symbols())?;
+                let ai = files.ai(
+                    &session.host,
+                    session.host.symbols(),
+                    current.host.spectating(),
+                )?;
                 session.host.configure_ai(ai)?;
+                session
+                    .host
+                    .set_spectator(current.host.spectator_slots().map(<[_]>::to_vec))?;
                 if current.recording {
                     if current.host.recording_is_persistent() {
                         session.host.start_persistent_recording()?;
@@ -355,7 +362,7 @@ impl ScenarioReload {
                 }
                 session.host.enable_presentation();
                 world = Some(RestartedScenario {
-                    frame: session.host.snapshot_for(LOCAL_HOUSE, None),
+                    frame: session.host.local_frame(LOCAL_HOUSE),
                     session,
                 });
             }
@@ -540,7 +547,7 @@ impl App {
                     .camera
                     .as_ref()
                     .map(|camera| camera.size.map(|value| value as u32)),
-                recording: true,
+                recording: self.session.host.recording_enabled(),
             },
             || Ok(source.clone()),
             || Ok(source.cameo_source()?),
@@ -601,7 +608,8 @@ impl App {
         });
 
         if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {
-            gpu.replace_sprite_materials(&visuals.sprites)?;
+            gpu.device_mut()
+                .replace_sprite_materials(&visuals.sprites)?;
         }
         crate::sidebar::bitmap::install_font(Some(source));
         crate::sidebar_render::install_fonts(
@@ -634,6 +642,7 @@ impl App {
             self.frame = world.frame;
             self.previous_frame = self.frame.clone();
             self.presentation = Handoff::new(PRESENTATION_QUEUE_CAPACITY);
+            self.view_clock = Default::default();
             self.selected.clear();
             self.formation_locks = Default::default();
             self.orders.clear();
@@ -684,7 +693,8 @@ impl App {
                 self.session.host.terrain(),
             );
             if let Some(gpu) = &self.gpu {
-                gpu.update_terrain_lighting(&self.terrain_geometry, &ranges);
+                gpu.device()
+                    .update_terrain_lighting(&self.terrain_geometry, &ranges);
             }
         }
         self.display_frame = self.frame.clone();

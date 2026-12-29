@@ -328,11 +328,16 @@ fn recognition_at_100_orders_at_145_and_rewards_only_the_matching_bay_release() 
     check(&game, &s, [1, 0, 0]);
     // Occupy every actual configured exit. The order still owns the line
     // while waiting for one of these tiles to become available.
+    while game.sims[0].releasing_product(factory).is_some() || game.sims[0].exit_tethered(tank) {
+        assert!(game.frame < 1100);
+        game.step(&[]);
+    }
     let manager = scenario()[0].rules.abilities[orders[1].ability.0 as usize]
         .queue_manager
         .unwrap();
     let exits = &scenario()[0].rules.queue_managers[manager.0 as usize].exit_offsets;
     let origin = game.sims[0].position(factory).unwrap().cell_floor();
+    let exits = &exits[..1];
     let mut block = vec![Command::Despawn { entity: tank }];
     block.extend(
         exits
@@ -348,16 +353,18 @@ fn recognition_at_100_orders_at_145_and_rewards_only_the_matching_bay_release() 
     let blocked = game.frame + 80;
     game.until(blocked);
     assert_eq!(game.sims[0].releasing_product(factory), s.template("HTNK"));
-    assert_eq!(game.sims[0].production_queue(factory)[0].id, orders[1].id);
-    assert!(all(&game, &s, "HTNK").is_empty());
-    check(&game, &s, [1, 0, 0]);
+    assert!(game.sims[0].production_queue_is_empty(factory));
+    let inside = one(&game, &s, "HTNK");
+    assert_eq!(game.sims[0].exit_product(factory), Some(inside));
+    check(&game, &s, [1, 0, 1]);
     game.step(
         &blockers
             .into_iter()
             .map(|entity| Command::Despawn { entity })
             .collect::<Vec<_>>(),
     );
-    game.until(blocked + 30);
+    game.until(blocked + 70);
+    assert!(!game.sims[0].exit_tethered(inside));
     let released = one(&game, &s, "HTNK");
     assert!(game.sims[0].has_tag(ScopeTarget::Entity(released), award));
     assert!(game.sims[0].has_tag(

@@ -5,7 +5,7 @@
 //! only samples a bit per voice per buffer. It never owns or drops a fog grid.
 use super::*;
 use crate::presentation::audio::{
-    AudioEvent::{Ambient, MoveLoop, TurretLoop},
+    AudioEvent::{Ambient, MoveLoop, SustainLoop, TurretLoop},
     SourceVisibility,
 };
 use engine_render_proto::RenderFramePacket;
@@ -125,6 +125,7 @@ impl AudioPlayer {
         config: &AudioConfig,
         previous: &RenderFramePacket,
         frame: &RenderFramePacket,
+        sustaining: impl Fn(u64) -> bool,
     ) {
         let reset = spatial::listener_changed(previous, frame);
         if reset {
@@ -148,10 +149,10 @@ impl AudioPlayer {
         if config
             .events
             .keys()
-            .any(|(k, _)| matches!(k, MoveLoop | Ambient | TurretLoop))
+            .any(|(k, _)| matches!(k, MoveLoop | Ambient | TurretLoop | SustainLoop))
             && (!self.attempted || self.sender.is_some())
         {
-            self.drive_loops(config, previous, frame);
+            self.drive_loops(config, previous, frame, sustaining);
         }
         self.sources.finish(frame, false);
     }
@@ -161,6 +162,7 @@ impl AudioPlayer {
         config: &AudioConfig,
         previous: &RenderFramePacket,
         frame: &RenderFramePacket,
+        sustaining: impl Fn(u64) -> bool,
     ) {
         let mut counts = HashMap::<u32, u16>::new();
         let mut active = 0;
@@ -176,7 +178,7 @@ impl AudioPlayer {
             .map(|e| (e.handle, e))
             .collect();
         for e in &frame.entities {
-            for event in [Ambient, MoveLoop, TurretLoop] {
+            for event in [Ambient, MoveLoop, TurretLoop, SustainLoop] {
                 let Some(&sound) = config.events.get(&(event, Some(e.template_id))) else {
                     continue;
                 };
@@ -195,7 +197,12 @@ impl AudioPlayer {
                 }
                 let id = (e.handle.0, event);
                 let mut moving_until = None;
-                if event != Ambient {
+                if event == SustainLoop {
+                    if !sustaining(e.handle.0) {
+                        self.sources.stop(id, cell, self.sender.as_ref());
+                        continue;
+                    }
+                } else if event != Ambient {
                     // Gaps, teleports and identity changes are discontinuities.
                     // Let finish revoke the old loop without a false landing tail.
                     let Some(o) = old.get(&e.handle).filter(|o| {

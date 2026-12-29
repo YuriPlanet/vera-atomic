@@ -382,6 +382,7 @@ pub enum Widget {
     CounterText(CounterText),
     CounterBar(CounterBar),
     Minimap(Minimap),
+    Standings(NamedId<CounterId>),
     Overlay(Overlay),
     Slider(Slider),
     PanelTabs(PanelTabs),
@@ -483,6 +484,8 @@ pub struct DisplayPreferences {
     pub font: u16,
     pub pointer: u16,
     pub vxl_fxaa: bool,
+    pub fast_forward_view_percent: u8,
+    pub background_recording: bool,
     pub action_lines: bool,
     pub tooltips: bool,
 }
@@ -504,7 +507,9 @@ impl Default for DisplayPreferences {
             ui: 100,
             font: 100,
             pointer: 100,
-            vxl_fxaa: true,
+            vxl_fxaa: crate::geometry::DEFAULT_VXL_FXAA,
+            fast_forward_view_percent: 100,
+            background_recording: true,
             action_lines: true,
             tooltips: true,
         }

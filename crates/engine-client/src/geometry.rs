@@ -207,6 +207,9 @@ pub(crate) struct LightStamp {
     pub color: [u8; 3],
 }
 
+/// Fallback for renderers without a pack or personal display preferences.
+pub(crate) const DEFAULT_VXL_FXAA: bool = false;
+
 pub struct Geometry<'a> {
     pub vertices: Vec<Vertex>,
     pub commands: Vec<Draw>,
@@ -271,6 +274,12 @@ impl FogRender {
 }
 
 impl<'a> Geometry<'a> {
+    /// Move the draw buffers across a frame boundary without copying sprites.
+    #[cfg(all(feature = "window", feature = "app"))]
+    pub(crate) fn bind_scene(self, sprites: &crate::sprite::SpriteScene) -> Geometry<'_> {
+        Geometry { sprites, ..self }
+    }
+
     /// Empty placeholder-scene geometry, useful when composing overlays.
     pub fn empty(sprites: &'a crate::sprite::SpriteScene) -> Self {
         Self {
@@ -282,7 +291,7 @@ impl<'a> Geometry<'a> {
             depth_mode: crate::sprite::DepthMode::Placeholder,
             highest_band: Default::default(),
             world_clip: None,
-            vxl_fxaa: true,
+            vxl_fxaa: DEFAULT_VXL_FXAA,
             fog: None,
             #[cfg(feature = "window")]
             light_stamps: Vec::new(),
@@ -639,7 +648,7 @@ fn build_inner<'a>(
         commands,
         textures: Vec::new(),
         world_clip: None,
-        vxl_fxaa: true,
+        vxl_fxaa: DEFAULT_VXL_FXAA,
         fog: None,
         #[cfg(feature = "window")]
         light_stamps: Vec::new(),

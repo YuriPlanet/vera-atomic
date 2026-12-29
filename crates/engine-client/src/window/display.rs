@@ -221,6 +221,16 @@ impl App {
         }
     }
     pub(super) fn title(&self) -> String {
+        if self.session.host.spectating() {
+            return format!(
+                "VERA Atomic | 观战 | {} AI | {} | 帧 {} | {} / {} 变速 | Esc 退出",
+                self.popups.roster.len(),
+                timing::rate_label(self.tps, "帧/秒"),
+                self.frame.frame,
+                self.hotkeys.label(controls::Action::Slower),
+                self.hotkeys.label(controls::Action::Faster)
+            );
+        }
         let mode = self.patrol.as_ref().map_or(String::new(), |points| {
             format!(
                 " | Patrol: {} points, Enter to send, Esc to cancel",
@@ -245,7 +255,7 @@ impl App {
             concat!(
                 "VERA Atomic ",
                 env!("VERA_GIT_HASH"),
-                "{} | frame {} | {} TPS ({}/{}) | selected {}{} | {} fire | {} move | {} scroll | {}/{} zoom{}{}"
+                "{} | frame {} | {} ({}/{}) | selected {}{} | {} fire | {} move | {} scroll | {}/{} zoom{}{}"
             ),
             match outcome::label(self.session.host.sim().house_outcome(LOCAL_HOUSE)) {
                 Some("VICTORY") => " | VICTORY",
@@ -253,7 +263,7 @@ impl App {
                 _ => "",
             },
             self.frame.frame,
-            self.tps,
+            timing::rate_label(self.tps, "TPS"),
             self.hotkeys.label(controls::Action::Slower),
             self.hotkeys.label(controls::Action::Faster),
             self.selected.len(),
@@ -307,7 +317,9 @@ impl App {
             sidebar_hint: self.sidebar_hint().map_or("", |(key, _)| key),
             tactical_tool: self.tactical_mode,
             target_mode: self.target_mode,
-            outcome: self.session.host.sim().house_outcome(LOCAL_HOUSE),
+            outcome: (!self.session.host.spectating())
+                .then(|| self.session.host.sim().house_outcome(LOCAL_HOUSE))
+                .flatten(),
         }
     }
 

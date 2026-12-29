@@ -279,7 +279,7 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
         m.step(&[]);
     }
     let product = s.template("MTNK");
-    assert_eq!(m.sims[0].releasing_product(factory), product);
+    assert_eq!(m.sims[0].releasing_product(factory), None);
     m.step(&[spawn(&s, rival, "SENGINEER", 9, 6)]);
     let engineer = only(&m, &s, "SENGINEER");
     m.step(&[cast(rival, engineer, "Engineer_Capture")]);
@@ -299,17 +299,16 @@ fn paid_product_follows_the_captured_factory_on_all_three_paths() {
     assert!(!m.sims[0].is_alive(engineer));
     assert!(m.sims[0].frame() < finish + 39);
     assert_eq!(m.sims[0].owner(factory), Some(rival));
-    while m.sims[0].frame() < finish + 39 {
+    let id = only(&m, &s, "MTNK");
+    assert_eq!(m.sims[0].exit_product(factory), Some(id));
+    assert_eq!(m.sims[0].owner(id), Some(rival));
+    while m.sims[0].frame() < finish + 82 {
         assert_eq!(balances(&m), [before - 700, other]);
         assert_eq!(m.sims[0].releasing_product(factory), product);
-        assert!(
-            !m.sims[0]
-                .entities()
-                .any(|e| m.sims[0].template(e) == product)
-        );
+        assert_eq!(only(&m, &s, "MTNK"), id);
         m.step(&[]);
     }
-    let id = only(&m, &s, "MTNK");
+    assert!(!m.sims[0].exit_tethered(id));
     assert_eq!(m.sims[0].owner(id), Some(rival));
     assert_eq!(balances(&m), [before - 700, other]);
     assert!(m.sims[0].production_queue(factory).is_empty());

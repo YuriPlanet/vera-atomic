@@ -108,6 +108,12 @@ impl Handoff {
         Ok(())
     }
 
+    #[cfg(feature = "window")]
+    pub(crate) fn remaining_capacity(&self) -> usize {
+        self.capacity
+            .saturating_sub(self.cues.len() + self.audio_triggers.len())
+    }
+
     /// Report missing producer frames and permit retrying the indicated frame.
     pub fn skip_gap(&mut self, next_frame: u64) -> Result<(), PublishError> {
         let last = self.last_frame.ok_or(PublishError::FrameOrder)?;

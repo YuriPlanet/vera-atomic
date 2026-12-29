@@ -289,6 +289,7 @@ impl Sim {
         ability: Option<engine_schema::AbilityId>,
         contact_source: Option<SlotHandle>,
     ) {
+        self.retire_exit_track::<TRACE>(entity, destroyed);
         self.watch_retire(entity, destroyed);
         self.drop_owner_links(entity);
         self.forget_producer(entity, false);

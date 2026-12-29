@@ -95,17 +95,15 @@ impl super::super::App {
         &self,
         target: EntityId,
     ) -> Option<(EntityId, engine_schema::AbilityId)> {
-        if self.selected.len() != 1 {
-            return None;
-        }
-        let handle = self.selected.first()?;
-        let caster = EntityId::from_wire(handle.0)?;
-        let ability = self
-            .session
-            .host
-            .sim()
-            .context_cast(LOCAL_HOUSE, caster, target)?;
-        Some((caster, ability))
+        let host = &self.session.host;
+        self.selected.iter().find_map(|handle| {
+            let caster = EntityId::from_wire(handle.0)?;
+            let ability = host.sim().context_cast(LOCAL_HOUSE, caster, target)?;
+            let dispatch = host.rules().abilities[ability.0 as usize]
+                .activation
+                .dispatch;
+            (self.selected.len() == 1 || dispatch.is_some()).then_some((caster, ability))
+        })
     }
     pub(super) fn self_click_role(&self, entity: EntityId) -> crate::sidebar::TacticalAbility {
         use crate::sidebar::TacticalAbility;

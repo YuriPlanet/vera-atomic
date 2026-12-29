@@ -8,6 +8,9 @@ use std::{io, sync::Arc};
 use engine_map::StaticMap;
 use engine_sim::{AbilityReceipts, Command, HouseSetup, InitialScene, Rules, Sim};
 
+mod pipeline;
+pub use pipeline::RecordedSim;
+
 use crate::{InputLog, Replay, ReplayWorld, recording};
 
 #[derive(Clone)]
@@ -81,7 +84,8 @@ impl Recorder {
     /// A separately constructed simulation with identical logical state is accepted.
     /// Encoding and continuity are checked before advancing the simulation.
     pub fn step(&mut self, sim: &mut Sim, commands: &[Command]) -> io::Result<()> {
-        self.step_inner::<false>(sim, commands).map(|_| ())
+        self.step_inner(sim, commands, false, false, None)
+            .map(|_| ())
     }
 
     /// Record a frame and return all admitted operations in command order.
@@ -90,15 +94,20 @@ impl Recorder {
         sim: &mut Sim,
         commands: &[Command],
     ) -> io::Result<AbilityReceipts> {
-        self.step_inner::<true>(sim, commands)
+        self.step_inner(sim, commands, true, false, None)
     }
 
-    fn step_inner<const RECEIPT: bool>(
+    fn step_inner(
         &mut self,
         sim: &mut Sim,
         commands: &[Command],
+        receipts: bool,
+        continuous: bool,
+        worker: Option<&mut pipeline::HashWorker>,
     ) -> io::Result<AbilityReceipts> {
-        if sim.frame() != self.expected_frame || sim.state_hash() != self.expected_hash {
+        if sim.frame() != self.expected_frame
+            || (!continuous && sim.state_hash() != self.expected_hash)
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "simulation does not match the recorded state",
@@ -111,7 +120,7 @@ impl Recorder {
         if bytes > recording::MAX_BYTES {
             return Err(io::Error::other("recording has reached its byte limit"));
         }
-        let receipt = if RECEIPT {
+        let receipt = if receipts {
             sim.step_with_ability_receipts(commands)
                 .map(|(_, receipt)| receipt)
         } else {
@@ -121,9 +130,20 @@ impl Recorder {
         self.bytes = bytes;
         self.input.frames.push(commands.to_vec());
         self.expected_frame = sim.frame();
-        self.expected_hash = sim.state_hash();
-        self.world.expected.push(self.expected_hash);
+        if let Some(worker) = worker {
+            // The immutable previous frame can be hashed during this step.
+            // Collect it before reusing its buffer or submitting another job.
+            worker.drain(self)?;
+            worker.submit(sim)?;
+        } else {
+            self.accept_hash(sim.state_hash());
+        }
         Ok(receipt)
+    }
+
+    fn accept_hash(&mut self, hash: u64) {
+        self.expected_hash = hash;
+        self.world.expected.push(hash);
     }
 
     pub fn finish(self) -> io::Result<Replay> {

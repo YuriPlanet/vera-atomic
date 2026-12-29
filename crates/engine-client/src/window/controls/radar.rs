@@ -25,6 +25,9 @@ impl crate::window::App {
     }
 
     pub(crate) fn radar_pan_on_press(&self, right: bool) -> bool {
+        if self.session.host.spectating() {
+            return true;
+        }
         let explicit = self.tool_armed() || self.pointer_chord().is_some();
         let actionable = !right
             && !explicit
@@ -35,6 +38,9 @@ impl crate::window::App {
     }
 
     pub(crate) fn release_radar(&mut self, id: NodeId, right: bool) {
+        if self.session.host.spectating() {
+            return;
+        }
         let Some(camera) = self.radar_camera(id) else {
             return;
         };

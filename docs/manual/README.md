@@ -92,7 +92,7 @@
 | `Event`、`Side.* (EVA)` | [缺电提示](07-audio-and-eva.md#缺电提示) |
 | `Event`、`On*` | [事件列表](04-combat-and-events.md#事件列表) |
 | `Faction.*`、`Side<N>`、`UiLayouts` | [阵营布局](08-interface-and-controls.md#阵营布局) |
-| `FactoryExit`、`FactoryDoorTicks`、`DockMotion` | [出厂与交货表现](06-battlefield-visuals.md#工厂出口和交货) |
+| `FactoryExit`、`When.Unloading`、`DockMotion` | [出厂与交货表现](06-battlefield-visuals.md#工厂出口和交货) |
 | `FieldLevel`、`SiteLevel`、`HeightAboveSupport` | [地格场如何结算](04-combat-and-events.md#地格场如何结算) |
 | `Filter`、`SearchArea`、`TargetFilter` | [搜索目标](04-combat-and-events.md#搜索目标) |
 | `FireFLH`、`FirePivot`、`TurretOffset3D` | [载具和炮塔](06-battlefield-visuals.md#载具和炮塔) |

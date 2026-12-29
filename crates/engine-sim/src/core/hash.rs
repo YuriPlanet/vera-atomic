@@ -6,6 +6,20 @@ use super::*;
 impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
+        let mut h = self.state_hash_prefix();
+        self.state_hash_suffix(&mut h);
+        h.0
+    }
+
+    /// Prepare the identical canonical stream for an external recorder.
+    /// No references to the live simulation survive this call.
+    pub fn prepare_state_hash(&self, work: &mut StateHashWork) {
+        work.prefix = self.state_hash_prefix().0;
+        work.reset();
+        self.state_hash_suffix(work);
+    }
+
+    fn state_hash_prefix(&self) -> Fnv {
         let mut h = Fnv(0xcbf29ce484222325);
         h.bytes(b"VERA-SIM-STATE");
         h.u64(self.rules_fingerprint);
@@ -201,8 +215,12 @@ impl Sim {
         self.auto_production.hash(&mut h);
         self.abilities.hash(&mut h);
         self.operation_store.hash(&mut h, &self.rules.abilities);
+        h
+    }
+
+    fn state_hash_suffix(&self, h: &mut impl HashSink) {
         if let Some(fog) = &self.fog {
-            fog.hash(&mut h);
+            fog.hash(h);
         } else {
             h.u8(0);
         }
@@ -211,9 +229,135 @@ impl Sim {
             h.u32(handle.slot);
             h.u32(handle.generation);
         }
+    }
+}
+
+/// Reusable, immutable between preparation and evaluation. In particular
+/// the map-sized visibility arrays do not require a second live world.
+#[derive(Default)]
+pub struct StateHashWork {
+    prefix: u64,
+    bytes: Vec<u8>,
+    used: usize,
+    // Offsets refer to the packed byte stream. The worker restores the
+    // contribution of omitted zero pages in their exact original order.
+    zero_runs: Vec<(usize, u32)>,
+}
+
+impl StateHashWork {
+    pub fn finish(&self) -> u64 {
+        let mut h = Fnv(self.prefix);
+        let mut start = 0;
+        for &(end, len) in &self.zero_runs {
+            h.blocks(&self.bytes[start..end]);
+            h.0 = h.0.wrapping_mul(FNV_PRIME.wrapping_pow(len));
+            start = end;
+        }
+        h.blocks(&self.bytes[start..self.used]);
         h.0
     }
 }
+
+pub(crate) trait HashSink {
+    fn write(&mut self, bytes: &[u8]);
+    fn u8(&mut self, n: u8) {
+        self.write(&[n]);
+    }
+    fn u16(&mut self, n: u16) {
+        self.write(&n.to_le_bytes());
+    }
+    fn u32(&mut self, n: u32) {
+        self.write(&n.to_le_bytes());
+    }
+    fn u64(&mut self, n: u64) {
+        self.write(&n.to_le_bytes());
+    }
+    fn masks(&mut self, values: &[u32]) {
+        for &v in values {
+            self.u32(v);
+        }
+    }
+    fn counts(&mut self, values: &[u16]) {
+        for &v in values {
+            self.u16(v);
+        }
+    }
+}
+
+impl HashSink for Fnv {
+    fn write(&mut self, bytes: &[u8]) {
+        self.bytes(bytes);
+    }
+}
+
+impl StateHashWork {
+    fn reset(&mut self) {
+        self.used = 0;
+        self.zero_runs.clear();
+    }
+
+    // Reuse initialized storage. The previous frame can have a longer tail.
+    fn allocate(&mut self, len: usize) -> &mut [u8] {
+        let start = self.used;
+        self.used += len;
+        if self.used > self.bytes.len() {
+            self.bytes.resize(self.used, 0);
+        }
+        &mut self.bytes[start..self.used]
+    }
+
+    #[inline]
+    fn append_words<T: Copy + Eq + Default, const N: usize>(
+        &mut self,
+        values: &[T],
+        encode: impl Fn(T) -> [u8; N] + Copy,
+    ) {
+        const PAGE: usize = 128;
+        let mut first = 0;
+        let (pages, _) = values.as_chunks::<PAGE>();
+        for (i, page) in pages.iter().enumerate() {
+            if *page != [T::default(); PAGE] {
+                continue;
+            }
+            let offset = i * PAGE;
+            if first != offset {
+                self.copy_words(&values[first..offset], encode);
+            }
+            let bytes = (PAGE * N) as u32;
+            if let Some((end, len)) = self.zero_runs.last_mut()
+                && *end == self.used
+                && let Some(total) = len.checked_add(bytes)
+            {
+                *len = total;
+            } else {
+                self.zero_runs.push((self.used, bytes));
+            }
+            first = offset + PAGE;
+        }
+        self.copy_words(&values[first..], encode);
+    }
+
+    #[inline]
+    fn copy_words<T: Copy, const N: usize>(&mut self, values: &[T], encode: impl Fn(T) -> [u8; N]) {
+        let buffer = self.allocate(values.len() * N);
+        for (word, &value) in buffer.as_chunks_mut::<N>().0.iter_mut().zip(values) {
+            *word = encode(value);
+        }
+    }
+}
+
+impl HashSink for StateHashWork {
+    fn write(&mut self, bytes: &[u8]) {
+        self.allocate(bytes.len()).copy_from_slice(bytes);
+    }
+    fn masks(&mut self, values: &[u32]) {
+        self.append_words(values, u32::to_le_bytes);
+    }
+    fn counts(&mut self, values: &[u16]) {
+        self.append_words(values, u16::to_le_bytes);
+    }
+}
+
 fn hash_group(h: &mut Fnv, group: &Group) {
     h.u64(group.tags.len() as u64);
     for tag in group.tags.iter() {
@@ -225,27 +369,98 @@ fn hash_group(h: &mut Fnv, group: &Group) {
         h.i64(*value);
     }
 }
+const FNV_PRIME: u64 = 0x100000001b3;
 pub(crate) struct Fnv(u64);
 impl Fnv {
+    /// Empty coverage pages consist mostly of zero words. For an all-zero
+    /// block the canonical byte update is exactly repeated multiplication.
+    fn blocks(&mut self, bytes: &[u8]) {
+        const WIDTH: usize = 32;
+        let (blocks, tail) = bytes.as_chunks::<WIDTH>();
+        for block in blocks {
+            if *block == [0; WIDTH] {
+                self.0 = self.0.wrapping_mul(FNV_PRIME.wrapping_pow(WIDTH as u32));
+            } else {
+                self.bytes(block);
+            }
+        }
+        self.bytes(tail);
+    }
+
+    #[inline]
     fn bytes(&mut self, bytes: &[u8]) {
         for &b in bytes {
             self.0 ^= b as u64;
-            self.0 = self.0.wrapping_mul(0x100000001b3);
+            self.0 = self.0.wrapping_mul(FNV_PRIME);
         }
     }
+    #[inline]
     pub(crate) fn u8(&mut self, n: u8) {
         self.bytes(&[n]);
     }
+    #[inline]
     pub(crate) fn u16(&mut self, n: u16) {
         self.bytes(&n.to_le_bytes());
     }
+    #[inline]
     pub(crate) fn u32(&mut self, n: u32) {
         self.bytes(&n.to_le_bytes());
     }
+    #[inline]
     pub(crate) fn u64(&mut self, n: u64) {
         self.bytes(&n.to_le_bytes());
     }
+    #[inline]
     pub(crate) fn i64(&mut self, n: i64) {
         self.bytes(&n.to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+
+    #[test]
+    fn reused_work_preserves_mixed_pages_and_discards_longer_tails() {
+        let mut work = StateHashWork::default();
+        for size in [1027, 128, 257, 0, 127, 512] {
+            let mut counts = vec![0u16; size];
+            let mut masks = vec![0u32; size];
+            for i in (127..size).step_by(389) {
+                counts[i] = 0x1234;
+                masks[size - 1 - i] = 0x12345678;
+            }
+            work.reset();
+            work.prefix = 0xcbf29ce484222325;
+            let mut scalar = Fnv(work.prefix);
+            fn feed(sink: &mut impl HashSink, counts: &[u16], masks: &[u32]) {
+                sink.u8(5);
+                sink.counts(counts);
+                sink.masks(masks);
+                sink.u64(71);
+                sink.masks(&[0; 256]);
+            }
+            feed(&mut work, &counts, &masks);
+            feed(&mut scalar, &counts, &masks);
+            assert_eq!(work.finish(), scalar.0);
+        }
+    }
+
+    #[test]
+    fn sparse_and_dense_blocks_have_the_exact_scalar_digest() {
+        let mut bytes = [0u8; 133];
+        for stride in [1, 2, 7, 32, 33, 63, 96, 133] {
+            bytes.fill(0);
+            for (i, v) in bytes.iter_mut().enumerate().step_by(stride) {
+                *v = (i + 1) as u8;
+            }
+            for n in 0..=bytes.len() {
+                let mut scalar = Fnv(0xcbf29ce484222325);
+                let mut batched = Fnv(scalar.0);
+                scalar.bytes(&bytes[..n]);
+                batched.blocks(&bytes[..n]);
+                assert_eq!(scalar.0, batched.0);
+            }
+        }
     }
 }

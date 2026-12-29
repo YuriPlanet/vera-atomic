@@ -12,7 +12,7 @@ use engine_sim::{
 
 pub use engine_sim::MAX_WAYPOINTS;
 mod recorder;
-pub use recorder::Recorder;
+pub use recorder::{RecordedSim, Recorder};
 mod recording;
 pub use recording::MAX_FRAMES as MAX_RECORDING_FRAMES;
 

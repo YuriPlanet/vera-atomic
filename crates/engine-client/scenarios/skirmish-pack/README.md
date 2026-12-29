@@ -2,6 +2,8 @@
 
 [项目主页](../../../../README.md) · [Mod 手册](../../../../docs/manual/README.md) · [生产名录](../../../../docs/reference/skirmish-roster.md) · [同步与选包](../../../../docs/reference/testing-and-replays.md#pack-options) · [验证规则包](../../../../docs/reference/testing-and-replays.md#rule-pack-tests)
 
+[自动电脑席位和本地观战](../../../../docs/milestones/m11-ai.md#如何运行)共用 [ai/roster.ini](ai/roster.ini)。离线转换参数在 [ai/import.ini](ai/import.ini)，观战界面在 [watch-layout.ini](watch-layout.ini)。默认游玩无需指定 AI 文件。
+
 这里是实战包的明文源。先确定要改的是一个对象，还是一组对象共用的默认行为。前者从对象的注册名和实际挂载技能查起，后者沿 `@Preset` 或裸键映射回到 `yr-core/`。每个入口的 `[#include]` 决定加载顺序。
 
 后续默认包以[标准化 YR 主表与正式扩展](../../../../docs/milestones/m10-skirmish-acceptance.md#sources)为核对依据。保留 `HIND` 等已确认的 Atomic 选择。`TestDeliverSpecial` 等测试内容不得进入默认技能授权。外部表仅供离线核对，不覆盖本包原稿。先查[六个优先场景](../../../../docs/milestones/m10-skirmish-acceptance.md#first-six)再调整回归预期。

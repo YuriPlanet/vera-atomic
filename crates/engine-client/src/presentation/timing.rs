@@ -12,13 +12,27 @@ use engine_render_proto::{Entity, Handle, RenderFramePacket};
 use super::can_interpolate;
 use crate::sprite::SpriteScene;
 
-pub const RATES: [u32; 6] = [10, 12, 15, 20, 30, 60];
+/// Local pacing only. Animation tables have entries for the fixed rates.
+pub const UNLIMITED: u32 = 0;
+pub const SPEEDS: [u32; 7] = [10, 12, 15, 20, 30, 60, UNLIMITED];
+pub const RATES: &[u32] = SPEEDS.split_at(SPEEDS.len() - 1).0;
 pub const REDRAW_INTERVAL: Duration = Duration::from_millis(16);
 
 pub fn tick_interval(tps: u32) -> Option<Duration> {
+    if tps == UNLIMITED {
+        return Some(Duration::ZERO);
+    }
     RATES
         .contains(&tps)
         .then(|| Duration::from_secs_f64(1.0 / f64::from(tps)))
+}
+
+pub fn rate_label(tps: u32, unit: &str) -> String {
+    if tps == UNLIMITED {
+        "无限制".into()
+    } else {
+        format!("{tps} {unit}")
+    }
 }
 
 /// Advance on the existing schedule; bound catch-up after long stalls.
@@ -27,6 +41,9 @@ pub fn advance_deadline(
     now: std::time::Instant,
     period: Duration,
 ) -> std::time::Instant {
+    if period.is_zero() {
+        return now;
+    }
     let next = deadline + period;
     if now.saturating_duration_since(next) > period * 3 {
         now + period
@@ -456,7 +473,14 @@ mod tests {
         assert_eq!(alpha(base, base + period, period), 0.0);
         assert_eq!(alpha(base + period, base + period, period), 1.0);
         assert!(tick_interval(25).is_none());
-        assert_eq!(alpha(base, base, Duration::ZERO), 1.0);
+        let unlimited = tick_interval(UNLIMITED).unwrap();
+        assert!(unlimited.is_zero());
+        assert_eq!(
+            advance_deadline(base, base + period, unlimited),
+            base + period
+        );
+        assert_eq!(alpha(base, base, unlimited), 1.0);
+        assert_eq!(rate_label(UNLIMITED, "TPS"), "无限制");
     }
 
     #[test]

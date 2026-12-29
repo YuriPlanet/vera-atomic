@@ -8,7 +8,7 @@ use crate::window::pack_hud::hud_id;
 fn cncnet_speed_and_audio_levels_are_client_only() {
     assert_eq!(
         (0..=6).map(spawn_rate).collect::<Vec<_>>(),
-        [60, 60, 30, 20, 15, 12, 10]
+        [timing::UNLIMITED, 60, 30, 20, 15, 12, 10]
     );
     assert_eq!([0.0, 0.5, 1.0].map(percent), [0, 50, 100]);
 }
@@ -50,6 +50,12 @@ fn cncnet_skirmish_pack_discovers_and_resolves_its_canvas() {
     let orders_panel = sidebar.panel_id("Panel_Orders").unwrap();
     assert!(sidebar.set_active_panel(orders_panel));
     let config = files.canvas(&compiled.symbols).unwrap();
+    assert!(config.display.background_recording);
+    assert!(config.nodes.iter().any(|node| matches!(
+        &node.widget,
+        Widget::Button(button) if matches!(&button.action,
+            Action::CommandAction(action) if action == "BackgroundRecording")
+    )));
     config
         .validate_context(&compiled.rules, Some(&panels))
         .unwrap();

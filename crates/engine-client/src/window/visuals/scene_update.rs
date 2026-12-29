@@ -5,6 +5,7 @@
 use super::*;
 mod observation;
 mod resources;
+pub(super) use resources::ResourceArt;
 
 impl SceneVisuals {
     pub fn update_with_terrain(
@@ -104,13 +105,14 @@ impl SceneVisuals {
         }
         self.emitters.begin_observation();
         for (entity_index, entity) in frame.entities.iter().enumerate() {
-            if self.assets.as_ref().is_some_and(|(cfg, _)| {
-                cfg.hidden_body.get(entity.template_id as usize) == Some(&true)
-            }) || entity.blueprint_pending
-                && self
-                    .assets
-                    .as_ref()
-                    .is_some_and(|(config, _)| config.hides_pending_blueprint(entity.template_id))
+            if self.building.staged_product(entity.handle)
+                || self.assets.as_ref().is_some_and(|(cfg, _)| {
+                    cfg.hidden_body.get(entity.template_id as usize) == Some(&true)
+                })
+                || entity.blueprint_pending
+                    && self.assets.as_ref().is_some_and(|(config, _)| {
+                        config.hides_pending_blueprint(entity.template_id)
+                    })
             {
                 self.hidden_entities.insert(entity.handle);
                 continue;
@@ -165,7 +167,10 @@ impl SceneVisuals {
             {
                 // Visual template substitution does not authorize queries into the original actor.
                 let host = host.filter(|_| entity.identity.identified());
-                let band = depth_bias::band(entity, Some(def), terrain);
+                let band = self
+                    .building
+                    .exit_band(entity.handle)
+                    .unwrap_or_else(|| depth_bias::band(entity, Some(def), terrain));
                 if let Some(style) = def.wake
                     && let Some((clip, origin)) =
                         self.wake.track(entity, host, position, now, style)

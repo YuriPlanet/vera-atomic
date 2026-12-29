@@ -225,6 +225,7 @@ fn guards_reopen_work_only_on_a_confirmed_empty_post_and_stop_stays_stopped() {
                 .unwrap();
             assert_eq!(sim.route_activity(truck), None);
             sim.step(&[Command::Guard {
+                retaliate: true,
                 house: PLAYER,
                 entities: vec![truck],
                 target: None,

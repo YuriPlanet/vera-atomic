@@ -107,6 +107,7 @@ impl TargetMode {
                 append,
             },
             Self::Guard => Command::Guard {
+                retaliate: true,
                 house,
                 entities,
                 target: Some(cell?),
@@ -184,6 +185,7 @@ fn gather_order(
 
 fn guard_here(entities: Vec<EntityId>) -> Option<Command> {
     (!entities.is_empty()).then_some(Command::Guard {
+        retaliate: true,
         house: LOCAL_HOUSE,
         entities,
         target: None,
@@ -308,14 +310,30 @@ impl super::App {
         }
         match self.context_cursor(camera, picked) {
             CursorKind::Skill => {
-                if let Some(target) = picked
-                    && let Some((caster, ability)) = self.context_ability(target)
-                    && self.queue_interactive_command(Command::RequestAbility {
+                let Some(target) = picked else { return false };
+                let Some((caster, ability)) = self.context_ability(target) else {
+                    return false;
+                };
+                if self.selected.len() > 1 {
+                    let sim = self.session.host.sim();
+                    let entities = self
+                        .selected
+                        .iter()
+                        .filter_map(|handle| EntityId::from_wire(handle.0))
+                        .filter(|&id| sim.context_cast(LOCAL_HOUSE, id, target) == Some(ability))
+                        .collect();
+                    return self.queue_interactive_command(Command::DispatchAbility {
                         house: LOCAL_HOUSE,
-                        caster: caster.into(),
+                        entities,
                         ability,
-                    })
-                {
+                        target: Some(engine_sim::AbilityTarget::Entity(target)),
+                    });
+                }
+                if self.queue_interactive_command(Command::RequestAbility {
+                    house: LOCAL_HOUSE,
+                    caster: caster.into(),
+                    ability,
+                }) {
                     self.canvas_cast.aim_after_admission(target);
                     return true;
                 }

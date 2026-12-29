@@ -432,6 +432,8 @@ fn classic_low_power_retimes_an_order_already_under_construction() {
     assert_eq!(progress(host), (order, restored + (1 << 32)));
 }
 
+mod contact;
+
 #[test]
 fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     let rules = preset("rules.ini");
@@ -508,10 +510,33 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         let old_bases = first_strike_before
             .is_none()
             .then(|| base_health(&first.host, HouseId(1)));
+        if first.host.sim().frame() == 47 {
+            let sim = first.host.sim();
+            assert!(sim.entities().any(|id| {
+                sim.owner(id) == Some(HouseId(1))
+                    && sim
+                        .position(id)
+                        .is_some_and(|p| p.cell_floor() == CellCoord { x: 41, y: 7 })
+                    && sim.visible_to(HouseId(0), id, &mut 1024) == Ok(false)
+            }));
+        }
         mechanics.before_step(&first.host);
         first.host.step(&[]).unwrap();
         second.host.step(&[]).unwrap();
         mechanics.after_step(&first.host);
+        if first.host.sim().frame() == 48 {
+            assert!(first.host.ai_commands().any(|(command, rejection)| {
+                rejection.is_none()
+                    && matches!(
+                        command,
+                        Command::AttackMove {
+                            house: HouseId(0),
+                            target: CellCoord { x: 41, y: 7 },
+                            ..
+                        }
+                    )
+            }));
+        }
         let sim = first.host.sim();
         peak_work = peak_work.max(first.host.ai_work().evaluated);
         assert_eq!(
@@ -634,7 +659,9 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         evidence.faster_factory.is_some(),
         "no factory received the multi-plant multiplier"
     );
-    assert!(evidence.crate_pickup.is_some(), "no crate reward committed");
+    // Neither side now crosses a crate on the fog-safe approach. Contact
+    // and payment are tested separately on the unchanged fixture above.
+    assert_eq!(evidence.crate_pickup, None);
     assert!(evidence.burning_tree.is_some(), "no tree ignited");
     assert!(evidence.concealed.is_some() && evidence.detected.is_some());
     assert!(
@@ -705,11 +732,11 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // The crate reward in extended.ini encodes Draws(1,1) (two u16s).
-    // Only the rule fingerprint shifts from frame 1. The 2,774 per-frame
-    // entity projections, winner, command milestones and finish frame agree.
-    assert_eq!(replayed.last(), Some(&0x3454_88c8_5d0b_4b9f));
-    assert_eq!(digest, 0x16ce_f3e0_9a94_a3f9);
+    // The first changed order is house 0's attack-move at frame 48.
+    // Hidden occupancy no longer redirects the squad to (40, 6).
+    assert_eq!((winning_house, final_frame), (HouseId(0), 1969));
+    assert_eq!(replayed.last(), Some(&0x285e_cae9_d8ce_3f8e));
+    assert_eq!(digest, 0x7a8c_babe_b91b_ac8e);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

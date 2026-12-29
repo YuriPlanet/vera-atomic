@@ -190,6 +190,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
         assert_eq!(config.insignia.badges.len(), 2);
         assert_eq!(config.insignia.cycles.len(), 1);
         assert!(config.insignia.owner_marks.iter().all(Option::is_some));
+        roster::check_structure_layers(&config, &compiled.symbols);
         roster::check_pip_coverage(&config, &compiled.symbols);
         assert_eq!(
             config.insignia.pips[&compiled.symbols.template("FV").unwrap().0].slots,
@@ -406,7 +407,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                     .iter()
                     .filter(|&&i| config.animations.bindings[i].warhead.is_some())
                     .count(),
-                27
+                28
             );
         }
         // A single independent blast applies to every warhead. A replacement
@@ -443,16 +444,20 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                 (start, frames, ticks, 0)
             );
         }
-        for cause in ["Virus", "VirusGas"] {
-            let virus = compiled
+        for (cause, clip) in [
+            ("Virus", "Anim_InfVirus"),
+            ("VirusGas", "Anim_InfVirus"),
+            ("DiskWH", "Anim_InfMelt"),
+        ] {
+            let warhead = compiled
                 .symbols
                 .iter()
                 .find(|s| s.name == cause && s.kind == engine_schema::RuleKind::Warhead)
                 .unwrap()
                 .id;
             for (name, expected) in [
-                ("E1", Some("Anim_InfVirus")),
-                ("SENGINEER", Some("Anim_InfVirus")),
+                ("E1", Some(clip)),
+                ("SENGINEER", Some(clip)),
                 ("JUMPJET", None),
                 ("DOG", None),
                 ("ADOG", None),
@@ -468,7 +473,7 @@ fn skirmish_pack_visuals_compile_for_retail_asset_profiles() {
                     .into_iter()
                     .flatten()
                     .map(|&i| &config.animations.bindings[i])
-                    .find(|b| b.replaces_body && b.warhead == Some(virus))
+                    .find(|b| b.replaces_body && b.warhead == Some(warhead))
                     .map(|b| config.animations.clips[b.clips[0]].name.as_str());
                 assert_eq!(selected, expected, "{theater} {name} {cause}");
             }

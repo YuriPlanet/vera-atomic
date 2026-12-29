@@ -16,6 +16,7 @@ impl Sim {
         fused: &mut bool,
         stats: &mut FrameStats,
     ) {
+        self.advance_exit_tracks::<TRACE>(derived, fused);
         self.abandon_disallowed_production();
         self.advance_production_charges::<TRACE, OBSERVE>(derived, fused, stats);
         if !*fused && let Some(notice) = self.production.produced_notice.take() {
@@ -130,7 +131,12 @@ impl Sim {
         if !self.is_alive_slot(notice.child) {
             return;
         }
-        if notice.eject_pending && self.is_alive_slot(notice.factory) {
+        if notice.eject_pending
+            && self.is_alive_slot(notice.factory)
+            && self.rules.abilities[notice.ability.0 as usize]
+                .exit_track()
+                .is_none()
+        {
             let event = Event {
                 bucket: None,
                 subject: SlotTarget::Entity(notice.child),

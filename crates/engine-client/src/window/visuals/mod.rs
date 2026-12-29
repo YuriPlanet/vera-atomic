@@ -116,6 +116,7 @@ pub struct SceneVisuals {
     markers: markers::MarkerFrames,
     map_overlays: std::sync::Arc<[engine_map::retail::OverlayRecord]>,
     map_overlay_cache: Option<map_overlays::Cache>,
+    resource_art: scene_update::ResourceArt,
     overlay_history: Option<map_overlays::History>,
     pub sprites: SpriteScene,
     pub hidden_entities: BTreeSet<Handle>,
@@ -260,14 +261,18 @@ impl SceneVisuals {
     }
 
     pub(super) fn set_animation_rate(&mut self, tps: u32) {
-        let rate = crate::presentation::timing::RATES
-            .iter()
-            .position(|&v| v == tps);
+        use crate::presentation::timing::{RATES, UNLIMITED};
+        let rate = if tps == UNLIMITED {
+            Some(RATES.len() - 1)
+        } else {
+            RATES.iter().position(|&v| v == tps)
+        };
         self.apply_animation_rate(rate);
     }
 
     fn apply_animation_rate(&mut self, rate: Option<usize>) {
         if self.building.rate != rate {
+            self.resource_art = Default::default();
             if let Some((cfg, _)) = &mut self.assets {
                 let now = self.last_effect_observation.map_or(0, |(_, frame)| frame);
                 self.building.retime(cfg, now, rate);

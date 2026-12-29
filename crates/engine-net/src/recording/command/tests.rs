@@ -212,11 +212,13 @@ fn rts_commands_have_fixed_layout_and_reject_invalid_inputs() {
             entities: vec![entity],
         },
         Command::Guard {
+            retaliate: false,
             house,
             entities: vec![entity],
             target: None,
         },
         Command::Guard {
+            retaliate: true,
             house,
             entities: vec![entity],
             target: Some(cell),
@@ -253,10 +255,11 @@ fn rts_commands_have_fixed_layout_and_reject_invalid_inputs() {
         expected.extend_from_slice(&entity.to_wire().to_le_bytes());
         match i {
             0 | 6 => cell_to(&mut expected, cell),
-            2 => expected.push(0),
+            2 => expected.extend_from_slice(&[0, 0]),
             3 => {
                 expected.push(1);
                 cell_to(&mut expected, cell);
+                expected.push(1);
             }
             4 => {
                 expected.push(0);
@@ -272,6 +275,11 @@ fn rts_commands_have_fixed_layout_and_reject_invalid_inputs() {
         let mut encoded = Vec::new();
         commands_to(&mut encoded, std::slice::from_ref(command)).unwrap();
         assert_eq!(encoded, expected);
+        if opcode == 11 {
+            let mut bad = encoded.clone();
+            *bad.last_mut().unwrap() = 2;
+            assert!(Input(&bad).list(MAX_COMMANDS, Input::command).is_err());
+        }
         assert_eq!(
             Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
             vec![command.clone()]
@@ -371,6 +379,7 @@ fn guard_and_attack_preserve_generation_and_cell_boundaries() {
         EntityId::from_wire((u64::from(u32::MAX) << 32) | (MAX_ENTITIES as u64 - 1)).unwrap();
     let commands = [
         Command::Guard {
+            retaliate: true,
             house: HouseId(MAX_PLAYERS - 1),
             entities: vec![first, last],
             target: Some(CellCoord {

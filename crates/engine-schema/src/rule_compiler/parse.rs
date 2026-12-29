@@ -405,6 +405,50 @@ enumeration!(CostScope { "Shot" => Shot, "Operation" => Operation });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer, "FollowTransform" => FollowTransform });
 enumeration!(ClearanceSource { "Occupied" => Occupied, "Surface" => Surface });
 enumeration!(FlightGuidance { "Direct" => Direct, "Course" => Course });
+fn parse_track(args: &[&str], index: &mut Index) -> Result<ProductPlacement, String> {
+    let [ticks, origin, door, drive, lift, tether] =
+        args.strip_suffix(&["Scatter"]).unwrap_or(args)
+    else {
+        return Err(
+            "expected Track(delay,origin,Door(...),Drive(...),Lift(...),Tether(...)[,Scatter])"
+                .into(),
+        );
+    };
+    let (name, params) = call(door)?;
+    let ("Door", [duration, period, jitter]) = (name, params.as_slice()) else {
+        return Err("expected Door(duration,period,jitter)".into());
+    };
+    let (name, params) = call(drive)?;
+    let ("Drive", [x, y, samples, cost]) = (name, params.as_slice()) else {
+        return Err("expected Drive(x,y,samples,cost)".into());
+    };
+    let (name, params) = call(lift)?;
+    let ("Lift", [normal, cruise]) = (name, params.as_slice()) else {
+        return Err("expected Lift(normal,cruise)".into());
+    };
+    let (name, params) = call(tether)?;
+    let ("Tether", [radius] | [radius, "Transfer"]) = (name, params.as_slice()) else {
+        return Err("expected Tether(radius[,Transfer])".into());
+    };
+    Ok(ProductPlacement::Track {
+        delay: u16::parse(ticks, index)?,
+        transfer: params.len() == 2,
+        path: ExitTrackDef {
+            origin: <(i32, i32)>::parse(origin, index)?,
+            door_ticks: u16::parse(duration, index)?,
+            poll_ticks: u16::parse(period, index)?,
+            poll_jitter: u16::parse(jitter, index)?,
+            approach: (i32::parse(x, index)?, i32::parse(y, index)?),
+            samples: u16::parse(samples, index)?,
+            step_cost: u16::parse(cost, index)?,
+            lift_divisor: u16::parse(normal, index)?,
+            cruise_divisor: u16::parse(cruise, index)?,
+            contact_radius: u16::parse(radius, index)?,
+            scatter: args.last() == Some(&"Scatter"),
+        },
+    })
+}
+
 impl Parse for ProductPlacement {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
         match s {
@@ -416,11 +460,12 @@ impl Parse for ProductPlacement {
             _ => {
                 let (name, args) = call(s)?;
                 match (name, args.as_slice()) {
+                    ("Track", args) => parse_track(args, index),
                     ("Exit", [ticks] | [ticks, "Transfer"]) => Ok(Self::Exit {
                         delay: u16::parse(ticks, index)?,
                         transfer: args.len() == 2,
                     }),
-                    _ => Err("expected Target, Exit, Exit(frames) or Exit(frames,Transfer)".into()),
+                    _ => Err("expected Target, Exit, Exit(frames[,Transfer]) or Track(delay,origin,Door(...),Drive(...),Lift(...),Tether(...)[,Scatter])".into()),
                 }
             }
         }

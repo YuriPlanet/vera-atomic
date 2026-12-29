@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+mod programs;
 use crate::session::SessionHost;
 use engine_map::TerrainCell;
 use engine_math::SimFixed;
@@ -65,6 +66,34 @@ fn duel(rules: &str) -> SessionHost {
         })
         .collect();
     SessionHost::new(map, compilation, houses, spawn).unwrap()
+}
+
+#[test]
+fn m11_power_reserve_switches_orders_at_the_exact_margin() {
+    let rules = format!("{RULES}\n[Counter:Load]\nScope=House\nMin=0\nMax=10\nInitial=4\n");
+    for (op, threshold, fires) in [
+        ("PowerBelow", 6, false),
+        ("PowerBelow", 7, true),
+        ("PowerAtLeast", 6, true),
+        ("PowerAtLeast", 7, false),
+    ] {
+        let mut h = duel(&rules);
+        let ai = AI.replace(
+            "CounterAtLeast(Funds,10)",
+            &format!("{op}(Funds,Load,{threshold})"),
+        );
+        let plan = AiPlan::compile("power", &ai, h.rules(), h.symbols(), 2).unwrap();
+        h.configure_ai(Some(plan)).unwrap();
+        let victim = h.sim().entities().nth(1).unwrap();
+        for _ in 0..10 {
+            h.step(&[]).unwrap();
+        }
+        assert_eq!(
+            h.sim().health(victim),
+            Some((if fires { 25 } else { 30 }, 30)),
+            "{op} {threshold}"
+        );
+    }
 }
 
 #[test]
@@ -133,6 +162,7 @@ fn named_conditions_are_house_scoped_read_only_and_bounded() {
         units: &units,
         frame: host.sim().frame(),
         claimed: &[],
+        contacts: &[],
         may_start: true,
         cast: None,
     };
@@ -259,6 +289,17 @@ fn same_house_human_cast_keeps_its_own_target_selection() {
 
 #[test]
 fn placement_falls_back_when_ore_is_empty_and_another_blueprint_cannot_fit() {
+    assert!(small_plan_fits(&[1], None));
+}
+
+#[test]
+fn spacing_reserves_each_anchor_including_the_other_side_of_the_site() {
+    assert!(small_plan_fits(&[0, 3], Some(0)));
+    assert!(!small_plan_fits(&[0, 3], Some(1)));
+    assert!(small_plan_fits(&[0, 4], Some(1)));
+}
+
+fn small_plan_fits(anchors: &[i64], spacing: Option<u16>) -> bool {
     let rules = "\
 [Tag:Plans]\n[Entity:Base]\nFootprint=Rect(1,1)\n\
 [Entity:Large]\nTags=Plans\nBlueprint=yes\nFootprint=Rect(7,2)\nAbilities=Place\n\
@@ -288,8 +329,10 @@ fn placement_falls_back_when_ore_is_empty_and_another_blueprint_cannot_fit() {
     )
     .unwrap();
     let house = HouseId(0);
-    let setup = [("Base", 1_i64), ("Large", 3), ("Small", 4)]
-        .into_iter()
+    let setup = anchors
+        .iter()
+        .map(|&x| ("Base", x))
+        .chain([("Large", 3), ("Small", 4)])
         .map(|(entity, x)| Command::Spawn {
             template: compilation.symbols.template(entity).unwrap(),
             house,
@@ -309,12 +352,29 @@ fn placement_falls_back_when_ore_is_empty_and_another_blueprint_cannot_fit() {
         setup,
     )
     .unwrap();
-    let ai = AiPlan::compile("blueprints-ai.ini", orders, host.rules(), host.symbols(), 1).unwrap();
+    let orders = match spacing {
+        None => orders.to_string(),
+        Some(value) => format!("{orders}Spacing={value}\n"),
+    };
+    let ai = AiPlan::compile(
+        "blueprints-ai.ini",
+        &orders,
+        host.rules(),
+        host.symbols(),
+        1,
+    )
+    .unwrap();
     host.configure_ai(Some(ai)).unwrap();
     let ids: Vec<_> = host.sim().entities().collect();
     for _ in 0..6 {
         host.step(&[]).unwrap();
     }
-    assert_eq!(host.sim().is_blueprint_pending(ids[1]), Some(true));
-    assert_eq!(host.sim().is_blueprint_pending(ids[2]), Some(false));
+    assert_eq!(
+        host.sim().is_blueprint_pending(ids[anchors.len()]),
+        Some(true)
+    );
+    !host
+        .sim()
+        .is_blueprint_pending(ids[anchors.len() + 1])
+        .unwrap()
 }

@@ -15,7 +15,7 @@ mod tests;
 
 #[derive(Default)]
 pub(super) struct Economy {
-    _private: (),
+    next_balance: BTreeMap<AbilityId, u64>,
 }
 
 impl Economy {
@@ -27,13 +27,65 @@ impl Economy {
     ) -> Option<Command> {
         match *order {
             Order::Request { caster, ability } => request(context, caster, ability, work),
-            Order::Place {
-                subject,
+            Order::Balance {
                 ability,
-                anchor,
-                radius,
-                toward,
-            } => place(context, subject, ability, anchor, radius, toward, work),
+                supply,
+                demand,
+                load,
+                disabled,
+                delay,
+            } => {
+                use engine_sim::ScopeTarget;
+                if self
+                    .next_balance
+                    .get(&ability)
+                    .is_some_and(|&next| context.frame < next)
+                {
+                    return None;
+                }
+                let house = ScopeTarget::House(context.house);
+                let spare = context
+                    .sim
+                    .counter(house, supply)?
+                    .saturating_sub(context.sim.counter(house, demand)?);
+                let mut best = None;
+                for &u in context.own() {
+                    if !work.spend() {
+                        return None;
+                    }
+                    if u.blueprint || context.has(u, disabled) != (spare >= 0) {
+                        continue;
+                    }
+                    let cost = context
+                        .sim
+                        .counter(ScopeTarget::Entity(u.id), load)
+                        .unwrap_or_default();
+                    if cost <= 0
+                        || spare >= 0 && cost > spare
+                        || best.is_some_and(|(old, _)| old >= cost)
+                    {
+                        continue;
+                    }
+                    if context.sim.observe_ability_admission(
+                        context.house,
+                        u.id,
+                        ability,
+                        &mut work.0,
+                    ) == Ok(true)
+                    {
+                        best = Some((cost, u.id));
+                    }
+                }
+                let (_, id) = best?;
+                self.next_balance
+                    .insert(ability, context.frame.saturating_add(delay));
+                Some(Command::RequestAbility {
+                    house: context.house,
+                    caster: id.into(),
+                    ability,
+                })
+            }
+            Order::Place { .. } => place(context, order, work),
             Order::Gather { unit, resource } => gather(context, unit, resource, work),
             Order::Rally {
                 caster,
@@ -55,7 +107,10 @@ fn gather(
         if !work.spend() {
             return None;
         }
-        if unit.blueprint || !context.has(unit, tag) {
+        if unit.blueprint
+            || !context.has(unit, tag)
+            || context.claimed.binary_search(&unit.id).is_ok()
+        {
             continue;
         }
         let cycle = context
@@ -64,9 +119,14 @@ fn gather(
             .get(unit.template.0 as usize)?
             .route_cycle
             .as_ref();
+        // A self-starting route chooses among all eligible resources and
+        // schedules its own rescan. Reissuing Gather can discard the route
+        // when a mixed load switches sources or the field runs dry.
         if cycle.is_none_or(|cycle| {
-            !matches!(&cycle.source, RouteCycleSource::TileResources(resources) if resources.contains(&resource))
+            cycle.starts.on_spawn && cycle.starts.on_idle_guard
+                || !matches!(&cycle.source, RouteCycleSource::TileResources(resources) if resources.contains(&resource))
         })
+            || context.sim.exit_tethered(unit.id)
             || context.sim.gather_resource(unit.id) == Some(resource)
             || !context.sim.gather_can_retarget(unit.id)
         {
@@ -180,10 +240,11 @@ fn resource_cells(
             return None;
         }
         let cell = CellCoord { x, y };
-        if context
-            .sim
-            .tile_resource(cell, resource)
-            .is_some_and(|amount| amount > 0)
+        if context.sim.fog_at(context.house, cell) == Some(engine_sim::FogCell::Visible)
+            && context
+                .sim
+                .tile_resource(cell, resource)
+                .is_some_and(|amount| amount > 0)
         {
             cells.push(cell);
         }
@@ -228,15 +289,19 @@ fn offset(cell: CellCoord, dx: i32, dy: i32) -> Option<CellCoord> {
     })
 }
 
-fn place(
-    context: &Context<'_>,
-    subject: TagId,
-    ability: AbilityId,
-    anchor: TagId,
-    radius: u16,
-    toward: Option<TileResourceId>,
-    work: &mut Work,
-) -> Option<Command> {
+fn place(context: &Context<'_>, order: &Order, work: &mut Work) -> Option<Command> {
+    let Order::Place {
+        subject,
+        ability,
+        anchor,
+        radius,
+        toward,
+        spacing,
+        dock,
+    } = *order
+    else {
+        return None;
+    };
     let resources = match toward {
         Some(id) => resource_cells(context, id, work)?,
         None => Vec::new(),
@@ -278,6 +343,33 @@ fn place(
             }
             offsets
         };
+        // Keep both ends of each service maneuver clear, including when
+        // the new blueprint supplies the dock for a future worker.
+        let mut reserved = BTreeSet::new();
+        let mut occupied = BTreeSet::new();
+        let mut lanes = Vec::new();
+        if let Some(dock) = dock {
+            let offsets = [dock.service, dock.approach];
+            if context.has(unit, dock.depot) {
+                lanes.extend(offsets)
+            }
+            for &other in context.units.iter().flatten() {
+                if !work.spend() {
+                    return None;
+                }
+                if other.blueprint {
+                    continue;
+                }
+                if !lanes.is_empty() {
+                    occupied.extend(footprint(context, other, work)?);
+                }
+                if context.has(other, dock.depot) {
+                    for (dx, dy) in offsets {
+                        reserved.insert(offset(other.cell, dx, dy)?);
+                    }
+                }
+            }
+        }
         // Only an exposed subject edge can touch an anchor without overlapping
         // it. Keep the four directional lists in stable authored-coordinate order.
         let mut subject_edges: [Vec<(i32, i32)>; 4] = Default::default();
@@ -303,12 +395,28 @@ fn place(
                 continue;
             }
             let cells: BTreeSet<_> = footprint(context, base, work)?.into_iter().collect();
+            let clearance = i32::from(spacing);
             for &base_cell in &cells {
+                // Candidate generation only measures the gap to one edge.
+                // Keep the entire site clear of every established anchor.
+                if clearance > 0 {
+                    for y in -clearance..=clearance {
+                        for x in -clearance..=clearance {
+                            if !work.spend() {
+                                return None;
+                            }
+                            if let Some(cell) = offset(base_cell, x, y) {
+                                reserved.insert(cell);
+                            }
+                        }
+                    }
+                }
                 for (index, (dx, dy)) in DIRECTIONS.into_iter().enumerate() {
                     if !work.spend() {
                         return None;
                     }
-                    let Some(adjacent) = offset(base_cell, dx, dy) else {
+                    let gap = i32::from(spacing) + 1;
+                    let Some(adjacent) = offset(base_cell, dx * gap, dy * gap) else {
                         continue;
                     };
                     if cells.contains(&adjacent) {
@@ -356,7 +464,33 @@ fn place(
         }
         ranked.sort_unstable_by_key(|&(key, _)| key);
         let mut target = None;
-        for (_, candidate) in ranked {
+        'rank: for (_, candidate) in ranked {
+            if !reserved.is_empty() {
+                for &(dx, dy) in &subject_offsets {
+                    if !work.spend() {
+                        return None;
+                    }
+                    if reserved.contains(&offset(candidate, dx, dy)?) {
+                        continue 'rank;
+                    }
+                }
+            }
+            for &(dx, dy) in &lanes {
+                if !work.spend() {
+                    return None;
+                }
+                let cell = offset(candidate, dx, dy)?;
+                if occupied.contains(&cell)
+                    || reserved.contains(&cell)
+                    || context.map.is_playable(cell) != Some(true)
+                    || !context
+                        .map
+                        .cell(cell)
+                        .is_some_and(|tile| tile.allows_surface(1))
+                {
+                    continue 'rank;
+                }
+            }
             if !work.spend() {
                 return None;
             }

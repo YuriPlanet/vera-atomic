@@ -105,7 +105,6 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
                     "Airship_Wreck",
                     "Plane_Wreck",
                     "Rotor_Wreck",
-                    "Disc_Wreck",
                     "Terrain_NeutralMarker",
                     "Terrain_SectionAnchor",
                     "Superweapon_StormOrigin",
@@ -118,6 +117,17 @@ fn skirmish_pack_registers_live_art_and_excludes_invisible_markers() {
             "template {i}"
         );
     }
+    let wreck = cfg.definition(id("Disc_Wreck")).unwrap();
+    assert_eq!(wreck.image, "disk.vxl");
+    assert!(wreck.pick_through && !wreck.pickable);
+    let drain = cfg
+        .layers(id("DISK"))
+        .iter()
+        .find(|l| l.name == "Layer_Drain")
+        .unwrap();
+    assert_eq!(drain.state.sustain, c.symbols.ability("Ability_LeechSite"));
+    assert_eq!(drain.visual.image, "diskray.shp");
+    assert!(!drain.pickable);
     for name in FLAK_GROUND {
         let def = cfg.definition(id(name)).unwrap();
         assert_eq!(def.image, "120mm.shp", "{name}");

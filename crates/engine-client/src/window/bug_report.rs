@@ -182,6 +182,9 @@ pub fn write(
     screenshot: Result<Screenshot, String>,
     spawn: Option<&(Vec<u8>, Vec<u8>)>,
 ) -> Result<Report, Box<dyn Error>> {
+    if !host.recording_enabled() {
+        return Err("本局未开启后台录像，无法导出完整回放".into());
+    }
     let replay = host.snapshot_recording()?;
     let compilation = Compilation {
         rules: host.rules().clone(),

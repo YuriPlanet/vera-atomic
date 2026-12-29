@@ -31,7 +31,7 @@ pub(super) fn escape_route(open: bool, notice: bool, active_tool: bool) -> Escap
 }
 
 pub(super) fn next_rate(current: u32, faster: bool) -> u32 {
-    let rates = crate::presentation::timing::RATES;
+    let rates = crate::presentation::timing::SPEEDS;
     let index = rates.iter().position(|&rate| rate == current).unwrap_or(0);
     let next = if faster {
         (index + 1).min(rates.len() - 1)

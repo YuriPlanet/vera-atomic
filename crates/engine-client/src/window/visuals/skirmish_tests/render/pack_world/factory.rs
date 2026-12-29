@@ -189,34 +189,43 @@ fn deliver(w: &mut World, factory: EntityId, product: &str, damaged: bool) -> En
     let owner = Handle(factory.to_wire());
     let template = w.host.symbols().template(product).unwrap().0;
     let mut born = None;
-    let (name, other) = if damaged {
+    let air = matches!(product, "SHAD" | "ZEP" | "HIND" | "SCHP");
+    let (name, other) = if air {
+        ("Layer_Roof", "Layer_Exit")
+    } else if damaged {
         ("Layer_ExitDamaged", "Layer_Exit")
     } else {
         ("Layer_Exit", "Layer_ExitDamaged")
     };
-    let door = w
-        .visuals
-        .config()
-        .unwrap()
-        .definition(actor(w, factory).template_id)
-        .unwrap()
-        .factory_exit
-        .unwrap();
-    assert_eq!((door.door_ticks, door.ticks), (39, 39));
-    let open = u64::from(door.door_ticks);
-    let close = due + 2 * open + u64::from(door.ticks);
-    while w.host.sim().frame() < close {
+    assert!(!w.vxl_fxaa);
+    let mut opened_once = false;
+    let mut released = false;
+    while w.host.sim().frame() < due + 200 {
         observe(w, &[]);
         let e = actor(w, factory);
         let now = w.frame.frame;
-        let opened = (due..close).contains(&now);
+        let opened = w.host.sim().releasing_product(factory).is_some();
+        opened_once |= opened;
+        if now <= due + 2 {
+            assert_eq!(opened, now == due + 2);
+        }
         assert_eq!(
             layer(w, e, name, 0).is_some_and(|s| s.primary),
             opened,
             "{name} tick {now}, due {due}"
         );
         assert_eq!(
-            layer(w, e, "Layer_UnderDoor", u64::from(damaged)).is_some(),
+            layer(
+                w,
+                e,
+                if air {
+                    "Layer_UnderRoof"
+                } else {
+                    "Layer_UnderDoor"
+                },
+                u64::from(damaged)
+            )
+            .is_some(),
             opened,
             "floor at {now}"
         );
@@ -231,21 +240,55 @@ fn deliver(w: &mut World, factory: EntityId, product: &str, damaged: bool) -> En
                 && source == owner
             {
                 assert_eq!(actual, template);
-                assert_eq!(now, due + open);
+                assert_eq!(now, due + 1);
                 assert!(born.replace(entity).is_none());
             }
         }
-        if now == due + open {
-            checkpoint(
-                w,
-                if damaged {
-                    "damaged-release"
-                } else {
-                    "release"
-                },
-            );
+        let dt = now.saturating_sub(due);
+        if let Some(handle) = born {
+            let id = EntityId::from_wire(handle.0).unwrap();
+            let linked = w.host.sim().exit_tethered(id);
+            let unit = actor(w, id);
+            assert_eq!(unit.identity.controlled_by(PLAYER.0), !linked);
+            let sprite = w
+                .visuals
+                .sprites
+                .instances
+                .iter()
+                .find(|i| i.entity == handle && i.primary);
+            assert_eq!(sprite.is_none(), dt == 1, "{product} frame {dt}");
+            if let Some(sprite) = sprite {
+                if linked {
+                    assert_eq!(
+                        sprite.band,
+                        crate::sprite::DisplayBand::Ground,
+                        "{product} must stay in the producer's depth band until handoff"
+                    );
+                }
+                let screen =
+                    crate::project(sprite.position[0], sprite.position[1], sprite.position[2]);
+                assert_eq!(crate::project_entity(&unit), screen, "{product} frame {dt}");
+            }
+            if !linked && !released {
+                println!("{product} released at F+{dt}");
+                checkpoint(w, &format!("{product}-release"));
+                released = true;
+            }
+        }
+        if matches!(
+            dt,
+            1 | 2 | 42 | 50 | 60 | 70 | 80 | 95 | 105 | 115 | 130 | 145
+        ) && now >= due
+        {
+            checkpoint(w, &format!("{product}-{dt:03}"));
+        }
+        if opened_once && !opened {
+            assert!(released);
+            checkpoint(w, &format!("{product}-closed"));
+            break;
         }
     }
+    assert!(opened_once && released && w.host.sim().releasing_product(factory).is_none());
     let id = one(&w.host, PLAYER, product);
     assert_eq!(born, Some(Handle(id.to_wire())));
     id
@@ -496,4 +539,69 @@ fn retail_animation_factory_orders_repair_sell_reoccupy_then_destroy() {
     let subject = actor(&w, replacement);
     fire(&mut w, tank, replacement, true);
     death_clip(&mut w, subject);
+}
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_animation_factory_ground_and_vertical_departure() {
+    let mut w = World::match_view(
+        "[Settings]\nSide=0\nColor=2\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
+        "AMCV",
+        "AMCV_Deploy",
+        "GACNST",
+    );
+    w.host.enable_presentation();
+    w.visuals.set_animation_rate(15);
+    let yard = one(&w.host, PLAYER, "GACNST");
+    let origin = w.anchor;
+    let at = |x, y| cell(origin.x + x, origin.y + y);
+    for (name, x, y) in [("GAPOWR", -3, 0), ("GAPILE", 0, -2), ("GAREFN", -4, 4)] {
+        let plan = blueprint(&mut w, yard, name);
+        place(&mut w, plan, at(x, y), 8);
+    }
+    let factory = blueprint(&mut w, yard, "GAWEAP");
+    let site = place(&mut w, factory, at(4, 2), 8);
+    w.camera.center = project_cell(site.x + 2, site.y + 1, w.index.height(site.x, site.y));
+    w.camera.center[1] -= 32.;
+    for _ in 0..60 {
+        observe(&mut w, &[]);
+    }
+    deliver(&mut w, factory, "MTNK", false);
+    deliver(&mut w, factory, "SHAD", false);
+}
+
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_animation_factory_airship_and_helicopters() {
+    let mut w = World::match_view(
+        "[Settings]\nSide=5\nColor=2\nCredits=25000\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
+        "SMCV",
+        "SMCV_Deploy",
+        "NACNST",
+    );
+    w.host.enable_presentation();
+    w.visuals.set_animation_rate(15);
+    let yard = one(&w.host, PLAYER, "NACNST");
+    let origin = w.anchor;
+    let at = |x, y| cell(origin.x + x, origin.y + y);
+    for (name, x, y) in [
+        ("NAPOWR", -3, 0),
+        ("NAHAND", 0, -2),
+        ("NAREFN", -4, 4),
+        ("NAWEAP", 4, 2),
+        ("NAPOWR", -5, 0),
+        ("NARADR", 2, -3),
+        ("NAPOWR", -6, -1),
+        ("NATECH", 0, 5),
+    ] {
+        let plan = blueprint(&mut w, yard, name);
+        place(&mut w, plan, at(x, y), 12);
+    }
+    let factory = one(&w.host, PLAYER, "NAWEAP");
+    let site = w.host.sim().position(factory).unwrap().cell_floor();
+    w.camera.center = project_cell(site.x + 2, site.y + 1, w.index.height(site.x, site.y));
+    w.camera.center[1] -= 48.;
+    for product in ["ZEP", "SCHP", "HIND"] {
+        deliver(&mut w, factory, product, false);
+    }
 }

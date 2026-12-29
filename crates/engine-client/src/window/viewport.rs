@@ -104,6 +104,7 @@ impl App {
 
     /// Preserve the point at the center of the tactical rectangle as well as player zoom.
     pub(super) fn resize_viewport(&mut self, size: [u32; 2]) -> Result<(), String> {
+        self.finish_present(true)?;
         let center = self
             .camera
             .as_ref()
@@ -115,7 +116,7 @@ impl App {
             return Ok(());
         }
         if let Some(gpu) = &mut self.gpu {
-            gpu.resize(size[0], size[1]);
+            gpu.device_mut().resize(size[0], size[1]);
         }
         if let Some(camera) = &mut self.camera {
             resize_projection(camera, size);

@@ -48,6 +48,8 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
         ("GAWEAP", "GACNST", 0, "SHAD_Train", true),
         ("NAWEAP", "NACNST", 5, "HTNK_Train", false),
         ("NAWEAP", "NACNST", 5, "ZEP_Train", true),
+        ("NAWEAP", "NACNST", 5, "HIND_Train", true),
+        ("NAWEAP", "NACNST", 5, "SCHP_Train", true),
         ("YAWEAP", "YACNST", 9, "LTNK_Train", false),
         ("YAWEAP", "YACNST", 9, "DISK_Train", true),
     ] {
@@ -83,6 +85,8 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
         let mut slots = Slots::default();
         let mut ticks = Vec::new();
         let mut born = None;
+        let mut moving = None;
+        let mut released = None;
         for _ in 0..1500 {
             host.step(&[]).unwrap();
             let frame = host.snapshot();
@@ -99,6 +103,39 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
                     && factory == producer.handle
                 {
                     assert_eq!(born.replace(frame.frame), None, "duplicate birth {train}");
+                }
+            }
+            if let Some(birth) = born {
+                assert_eq!(birth, charged + 1);
+                let unit = host
+                    .sim()
+                    .entities()
+                    .find(|&id| host.sim().template(id) == Some(product))
+                    .unwrap();
+                let base = host.sim().position(factory).unwrap().cell_floor();
+                let pose = host.sim().spatial_pose(unit).unwrap();
+                let center =
+                    |n: i32| engine_math::SimFixed::from_bits((i64::from(n) << 32) + (1 << 31));
+                let start = engine_sim::Position {
+                    x: center(base.x + 2),
+                    y: center(base.y + 1),
+                };
+                let linked = host.sim().exit_tethered(unit);
+                assert_eq!(host.sim().exit_product(factory), linked.then_some(unit));
+                if linked && (pose.position != start || pose.layer == engine_sim::Layer::Air) {
+                    moving.get_or_insert(frame.frame);
+                }
+                if !linked && released.is_none() {
+                    released = Some(frame.frame);
+                    if !hatch {
+                        assert_eq!(
+                            pose.position.cell_floor(),
+                            engine_map::CellCoord {
+                                x: base.x + 4,
+                                y: base.y + 1
+                            }
+                        );
+                    }
                 }
             }
             if frame.frame >= charged {
@@ -144,16 +181,36 @@ fn skirmish_pack_factory_door_leads_the_exit_and_closes_after_clearance() {
                 ticks.push(frame.frame);
             }
             slots.finish();
-            if born.is_some_and(|b| frame.frame > b + 80) {
+            if released.is_some()
+                && !ticks.is_empty()
+                && host.sim().releasing_product(factory).is_none()
+            {
                 break;
             }
         }
-        let b = born.unwrap();
-        assert_eq!(b, charged + 39, "{building}");
-        assert_eq!(
-            ticks,
-            (b - 39..b + 39 + 39).collect::<Vec<_>>(),
-            "{building}"
+        let t = born.unwrap() + 1;
+        let moving = moving.unwrap();
+        let released = released.unwrap();
+        let closed = host.sim().frame();
+        println!(
+            "{train} paid={charged} birth={} door={t} start={moving} released={released} closed={closed}",
+            t - 1
         );
+        assert!(
+            (42..=48).contains(&(moving - t - u64::from(hatch))),
+            "{train}"
+        );
+        match train {
+            "MTNK_Train" => assert_eq!(released - moving + 1, 29),
+            "HTNK_Train" => assert_eq!(released - moving + 1, 33),
+            "ZEP_Train" => assert_eq!(released - moving + 1, 63),
+            "SHAD_Train" => assert_eq!(released - moving + 1, 13),
+            "HIND_Train" => assert_eq!(released - moving + 1, 3),
+            "SCHP_Train" => assert_eq!(released - moving + 1, 26),
+            "DISK_Train" => assert_eq!(released - moving + 1, 47),
+            _ => (),
+        }
+        assert!((40..=55).contains(&(closed - released)), "{train}");
+        assert_eq!(ticks, (t..closed).collect::<Vec<_>>(), "{building}");
     }
 }

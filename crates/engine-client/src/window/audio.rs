@@ -494,7 +494,17 @@ impl super::App {
         };
         let reset = spatial::listener_changed(&self.previous_frame, &self.frame);
         if let Some(player) = &mut self.audio_player {
-            player.follow_motion(audio.config(), &self.previous_frame, &self.frame);
+            player.follow_motion(
+                audio.config(),
+                &self.previous_frame,
+                &self.frame,
+                |handle| {
+                    self.session
+                        .host
+                        .observed_sustain(self.frame.frame, self.frame.observer, handle)
+                        .is_some()
+                },
+            );
         }
         if reset {
             audio.reset_observer();
@@ -544,14 +554,17 @@ fn order_voice(frame: &RenderFramePacket, event: AudioEvent, ids: &[EntityId]) -
 }
 
 fn low_power(config: &AudioConfig, host: &SessionHost) -> bool {
-    let value = |counter| {
-        host.sim()
-            .counter(ScopeTarget::House(LOCAL_HOUSE), CounterId(counter))
+    let (Some(supply), Some(demand)) = (config.power_counter(), config.power_demand_counter())
+    else {
+        return false;
     };
-    config
-        .power_counter()
-        .and_then(value)
-        .is_some_and(|supply| supply < config.power_demand_counter().and_then(value).unwrap_or(0))
+    crate::sidebar::power_meter::supply_demand(
+        CounterId(supply),
+        CounterId(demand),
+        config.power_offline_counter().map(CounterId),
+        |counter| host.sim().counter(ScopeTarget::House(LOCAL_HOUSE), counter),
+    )
+    .is_some_and(|(supply, demand)| supply < demand)
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ pub struct Player {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchConfig {
+    pub spectator: bool,
     pub mode: MatchMode,
     pub scenario: PathBuf,
     pub players: Vec<Player>,
@@ -168,13 +169,15 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             "campaign launches are not supported by this skirmish entry",
         ));
     }
-    for key in ["forcemultiplayer", "loadsavegame", "isspectator", "ra2mode"] {
+    for key in ["forcemultiplayer", "loadsavegame", "ra2mode"] {
         if flag(&s, "settings", key, false)? {
             return Err(error(format!(
                 "[Settings] {key} is not supported by this scene baseline"
             )));
         }
     }
+    let spectator =
+        flag(&s, "settings", "isspectator", false)? | flag(&s, "isspectator", "multi1", false)?;
     if let Some(rows) = s.get("isspectator") {
         for key in rows.keys() {
             if !key.starts_with("multi") {
@@ -188,9 +191,9 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             if key != &format!("multi{slot}") {
                 return Err(error(format!("[IsSpectator] noncanonical slot {key}")));
             }
-            if flag(&s, "isspectator", key, false)? {
+            if flag(&s, "isspectator", key, false)? && slot != 1 {
                 return Err(error(format!(
-                    "[IsSpectator] {key}: spectator launches are unsupported"
+                    "[IsSpectator] {key}: only the local observer is supported"
                 )));
             }
         }
@@ -206,14 +209,18 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         ));
     }
     let ai_count = number(&s, "settings", "aiplayers", 0, 0, 31)? as usize;
-    let mut players = vec![Player {
-        slot: 0,
-        side: number(&s, "settings", "side", 0, 0, u32::MAX as i64)? as u32,
-        color: number(&s, "settings", "color", 0, 0, 30)? as u32,
-        start: None,
-        team: None,
-        ai: None,
-    }];
+    let mut players = if spectator {
+        Vec::new()
+    } else {
+        vec![Player {
+            slot: 0,
+            side: number(&s, "settings", "side", 0, 0, u32::MAX as i64)? as u32,
+            color: number(&s, "settings", "color", 0, 0, 30)? as u32,
+            start: None,
+            team: None,
+            ai: None,
+        }]
+    };
     for (section, rows) in &s {
         if [
             "househandicaps",
@@ -259,10 +266,13 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             });
         }
     }
-    if players.len() != ai_count + 1 {
+    if players.len() != ai_count + usize::from(!spectator) {
         return Err(error(format!(
             "AIPlayers={ai_count} does not match active HouseHandicaps"
         )));
+    }
+    if spectator && players.len() < 2 {
+        return Err(error("spectator requires at least two computers"));
     }
     let mut starts = BTreeSet::new();
     for p in &mut players {
@@ -506,6 +516,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
         }
     }
     Ok(MatchConfig {
+        spectator,
         local_name,
         mode,
         scenario,
@@ -650,8 +661,15 @@ fn assemble_captured<T>(
                 config.unconsumed.push(format!("[Settings] {key}"));
             }
         }
-        super::session::ScenarioSession::from_spawn_pack(imported, &config, &parts, pack)?
+        let mut session =
+            super::session::ScenarioSession::from_spawn_pack(imported, &config, &parts, pack)?;
+        attach_computers(dir, &config, &mut session.host)?;
+        session.host.set_ai_starts(parts.starts.values().copied());
+        session
     } else {
+        if config.spectator {
+            return Err(error("spectator requires a pack with an AI roster").into());
+        }
         super::session::ScenarioSession::from_match_parts(imported.map, &config, &parts)?
     };
     if let Some(pending) = pending {
@@ -661,6 +679,41 @@ fn assemble_captured<T>(
         eprintln!("Atomic map: {cause} ({count})");
     }
     Ok((config, session, art))
+}
+
+pub(crate) fn attach_computers(
+    dir: &Path,
+    config: &MatchConfig,
+    host: &mut crate::session::SessionHost,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::session::ai::{AiPlan, MAX_CONFIG_BYTES};
+    let path = dir.join("ai/roster.ini");
+    if !config.players.iter().any(|p| p.ai.is_some()) || (!path.try_exists()? && !config.spectator)
+    {
+        return Ok(());
+    }
+    let mut seats = config
+        .players
+        .iter()
+        .map(|p| (p.side, p.ai))
+        .collect::<Vec<_>>();
+    seats.resize(host.houses().len(), (0, None));
+    let text = String::from_utf8(bounded_read(&path, MAX_CONFIG_BYTES as u64)?)?;
+    let plan = AiPlan::for_seats(
+        &path.display().to_string(),
+        &text,
+        host.rules(),
+        host.symbols(),
+        &seats,
+        config.tech_level,
+    )?;
+    host.configure_ai(plan)?;
+    host.set_spectator(
+        config
+            .spectator
+            .then(|| config.players.iter().map(|p| p.slot).collect()),
+    )?;
+    Ok(())
 }
 
 fn asset_root(directory: &Path, configured: Option<OsString>) -> io::Result<PathBuf> {
@@ -676,6 +729,12 @@ fn asset_root(directory: &Path, configured: Option<OsString>) -> io::Result<Path
 
 pub fn report(config: &MatchConfig, session: &crate::app::session::ScenarioSession) {
     let (rules, map) = session.host.scenario_fingerprints();
+    println!(
+        "spawn check: spectator={} ai_enabled={} computer_seats={}",
+        session.host.spectating(),
+        session.host.has_ai(),
+        config.players.iter().filter(|p| p.ai.is_some()).count()
+    );
     println!(
         "spawn check: map={map:016x} rules={rules:016x} active_players={}",
         config.players.len()

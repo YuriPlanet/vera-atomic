@@ -72,7 +72,7 @@ MaxTargets=4          ; 整数，默认 1
 
 同一实体的同一 `Ability` 在主动、自动与强制攻击入口共用冷却。[纯 INI 运行时回归](../../crates/engine-sim/tests/ability_weapon_unified.rs)覆盖三入口连发逐发扣费、`Prepay` 后目标失效退款、手动首目标射程检查、首发无效果时的后备选择，以及队列缺少目标时不扣费的行为。
 
-`Targeting.Acquire` 可选 `Always`（默认）、`Stationary` 或 `CombatOrder`。它决定何时自动搜敌，手动点攻单独检查命令资格。[实战策略](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)中 `Diplomacy.InitialScanSpread` 分散首轮查找，`AutoTargetExemptTag` 排除有对应可见身份或所属方标签的自动目标，`AutoTargetLeaseDelay` 约束刚被控制的目标。`AttackMove.Pursue` 决定是否追击。参见[主动、被动和混编命令回归](../../crates/engine-client/tests/yr_core_equivalence/field/acquisition.rs)。
+`Targeting.Acquire` 可选 `Always`（默认）、`Stationary` 或 `CombatOrder`。它决定何时自动搜敌，手动点攻单独检查命令资格。[实战策略](../../crates/engine-client/scenarios/skirmish-pack/rules/common.ini)中 `Diplomacy.InitialScanSpread` 分散首轮查找，`AutoTargetExemptTag` 排除有对应可见身份或所属方标签的自动目标，`AutoTargetLeaseDelay` 约束刚被控制的目标。`AttackMove.Pursue` 决定是否追击。能悬停的自由飞行单位开启它后，显式点攻也会接近获准的实体、地格或承载面，进入首个可用武器的射程即停。冷却不额外缩短接近距离，服务飞行、固定翼和攻击航线仍由各自引导。参见[主动、被动和混编命令回归](../../crates/engine-client/tests/yr_core_equivalence/field/acquisition.rs)。
 
 玩家控制的步兵默认保留手动部署。需要自动策略时，复用[可选部署覆盖层](../../crates/engine-client/scenarios/skirmish-pack/testing/auto-deploy.ini)的 `AutomaticDeployment.Order` 和 `AutomaticDeployment.When`。切换姿态仍提交实际技能，不能靠换图跳过技能条件。
 

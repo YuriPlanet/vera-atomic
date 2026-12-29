@@ -200,7 +200,7 @@ Footprint=Rect(2,2)               ; 宽、高，单位为格
 | **在图挂点 `Attachment`** | `Eff_AttachEntity(部件,宿主)` 释放独立占位但**保留地图空间索引与受击资格**，按宿主朝向旋转 `Attachment.Offset`；若移动会导致部件出图则宿主停止。`Eff_DetachEntity(部件)` 释放至邻近空格。普通挂点只接收没有子体的部件。宿主销毁会一并清理直接成员与挂点部件，宿主 `OnDeath` 事件可先用 `Eff_VisitAttachments` 解除子体再让宿主销毁（无出口时子体随宿主销毁）。挂接期间子体不能申请主动技能，所属不变。外吊位宿主默认要求子体同属，`Attachment.Foreign=yes` 放行他方子体；无外吊位宿主沿用他方挂接资格。宿主 `Attachment.Exclusive=yes` 拒绝第二个子体。 |
 | **蓝图落位 `Blueprint`** | `Eff_PlaceBlueprint(Self)` 或 `Eff_PlaceBlueprintAt(Self,TargetCell)` 在提交前原子校验整块 `Footprint` 与 `Footprint.Surfaces`，通过后落位并扣除相关费用。 |
 | **容器成员选择** | `Eff_VisitContents(宿主,效果名)` 在同一前态枚举该代际宿主的实际乘员，按现有舱位顺序绑定 `Target`，不含挂点。成员不在空间索引中，相对距离为零。枚举计入效果预算，静态环及嵌套上限与区域搜索一致。可向乘员逐一发送延迟信号，由下一帧各自申请下车，避免同桶出口互相阻塞。参见[双宿主与释放用例](../../crates/engine-sim/tests/production/gather/passengers.rs)。 |
-| **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。取消的订单按原付款方结算。保留已完成产品须显式声明[完工交接](05-abilities-production-and-economy.md#product-handoff)。 |
+| **归属控制** | `Eff_RecordOwner(目标)`、`Eff_TransferOwner(目标,新主)`、`Eff_RestoreOwner(目标)` 按事务提交，同时派发 `OnOwnerChanged`（`PreviousOwner` 与 `NewOwner` 仅在此事件上下文有效）。恢复时先解除目标自身的临时归属并归还原主，保留独立记录的快照。无临时归属时恢复并消耗该快照。取消的订单按原付款方结算。保留已完成产品须显式声明[完工交接](05-abilities-production-and-economy.md#product-handoff)。 |
 
 > 拓扑操作共用每帧 **65,536** 单位工作预算与每桶最多 **4,096** 条限制；同桶冲突或超限触发 `TopologyWorkLimit` 并回滚整桶。
 

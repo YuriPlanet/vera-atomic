@@ -303,6 +303,33 @@ fn traced_queued_shot_reports_target_destroyed_by_an_earlier_shooter() {
 }
 
 #[test]
+fn automatic_area_relation_respects_status_and_explicit_filters() {
+    for (policy, explicit, allied, hits) in [
+        ("Ally", "", true, true),
+        ("Ally", "", false, false),
+        ("Any", "", true, true),
+        ("Any", "", false, true),
+        ("Ally", "AllowRelation=Enemy", false, true),
+        ("Any", "AllowRelation=Enemy", true, false),
+    ] {
+        let rules = RULES
+            .replace("Abilities=Fire", "Abilities=Fire\nStatuses=Override")
+            .replace("Radius=8", "Radius=8\nTargetFilter=Area")
+            .replace("Vitality.MaxHP=100", "Vitality.MaxHP=100\nTags=Candidate")
+            + &format!(
+                "[Tag:Candidate]\n[Filter:Area]\nRequireTags=Candidate\n{explicit}\n[Status:Override]\nAutoTargets={policy}\n"
+            );
+        let (mut sim, ids) = setup(&rules, allied);
+        sim.step(&[]).unwrap();
+        assert_eq!(
+            sim.health(ids[1]),
+            Some((if hits { 80 } else { 100 }, 100)),
+            "{policy} {explicit} allied={allied}"
+        );
+    }
+}
+
+#[test]
 fn ordered_attack_still_respects_explicit_weapon_filters() {
     let rules = RULES.replace(
         "SearchArea=Range\n",
@@ -390,4 +417,59 @@ fn many_zero_charge_bursts_fire_on_the_first_frame() {
     let victim = sim.entities().next().unwrap();
     assert_eq!(sim.health(victim), Some((936, 1000)));
     assert!(sim.weapon_diagnostics().is_empty());
+}
+
+#[test]
+fn guard_retaliation_does_not_replace_normal_weapon_acquisition() {
+    let rules = format!(
+        "{}\n[Locomotor:Walk]\nMode=Ground\nSpeedPerTick=0.25\n",
+        RULES.replace(
+            "[Entity:Tower]",
+            "[Entity:Tower]\nLocomotor=Walk\nVitality.MaxHP=100"
+        )
+    );
+    let mut hashes = Vec::new();
+    for retaliate in [true, false] {
+        let (mut sim, ids) = setup_at(&rules, false, 1);
+        let guard = sim.registry.get(ids[0]).unwrap();
+        let source = sim.registry.get(ids[1]).unwrap();
+        sim.issue_guard(HouseId(0), &[guard], None, retaliate);
+        hashes.push(sim.state_hash());
+        assert_eq!(sim.live_combat_target(guard), None);
+        sim.retaliate_after_damage(guard, source);
+        assert_eq!(sim.live_combat_target(guard), retaliate.then_some(source));
+        let hp = sim.health(ids[1]).unwrap().0;
+        for _ in 0..5 {
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.health(ids[1]).unwrap().0 < hp);
+    }
+    assert_ne!(hashes[0], hashes[1]);
+}
+
+#[test]
+fn impact_observation_is_frame_local_private_and_hash_neutral() {
+    let rules = format!(
+        "[FogOfWar]\nEnabled=yes\n{}",
+        RULES.replace("[Entity:Tower]", "[Entity:Tower]\nVision.Radius=6")
+    );
+    let (mut sim, ids) = setup_at(&rules, false, 1);
+    let (mut control, _) = setup_at(&rules, false, 1);
+    sim.record_impacts(true);
+    let mut reported = false;
+    for _ in 0..7 {
+        sim.step(&[]).unwrap();
+        control.step(&[]).unwrap();
+        assert_eq!(sim.state_hash(), control.state_hash());
+        assert_eq!(sim.observed_impacts(HouseId(0)).count(), 0);
+        assert_eq!(control.observed_impacts(HouseId(1)).count(), 0);
+        let hits = sim.observed_impacts(HouseId(1)).collect::<Vec<_>>();
+        if !hits.is_empty() {
+            assert_eq!(hits, vec![(ids[1], None)]);
+            reported = true;
+        } else if reported {
+            return;
+        }
+    }
+    panic!("expected an anonymous hit followed by a quiet frame");
 }

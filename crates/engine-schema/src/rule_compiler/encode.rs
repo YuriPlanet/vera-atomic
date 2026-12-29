@@ -210,40 +210,6 @@ impl Decode for Clearance {
     }
 }
 plain_enum!(FlightGuidance { FlightGuidance::Direct => 0, FlightGuidance::Course => 1 });
-impl Encode for ProductPlacement {
-    fn encode(&self, out: &mut Vec<u8>) {
-        match *self {
-            Self::Target => out.push(0),
-            Self::Exit {
-                delay: 0,
-                transfer: false,
-            } => out.push(1),
-            Self::Exit { delay, transfer } => {
-                out.push(if transfer { 3 } else { 2 });
-                delay.encode(out);
-            }
-        }
-    }
-}
-impl Decode for ProductPlacement {
-    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
-        match u8::decode(r)? {
-            0 => Ok(Self::Target),
-            1 => Ok(Self::Exit {
-                delay: 0,
-                transfer: false,
-            }),
-            kind @ (2 | 3) => match u16::decode(r)? {
-                0 => Err("noncanonical zero exit delay"),
-                delay => Ok(Self::Exit {
-                    delay,
-                    transfer: kind == 3,
-                }),
-            },
-            _ => Err("invalid product placement"),
-        }
-    }
-}
 plain_enum!(GroundContactPolicy { GroundContactPolicy::LandToGrid => 0, GroundContactPolicy::HoverClamp => 1, GroundContactPolicy::LandWhenIdle => 2 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2, InitialAim::Ballistic => 3 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });

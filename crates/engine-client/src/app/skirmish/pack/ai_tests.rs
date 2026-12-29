@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::session::ai::AiPlan;
+mod programs;
+mod roster;
 
 #[test]
 fn optional_ai_produces_from_operating_factories() {

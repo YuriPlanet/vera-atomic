@@ -26,6 +26,29 @@ pub(super) fn render_layer(layer: engine_sim::Layer) -> Layer {
 }
 
 impl SessionHost {
+    #[cfg(feature = "window")]
+    pub(crate) fn local_frame(&self, house: HouseId) -> RenderFramePacket {
+        if self.spectating() {
+            self.snapshot()
+        } else {
+            self.snapshot_for(house, None)
+        }
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn update_local_frame(
+        &self,
+        house: HouseId,
+        previous: &RenderFramePacket,
+        frame: &mut RenderFramePacket,
+    ) {
+        if self.spectating() {
+            self.snapshot_observed_into(&[], 65_536, None, frame);
+        } else {
+            self.snapshot_for_into(house, Some(previous), frame);
+        }
+    }
+
     pub fn snapshot(&self) -> RenderFramePacket {
         self.snapshot_with_audio(&[])
     }

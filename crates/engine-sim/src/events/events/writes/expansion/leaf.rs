@@ -275,7 +275,15 @@ impl Sim {
             else {
                 return Ok(());
             };
-            let cell = if let Some(&cell) = self.entities.rally_points.get(factory.slot) {
+            let cell = if self.rules.abilities[ability.0 as usize]
+                .exit_track()
+                .is_some()
+            {
+                let Some(cell) = event.target_cell else {
+                    return Ok(());
+                };
+                cell
+            } else if let Some(&cell) = self.entities.rally_points.get(factory.slot) {
                 cell
             } else {
                 let Some((dx, dy)) = self.rules.abilities[ability.0 as usize]

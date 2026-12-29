@@ -81,7 +81,11 @@ impl Sim {
             .filter(|order| {
                 matches!(
                     order.kind,
-                    OrderKind::Move | OrderKind::AttackMove | OrderKind::Patrol | OrderKind::Guard
+                    OrderKind::Move
+                        | OrderKind::AttackMove
+                        | OrderKind::Patrol
+                        | OrderKind::Guard
+                        | OrderKind::Sentry
                 )
             })
             .flat_map(|order| {
@@ -143,6 +147,7 @@ impl Sim {
                 OrderKind::Yielding => "Yielding",
                 OrderKind::AttackMove => "AttackMove",
                 OrderKind::Guard => "Guard",
+                OrderKind::Sentry => "Sentry",
                 OrderKind::Stopping => "Stopping",
                 OrderKind::ForceHold => "ForceHold",
                 OrderKind::YieldWaiting => "YieldWaiting",

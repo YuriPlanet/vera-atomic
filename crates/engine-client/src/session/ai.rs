@@ -7,10 +7,14 @@ use std::{cmp::Reverse, collections::BTreeMap};
 use engine_map::{CellCoord, StaticMap};
 use engine_math::mix_u64;
 use engine_schema::{AbilityId, Rules, TagId, TemplateId};
-use engine_sim::{CastId, Command, EntityId, HouseId, HouseOutcome, ScopeTarget, Sim, UiAbility};
+use engine_sim::{
+    AbilityCaster, AbilityReceipts, CastId, Command, EntityId, HouseId, HouseOutcome, OperationId,
+    ScopeTarget, Sim, UiAbility,
+};
 
 mod config;
 mod economy;
+mod program;
 mod tactics;
 
 #[cfg(test)]
@@ -20,14 +24,37 @@ pub use config::AiPlan;
 use config::{Commander, Condition, Operation, Order};
 
 const MAX_FRAME_WORK: usize = 65_536;
-pub const MAX_CONFIG_BYTES: usize = 256 * 1024;
+pub const MAX_CONFIG_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AiWork {
     pub observed: usize,
     pub evaluated: usize,
     pub commands: usize,
+    pub admitted: usize,
+    pub rejected: usize,
+
     pub exhausted_commanders: usize,
+}
+
+/// Application-only diagnostics. Never fed back into the simulation or replay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SquadStatus<'a> {
+    pub house: HouseId,
+    pub squad: &'a str,
+    /// The primary mission reports the tactic's outcome, even when both use the same squad.
+    pub primary: bool,
+    pub target: Option<EntityId>,
+    pub destination: Option<CellCoord>,
+    pub started: bool,
+    pub last_progress: u64,
+    pub dispatched: Option<u64>,
+    #[cfg(test)]
+    pub roster: Vec<EntityId>,
+    pub step: usize,
+    pub members: usize,
+    pub pending: usize,
+    pub success: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +74,7 @@ struct Context<'a> {
     units: &'a [Vec<Unit>],
     frame: u64,
     claimed: &'a [EntityId],
+    contacts: &'a [Option<CellCoord>],
     may_start: bool,
     cast: Option<(EntityId, CastId)>,
 }
@@ -123,6 +151,8 @@ struct Runtime {
     config: Commander,
     priority: Vec<usize>,
     economy: economy::Economy,
+    director: program::Director,
+    contacts: Vec<Option<CellCoord>>,
     tactics: Vec<tactics::Tactics>,
     eligible: Vec<Candidate>,
     claimed: Vec<EntityId>,
@@ -144,6 +174,8 @@ impl Runtime {
             config,
             priority,
             economy: economy::Economy::default(),
+            director: program::Director::default(),
+            contacts: Vec::new(),
             eligible: Vec::new(),
             claimed: Vec::new(),
             counts: BTreeMap::new(),
@@ -178,6 +210,20 @@ impl Runtime {
                 return None;
             }
             self.claimed.extend_from_slice(members);
+        }
+        if let Some(policy) = &self.config.policy {
+            if !policy.observe_contacts(ctx, &mut self.contacts, work) {
+                return None;
+            }
+            let strategic = Context {
+                contacts: &self.contacts,
+                claimed: &self.claimed,
+                ..*ctx
+            };
+            if let Some(command) = self.director.plan(policy, &strategic, work) {
+                return Some(command);
+            }
+            self.claimed.extend(self.director.claims());
         }
         self.claimed.sort_unstable();
         self.claimed.dedup();
@@ -270,14 +316,15 @@ impl Runtime {
         None
     }
 
-    fn bind_cast(&mut self, sim: &Sim) {
+    fn bind_cast(&mut self, operation: Option<OperationId>) {
         let Some(request) = self.proposed_cast.take() else {
             return;
         };
-        if let Some(cast) = sim
-            .observe_ability(self.config.house, request.caster, request.ability)
-            .ok()
-            .and_then(|operation| operation.cast)
+        if let Some(OperationId::Cast {
+            caster: AbilityCaster::Entity(actor),
+            cast,
+        }) = operation
+            && actor == request.caster
         {
             self.casts[request.index] = Some(OwnedCast {
                 caster: request.caster,
@@ -352,21 +399,40 @@ fn test_condition(
         Condition::OwnBelow(tag, maximum) => {
             count(tag).is_some_and(|value| value < usize::from(maximum))
         }
-        Condition::PowerAtLeast {
+        Condition::Power {
+            below,
             supply,
             demand,
             reserve,
         } => counter(supply)
             .zip(counter(demand))
             .is_some_and(|(supply, demand)| {
-                i128::from(supply) - i128::from(demand) >= i128::from(reserve)
+                (i128::from(supply) - i128::from(demand) < i128::from(reserve)) == below
             }),
     }
 }
 
+fn world_units(sim: &Sim) -> impl Iterator<Item = (HouseId, Unit)> + '_ {
+    sim.entities().filter_map(|id| {
+        let cell = sim.position(id)?.cell_floor();
+        Some((
+            sim.owner(id)?,
+            Unit {
+                id,
+                template: sim.template(id)?,
+                cell,
+                blueprint: sim.is_blueprint_pending(id) == Some(true),
+            },
+        ))
+    })
+}
+
 pub(super) struct Controller {
     runtime: Vec<Runtime>,
+    world: Vec<(HouseId, Unit)>,
     units: Vec<Vec<Unit>>,
+    issuers: Vec<usize>,
+    rejections: Vec<(usize, engine_sim::CommandRejection)>,
     generated: Vec<Command>,
     combined: Vec<Command>,
     cursor: usize,
@@ -382,7 +448,10 @@ impl Controller {
         }
         Some(Self {
             runtime: plan.commanders.into_iter().map(Runtime::new).collect(),
+            world: Vec::new(),
             units: (0..house_count).map(|_| Vec::new()).collect(),
+            issuers: Vec::new(),
+            rejections: Vec::new(),
             generated: Vec::new(),
             combined: Vec::new(),
             cursor: 0,
@@ -390,6 +459,14 @@ impl Controller {
             human_requests: Vec::new(),
             work: AiWork::default(),
         })
+    }
+
+    pub(super) fn public_starts(&mut self, starts: &[CellCoord]) {
+        for runtime in &mut self.runtime {
+            if let Some(policy) = &mut runtime.config.policy {
+                policy.starts = starts.to_vec();
+            }
+        }
     }
 
     pub(super) fn commands<'a>(
@@ -400,6 +477,8 @@ impl Controller {
         map: &StaticMap,
     ) -> &'a [Command] {
         self.work = AiWork::default();
+        self.issuers.clear();
+        self.rejections.clear();
         self.generated.clear();
         self.combined.clear();
         for runtime in &mut self.runtime {
@@ -427,26 +506,40 @@ impl Controller {
                 _ => None,
             }));
         self.human_requests.sort_unstable();
-        for units in &mut self.units {
-            units.clear();
-        }
-        for id in sim.entities() {
-            self.work.observed += 1;
-            if let Some(position) = sim.position(id)
-                && let Some(owner) = sim.owner(id)
-                && let Some(template) = sim.template(id)
-            {
-                self.units[owner.0 as usize].push(Unit {
-                    id,
-                    template,
-                    cell: position.cell_floor(),
-                    blueprint: sim.is_blueprint_pending(id) == Some(true),
-                });
-            }
+        // Staggered commanders usually have just one observer. Stream that
+        // view directly, sharing a materialized enumeration only on ties.
+        let shared = self.due.len() > 1;
+        if shared {
+            self.world.clear();
+            self.world.extend(world_units(sim));
         }
         let mut total = MAX_FRAME_WORK;
         for &(due, index) in &self.due {
             let runtime = &mut self.runtime[index];
+            // Only the trusted projection enumerates the world. Hidden entities must not
+            // advance a commander's cursor, consume its decision budget or block rally cells.
+            let observer = runtime.config.house;
+            for units in &mut self.units {
+                units.clear();
+            }
+            let project = |(owner, unit): (HouseId, Unit)| {
+                if owner != observer {
+                    let mut probe = engine_sim::MAX_ENTITIES;
+                    if !sim
+                        .visibility_access(observer, unit.id, &mut probe)
+                        .is_ok_and(|a| a.visible && a.identified)
+                    {
+                        return;
+                    }
+                }
+                self.units[owner.0 as usize].push(unit);
+                self.work.observed += 1;
+            };
+            if shared {
+                self.world.iter().copied().for_each(project);
+            } else {
+                world_units(sim).for_each(project);
+            }
             let context = Context {
                 sim,
                 rules,
@@ -455,6 +548,7 @@ impl Controller {
                 units: &self.units,
                 frame,
                 claimed: &[],
+                contacts: &[],
                 may_start: true,
                 cast: None,
             };
@@ -468,6 +562,7 @@ impl Controller {
             total -= used;
             self.work.evaluated += used;
             if let Some(command) = command {
+                self.issuers.push(index);
                 self.generated.push(command);
             }
         }
@@ -484,9 +579,69 @@ impl Controller {
         }
     }
 
-    pub(super) fn observe_committed_commands(&mut self, sim: &Sim) {
+    pub(super) fn issued(
+        &self,
+    ) -> impl Iterator<Item = (&Command, Option<engine_sim::CommandRejection>)> {
+        let commands = if self.combined.is_empty() {
+            &self.generated[..]
+        } else {
+            &self.combined[self.combined.len() - self.work.commands..]
+        };
+        commands.iter().enumerate().map(|(index, cmd)| {
+            let reason = self
+                .rejections
+                .binary_search_by_key(&index, |v| v.0)
+                .ok()
+                .map(|i| self.rejections[i].1);
+            (cmd, reason)
+        })
+    }
+
+    pub(crate) fn missions(&self) -> Vec<SquadStatus<'_>> {
+        self.runtime
+            .iter()
+            .filter_map(|r| {
+                r.config
+                    .policy
+                    .as_ref()
+                    .map(|p| r.director.snapshot(r.config.house, p))
+            })
+            .flatten()
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn departures(&self) -> impl Iterator<Item = (bool, &'static str)> + '_ {
+        self.runtime
+            .iter()
+            .flat_map(|r| r.director.departures.iter().copied())
+    }
+
+    pub(super) fn observe_impacts(&mut self, sim: &Sim) {
         for runtime in &mut self.runtime {
-            runtime.bind_cast(sim);
+            if let Some(p) = &runtime.config.policy {
+                runtime.director.observe_impacts(
+                    p,
+                    sim,
+                    sim.observed_impacts(runtime.config.house),
+                );
+            }
+        }
+    }
+
+    pub(super) fn observe_committed_commands(&mut self, first: usize, receipt: &AbilityReceipts) {
+        for (offset, &index) in self.issuers.iter().enumerate() {
+            let at = first + offset;
+            self.work.admitted += receipt.for_command(at).len();
+            if let Some(reason) = receipt.rejection(at) {
+                self.work.rejected += 1;
+                self.rejections.push((offset, reason));
+            }
+            let runtime = &mut self.runtime[index];
+            runtime.bind_cast(receipt.single(at));
+            runtime
+                .director
+                .committed(receipt.single(at), receipt.rejection(at).is_some());
         }
     }
 }

@@ -82,7 +82,7 @@ fn with_deck(image: &str) -> World {
             size: [448., 512.],
             zoom: 1.,
         },
-        vxl_fxaa: true,
+        vxl_fxaa: crate::geometry::DEFAULT_VXL_FXAA,
     }
 }
 

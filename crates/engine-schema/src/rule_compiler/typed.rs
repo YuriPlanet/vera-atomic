@@ -27,8 +27,8 @@ mod reserve;
 pub use reserve::*;
 mod policy;
 pub use policy::{
-    Ascent, DEFAULT_BRAKE_FLOOR, Descent, Drift, FlightGuidance, FlightPolicy, LaunchPolicy,
-    ProductPlacement, Tracking,
+    Ascent, DEFAULT_BRAKE_FLOOR, Descent, Drift, ExitTrackDef, FlightGuidance, FlightPolicy,
+    LaunchPolicy, ProductPlacement, Tracking,
 };
 mod invariants;
 pub use entity::*;

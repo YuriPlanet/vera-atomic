@@ -115,6 +115,7 @@ pub(crate) struct LayerState {
     pub delivery_age: Option<std::ops::Range<u32>>,
     pub condition: Option<engine_schema::ConditionId>,
     pub exhausted: Option<TemplateId>,
+    pub sustain: Option<engine_schema::AbilityId>,
     pub not_tag: Option<TagId>,
     /// Terrain condition for a layer: -1 matches any non-water surface.
     pub water_type: Option<i8>,
@@ -718,6 +719,22 @@ pub(super) fn compile(
         )?,
         delivery,
         slot,
+        sustain: fields
+            .remove("When.Sustain")
+            .map(|(at, name)| {
+                symbols
+                    .ability(&name)
+                    .filter(|id| rules.abilities[id.0 as usize].activation.sustain.is_some())
+                    .ok_or_else(|| {
+                        diagnostic(
+                            source,
+                            section,
+                            at,
+                            "When.Sustain requires a sustained ability",
+                        )
+                    })
+            })
+            .transpose()?,
         exhausted: fields
             .remove("When.LaunchExhausted")
             .map(|(at, name)| {

@@ -11,6 +11,8 @@ use engine_schema::{
 };
 use engine_sim::HouseId;
 
+mod library;
+mod roster;
 use crate::ini::{self, IniError, Section};
 
 #[derive(Clone, Debug)]
@@ -26,6 +28,7 @@ pub(super) struct Commander {
     pub(super) period: u64,
     pub(super) work: usize,
     pub(super) orders: Vec<Operation>,
+    pub(super) policy: Option<super::program::Policy>,
 }
 
 #[derive(Clone, Debug)]
@@ -43,7 +46,8 @@ pub(super) enum Condition {
     CounterBelow(CounterId, i64),
     OwnAtLeast(TagId, u16),
     OwnBelow(TagId, u16),
-    PowerAtLeast {
+    Power {
+        below: bool,
         supply: CounterId,
         demand: CounterId,
         reserve: i64,
@@ -62,6 +66,16 @@ pub(super) enum Order {
         anchor: TagId,
         radius: u16,
         toward: Option<TileResourceId>,
+        spacing: u16,
+        dock: Option<Dock>,
+    },
+    Balance {
+        ability: AbilityId,
+        supply: CounterId,
+        demand: CounterId,
+        load: CounterId,
+        disabled: TagId,
+        delay: u64,
     },
     Gather {
         unit: TagId,
@@ -93,7 +107,7 @@ pub(super) enum Aim {
     Entity,
 }
 
-const MAX_SECTIONS: usize = 256;
+const MAX_SECTIONS: usize = 4096;
 const MAX_ORDERS: usize = 64;
 const MAX_LIST: usize = 16;
 const MAX_TIME: u64 = 1_000_000;
@@ -101,6 +115,14 @@ const MAX_WORK: usize = 20_000;
 const MAX_RADIUS: u16 = 256;
 
 impl AiPlan {
+    pub(crate) fn covers(&self, players: usize) -> bool {
+        self.commanders.len() == players
+            && self
+                .commanders
+                .iter()
+                .enumerate()
+                .all(|(i, c)| c.house.0 as usize == i)
+    }
     pub fn compile(
         source: &str,
         text: &str,
@@ -117,6 +139,20 @@ impl AiPlan {
             ));
         }
         let sections = ini::sections(source, text, MAX_SECTIONS)?;
+        Self::from_sections(source, sections, rules, symbols, house_count)
+    }
+
+    fn from_sections(
+        source: &str,
+        sections: Vec<Section>,
+        rules: &Rules,
+        symbols: &Symbols,
+        house_count: usize,
+    ) -> Result<Self, IniError> {
+        let (sections, definitions): (Vec<_>, Vec<_>) = sections
+            .into_iter()
+            .partition(|s| s.name.starts_with("Commander:") || s.name.starts_with("Order:"));
+        let book = library::Book::compile(source, definitions, rules, symbols)?;
         let mut operations = BTreeMap::new();
         let mut commanders = Vec::new();
         for section in sections {
@@ -170,8 +206,20 @@ impl AiPlan {
             let mut p = Parser::new(source, section, rules, symbols);
             let period = p.bounded::<u64>("Period", 1, MAX_TIME)?;
             let work = p.bounded::<usize>("Work", 1, MAX_WORK)?;
-            let (line, raw) = p.take("Orders")?;
-            let names = simple_list(&raw).ok_or_else(|| p.error(line, "invalid Orders list"))?;
+            let policy = book.bind(&mut p)?;
+            let (line, raw) = if policy.is_some() && !p.section.fields.contains_key("Orders") {
+                (p.section.line, String::new())
+            } else {
+                p.take("Orders")?
+            };
+            let names = if raw.is_empty() {
+                Vec::new()
+            } else {
+                simple_list(&raw).ok_or_else(|| p.error(line, "invalid Orders list"))?
+            };
+            if names.is_empty() && policy.is_none() {
+                return Err(p.error(line, "empty commander"));
+            }
             if names.len() > MAX_ORDERS {
                 return Err(p.error(line, "too many orders"));
             }
@@ -193,6 +241,7 @@ impl AiPlan {
                 period,
                 work,
                 orders,
+                policy,
             });
         }
         if let Some((name, (_, section, line))) =
@@ -228,6 +277,13 @@ fn simple_list(s: &str) -> Option<Vec<&str>> {
     } else {
         None
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dock {
+    pub depot: TagId,
+    pub service: (i32, i32),
+    pub approach: (i32, i32),
 }
 
 struct Parser<'a> {
@@ -372,6 +428,26 @@ impl<'a> Parser<'a> {
                 caster: self.tag("Caster")?,
                 ability: self.ability(None, true)?,
             },
+            "Balance" => {
+                let (at, supply) = self.take("Supply")?;
+                let supply = self.counter(at, &supply)?;
+                let (at, demand) = self.take("Demand")?;
+                let demand = self.counter(at, &demand)?;
+                let (at, load) = self.take("Load")?;
+                let load = self
+                    .symbols
+                    .counter(&load)
+                    .filter(|id| self.rules.counters[id.0 as usize].scope == Scope::Entity)
+                    .ok_or_else(|| self.error(at, "Load must be an Entity counter"))?;
+                Order::Balance {
+                    ability: self.ability(None, true)?,
+                    supply,
+                    demand,
+                    load,
+                    disabled: self.tag("Disabled")?,
+                    delay: self.bounded("Delay", 1, MAX_TIME)?,
+                }
+            }
             "Place" => {
                 let subject = self.tag("Subject")?;
                 let ability = self.ability(Some(CastInput::Cell), false)?;
@@ -381,7 +457,35 @@ impl<'a> Parser<'a> {
                     Some((at, name)) => Some(self.resource_at(at, &name)?),
                     None => None,
                 };
+                let spacing = if self.section.fields.contains_key("Spacing") {
+                    self.bounded("Spacing", 0, radius)?
+                } else {
+                    0
+                };
+                let dock = if let Some((line, raw)) = self.section.fields.remove("ReserveDock") {
+                    let (tag, template) = raw.split_once(',').ok_or_else(|| {
+                        self.error(line, "expected depot tag and vehicle template")
+                    })?;
+                    let depot = self.tag_at(line, tag.trim())?;
+                    let def = self
+                        .symbols
+                        .template(template.trim())
+                        .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
+                        .and_then(|route| route.dock.as_ref())
+                        .ok_or_else(|| self.error(line, "ReserveDock needs a RouteCycle dock"))?;
+                    let (x, y) = def.offset;
+                    let (dx, dy) = def.reverse.unwrap_or_default();
+                    Some(Dock {
+                        depot,
+                        service: (x, y),
+                        approach: (x - dx, y - dy),
+                    })
+                } else {
+                    None
+                };
                 Order::Place {
+                    spacing,
+                    dock,
                     subject,
                     ability,
                     anchor,
@@ -497,7 +601,8 @@ impl<'a> Parser<'a> {
                     Condition::OwnAtLeast(self.tag_at(line, tag)?, count(n)?)
                 }
                 ("OwnBelow", [tag, n]) => Condition::OwnBelow(self.tag_at(line, tag)?, count(n)?),
-                ("PowerAtLeast", [supply, demand, n]) => Condition::PowerAtLeast {
+                ("PowerAtLeast" | "PowerBelow", [supply, demand, n]) => Condition::Power {
+                    below: name == "PowerBelow",
                     supply: self.counter(line, supply)?,
                     demand: self.counter(line, demand)?,
                     reserve: number(n)?,

@@ -5,6 +5,7 @@ use crate::app::{cncnet, suites::scale};
 use std::{error::Error, ffi::OsString, io, path::PathBuf};
 
 mod archive;
+mod battle;
 mod export;
 mod suite;
 
@@ -38,6 +39,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless record --suite combat --trace OUTPUT");
         println!("vera-headless verify --bundle DIRECTORY");
         println!("vera-headless bench m2-scale PROFILE HASH_OUTPUT [--rules PATH.vrules]");
+        println!("{}", battle::HELP);
         println!("vera-headless spawn inspect|check DIRECTORY [--pack DIR]");
         println!("vera-headless export preset INPUT.ini OUTPUT.vrules");
         println!(
@@ -52,13 +54,16 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     }
     let args = args.collect::<Vec<_>>();
     match operation.to_str() {
+        Some("battle") => battle::run(args),
         Some("spawn") => spawn(args.into_iter()),
         Some("bench") => bench(args.into_iter()),
         Some("export") => export::run(args),
         Some("run") => run_session(RunMode::Run, args),
         Some("record") => run_session(RunMode::Record, args),
         Some("verify") => run_session(RunMode::Verify, args),
-        _ => Err(io::Error::other("expected run, record, verify, export, bench or spawn").into()),
+        _ => Err(
+            io::Error::other("expected run, record, verify, export, bench battle or spawn").into(),
+        ),
     }
 }
 

@@ -172,9 +172,16 @@ fn landable_products_clear_the_factory_exit_and_can_be_boarded_at_rally() {
     fixture(&mut sim, &s, "GAPOWR", 15, 10);
     let factory = fixture(&mut sim, &s, "GAWEAP", 10, 5);
     let rally = CellCoord { x: 16, y: 6 };
+    sim.step(&[Command::SetRallyPoint {
+        house: PLAYER,
+        factories: vec![factory],
+        target: rally,
+    }])
+    .unwrap();
     let craft = order(&mut sim, &s, factory, "SHAD_Train", "SHAD");
+    assert!(sim.exit_tethered(craft));
     let mut flew = false;
-    for _ in 0..100 {
+    for _ in 0..180 {
         flew |= sim.spatial_pose(craft).unwrap().layer == engine_sim::Layer::Air;
         sim.step(&[]).unwrap();
     }
@@ -198,9 +205,22 @@ fn chaos_pulse_changes_automatic_acquisition_without_transferring_control() {
         fixture(&mut sim, &s, "YAPOWR", 15, 10);
         let factory = fixture(&mut sim, &s, "YAWEAP", 10, 15);
         let before = funds(&sim, &s);
+        let rally = CellCoord { x: 16, y: 16 };
+        sim.step(&[Command::SetRallyPoint {
+            house: PLAYER,
+            factories: vec![factory],
+            target: rally,
+        }])
+        .unwrap();
         let drone = order(&mut sim, &s, factory, "CAOS_Train", "CAOS");
         assert_eq!(funds(&sim, &s), before - 1000);
-        tick(&mut sim, 80);
+        for _ in 0..160 {
+            if !sim.exit_tethered(drone) && sim.position(drone).unwrap().cell_floor() == rally {
+                break;
+            }
+            tick(&mut sim, 1);
+        }
+        assert!(!sim.exit_tethered(drone));
         let pos = sim.position(drone).unwrap().cell_floor();
         let victim = HouseId(1);
         sim.step(&[

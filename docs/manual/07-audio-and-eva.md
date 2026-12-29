@@ -52,6 +52,7 @@ Limit=32                        ; 普通音效上限，默认 32
 EVAQueue=4                      ; 待播放的 EVA 数量上限，默认 16
 PowerCounter=Power_Supply       ; 供电计数器
 PowerDemandCounter=Power_Demand ; 用电计数器
+PowerOfflineCounter=Match_GridOutage ; 可选的断电计数器
 PowerAlertCondition=Technology_YardTechnology
 SpatialRange=10                 ; 视口外的衰减距离，默认 10
 PanLimit=85                     ; 远侧声道最大衰减百分比，默认 85
@@ -59,7 +60,7 @@ PanLimit=85                     ; 远侧声道最大衰减百分比，默认 85
 
 - 素材可写成相对音频配置文件的 `.wav` 路径，或 `.mix`、`audio.bag` 与 `audio.idx` 提供的逻辑名。支持单声道或立体声的 8/16 位 PCM 和块式 IMA ADPCM。索引和数据必须来自同一目录或同一档案层。上层只有索引时，继续向下查找完整音频库，不能跨层拼接。详见[只读挂载](06-battlefield-visuals.md#mix)。
 - `IgnoreDestroyedBy` 接受逗号分隔的技能名。跳过这些技能直接移除实体时的销毁音和损失播报，变卖提示音仍可独立触发。省略时不排除任何技能。`IgnoreUnitLossTag` 只排除带该标签的模板的损失播报。实战包用它排除舰载子机。
-- `[Audio]` 的 `Limit` 限制普通音效并发数，最多 256。`EVAQueue` 最多 64，设为 0 时仅在空闲时播报。`PowerCounter` 和 `PowerDemandCounter` 关联缺电事件。
+- `[Audio]` 的 `Limit` 限制普通音效并发数，最多 256。`EVAQueue` 最多 64，设为 0 时仅在空闲时播报。`PowerCounter` 和 `PowerDemandCounter` 关联缺电事件。可选的 House 计数器 `PowerOfflineCounter` 为正时，按有效供电为零计算，和电力柱的 `OfflineCounter` 使用相同口径。
 - 每个 `[Sound:名]` 必须填 `Duration`，范围为 1–65,535 逻辑帧。普通音效和无设备调度用它估算占用时间。局内 EVA 等待混音完成，播放列表按实际采样长度换曲。
 - `Sounds` 最多 64 项，`Control=random` 随机选取，`all` 选取整组。循环与电台模式见[声源设置](#声源连续声音与播报)。单个声音可另设 `Limit`（默认 1）、`Cooldown`（默认 0 帧）、`Priority=Lowest|Low|Normal|High|Critical` 和 `Dedup=yes|no`。
 
@@ -192,9 +193,9 @@ Side.9=Sound_YuriEVALowPower
 
 ## 声源、连续声音与播报
 
-[实战音频](../../crates/engine-client/scenarios/skirmish-pack/audio.ini)中的 `Sound_FlightEngine`、`Sound_BeaconHum` 和战机语音分别演示飞行、环境和电台。按事件与模板绑定 `MoveLoop`、`Ambient` 或 `TurretLoop`。声音使用 `Control=loop` 时，`Attack` 与 `Decay` 表示开头、结尾各占多少候选素材，中间须至少保留一项。电台 `Control=radio` 以相同方式划分前缀、应答、后缀。
+[实战音频](../../crates/engine-client/scenarios/skirmish-pack/audio.ini)中的 `Sound_FlightEngine`、`Sound_BeaconHum` 和战机语音分别演示飞行、环境和电台。按事件与模板绑定 `MoveLoop`、`Ambient`、`TurretLoop` 或 `SustainLoop`。声音使用 `Control=loop` 时，`Attack` 与 `Decay` 表示开头、结尾各占多少候选素材，中间须至少保留一项。电台 `Control=radio` 以相同方式划分前缀、应答、后缀。
 
-- `[Event:MoveStart:模板]` 在连续可见且可插值的水平移动开始时播放一次。`[Event:MoveLoop:模板]` 跟随连续位移，包括飞行高度变化。`[Event:Ambient:模板]` 无需移动。`[Event:TurretLoop:模板]` 只在连续观察到炮塔独立朝向发生变化时循环播放，停转时收尾。三种循环均要求 `Channel=Effect`、`Control=loop`，同一对象的不同循环独立启停。参见[巨炮转动声](../../crates/engine-client/scenarios/skirmish-pack/audio/units.ini)。
+- `[Event:MoveStart:模板]` 在连续可见且可插值的水平移动开始时播放一次。`[Event:MoveLoop:模板]` 跟随连续位移，包括飞行高度变化。`[Event:Ambient:模板]` 无需移动。`[Event:TurretLoop:模板]` 只在连续观察到炮塔独立朝向发生变化时循环播放，停转时收尾。`[Event:SustainLoop:模板]` 在该模板维持持续技能且观察方能识别两端时循环播放，断开后收尾。四种循环均要求 `Channel=Effect`、`Control=loop`，同一对象的不同循环独立启停。参见[巨炮转动声](../../crates/engine-client/scenarios/skirmish-pack/audio/units.ini)。
 - `[Audio] MoveHoldFrames` 控制短暂停顿后是否重新起音，范围 0–65,535 逻辑帧，默认 0。实战包设为 3，连续三个静止帧内重新移动不重复起音。失去观察权限时立即撤销声源，宽限不延后失效。
 - 带位置的效果音用 `Source=Screen` 按视口边缘衰减，`Local` 从中心衰减，`Global` 不随镜头变化。单条 `Range` 为 0–512，0 沿用全局范围。`MinVolume`、`PanLimit` 为 0–100 的百分值，作用半径外不播放。
 - `[Audio]` 的 `SpatialRange` 取 1–1024，默认 10，单位为投影瓦片宽度。默认 `Source=Screen` 的效果音在战术视口内不做距离衰减。超出后以水平越界距离和两倍垂直越界距离的较大值线性衰减，增益低于 5% 即裁切。声像按水平偏移除以视口全宽计算，远侧声道最多降低 `PanLimit`（百分数 0–99，默认 85）。移动镜头会更新在播音效。EVA、音乐与无坐标提示始终保持原声像。

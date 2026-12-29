@@ -91,6 +91,15 @@ impl Sim {
             .map(|(frame, _)| frame)
     }
 
+    /// Identical observation stream, also returning command admissions for live controllers.
+    pub fn step_observed_with_ability_receipts(
+        &mut self,
+        commands: &[Command],
+        observer: &mut dyn FrameObserver,
+    ) -> Result<(u64, AbilityReceipts), StepError> {
+        self.step_with_receipt_inner::<true, true>(commands, observer, &[], &mut None)
+    }
+
     /// Return admissions and dispatch failures indexed by the original command.
     /// Admission is reported even if a later command or frame phase ends it.
     pub fn step_with_ability_receipts(
@@ -160,6 +169,7 @@ impl Sim {
             capture.begin_frame();
         }
         self.diagnostics.clear();
+        self.damage.clear_impacts();
         self.cell_contact_work_remaining = nonexclusive::CONTACT_WORK_PER_FRAME;
         self.cell_contact_budget_exhausted = false;
         self.vector_collision_budget_exhausted = false;
@@ -417,12 +427,13 @@ impl Sim {
                     None
                 }
                 Command::Guard {
+                    retaliate,
                     house,
                     ref entities,
                     target,
                 } => {
                     self.manual_order(house, entities, LinkOrders::GUARD, |sim, members| {
-                        sim.issue_guard(house, members, target);
+                        sim.issue_guard(house, members, target, retaliate);
                     });
                     None
                 }

@@ -77,7 +77,27 @@ fn rejects_authored_campaign_markers_but_allows_solo_skirmish() {
     }
 }
 #[test]
-fn spectator_section_is_parsed_independently_and_rejected() {
+fn m11_spectators_do_not_occupy_a_house_or_start() {
+    let room = "[Settings]\nAIPlayers=2\n[HouseHandicaps]\nMulti2=1\nMulti4=0\n[SpawnLocations]\nMulti1=0\nMulti2=1\nMulti4=0\n";
+    for launch in [
+        format!("{room}[IsSpectator]\nMulti1=yes"),
+        room.replace("AIPlayers", "IsSpectator=yes\nAIPlayers"),
+    ] {
+        let c = parse(&launch, "").unwrap();
+        assert!(c.spectator);
+        assert_eq!(
+            c.players
+                .iter()
+                .map(|p| (p.slot, p.ai, p.start))
+                .collect::<Vec<_>>(),
+            [(1, Some(1), Some(1)), (3, Some(0), Some(0))]
+        );
+    }
+    assert!(parse(&format!("{room}[IsSpectator]\nMulti4=yes"), "").is_err());
+}
+
+#[test]
+fn spectator_requires_valid_opponents_and_canonical_slots() {
     let base = "[Settings]\nScenario=spawnmap.ini\n";
     for section in [
         "[IsSpectator]\nMulti1=True\n",

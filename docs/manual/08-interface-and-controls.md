@@ -4,6 +4,10 @@
 
 使用 `sidebar.ini` 设置按钮及其功能，使用 `ui-layout.ini` 设置布局、图像和动画。命令行选项分别为 `--sidebar` 和 `--ui-layout`。
 
+## 多选目标命令
+
+框选乘客后左键点可进入的运输载具，技能光标表示存在可用的上下文动作。默认[登机配置](../../crates/engine-client/scenarios/skirmish-pack/rules/passengers.ini)在首个实体输入步骤声明 `Context=yes`，技能使用 `Dispatch=All`。客户端只把针对该目标得到同一技能的成员加入群体命令。各成员分别接近，车辆容量和可进入条件仍由仿真判定。没有声明 Dispatch 的单人技能保留单选流程。
+
 ## 侧栏按钮
 
 - `[Panel:名称]` 定义面板。在 `[Button:名称]` 中用 `Panel` 将按钮加入面板。下例在建筑页签中添加盟军发电厂。
@@ -171,7 +175,9 @@ WindowSize=Auto
 UiScale=Auto
 FontScale=Auto
 PointerScale=Auto
-VxlFXAA=yes
+VxlFXAA=no
+FastForwardViewPercent=20
+BackgroundRecording=yes
 ActionLines=yes
 Tooltips=yes
 
@@ -199,7 +205,9 @@ EndDelayTicks=90
 - `WindowMode=Windowed` 允许用 `WindowSize=宽,高` 或 `Auto`。无边框模式 `Borderless` 跟随桌面。局内确认新显示模式后保存，未确认时倒计时结束自动恢复。
 - `UiScale`、`FontScale`、`PointerScale` 可分别选择 `Auto` 或填写 50 到 200 的整数百分比。正文与快捷键默认用高清系统字体，资金和倒计时优先使用原版 `GAME.FNT`。各 `Font.*` 字段可分别写相对字体资源和后备列表，按书写顺序匹配。
 - `Font.Group` 单独指定战场编组角标的字体。默认使用 `GAME.FNT`，缺字时回退到内置点阵。要改用高清数字，可在 `[UiLayouts]` 写 `Font.Group=System`。角标与血条一起随战场缩放，`FontScale` 不改变角标大小。高清字形按边框内部尺寸缩放居中，视口边缘裁切时保留原位。
-- `VxlFXAA=yes` 只处理屏幕上可见的体素模型边缘。阴影、SHP、美术字、浮标和 HUD 保持原样。可在显示页关闭。
+- `BackgroundRecording=yes` 默认从开局保留内存录像，可按 F9 导出。玩家在显示设置中切换“后台录像（下局生效）”，保存到个人 `display.ini` 的 `[Display]`，对玩家和观战共用。选择 `no` 后下局不再记录，无法用 F9 补录。命令行显式指定 `--record 文件` 或 `--no-record` 只覆盖本次启动。
+- `FastForwardViewPercent` 只对本地无限制档生效，取 1 至 100。标准包设为 20，客户端据上一次组装耗时调整下一次组装画面的间隔，目标是在此项工作上花费约 20% 的时间。间隔最多延后一个界面刷新周期。省略时取 100，逐步组装。合帧时短暂的中间姿态可能不可见，逐步事件、命令和录像保留。固定速度始终逐步组装。
+- `VxlFXAA=yes` 只处理屏幕上可见的体素模型边缘。阴影、SHP、美术字、浮标和 HUD 保持原样。标准包与缺省设置均关闭，可在显示页开启。个人设置优先。
 - `[UiLayout:布局名]` 的 `DialogPanel`、`DialogButton` 引用原图。按钮普通、按下、移入分别使用第 0、1、2 帧。`DialogAccent` 和 `DialogHighlight` 用 0 至 255 的 RGBA 四元组控制按钮与滑条、标题与选中提示。盟军用蓝色，苏军用红色，尤里用紫色。外交表的玩家色块沿用房间的玩家颜色。
 - `[UiImage:图片名]` 的 `Accent` 只调整图像中有色的部分，第四项控制换色比例。可选的 `AccentFrom` 为 RGB 三元组，按色相筛选来源，须与 `Accent` 同用。透明轮廓和中性金属不会被染色。
 
@@ -373,7 +381,7 @@ Select.TemporaryControl=Binding.Temporary,MSG:SelectCaptured,MSG:NothingSelected
 | 折叠支援栏 / 使用前十个可见位置 | 实战包默认未绑定 | `ToggleRail` / `Rail1` 至 `Rail10` |
 | 查看玩家和关系 | `Tab` | `Diplomacy` |
 | 调用 / 保存视角书签 | `F1` 至 `F4` / `Ctrl+F1` 至 `Ctrl+F4` | `View1` 至 `View4` / `SetView1` 至 `SetView4` |
-| 降速 / 加速 / 暂停或继续 | `F6` / `F7` / `Pause` | `Slower` / `Faster` / `TogglePause` |
+| 降速 / 加速（最高为无限制） / 暂停或继续 | `F6` / `F7` / `Pause` | `Slower` / `Faster` / `TogglePause` |
 | 音效静音 / EVA 静音 | 默认未绑定 | `ToggleFxMute` / `ToggleEvaMute` |
 | 确认巡逻，否则注记信标或输入消息 | `Enter` / `NumpadEnter` | `Confirm` / `ConfirmSecondary` |
 | 直接输入消息 / 注记所选信标 / 删除所选信标 | `Backslash` / `Backspace` / `Delete` | `Chat` / `BeaconNote` / `DeleteBeacon` |

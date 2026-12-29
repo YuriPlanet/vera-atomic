@@ -169,6 +169,7 @@ impl AudioConfig {
                 for (field, target) in [
                     ("PowerCounter", &mut config.power_counter),
                     ("PowerDemandCounter", &mut config.power_demand_counter),
+                    ("PowerOfflineCounter", &mut config.power_offline_counter),
                 ] {
                     if let Some((line, name)) = reader.section.fields.remove(field) {
                         *target = Some(reader.house_counter(line, field, &name, symbols, rules)?);

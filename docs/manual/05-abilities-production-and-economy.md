@@ -70,8 +70,8 @@ ExitOffsets=Offset(1,0),Offset(0,1)  ; 相对于工厂的出口，按顺序尝�
 | `CastSteps` | `CastStep` 列表 | 顺序执行的多段选点/自动搜寻步骤（可与 `QueueManager` 组合，完成工时后再选点） |
 | `QueueManager` | `QueueManager` 名 | 绑定生产/研发队列（研发可只配 `Effects` 而省略 `ProduceEntity`） |
 | `ProduceEntity` | `Entity` 模板名 | 生产出的实体模板 |
-| `ProductPlacement` | `Target`、`Exit`、`Exit(帧数)` 或 [带交接的出口](#product-handoff) | 需要 `ProduceEntity`。出口延迟范围 0–65535。队列充能完成并取得执行者后才开始等待，暂停冻结剩余帧，撤单走原退款，堵门只重试出口。`Target` 用最终输入或触发目标，`Exit` 依序尝试队列的非空 `ExitOffsets`。省略时，有出口的队列取 `Exit`，其他取 `Target`。只有出口模式派发 `OnProducedFromFactory` |
-| `EjectEffect` | `Effect` 列表 | 产物出生后、`OnProducedFromFactory` 前执行（`Child` 为产物，`Source` 为工厂） |
+| `ProductPlacement` | `Target`、`Exit`、`Exit(帧数)`、[受控出厂](#exit-track) 或 [带交接的出口](#product-handoff) | 需要 `ProduceEntity`。出口延迟范围 0–65535。队列充能完成并取得执行者后才开始等待，暂停冻结剩余帧，撤单走原退款，堵门只重试出口。`Target` 用最终输入或触发目标，`Exit` 依序尝试队列的非空 `ExitOffsets`。省略时，有出口的队列取 `Exit`，其他取 `Target`。只有出口模式派发 `OnProducedFromFactory` |
+| `EjectEffect` | `Effect` 列表 | 普通出口在产物出生后、`OnProducedFromFactory` 前执行。`Track` 在解除控制时执行（`Child` 为产物，`Source` 为工厂） |
 | `DataLink` | `DataLink` 列表（最多 16） | 建立父子数据链 |
 | `Effects` | `Effect` 列表 | 最终提交效果 |
 
@@ -179,7 +179,7 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 
 `YRStrafingRun` 选用 `PayOnCast` 和 `Operation`，首发前失效不扣款，首发成功后被拦截不退款。后续发次仍受目标、授权与取消约束。
 
-出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
+普通 `Exit` 出口确实被堵时下一帧重试。出厂检查预算用完时保留原到期顺序。按有效提交扣款的技能若只向已满计数器增加数值且没有其他效果，既不收费也不启动冷却。自动索敌的即时技能无论有无费用，重复设置已有标签均不消耗这次出手机会，直接效果和序列效果遵循[同一判定](../../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)。[运行回归](../../crates/engine-sim/tests/production/burst_lifecycle.rs)覆盖两类作用域、三种费用模式、并行工位与资金等待。
 
 遭遇战预设 [YRPowerPenalty](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/power.ini) 使用 `PowerPenalty.Group` 指定生产线的在线标签，`PowerPenalty.Period` 设采样间隔。只统计本方已落位且开关开启的同组设施。低电按供需比限制在 0.5 至 0.8，满电倍率为 1。每多一座同组工厂，工作速率乘 1.25。手动关闭的工厂立即停工，其他厂的速率在下个采样点更新。
 
@@ -195,7 +195,24 @@ CastSteps=SelectArea,PickDest  ; 按次序执行的步骤
 
 `ProductPlacement=Exit(39,Transfer)` 将完工后的等待和堵门重试纳入同一张订单。只用于有出口的单件、无目标输入的队列生产，延迟必须为正。可免费、预付或按进度付费，不能留到放行时收费。无交接需求时直接使用 `Exit` 或 `Exit(帧数)`。
 
-只有已结清、正在放行或等候出口的产品随易主转交。保留产物、名额与剩余等待，旧持有者不收退款，新持有者不再付费。若接收方队列已满，保留双方原有的已付清订单，容量和生产限额继续约束后续下单。未完工订单仍按取消规则处理。产物实际出厂时才分配实体，出口阻塞期间不会提前作战。参见[战车厂预设](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini)及[交接回归](../../crates/engine-sim/tests/production/production_during_charge/handoff.rs)。交接保留原订单编号。查询、暂停与取消在授权队列内按编号定位，不要求接收队列按编号排序。
+只有已结清、正在放行或等候出口的产品随易主转交。保留产物、名额与剩余等待，旧持有者不收退款，新持有者不再付费。若接收方队列已满，保留双方原有的已付清订单，容量和生产限额继续约束后续下单。未完工订单仍按取消规则处理。使用 `Exit` 时实际出厂才分配实体，出口阻塞期间不会提前作战。参见[交接回归](../../crates/engine-sim/tests/production/production_during_charge/handoff.rs)。交接保留原订单编号。查询、暂停与取消在授权队列内按编号定位，不要求接收队列按编号排序。
+
+<a id="exit-track"></a>
+
+### 受控出厂
+
+在有地图的单件生产技能中设置 `ProductPlacement=Track(1,Offset(2,1),Door(39,14,2),Drive(-670,-68,68,7),Lift(4,2),Tether(256,Transfer),Scatter)`。标准包用 [YRDockingBay](../../crates/engine-client/scenarios/skirmish-pack/yr-core/rules/production.ini) 封装。产物需要单格地面运动器或能垂直起飞的飞行运动器。服务槽与受控通道互斥。
+
+| 参数 | 含义 |
+| --- | --- |
+| 首项、`Offset(x,y)` | 完工到创建的延迟及相对生产者的起点。坐标范围 −64 至 64 格。队列首个 `ExitOffsets` 是唯一出口，不能与起点重合。出口在建筑占地内时用 `Footprint.Passable` 放行。 |
+| `Door(duration,period,jitter)` | 开和关分别用 duration 帧。每隔 period 加 0 至 jitter 帧检查，先清出口，再等门打开。 |
+| `Drive(x,y,samples,cost)` | 首个采样相对出口中心偏移 x、y，单位为 1/256 格，范围 −16384 至 16384，不能同时为零。地面段按运动器速度推进，每超过 cost 个同单位距离消耗一次采样，共 samples 次再加终点。 |
+| `Lift(landable,hover)` | 垂直升空时，以首选高度除以对应分母。可落地和持续悬停分别使用前后两项，实际离地高度严格超过阈值才解除控制。 |
+| `Tether(radius[,Transfer])` | 生产者消失时，已开始运动且离起点至少 radius 的产物可脱离。半径为 1 至 65535，单位为 1/256 格。可选 Transfer 允许移交已结清的订单或仍停在厂内的实体。已开始运动的产物保留原主。 |
+| 末项 `Scatter` | 可省略。没有手动集结点或目标恰好是出口时，在交接帧按八邻域顺序找可用空格给集结效果。找不到或未启用时沿用队列的 RallyOffset。 |
+
+帧数、样本数、步进开销和分母均为 1 至 65535。抖动和不带交接的创建延迟可为零。创建时立即腾出工位、登记视野并通知 `OnProducedFromFactory`。出厂动作占用宿主通道，后续订单可以充能。门口被堵时请求让行并等待。`Eff_MoveTo(Child,RallyPoint)` 在解绑时使用出生时保存的目标。参见[规则依据和逐帧验收](../reference/exit-track.md)及[纯 INI 用例](../../crates/engine-sim/tests/production/production_during_charge/track.rs)。
 
 ### 产物继承工厂效果
 
@@ -353,7 +370,7 @@ HarvestOre.GemEvent=Event_GatherGem
 
 ## 遭遇战 AI
 
-用 `--ai` 显式加载命令脚本。使用 CnCNet 建立房间不会自动加载这份脚本。`--ai` 读取 Atomic 原生配置。`aimd.ini` 需由规划中的 [M11 离线编译器](../reference/triggers-and-ai.md#aimd)转换，不能直接传给客户端。
+默认场景和 CnCNet 单机房间按[电脑席位表](../milestones/m11-ai.md#stage-3)加载对手。用 `--watch` 直接观战默认场景，或从 CnCNet 观战位开局。独立场景可用 `--ai` 显式覆盖。用 [M11 离线编译器](../milestones/m11-ai.md) 将 `aimd.ini` 与同源规则转换为原生战术库。可直接编辑 [Force、Script、Squad、Tactic 与 Commander](../milestones/m11-ai.md#原生配置)。
 
 ### 自动训练单位
 
@@ -391,10 +408,15 @@ When=OwnBelow(MTNK,2),CounterAtLeast(Economy_Credits,700)
 | `Request` | 向 `Caster` 发起 `Ability` 请求 |
 | `Place` | 将已就绪蓝图按足迹自动寻找靠近己方 `Anchor`（可选 `Toward` 偏向矿区）的合法格落位 |
 | `Rally` | 设置指定工厂标签的集结点 |
+| `Balance` | 依据 House 结余、实体负载与停用标签，通过指定技能断开或恢复负载 |
 | `Gather` | 指派空闲 `Unit` 标签采集单位前往收集 `Resource` |
 | `Team` | 按 `Members=Count(标签,数量)` 抽取空闲单位组成小队集结攻移；可选 `AvoidThreats=yes` + `ThreatAvoidanceCoefficient` 启用 4×4 威胁图绕行 |
 | `Cast` | 对满足条件的主动技能发起请求并提交后续选点目标 |
 
-- `[Commander:N]`：`Period`（检查周期帧）、`Work`（单次预算，全帧共享上限 65,536）、`Orders`（最多 64 条规则）。`When` 支持 `OwnBelow`/`OwnAtLeast`、House `CounterAtLeast`、`HasPower` 与 `Condition(名)`；`Priority` 与 `Weight` 控制优先级与同级加权挑选。
+- `[Commander:N]`：`Period`（检查周期帧）、`Work`（单次预算，全帧共享上限 65,536）、`Orders`（最多 64 条规则）。`When` 支持 `OwnBelow`/`OwnAtLeast`、House `CounterAtLeast`、`CounterBelow`、`PowerAtLeast`、`PowerBelow` 与 `Condition(名)`；`Priority` 与 `Weight` 控制优先级与同级加权挑选。
+
+- `PowerAtLeast(供电,用电,余量)` 和 `PowerBelow(供电,用电,余量)` 分别检查本方两项计数器的差值是否达到或低于指定余量，等于门槛时仅前者成立。
+- `ThreatGrid=分区边长,正邻除数,斜邻除数` 三项均为 1 到 256 的整数，配合 `ThreatWeights=模板:值,模板:值` 使用。权值为 0 到 65535，不得重复模板。脚本的 `LeastThreat` 和 `MostThreat` 只读取经过识别的威胁。
+- `AttackStock=成员标签,实体计数器` 在攻击步骤检查全队。存在未使用该库存的成员，或任一成员还有库存时继续执行原步骤。
 
 [← 战斗与事件](04-combat-and-events.md) · [说明书目录](README.md) · [单位外观与战场效果 →](06-battlefield-visuals.md)

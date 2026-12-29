@@ -216,6 +216,10 @@ impl Minimap {
     }
 
     /// Replace every slot on each update, so removing a mod cannot retain its colors.
+    pub(super) fn player_color(&self, house: usize) -> [f32; 4] {
+        self.house_colors[house]
+    }
+
     pub fn set_house_colors(&mut self, config: Option<&VisualConfig>) {
         let rgba = config.map_or([16, 24, 32, 255], VisualConfig::radar_offline);
         self.offline_color = crate::geometry::linear_rgba([rgba[0], rgba[1], rgba[2]]);

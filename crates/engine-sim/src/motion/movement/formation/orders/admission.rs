@@ -69,6 +69,7 @@ impl Sim {
                                     | OrderKind::Patrol
                                     | OrderKind::AttackMove
                                     | OrderKind::Guard
+                                    | OrderKind::Sentry
                             )
                         })
                         .map(|order| order.points.len())

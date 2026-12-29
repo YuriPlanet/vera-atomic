@@ -7,10 +7,8 @@ use reload::{ConfigPaths, ScenarioReload};
 use std::path::{Path, PathBuf};
 
 fn spawn_rate(speed: u8) -> u32 {
-    // CnCNet counts down from the fastest speed. Cap unlimited at the same rate.
-    timing::RATES[timing::RATES
-        .len()
-        .saturating_sub(usize::from(speed.max(1)))]
+    // CnCNet writes the combo box index, fastest first.
+    timing::SPEEDS[(timing::SPEEDS.len() - 1).saturating_sub(usize::from(speed))]
 }
 
 fn percent(volume: f32) -> u8 {
@@ -56,7 +54,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         println!(
-            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR | -SPAWN] [--pack DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 10|12|15|20|30|60] [--mute] [--subframe-interpolation]"
+            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR | -SPAWN] [--pack DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--watch] [--hotkeys PATH] [--csf PATH] [--record PATH|--no-record] [--frames N] [--sample N] [--tps 10|12|15|20|30|60|max] [--mute] [--subframe-interpolation]"
         );
         return Ok(());
     }
@@ -67,9 +65,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut frames = None;
     let mut tps = None;
     let mut record = None;
+    let mut no_record = false;
+    let mut sample = None;
     let mut scene_file = None;
     let mut asset_dir = None;
     let mut pack_dir = None;
+    let mut watch = false;
     let mut config_paths = ConfigPaths::default();
     let mut subframe_interpolation = false;
     let mut audio_muted = false;
@@ -102,6 +103,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                 args.get(i)
                     .ok_or_else(|| format!("{flag} requires a path"))?,
             ));
+        } else if !is_spawn && args[i] == "--watch" {
+            watch = true;
         } else if is_spawn && args[i] == "--pack" {
             i += 1;
             if pack_dir.is_some() {
@@ -146,17 +149,55 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             if tps.is_some() {
                 return Err("--tps may only be specified once".into());
             }
-            let rate = args
-                .get(i)
-                .ok_or("--tps requires a value")?
-                .parse::<u32>()?;
-            if timing::tick_interval(rate).is_none() {
-                return Err("--tps must be 10, 12, 15, 20, 30, or 60".into());
-            }
+            let raw = args.get(i).ok_or("--tps requires a value")?;
+            let rate = if raw == "max" {
+                timing::UNLIMITED
+            } else {
+                let fixed = raw.parse::<u32>()?;
+                if !timing::RATES.contains(&fixed) {
+                    return Err("--tps must be 10, 12, 15, 20, 30, 60, or max".into());
+                }
+                fixed
+            };
             tps = Some(rate);
+        } else if args[i] == "--frames" {
+            i += 1;
+            if frames.is_some() {
+                return Err("--frames may only be specified once".into());
+            }
+            frames = Some(
+                args.get(i)
+                    .ok_or("--frames requires a value")?
+                    .parse::<u64>()?,
+            );
+        } else if args[i] == "--sample" {
+            i += 1;
+            if sample.is_some() {
+                return Err("--sample may only be specified once".into());
+            }
+            sample = Some(
+                args.get(i)
+                    .ok_or("--sample requires a value")?
+                    .parse::<std::num::NonZeroU64>()?,
+            );
+        } else if args[i] == "--no-record" {
+            if no_record || record.is_some() {
+                return Err("specify only one recording option".into());
+            }
+            no_record = true;
+        } else if args[i] == "--record" {
+            i += 1;
+            if record.is_some() || no_record {
+                return Err("specify only one recording option".into());
+            }
+            record = Some(PathBuf::from(
+                args.get(i)
+                    .filter(|s| !s.starts_with('-') && !s.is_empty())
+                    .ok_or("--record requires a path")?,
+            ));
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --pack DIR, --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps and --subframe-interpolation".into(),
+                "-SPAWN accepts --pack DIR, --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps, --frames, --sample, --record, --no-record and --subframe-interpolation".into(),
             );
         } else if args[i] == "--presets" {
             i += 1;
@@ -175,21 +216,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                 return Err("--scene may only be specified once".into());
             }
             scene_file = Some(PathBuf::from(args.get(i).ok_or("--scene requires a path")?));
-        } else if args[i] == "--frames" {
-            i += 1;
-            frames = Some(
-                args.get(i)
-                    .ok_or("--frames requires a value")?
-                    .parse::<u64>()?,
-            );
-        } else if args[i] == "--record" {
-            i += 1;
-            if record.is_some() {
-                return Err("--record may only be specified once".into());
-            }
-            record = Some(PathBuf::from(
-                args.get(i).ok_or("--record requires a path")?,
-            ));
         } else {
             count = args[i].parse()?;
             count_set = true;
@@ -214,6 +240,17 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             .and_then(|path| path.parent())
             .map(PathBuf::from);
         map_file = map_file.or(defaults.map);
+        if scene_file.is_none()
+            && config_paths.rules.is_none()
+            && defaults.ai.is_none()
+            && config_paths.ai.is_none()
+            && let Some(root) = &scenario_root
+        {
+            let path = root.join("ai/roster.ini");
+            if path.try_exists()? {
+                config_paths.ai = Some(path);
+            }
+        }
         scene_file = scene_file.or(defaults.scene);
         config_paths.rules = config_paths.rules.or(defaults.rules);
         config_paths.sidebar = config_paths.sidebar.or(defaults.sidebar);
@@ -239,15 +276,34 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let explicit_layout = config_paths.ui_layout.is_some();
     if let Some(pack) = &pack_dir {
         apply_pack_defaults(&mut config_paths, pack);
+    }
+    let spawn = if is_spawn {
+        Some(support::cncnet::read_spawn_inputs(Path::new("."))?)
+    } else {
+        None
+    };
+    watch |= spawn.as_ref().is_some_and(|(cfg, _, _)| cfg.spectator);
+    if watch
+        && !explicit_layout
+        && let Some(dir) = pack_dir.as_ref().or(scenario_root.as_ref())
+    {
+        let layout = dir.join("watch-layout.ini");
+        if layout.try_exists()? {
+            config_paths.ui_layout = Some(layout);
+        }
     }
     let mut files = config_paths.read()?;
     let hotkeys = files.hotkeys()?.with_user();
     let scene = scene_file.as_deref().map(SceneFile::read).transpose()?;
+    if frames == Some(0) {
+        return Err("--frames must be positive".into());
+    }
     if record.is_some() {
         let limit = frames.get_or_insert(1000);
-        if *limit == 0 || *limit > MAX_RECORDING_FRAMES as u64 {
+        if *limit > MAX_RECORDING_FRAMES as u64 {
             return Err(format!("recording frame count must be 1..={MAX_RECORDING_FRAMES}").into());
         }
     }
@@ -258,8 +314,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut public_slots = None;
     let mut local_name = None;
     let mut spawn_inputs = None;
-    let (mut session, window_size, mut art) = if is_spawn {
-        let (config, launch, map) = support::cncnet::read_spawn_inputs(Path::new("."))?;
+    let (mut session, window_size, mut art) = if let Some((config, launch, map)) = spawn {
         let (config, session, art) = support::cncnet::load_session_with_art_from_inputs(
             Path::new("."),
             config,
@@ -271,7 +326,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         tps = Some(tps.unwrap_or_else(|| spawn_rate(config.speed)));
         spawn_audio = Some(config.audio);
         public_slots = Some(config.players.iter().map(|p| p.slot).collect());
-        local_name = config.local_name.clone();
+        if !watch {
+            local_name = config.local_name.clone();
+        }
         selection_preferences = config.selection;
         readouts = config.readouts;
         spawn_colors = Some(
@@ -361,15 +418,24 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         sidebar.as_ref(),
     )?;
     canvas.set_readouts(readouts);
-    let ai = files.ai(&session.host, session.host.symbols())?;
-    session.host.configure_ai(ai)?;
+    if !is_spawn {
+        let ai = files.ai(&session.host, session.host.symbols(), watch)?;
+        session.host.configure_ai(ai)?;
+        session
+            .host
+            .set_spectator(watch.then(|| (0..session.host.houses().len()).collect()))?;
+    }
+    if sample.is_some() && (frames.is_none() || !session.host.spectating()) {
+        return Err("--sample requires a bounded spectator session (--frames)".into());
+    }
     if record.is_some() {
         session.host.start_recording()?;
-    } else {
+    } else if !no_record && canvas.config.display.background_recording {
         session.host.start_persistent_recording()?;
     }
+    println!("recording_enabled={}", session.host.recording_enabled());
     session.host.enable_presentation();
-    let frame = session.host.snapshot_for(LOCAL_HOUSE, None);
+    let frame = session.host.local_frame(LOCAL_HOUSE);
     let previous_frame = frame.clone();
     let tps = tps.unwrap_or(15);
     let tick_period = timing::tick_interval(tps).expect("validated rate");
@@ -579,11 +645,13 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         patrol: None,
         orders: VecDeque::new(),
         next_tick: Instant::now() + tick_period,
+        view_clock: Default::default(),
         next_redraw: Instant::now(),
         last_camera_tick: Instant::now(),
         tick_period,
         tps,
         frames,
+        samples: sample.map(super::samples::Samples::new),
         recording: record.is_some(),
         ticks: 0,
         error: None,
@@ -594,6 +662,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         shown_title: None,
     };
     EventLoop::new()?.run_app(&mut app)?;
+    app.finish_present(true)?;
+    if let Some(gpu) = &app.gpu {
+        gpu.report(app.ticks);
+    }
     if let Some(error) = app.error {
         return Err(error.into());
     }

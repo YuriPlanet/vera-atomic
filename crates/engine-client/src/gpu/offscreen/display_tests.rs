@@ -330,7 +330,7 @@ fn gpu_display_fxaa_resolution_matrix() {
                 "display {size:?} smooth_edges={edges} smooth_light={lighting} build_geometry_us={}",
                 start.elapsed().as_micros()
             );
-            assert!(g.vxl_fxaa);
+            assert!(!g.vxl_fxaa);
             let mut run = |pass, enabled| {
                 g.vxl_fxaa = enabled;
                 sample(&gpu, &camera, &terrain, &g, pass)

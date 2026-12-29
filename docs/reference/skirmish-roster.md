@@ -45,7 +45,7 @@
 ## 已开放对象
 
 - **名称和参数**以[登记表](unit-registry.csv)的 ID、类别和科技等级为索引，Atomic 模板沿用登记 ID。中文名供检索。属性按生命、护甲、视野、移动速度与转速排列。建筑另列电力与占地。空项写作 `—`。
-- **费用 / 工时**取自生产技能，单位为资金和逻辑帧，15 帧为标称 1 秒。开工折扣、多厂倍率、低电及 `YRDockingBay` 的 39 帧开门会影响实际费用或出厂时间。
+- **费用 / 工时**取自生产技能，单位为资金和逻辑帧，15 帧为标称 1 秒。开工折扣、多厂倍率、低电及 [YRDockingBay 的门与移动时序](exit-track.md)会影响实际费用或出厂时间。
 - **准入**列出主要设施和条件。`POWER`、`PROC`、`BARRACKS`、`RADAR`、`FACTORY`、`TECH` 是前置组，`SMIN` 也能满足 `PROC`。完整条件查看费用链接所指的 `TechnologyGate.Requires`、`StartCondition` 和生产者挂载。
 - **限额**按当前实体的 `ProductionLimit` 标注。原版 12 项正限额中，实战包给 6 座战略设施、3 名英雄和复制中心设置了上限。矿石精炼器与工业工厂允许叠加。三方作战实验室均可独立充能力场护盾。
 
@@ -169,7 +169,7 @@
 | `LTNK` [狂风坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 车2 | [700 / 648](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 300 / heavy / 8 / 7·5 | `YAWEAP` | **基础可用** 抛射主炮、独立炮塔与碾压 | — |
 | `MIND` [精神控制车](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) 车2 | [1750 / 1080](../../crates/engine-client/scenarios/skirmish-pack/rules/weapons/control.ini) | 500 / heavy / 9 / 4·5 | YAWEAP、YATECH | **基础可用** 维持多目标控制，超过 3 个后按档过载 | 过载及上限详见[协作与心控验收](../milestones/m10-ability-acceptance.md) |
 | `YTNK` [盖特机炮坦克](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 车4 | [600 / 378](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 210 / light / 10 / 6·10 | `YAWEAP` | **基础可用** 三档盖特，地空分键，对地 6 格、对空 8 格 | 瞄准、连发间隔与装填期间继续升档 |
-| `DISK` [镭射幽浮](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 车2 | [1750 / 1080](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 600 / light / 9 / 15·100 | YAWEAP、YATECH | **基础可用** 地空激光、近距干扰与按余额吸取 | 旋转和蓄能接入实战。干扰、吸取及多目标边界见[联合核查](../milestones/m10-skirmish-acceptance.md#batch-d) |
+| `DISK` [镭射幽浮](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) 车2 | [1750 / 1080](../../crates/engine-client/scenarios/skirmish-pack/rules/units/yuri.ini) | 600 / light / 9 / 15·100 | YAWEAP、YATECH | **基础可用** 地空激光、近距干扰与按余额吸取 | 旋转和蓄能接入实战。干扰、吸取及多目标边界见[联合核查](../milestones/m10-skirmish-acceptance.md#batch-d)；与 `ra2-decomp` 的左键吸取/激光选择、追击、铁幕、吸电反馈、碉堡穿透与音画表现差异见[DISK 专项核查](skirmish-parameters.md#disk)（已排除右键） |
 | `PCV` [尤里基地车](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) 车10 | [3000 / 1890](../../crates/engine-client/scenarios/skirmish-pack/rules/production/yuri.ini) | 1000 / heavy / 8 / 4·5 | YAWEAP、YAGRND | **基础可用** 展开或收回建造厂，回收站解锁重造 | — |
 
 <a id="naval-live"></a>

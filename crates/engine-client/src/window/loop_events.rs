@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod redraw;
+mod view;
+pub(super) use view::ViewClock;
 
 use super::{
     App, WorldPress,
@@ -83,7 +85,10 @@ impl ApplicationHandler for App {
         )) {
             Ok(gpu) => {
                 gpu.window.request_redraw();
-                self.gpu = Some(gpu);
+                match super::presenter::Presenter::new(gpu) {
+                    Ok(presenter) => self.gpu = Some(presenter),
+                    Err(error) => return self.fail(event_loop, error),
+                }
                 self.shown_title = Some(self.title_state());
                 self.next_tick = Instant::now() + self.tick_period;
                 self.next_redraw = Instant::now();
@@ -93,6 +98,21 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // Synchronize interaction with the last actual present. Idle pointer
+        // traffic and additional redraw requests must never stall the simulation.
+        let fence = !matches!(
+            event,
+            WindowEvent::RedrawRequested | WindowEvent::CursorMoved { .. }
+        );
+        if let Err(error) = self.finish_present(fence) {
+            return self.fail(event_loop, error);
+        }
+        if fence
+            && self.view_clock.pending
+            && let Err(error) = self.flush_view()
+        {
+            return self.fail(event_loop, error);
+        }
         if self.popups.result.finished()
             && matches!(
                 &event,
@@ -104,7 +124,7 @@ impl ApplicationHandler for App {
         {
             return;
         }
-        if self.comms_input(&event) {
+        if !self.session.host.spectating() && self.comms_input(&event) {
             return;
         }
         match event {
@@ -345,6 +365,9 @@ impl ApplicationHandler for App {
                             self.canvas_command("Inspector", event_loop)
                         }
                         Some(ReservedKey::Reload) => self.canvas_command("Reload", event_loop),
+                        Some(ReservedKey::Escape) if self.session.host.spectating() => {
+                            event_loop.exit()
+                        }
                         Some(ReservedKey::Escape) => match overlay::escape_route(
                             false,
                             self.reload_notice.is_some(),
@@ -373,7 +396,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if !self.display.minimized {
+                if !self.display.minimized && self.render_ready() {
+                    if let Err(error) = self.flush_view() {
+                        return self.fail(event_loop, error);
+                    }
                     self.redraw(event_loop);
                 }
                 return;
@@ -390,6 +416,9 @@ impl ApplicationHandler for App {
         // Windows can dispatch one more AboutToWait while the loop is exiting.
         if event_loop.exiting() {
             return;
+        }
+        if let Err(error) = self.finish_present(false) {
+            return self.fail(event_loop, error);
         }
         if self.display.seconds_left(Instant::now()) == Some(0) {
             self.finish_display_trial(false);
@@ -433,9 +462,13 @@ impl ApplicationHandler for App {
             return;
         }
         let now = Instant::now();
+        let unlimited = self.tick_period.is_zero();
         // Service overdue ticks before the next present. The frozen deadline
         // and advance_deadline's stall reset bound this loop even on a slow GPU.
         while now >= self.next_tick && self.gpu.is_some() {
+            if self.session.host.spectating() {
+                self.orders.clear();
+            }
             let result = self
                 .orders
                 .pop_front()
@@ -467,6 +500,7 @@ impl ApplicationHandler for App {
             );
             self.canvas_cast
                 .submit_context(&self.session.host, &mut self.orders);
+            let human_input = input.is_some();
             if let Some((commands, target)) = input {
                 if let Some((step, target)) = target {
                     self.canvas_cast.target_submitted(step, target);
@@ -513,63 +547,66 @@ impl ApplicationHandler for App {
             {
                 sidebar.set_feedback(feedback, self.session.host.sim().frame());
             }
-            self.session.host.snapshot_for_into(
-                LOCAL_HOUSE,
-                Some(&self.frame),
-                &mut self.previous_frame,
-            );
-            std::mem::swap(&mut self.frame, &mut self.previous_frame);
-            let frame_number = self.frame.frame;
-            let cues = std::mem::replace(
-                &mut self.frame.transient_fx,
-                engine_render_proto::fx::CueFrame {
-                    frame: frame_number,
-                    ..Default::default()
-                },
-            );
-            let result = self.presentation.publish(&cues);
-            let result = if result == Err(PublishError::FrameGap) {
-                self.presentation
-                    .skip_gap(cues.frame)
-                    .and_then(|()| self.presentation.publish(&cues))
-            } else {
-                result
-            };
-            if let Err(error) = result
-                && error != PublishError::Capacity
+            if let Err(error) =
+                self.observe_step(human_input || self.frames == Some(self.ticks + 1))
             {
-                eprintln!("presentation cue delivery error: {error:?}");
-            }
-            if let Err(error) = self.deliver_cues() {
-                self.fail(event_loop, error);
-                return;
+                return self.fail(event_loop, error);
             }
             self.retain_controlled_selection();
             self.ticks += 1;
+            if let Some(samples) = &mut self.samples
+                && let Some(gpu) = &self.gpu
+            {
+                samples.step(
+                    &self.session.host,
+                    self.ticks,
+                    gpu.started(),
+                    self.frames == Some(self.ticks),
+                );
+            }
             self.observe_outcome();
             if self.auto_exit_ready(Instant::now()) {
                 event_loop.exit();
                 return;
             }
             self.next_tick = timing::advance_deadline(self.next_tick, now, self.tick_period);
-            self.update_title();
-            if self.recording && self.frames.is_some_and(|limit| self.ticks >= limit) {
+            if self.frames.is_some_and(|limit| self.ticks >= limit) {
                 event_loop.exit();
                 return;
             }
-            if let Some(gpu) = &self.gpu {
-                gpu.window.request_redraw();
+            // With no deadline, return to the event pump after each tick.
+            // Present independently so vsync does not become the tick rate.
+            if unlimited {
+                break;
             }
         }
+        let now = Instant::now();
         if now >= self.next_redraw {
+            self.update_title();
             self.tick_camera(now);
-            if let Some(gpu) = &self.gpu {
-                gpu.window.request_redraw();
-            }
             self.next_redraw =
                 timing::advance_deadline(self.next_redraw, now, timing::REDRAW_INTERVAL);
+            if !unlimited && let Some(gpu) = &self.gpu {
+                gpu.window.request_redraw();
+            }
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_tick.min(self.next_redraw)));
+        if unlimited && !self.display.minimized && !self.view_clock.pending {
+            if let Err(error) = self.finish_present(false) {
+                return self.fail(event_loop, error);
+            }
+            if let Some(gpu) = &self.gpu
+                && gpu.ready()
+            {
+                gpu.window.request_redraw();
+            }
+        }
+        event_loop.set_control_flow(if self.gpu.is_none() {
+            ControlFlow::WaitUntil(self.next_redraw)
+        } else if unlimited {
+            ControlFlow::Poll
+        } else {
+            ControlFlow::WaitUntil(self.next_tick.min(self.next_redraw))
+        });
     }
 }
 

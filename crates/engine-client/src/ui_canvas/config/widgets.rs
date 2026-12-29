@@ -473,6 +473,10 @@ pub(super) fn parse(
                 segment_style,
             })
         }
+        "Standings" => {
+            let (line, raw) = needed(fields, source, section, at, "Counter")?;
+            Widget::Standings(counter(&raw, optional, symbols, source, section, line)?)
+        }
         "Minimap" => {
             let content_insets = field(fields, "ContentInsets")
                 .map(|(line, raw)| tuple(&raw, source, section, line, "ContentInsets"))

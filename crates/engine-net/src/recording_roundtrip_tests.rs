@@ -146,6 +146,31 @@ fn room_fog_mode_round_trip_rejects_invalid_modes_and_diverges_on_tampering() {
             vec![],
         )
         .unwrap();
+        let mut owned = super::RecordedSim::new(
+            Sim::try_start_on_map(rules.clone(), houses.clone(), Arc::clone(&map), &scene, &[])
+                .unwrap(),
+        );
+        owned.attach(recorder.clone()).unwrap();
+        owned.record_step(&[], false).unwrap();
+        let snapshot = owned.snapshot_recording().unwrap();
+        assert_eq!(snapshot.frame_count(), 1);
+        assert_eq!(
+            snapshot
+                .verify_on_map(rules.clone(), Arc::clone(&map))
+                .unwrap(),
+            vec![owned.state_hash()]
+        );
+        owned.record_step(&[], true).unwrap();
+        owned.record_step(&[], false).unwrap();
+        let complete = owned.finish_recording().unwrap();
+        assert_eq!(complete.frame_count(), 3);
+        assert_eq!(
+            complete
+                .verify_on_map(rules.clone(), Arc::clone(&map))
+                .unwrap()
+                .last(),
+            Some(&owned.state_hash())
+        );
         recorder.step(&mut sim, &[]).unwrap();
         let path = recording_path();
         recorder.finish().unwrap().write_file(&path).unwrap();
@@ -568,4 +593,57 @@ fn layered_move_and_surface_events_round_trip_with_each_frame_hash() {
     fs::remove_file(path).unwrap();
     assert_eq!(saved.input.frames[0], [command]);
     assert_eq!(saved.verify_on_map(compiled.rules, map).unwrap(), expected);
+}
+
+#[test]
+fn owned_recording_rechecks_replaced_state_even_at_the_same_frame() {
+    let compiled = compile_ini("record.ini", "[FogOfWar]\nEnabled=yes\n[Entity:Unit]\n").unwrap();
+    let map = Arc::new(synthetic_map(false));
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let start = || {
+        Sim::try_start_on_map(
+            compiled.rules.clone(),
+            houses.clone(),
+            Arc::clone(&map),
+            &InitialScene::default(),
+            &[],
+        )
+        .unwrap()
+    };
+    let mut session = super::RecordedSim::new(start());
+    let recorder =
+        super::Recorder::new(&compiled.rules, Arc::clone(&map), houses.clone(), vec![]).unwrap();
+    session.attach(recorder).unwrap();
+    session.record_step(&[], false).unwrap();
+    session.record_step(&[], true).unwrap();
+    let mut other = start();
+    other
+        .step(&[Command::Spawn {
+            house: HouseId(0),
+            template: compiled.symbols.template("Unit").unwrap(),
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }])
+        .unwrap();
+    other.step(&[]).unwrap();
+    assert_eq!(session.frame(), other.frame());
+    assert_ne!(session.state_hash(), other.state_hash());
+    std::mem::swap(&mut *session, &mut other);
+    assert_eq!(
+        session.record_step(&[], false).err().unwrap().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    std::mem::swap(&mut *session, &mut other);
+    session.record_step(&[], false).unwrap();
+    let replay = session.finish_recording().unwrap();
+    assert_eq!(replay.input.frames.len(), 3);
+    assert_eq!(
+        replay.verify_on_map(compiled.rules, map).unwrap().last(),
+        Some(&session.state_hash())
+    );
 }

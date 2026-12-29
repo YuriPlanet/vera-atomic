@@ -249,6 +249,15 @@ impl Field {
     }
 }
 pub fn differences(root: &Path, file: &str, report: &mut Report) -> Result<Vec<Field>> {
+    scoped_differences(root, file, report, |_| true)
+}
+
+pub fn scoped_differences(
+    root: &Path,
+    file: &str,
+    report: &mut Report,
+    accept: impl Fn(&str) -> bool,
+) -> Result<Vec<Field>> {
     let path = root.join(file);
     if !path.try_exists()? {
         return Ok(vec![]);
@@ -258,11 +267,14 @@ pub fn differences(root: &Path, file: &str, report: &mut Report) -> Result<Vec<F
     let mut fields: Vec<Field> = Vec::new();
     let mut seen = std::collections::BTreeMap::new();
     for line in ini_text::lines(&text) {
-        if line.content.is_empty() {
+        if line.content.is_empty() || line.content.starts_with("//") {
             continue;
         }
         if let Some(name) = line.section() {
             section = name.trim();
+            continue;
+        }
+        if !accept(section) {
             continue;
         }
         let (key, value) = pair(file, section, &line)?;

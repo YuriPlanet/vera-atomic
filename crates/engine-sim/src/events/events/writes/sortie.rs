@@ -169,7 +169,7 @@ impl Sim {
         if let Some(template) = group.member {
             for _ in 0..group.count {
                 let child = self
-                    .register_birth(template, house, pose, None, Some(host))
+                    .register_birth(template, house, pose, None, Some(host), false)
                     .expect("reserved member");
                 emit(child);
             }

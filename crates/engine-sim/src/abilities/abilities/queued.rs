@@ -60,7 +60,8 @@ impl Sim {
         // Charge and billing have finished. The same cast owns the exit,
         // including any later retries if every legal cell remains occupied.
         let due = match self.rules.abilities[record.ability.0 as usize].product_placement {
-            engine_schema::ProductPlacement::Exit { delay, .. } => {
+            engine_schema::ProductPlacement::Exit { delay, .. }
+            | engine_schema::ProductPlacement::Track { delay, .. } => {
                 self.frame.saturating_add(u64::from(delay))
             }
             engine_schema::ProductPlacement::Target => self.frame,

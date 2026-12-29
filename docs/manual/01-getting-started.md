@@ -8,7 +8,7 @@
 
 ### CnCNet 自选图手测
 
-从仓库根目录同步 Release 客户端和示例包，然后在同一环境启动你已有的 CnCNet 客户端。在 Skirmish 中自选地图，开启基地并加入敌方电脑槽位。首次配置启动入口按 [CnCNet 安装与配置](../reference/testing-and-replays.md#cncnet-客户端配置文件设置) 操作。
+从仓库根目录同步 Release 客户端和示例包，然后在同一环境启动你已有的 CnCNet 客户端。在 Skirmish 中自选地图，开启基地并加入敌方电脑槽位。默认包会按国家与难度加载对手。选本地观战位并加入至少两家电脑，即可[观看电脑对战](../milestones/m11-ai.md#如何运行)。首次配置启动入口按 [CnCNet 安装与配置](../reference/testing-and-replays.md#cncnet-客户端配置文件设置) 操作。
 
 ```powershell
 $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'

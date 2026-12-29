@@ -7,7 +7,55 @@ use super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProductPlacement {
     Target,
-    Exit { delay: u16, transfer: bool },
+    Exit {
+        delay: u16,
+        transfer: bool,
+    },
+    Track {
+        delay: u16,
+        transfer: bool,
+        path: ExitTrackDef,
+    },
+}
+
+/// First exit of the manager is the handoff cell. Ground offsets are
+/// relative to that cell's center, in 1/256 cells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExitTrackDef {
+    pub origin: (i32, i32),
+    pub door_ticks: u16,
+    pub poll_ticks: u16,
+    pub poll_jitter: u16,
+    pub approach: (i32, i32),
+    pub samples: u16,
+    pub step_cost: u16,
+    pub lift_divisor: u16,
+    pub cruise_divisor: u16,
+    pub contact_radius: u16,
+    pub scatter: bool,
+}
+
+impl ExitTrackDef {
+    pub(crate) fn valid(self) -> bool {
+        [self.origin.0, self.origin.1]
+            .into_iter()
+            .all(|v| (-64..=64).contains(&v))
+            && [self.approach.0, self.approach.1]
+                .into_iter()
+                .all(|v| (-16384..=16384).contains(&v))
+            && self.approach != (0, 0)
+            && [
+                self.door_ticks,
+                self.poll_ticks,
+                self.samples,
+                self.step_cost,
+                self.lift_divisor,
+                self.cruise_divisor,
+                self.contact_radius,
+            ]
+            .into_iter()
+            .all(|v| v > 0)
+    }
 }
 
 impl AbilityDef {
@@ -85,13 +133,48 @@ impl AbilityDef {
         Ok(())
     }
     pub fn uses_exits(&self) -> bool {
-        matches!(self.product_placement, ProductPlacement::Exit { .. })
+        !matches!(self.product_placement, ProductPlacement::Target)
     }
     pub fn transfers_release(&self) -> bool {
         matches!(
             self.product_placement,
             ProductPlacement::Exit { transfer: true, .. }
+                | ProductPlacement::Track { transfer: true, .. }
         )
+    }
+
+    pub fn exit_track(&self) -> Option<ExitTrackDef> {
+        match self.product_placement {
+            ProductPlacement::Track { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn valid_track_product(&self, entities: &[EntityDef], locomotors: &[LocomotorDef]) -> bool {
+        if self.exit_track().is_none() {
+            return true;
+        }
+        let Some(child) = self
+            .produce_entity
+            .and_then(|id| entities.get(id.0 as usize))
+        else {
+            return false;
+        };
+        if child.footprint.len() > 1 || child.blueprint {
+            return false;
+        }
+        let Some(motion) = child.locomotor.and_then(|id| locomotors.get(id.0 as usize)) else {
+            return false;
+        };
+        match motion.mode {
+            Some(LocomotorMode::Flight) => motion.vector_motion.as_ref().is_some_and(|p| {
+                p.preferred_height > 0 && p.lift_rate > 0 && p.min_speed_per_tick == 0
+            }),
+            Some(LocomotorMode::Ground | LocomotorMode::Teleport) => {
+                motion.speed_per_tick.is_some_and(|speed| speed > 0)
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn controlled_service(&self, queues: &[QueueManagerDef]) -> bool {
@@ -104,6 +187,21 @@ impl AbilityDef {
     }
 
     pub fn valid_placement(&self, queues: &[QueueManagerDef]) -> bool {
+        if let Some(path) = self.exit_track()
+            && (!path.valid()
+                || self.burst != 1
+                || self
+                    .queue_manager
+                    .and_then(|id| queues.get(id.0 as usize))
+                    .is_none_or(|q| {
+                        q.service.is_some()
+                            || q.exit_offsets
+                                .first()
+                                .is_none_or(|&offset| offset == path.origin)
+                    }))
+        {
+            return false;
+        }
         let vacancy = self
             .queue_manager
             .and_then(|id| queues.get(id.0 as usize))
@@ -130,6 +228,11 @@ impl AbilityDef {
         if let ProductPlacement::Exit {
             delay,
             transfer: true,
+        }
+        | ProductPlacement::Track {
+            delay,
+            transfer: true,
+            ..
         } = self.product_placement
             && (delay == 0
                 || self.burst != 1

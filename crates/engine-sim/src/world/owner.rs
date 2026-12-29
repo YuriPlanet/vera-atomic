@@ -84,7 +84,10 @@ impl Sim {
         self.mount_auto_production(entity, self.entities.templates[slot], house);
         self.mount_house_factory(entity, self.entities.templates[slot], house);
         self.attach_releases(entity, house, releases);
-        self.mount_route_cycle(entity, self.entities.templates[slot]);
+        self.capture_exit_product(entity, house);
+        if !self.on_exit_track(entity) {
+            self.mount_route_cycle(entity, self.entities.templates[slot]);
+        }
     }
 }
 

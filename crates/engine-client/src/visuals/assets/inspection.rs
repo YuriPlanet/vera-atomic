@@ -17,12 +17,62 @@ impl VisualAssets {
         Some(self.shps.get(image)?.frames.len())
     }
 
+    fn check_building_anchors(&self, cfg: &VisualConfig, theater: &str) {
+        let check = |def: &super::VisualDef, id: u32| {
+            let image = &self.materials[id as usize].image;
+            let shp = &self.shps[image];
+            let center = [i32::from(shp.width) / 2, i32::from(shp.height) / 2];
+            let [x, y] = def.shp_anchor(shp);
+            assert_eq!(
+                [x, y - crate::HALF_HEIGHT as i32],
+                center,
+                "{theater} {} {image}",
+                def.template_name
+            );
+        };
+        let mut bodies = 0;
+        let mut layers = 0;
+        for (id, def) in cfg.defs.iter().enumerate() {
+            let Some(def) = def else { continue };
+            if def.depth_mode.alignment().is_none() && def.connectivity.is_none() {
+                continue;
+            }
+            let binding = self.bindings.material_by_template[id].as_ref().unwrap();
+            check(def, binding.id);
+            bodies += 1;
+            for (slot, layer) in cfg.layers[id].iter().enumerate() {
+                if !matches!(
+                    layer.name.as_str(),
+                    "Layer_BuildUp"
+                        | "Layer_DamagedBody"
+                        | "Layer_Occupied"
+                        | "Layer_OccupiedDamage"
+                        | "Layer_Flag"
+                        | "Layer_Open"
+                        | "Layer_OpenDamaged"
+                        | "Layer_Ready"
+                        | "Layer_ReadyDamaged"
+                        | "Layer_Close"
+                        | "Layer_CloseDamaged"
+                ) {
+                    continue;
+                }
+                let binding = self.bindings.material_by_layer[id][slot].as_ref().unwrap();
+                check(&layer.visual, binding.id);
+                layers += 1;
+            }
+        }
+        eprintln!("{theater} aligned building canvases: {bodies} bodies, {layers} layers");
+        assert!(bodies >= 219 && layers >= 400);
+    }
+
     pub(crate) fn check_projection_assets(
         &self,
         cfg: &VisualConfig,
         source: &impl ArchiveSource,
         theater: &str,
     ) {
+        self.check_building_anchors(cfg, theater);
         let mut nonempty = 0;
         let mut total = 0;
         for (id, layers) in cfg.layers.iter().enumerate() {

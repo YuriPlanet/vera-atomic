@@ -100,6 +100,20 @@ impl Sim {
                 }));
         }
         let origin_cell = origin.cell_floor();
+        if let Some(path) = def.exit_track() {
+            self.production.reserve_exit_work(1)?;
+            return Ok(self
+                .track_geometry(caster, ability, path)
+                .map(|(position, exit)| AbilityBirthPlan {
+                    template,
+                    position,
+                    lease: None,
+                    ballistic: false,
+                    service: None,
+                    target_cell: Some(exit),
+                    target_surface: None,
+                }));
+        }
         let offsets = exit_manager.map(|id| {
             self.rules.queue_managers[id.0 as usize]
                 .exit_offsets
@@ -243,10 +257,28 @@ impl Sim {
                 )
                 .expect("preflighted product surface");
             let position = pose.position;
+            let tracked = self.rules.abilities[ability.0 as usize]
+                .exit_track()
+                .is_some();
             let child = self
-                .register_spawn_with_service(plan.template, house, pose, plan.service)
+                .register_birth(plan.template, house, pose, plan.service, None, tracked)
                 .expect("preflighted product allocation");
-            self.spawn_topology_as_with_lease(child, plan.template, position, false, plan.lease);
+            if tracked {
+                self.begin_exit_track(
+                    caster,
+                    child,
+                    ability,
+                    plan.target_cell.expect("track outlet"),
+                );
+            } else {
+                self.spawn_topology_as_with_lease(
+                    child,
+                    plan.template,
+                    position,
+                    false,
+                    plan.lease,
+                );
+            }
             if let Some(lease) = plan.service
                 && let Some(state) = self.entities.service_hosts.get_mut(caster.slot)
                 && state.queue == lease.assignment.0

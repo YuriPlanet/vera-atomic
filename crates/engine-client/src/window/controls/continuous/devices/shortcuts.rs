@@ -96,3 +96,29 @@ fn message_entry_follows_the_bound_action_and_text_editing_blocks_gameplay() {
     assert_eq!(app.tps, 15);
     assert!(app.target_mode.is_none() && app.orders.is_empty());
 }
+
+#[test]
+fn unlimited_speed_pauses_and_returns_to_fixed_without_advancing_the_session() {
+    use crate::presentation::timing::{RATES, UNLIMITED};
+    let mut app = battle();
+    app.hotkeys = Hotkeys::parse(
+        "speed.ini",
+        "[Hotkeys]\nFaster=F7\nSlower=F6\nTogglePause=Pause",
+    )
+    .unwrap();
+    let hash = app.session.host.sim().state_hash();
+    let highest = *RATES.last().unwrap();
+    app.set_rate(highest);
+    key(&mut app, KeyCode::F7);
+    assert_eq!(app.tps, UNLIMITED);
+    assert!(app.tick_period.is_zero());
+    key(&mut app, KeyCode::Pause);
+    assert!(app.overlay.paused);
+    key(&mut app, KeyCode::Pause);
+    assert!(!app.overlay.paused);
+    key(&mut app, KeyCode::F6);
+    assert_eq!(app.tps, highest);
+    assert!(!app.tick_period.is_zero());
+    assert_eq!(app.session.host.sim().state_hash(), hash);
+    assert!(app.orders.is_empty());
+}

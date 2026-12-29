@@ -208,6 +208,10 @@ impl World {
         let anchor = host.sim().position(yard).unwrap().cell_floor();
         let frame = host.snapshot_for(PLAYER, None);
         let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
+        let layout = crate::ini::read_bundle(&pack.join("ui-layout.ini"), 1024 * 1024).unwrap();
+        let canvas =
+            crate::ui_canvas::CanvasConfig::compile("ui-layout.ini", &layout, host.symbols())
+                .unwrap();
         let mut visual_ini = VisualConfig::read(pack.join("visuals.ini")).unwrap();
         visual_ini.push('\n');
         let original = visual_ini.clone();
@@ -236,7 +240,7 @@ impl World {
             terrain,
             lighting,
             camera,
-            vxl_fxaa: true,
+            vxl_fxaa: canvas.display.vxl_fxaa,
         }
     }
 

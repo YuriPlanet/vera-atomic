@@ -104,7 +104,9 @@ impl App {
     }
     pub(super) fn observe_outcome(&mut self) {
         let sim = self.session.host.sim();
-        let local = sim.house_outcome(LOCAL_HOUSE);
+        let local = (!self.session.host.spectating())
+            .then(|| sim.house_outcome(LOCAL_HOUSE))
+            .flatten();
         let complete = ended(
             self.popups
                 .roster

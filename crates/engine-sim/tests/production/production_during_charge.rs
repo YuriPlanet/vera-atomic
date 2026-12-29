@@ -662,6 +662,7 @@ fn three_hundred_charging_factories_are_not_throttled_by_exit_budget() {
 }
 
 mod handoff;
+mod track;
 
 fn opening_case() -> Case {
     let ini =

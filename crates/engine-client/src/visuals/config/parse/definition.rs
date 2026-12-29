@@ -99,6 +99,14 @@ pub(super) fn compile(
     }).transpose()?;
     let kind = required(fields, source, section, line, "Kind")?;
     let image = required(fields, source, section, line, "Image")?;
+    if kind == "VXL" && fields.contains_key("ImageDiscovery") {
+        return Err(error(
+            source,
+            section,
+            line,
+            "ImageDiscovery requires SHP; VXL parts use VoxelParts",
+        ));
+    }
     let discovery = super::super::discovery::validated_mode(
         fields,
         source,
@@ -162,6 +170,11 @@ pub(super) fn compile(
     } else {
         Default::default()
     };
+    // An inherited anchor keeps its coordinate system. Resolve each SHP's
+    // center against its own canvas, including theater-specific replacements.
+    let inherit_center = !fields.contains_key("Anchor")
+        && !fields.contains_key("CenterAnchor")
+        && primary.is_some_and(|def| def.center_anchor);
     let anchor = fields
         .remove("Anchor")
         .map(|(at, v)| array(source, section, at, "Anchor", &v))
@@ -185,14 +198,6 @@ pub(super) fn compile(
         vxl,
         layer_name.is_some(),
     )?;
-    if vxl && discovery.is_some() {
-        return Err(error(
-            source,
-            section,
-            line,
-            "ImageDiscovery requires SHP; VXL parts use VoxelParts",
-        ));
-    }
     let voxel_parts = super::super::discovery::voxel_parts(
         fields,
         source,
@@ -527,15 +532,14 @@ pub(super) fn compile(
         motion::offset(source, section, fields, key, layer_name.is_some())
     };
     let factory_exit = motion(fields, "FactoryExit")?;
-    let door_ticks = depth_parameter(fields, "FactoryDoorTicks", 0, 1, u16::MAX.into())? as u16;
     let has_bias = fields.contains_key("FactoryExitDepthBias");
     let exit_depth_bias = depth_parameter(fields, "FactoryExitDepthBias", 0, -128, 128)? as i16;
-    if (has_bias || door_ticks != 0) && factory_exit.is_none() {
+    if has_bias && factory_exit.is_none() {
         return Err(error(
             source,
             section,
             line,
-            "FactoryDoorTicks and FactoryExitDepthBias require FactoryExit",
+            "FactoryExitDepthBias requires FactoryExit",
         ));
     }
     let dock_motion = motion(fields, "DockMotion")?;
@@ -556,7 +560,6 @@ pub(super) fn compile(
         factory_exit: factory_exit.map(|[x, y, ticks]| crate::visuals::config::FactoryExit {
             offset: [x, y],
             ticks: ticks as u8,
-            door_ticks,
             depth_bias: exit_depth_bias,
         }),
         dock_motion,
@@ -578,7 +581,8 @@ pub(super) fn compile(
         voxel_lighting,
         voxel_pose,
         anchor,
-        center_anchor: !vxl && effects::flag(fields, source, section, "CenterAnchor")?,
+        center_anchor: !vxl
+            && (inherit_center || effects::flag(fields, source, section, "CenterAnchor")?),
         depth_mode,
         depth_only: false,
         writes_depth,
@@ -726,12 +730,18 @@ pub(super) fn compile(
             }
         };
         let state = super::super::building::compile(fields, source, section, line, rules, symbols)?;
-        if state.unloading.is_some() && primary.is_none_or(|p| p.factory_exit.is_none()) {
+        if state.unloading.is_some()
+            && primary.is_none_or(|p| p.factory_exit.is_none())
+            && !rules.templates()[index]
+                .abilities
+                .iter()
+                .any(|id| rules.abilities[id.0 as usize].exit_track().is_some())
+        {
             return Err(error(
                 source,
                 section,
                 line,
-                "When.Unloading requires FactoryExit on the primary visual",
+                "When.Unloading requires a tracked product or a visual FactoryExit",
             ));
         }
         super::super::building::check_limit(source, section, line, result.layers[index].len() + 1)?;

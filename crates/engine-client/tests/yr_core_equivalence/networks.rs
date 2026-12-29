@@ -142,6 +142,7 @@ fn standing_links_use_adjacent_cells_including_guard_posts_but_not_distant_subsl
     assert_eq!(near.len(), 3);
     assert_eq!(sim.contributors(tower), Some(3));
     sim.step(&[Command::Guard {
+        retaliate: true,
         house: PLAYER,
         entities: near.clone(),
         target: None,

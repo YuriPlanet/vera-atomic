@@ -155,7 +155,13 @@ pub(super) fn dispatch(sim: &mut Sim, s: &Symbols, caster: EntityId, ability: &s
     dispatch_at(sim, s, caster, ability, CellCoord { x: 28, y: 22 })
 }
 
-fn dispatch_at(sim: &mut Sim, s: &Symbols, caster: EntityId, ability: &str, cell: CellCoord) {
+pub(super) fn dispatch_at(
+    sim: &mut Sim,
+    s: &Symbols,
+    caster: EntityId,
+    ability: &str,
+    cell: CellCoord,
+) {
     let caster = engine_sim::AbilityCaster::Entity(caster);
     sim.step(&[Command::RequestAbility {
         house: PLAYER,

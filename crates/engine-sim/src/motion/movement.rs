@@ -174,6 +174,12 @@ enum OrderKind {
     Stopping = 6,
     ForceHold = 7,
     YieldWaiting = 8,
+    Sentry = 9,
+}
+impl OrderKind {
+    fn is_guard(self) -> bool {
+        matches!(self, Self::Guard | Self::Sentry)
+    }
 }
 #[derive(Default)]
 struct Anchor {
@@ -541,6 +547,28 @@ impl Sim {
         self.movement.search_worker_count = workers;
         true
     }
+    /// Static terrain query for an owned unit. Dynamic occupants and unseen
+    /// structures are deliberately outside this projection.
+    pub fn ground_cell_pose(
+        &self,
+        house: crate::HouseId,
+        id: crate::EntityId,
+        cell: engine_map::CellCoord,
+    ) -> Option<crate::SpatialPose> {
+        let entity = self.registry.get(id)?;
+        let node = engine_map::SurfaceNode {
+            cell,
+            surface: engine_map::SurfaceId(0),
+        };
+        if self.owner_slot(entity) != Some(house) || !self.ground_node_compatible(entity, node) {
+            return None;
+        }
+        self.surface_target_pose(crate::SurfaceTarget {
+            node,
+            position: crate::Position::at_cell_center(cell),
+        })
+    }
+
     pub(super) fn ground_node_compatible(
         &self,
         entity: SlotHandle,
@@ -645,7 +673,7 @@ impl Sim {
                 && unit.chase_destination.is_none()
                 && unit.orders.front().is_none_or(|order| match order.kind {
                     OrderKind::ForceHold => true,
-                    OrderKind::Guard => {
+                    OrderKind::Guard | OrderKind::Sentry => {
                         self.movement.anchors[entity.slot as usize]
                             .as_ref()
                             .and_then(Anchor::cell)

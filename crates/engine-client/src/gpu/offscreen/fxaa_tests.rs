@@ -63,6 +63,91 @@ fn scene(voxel: bool) -> SpriteScene {
         ],
     }
 }
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn gpu_fxaa_searches_both_ends_of_a_step_and_respects_the_sample_mask() {
+    let gpu = TestRenderer::new();
+    let camera = Camera {
+        center: [0., 60.],
+        size: [64., 64.],
+        zoom: 1.,
+    };
+    let terrain = StaticGeometry::new(&TerrainPacket::default(), &CacheStats::default());
+    for transpose in [false, true] {
+        let xy = |x, y| if transpose { (y, x) } else { (x, y) };
+        // Each ten-row band has a horizontal edge at row 5. The first three
+        // probes have identical 3x3 neighbourhoods but different endpoints.
+        let pixels = (0..64 * 64)
+            .flat_map(|i| {
+                let (x, y) = xy(i % 64, i / 64);
+                // Isolated stripes would get the full subpixel offset if the
+                // absolute (dark blue) or relative (near white) gate failed.
+                if (40..50).contains(&y) {
+                    return [0, 0, if y == 45 { 60 } else { 0 }, 255];
+                }
+                if y >= 60 {
+                    let gray = if y == 62 { 236 } else { 255 };
+                    return [gray, gray, gray, 255];
+                }
+                let white = match y {
+                    4 | 54 => x >= 46,
+                    5 | 55 => x >= 30,
+                    14 => x >= 35,
+                    15 => x >= 19,
+                    35 => !(27..=28).contains(&x),
+                    _ => y % 10 >= 5,
+                };
+                let value = if white ^ (y >= 50) { 255 } else { 0 };
+                [value, value, value, 255]
+            })
+            .collect();
+        let mut body = SpriteFrame::new(64, 64, -32, -32, pixels, vec![1.; 64 * 64]);
+        body.voxel = true;
+        // A shadow invalidates the two dark texels of the fourth probe's
+        // 4.5-pixel search sample. They must not create a false endpoint.
+        let (w, h) = xy(2, 1);
+        let (x, y) = xy(-5, 3);
+        let shadow = SpriteFrame::new(
+            w as u32,
+            h as u32,
+            x,
+            y,
+            [0, 0, 0, 255].repeat(2),
+            vec![3.; 2],
+        );
+        let scene = SpriteScene {
+            instances: vec![item(1, body), item(2, shadow.with_darken())],
+        };
+        let mut g = Geometry::empty(&scene);
+        g.vxl_fxaa = true;
+        let check = |image: &[u8], row, expected: [u8; 3]| {
+            let (x, y) = xy(32, row);
+            let pixel = image.as_chunks::<4>().0[(y * 64 + x) as usize];
+            assert!(
+                pixel.iter().zip(expected).all(|(v, e)| v.abs_diff(e) <= 1) && pixel[3] == 255,
+                "transpose={transpose}, ({x},{y}) {pixel:?}, expected {expected:?}"
+            );
+        };
+        let image = gpu.render(&camera, &terrain, &g);
+        // In linear RGB the 2.5 tap has 1/4 white, hence luma 1/2.
+        // The ends are at 4.5 and 18.5, so the offset is 0.5 - 4.5/23.
+        check(&image, 5, [217; 3]);
+        check(&image, 15, [251; 3]); // nearer end has the wrong polarity
+        check(&image, 25, [251; 3]); // only the subpixel offset
+        check(&image, 35, [251; 3]); // blocked search sample
+        check(&image, 45, [0, 0, 60]); // Rec. 709 luma below 1/16
+        check(&image, 55, [166; 3]); // inverse edge reaches the first end at 2.5
+        check(&image, 62, [236; 3]); // contrast below 1/8 of peak luma
+
+        // Clip away both steps without changing the local neighbourhood.
+        let (left, top) = xy(30, 0);
+        let (right, bottom) = xy(46, 64);
+        g.set_world_clip([left, top, right, bottom].map(|p| p as f32));
+        check(&gpu.render(&camera, &terrain, &g), 5, [251; 3]);
+    }
+}
+
 #[test]
 #[ignore = "requires a graphics adapter"]
 fn gpu_fxaa_affects_only_visible_voxels_and_never_the_overlay_or_sprites() {
@@ -77,7 +162,7 @@ fn gpu_fxaa_affects_only_visible_voxels_and_never_the_overlay_or_sprites() {
     let scene_other = scene(false);
     let render = |scene: &SpriteScene, enabled: bool, occluded: bool, post: bool| {
         let mut g = Geometry::empty(scene);
-        assert!(g.vxl_fxaa);
+        assert!(!g.vxl_fxaa);
         g.vxl_fxaa = enabled;
         if occluded {
             use engine_render_proto::fog::{FogMode, FogView};
