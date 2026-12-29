@@ -138,7 +138,7 @@ impl App {
             if count > 0
                 && let Some(gpu) = &self.gpu
             {
-                gpu.update_terrain_lighting(
+                gpu.device().update_terrain_lighting(
                     &self.terrain_geometry,
                     std::slice::from_ref(&(0..count)),
                 );
@@ -153,7 +153,8 @@ impl App {
                 .lighting
                 .relight_changed(&mut self.terrain_geometry, self.session.host.terrain());
             if let Some(gpu) = &self.gpu {
-                gpu.update_terrain_lighting(&self.terrain_geometry, &ranges);
+                gpu.device()
+                    .update_terrain_lighting(&self.terrain_geometry, &ranges);
             }
         }
         self.lighting
@@ -420,12 +421,14 @@ impl App {
                 &self.controls,
                 now,
             );
-            append_shortcuts(
-                &mut draws,
-                camera,
-                &self.hotkeys,
-                self.sidebar.as_ref().map(|s| s.model()),
-            );
+            if !self.session.host.spectating() {
+                append_shortcuts(
+                    &mut draws,
+                    camera,
+                    &self.hotkeys,
+                    self.sidebar.as_ref().map(|s| s.model()),
+                );
+            }
             if let Some(sidebar) = &self.sidebar {
                 if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                     append_target_indicator(&mut draws, &display_frame, entity);
@@ -545,14 +548,15 @@ impl App {
                 self.canvas.config.display.pointer_scale(camera.size[1]),
                 now,
             );
-            gpu.update_terrain_animation(self.visuals.surface_cycle(display_frame.frame));
+            gpu.device()
+                .update_terrain_animation(self.visuals.surface_cycle(display_frame.frame));
             if self.bug_report_pending {
                 self.bug_report_pending = false;
                 let screenshot = crate::window::bug_report::capture(
                     camera,
                     &self.terrain_geometry,
                     &mut draws,
-                    gpu.terrain_cycle(),
+                    gpu.device().terrain_cycle(),
                 );
                 let report = crate::window::bug_report::write(
                     &self.session.host,
@@ -582,37 +586,24 @@ impl App {
                     expires: Some(now + std::time::Duration::from_secs(8)),
                 });
             }
-            match gpu.render_presented(camera, &draws) {
-                Ok(true) => {
-                    gpu.window
-                        .set_cursor_visible(!software_pointer || gpu.presentation_degraded());
-                    if gpu.presentation_degraded() {
-                        self.popups.invalidate();
-                    } else {
-                        self.popups.presented = front.buttons;
-                    }
-                    self.canvas.commit_presented(gpu.presentation_degraded());
-                    if let Some(sidebar) = &mut self.sidebar {
-                        sidebar.commit_canvas_presented(&self.selected);
-                    }
-                    self.display_camera = self.camera;
-                    if !self.overlay.paused {
-                        self.controls.tactical.advance_amounts();
-                    }
-                    self.display_frame = display_frame;
-                    self.display_sprites = display_sprites;
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    self.fail(event_loop, error);
-                    return;
-                }
+            // The scene travels with its draws and returns for picking only
+            // after a successful present. No world state enters the worker.
+            let packet = super::super::presenter::Frame {
+                camera: *camera,
+                input_camera: self.camera,
+                draws: draws.bind_scene(&super::super::presenter::EMPTY_SCENE),
+                sprites: display_sprites,
+                frame: display_frame,
+                buttons: front.buttons,
+                software_pointer,
+                selection: self.sidebar.as_ref().map(|_| self.selected.clone()),
+            };
+            if let Err(error) = gpu.submit(packet) {
+                self.fail(event_loop, error);
+                return;
             }
         }
         self.update_title();
-        if self.frames.is_some_and(|limit| self.ticks >= limit) {
-            event_loop.exit();
-        }
     }
 }
 

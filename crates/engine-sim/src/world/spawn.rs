@@ -246,7 +246,7 @@ impl Sim {
         pose: SpatialPose,
         service: Option<crate::air_flight::ServiceLease>,
     ) -> Result<SlotHandle, StepError> {
-        self.register_birth(template, house, pose, service, None)
+        self.register_birth(template, house, pose, service, None, false)
     }
 
     pub(crate) fn register_birth(
@@ -256,9 +256,10 @@ impl Sim {
         pose: SpatialPose,
         service: Option<crate::air_flight::ServiceLease>,
         parent: Option<SlotHandle>,
+        staged: bool,
     ) -> Result<SlotHandle, StepError> {
         debug_assert!(service.is_none() || parent.is_none());
-        let air_profile = self.airborne_spawn_profile(template);
+        let air_profile = self.airborne_spawn_profile(template).filter(|_| !staged);
         let pose = if let Some(lease) = service {
             self.service_pose(lease).ok_or(StepError::InvalidPosition)?
         } else if air_profile.is_some() {
@@ -328,7 +329,9 @@ impl Sim {
         self.mount_auto_production(entity, template, house);
         if parent.is_none() {
             self.mount_house_factory(entity, template, house);
-            self.mount_route_cycle(entity, template);
+            if !staged {
+                self.mount_route_cycle(entity, template);
+            }
         }
         self.event_rules
             .arm_entity(&mut self.timers, entity, template, self.frame);

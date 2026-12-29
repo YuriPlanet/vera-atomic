@@ -28,13 +28,13 @@ pub use rule_compiler::{
 pub use rule_compiler::{
     AbilityId, AbilitySubject, Activation, ActorSelector, ArmorId, AutoSearchOrigin, CastInput,
     CastStepId, ConditionId, ConditionOp, CostMode, CostScope, CounterComparison, DataLinkId,
-    DestinationSelector, Dispatch, EffectId, EffectOp, EventId, EventOp, FilterId, FlightGuidance,
-    FlightPolicy, GroundContactPolicy, InitialAim, LandType, LandTypeMask, LocomotorId,
-    LocomotorMode, ModifierFactor, ModifierKind, NoticeAudience, ProductPlacement, QueueManagerId,
-    Relation, RelocationMode, SearchAreaId, SourceLost, SourceOp, StatusId, SubCellSlots,
-    SurfaceMask, SurfaceSpanId, SustainDef, TileEffectId, TileResourceId, Tracking, TransferTerms,
-    TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId, ValueInput,
-    ValueOp, WarheadId,
+    DestinationSelector, Dispatch, EffectId, EffectOp, EventId, EventOp, ExitTrackDef, FilterId,
+    FlightGuidance, FlightPolicy, GroundContactPolicy, InitialAim, LandType, LandTypeMask,
+    LocomotorId, LocomotorMode, ModifierFactor, ModifierKind, NoticeAudience, ProductPlacement,
+    QueueManagerId, Relation, RelocationMode, SearchAreaId, SourceLost, SourceOp, StatusId,
+    SubCellSlots, SurfaceMask, SurfaceSpanId, SustainDef, TileEffectId, TileResourceId, Tracking,
+    TransferTerms, TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiSlotId, ValueExprId,
+    ValueInput, ValueOp, WarheadId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,

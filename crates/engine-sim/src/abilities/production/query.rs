@@ -102,6 +102,9 @@ impl Sim {
     /// exit stays open while its original cast waits for a legal birth.
     pub fn releasing_product(&self, factory: EntityId) -> Option<TemplateId> {
         let actor = self.registry.get(factory)?;
+        if let Some(ability) = self.production.tracks.open(actor, self.frame) {
+            return self.rules.abilities[ability.0 as usize].produce_entity;
+        }
         self.operation_store
             .casts
             .iter_caster(actor)
@@ -112,8 +115,7 @@ impl Sim {
                     return None;
                 }
                 let ability = &self.rules.abilities[record.ability.0 as usize];
-                ability
-                    .uses_exits()
+                (ability.uses_exits() && ability.exit_track().is_none())
                     .then_some((queue.id, ability.produce_entity?))
             })
             .min_by_key(|&(id, _)| id)

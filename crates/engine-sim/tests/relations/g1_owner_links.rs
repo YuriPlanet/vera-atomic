@@ -241,3 +241,26 @@ Effects=Eff_AddCounter(Self,Transfers,100)
         assert!(sim.diagnostics().is_empty(), "{method}");
     }
 }
+
+#[test]
+fn restoring_a_temporary_owner_preserves_an_independent_map_snapshot() {
+    let rules = RULES
+        .replace("[Entity:Agent]", "[Entity:Agent]\nEvents=Remember")
+        .replace("Eff_ClaimOwner", "Eff_TransferOwner")
+        .replace("Eff_ReleaseOwners(Self)", "Eff_RestoreOwner(Self)")
+        + "\n[Event:Remember]\nEvent=OnSpawn\nEffect=Eff_RecordOwner(Self)\n";
+    let (mut sim, s, [a, b, c, d]) = with_rules(&rules.replace("Replace", "2"));
+    issue(&mut sim, &s, d, "Claim", b);
+    assert_eq!(sim.owner(b), Some(HouseId(2)));
+    issue(&mut sim, &s, a, "Lease", b);
+    issue(&mut sim, &s, a, "Lease", c);
+    assert_eq!(sim.owner_link_count(a), 2);
+    issue(&mut sim, &s, b, "Release", b);
+    assert_eq!(sim.owner(b), Some(HouseId(2)));
+    assert_eq!(sim.owner_link_count(a), 1);
+    assert_eq!(sim.owner(c), Some(HouseId(0)));
+    assert!(!sim.owner_bound(b));
+    issue(&mut sim, &s, b, "Release", b);
+    assert_eq!(sim.owner(b), Some(HouseId(1)));
+    assert_eq!(sim.owner_link_count(a), 1);
+}

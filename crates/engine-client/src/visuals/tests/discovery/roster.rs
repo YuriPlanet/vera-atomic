@@ -145,6 +145,44 @@ pub(super) const SKIRMISH_UNITS_AND_BUILDINGS: &[&str] = &[
     "IVAN",
 ];
 
+pub(super) fn check_structure_layers(
+    config: &super::VisualConfig,
+    symbols: &engine_schema::Symbols,
+) {
+    let layers = |name: &str| config.layers(symbols.template(name).unwrap().0);
+    let threshold = |name, part| {
+        layers(name)
+            .iter()
+            .find(|l| l.name == part)
+            .unwrap()
+            .state
+            .health_at_most
+    };
+    assert_eq!(threshold("NABNKR", "Layer_OccupiedDamage"), Some(25));
+    assert_eq!(threshold("NABNKR", "Layer_DamagedBody"), Some(25));
+    assert_eq!(threshold("GASPYSAT", "Layer_DamagedBody"), Some(50));
+    for name in [
+        "GAYARD",
+        "NAYARD",
+        "YAYARD",
+        "NAPSIS",
+        "NAPSIS_OnMap",
+        "NAPSYB",
+    ] {
+        let stem = name.trim_end_matches("_OnMap").to_ascii_lowercase();
+        let body = config
+            .definition(symbols.template(name).unwrap().0)
+            .unwrap();
+        assert_eq!(body.image, format!("{stem}.shp"));
+        assert!(body.discovery.is_none());
+        for (part, suffix) in [("Layer_DamagedBody", ""), ("Layer_BuildUp", "mk")] {
+            let layer = layers(name).iter().find(|l| l.name == part).unwrap();
+            assert_eq!(layer.visual.image, format!("{stem}{suffix}.shp"));
+            assert!(layer.visual.discovery.is_none());
+        }
+    }
+}
+
 pub(super) fn check_pip_coverage(config: &super::VisualConfig, symbols: &engine_schema::Symbols) {
     let official = include_str!("../../../../../../docs/reference/garrison-buildings.csv");
     let sites = official

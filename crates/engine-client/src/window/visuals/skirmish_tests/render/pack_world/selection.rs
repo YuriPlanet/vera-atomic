@@ -476,6 +476,49 @@ fn review_rows(w: &mut World) {
     }
 }
 
+#[test]
+#[ignore = "requires installed skirmish assets and a GPU adapter"]
+fn retail_satellite_body_and_pick_follow_the_placed_foundation() {
+    let mut w = World::match_view(
+        "[Settings]\nSide=0\nColor=1\nBases=Yes\nUnitCount=0\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n",
+        "AMCV",
+        "AMCV_Deploy",
+        "GACNST",
+    );
+    w.host.enable_presentation();
+    beams::place(&mut w, "GAPOWR", [-2, 0]);
+    let id = beams::place(&mut w, "GASPYSAT", [2, 6]);
+    for _ in 0..80 {
+        w.host.step(&[]).unwrap();
+    }
+    let handle = Handle(id.to_wire());
+    review_structure(&mut w, handle, "selection-satellite", 2, 5, true);
+    let body = w
+        .visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|s| s.entity == handle && s.primary && !s.frame.darken())
+        .unwrap();
+    let [x, y, z] = body.position;
+    assert_eq!([x, y], [w.anchor.x as f32 + 2.5, w.anchor.y as f32 + 6.5]);
+    // The retail crop starts at (40,16) within a 186x102 canvas centered on the north corner.
+    let corner = project(x - 0.5, y - 0.5, z);
+    let origin = project(x, y, z);
+    assert_eq!(
+        [
+            origin[0] + body.frame.offset_x as f32 - corner[0],
+            origin[1] + body.frame.offset_y as f32 - corner[1],
+        ],
+        [40. - 93., 16. - 51.]
+    );
+    let middle = w.camera.screen(project(x + 0.5, y + 0.5, z));
+    assert_eq!(
+        crate::sprite::pick(&w.camera, &w.index, &w.visuals.sprites, middle),
+        Some(handle)
+    );
+}
+
 fn review_structure(w: &mut World, member: Handle, group: &str, rows: i32, rise: i32, roof: bool) {
     let id = frame_for(w, member);
     let bar = &w.visuals.config().unwrap().insignia.health[&id];

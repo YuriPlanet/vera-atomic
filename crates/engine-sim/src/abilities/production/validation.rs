@@ -130,8 +130,14 @@ pub(crate) fn validate_ability_birth_for(
         .abilities
         .get(ability.0 as usize)
         .ok_or("Abilities reference")?;
-    if !def.valid_placement(&rules.queue_managers) {
-        return Err("ProductPlacement=Exit requires a product and queue exits");
+    if !def.valid_placement(&rules.queue_managers)
+        || !def.valid_track_product(rules.templates(), &rules.locomotors)
+    {
+        return Err(if def.exit_track().is_some() {
+            "invalid ProductPlacement=Track path, queue or mobile product"
+        } else {
+            "ProductPlacement=Exit requires a product and queue exits"
+        });
     }
     let Some(template) = def.produce_entity else {
         return if !def.eject_effect.is_empty() || !def.data_links.is_empty() {

@@ -173,7 +173,7 @@ fn take(m: &mut Match, s: &Symbols, factory: EntityId) -> EntityId {
 }
 
 #[test]
-fn only_the_paid_exit_moves_between_two_house_queues() {
+fn only_the_stationary_product_follows_capture_while_the_next_order_keeps_charging() {
     let (mut m, s) = fixture(0, twins);
     // Keep the product's new owner in the match after the temporary lease ends.
     m.step(&[spawn(&s, OTHER, "PCV", 45, 35)]);
@@ -186,28 +186,25 @@ fn only_the_paid_exit_moves_between_two_house_queues() {
     assert_eq!(q.len(), 2);
     let finish = q[0].due_frame.unwrap();
     advance(&mut m, finish);
-    assert_eq!(m.sims[0].releasing_product(a), s.template("MTNK"));
+    assert!(m.sims[0].releasing_product(a).is_none());
+    m.step(&[]);
+    let product = m.sims[0].exit_product(a).unwrap();
+    assert_eq!(m.sims[0].owner(product), Some(PLAYER));
     let source = take(&mut m, &s, a);
     let incoming = m.sims[0].production_queue(a);
     let original = m.sims[0].production_queue(b);
-    assert_eq!(incoming.len(), 1);
-    assert_eq!(incoming[0].id, q[0].id);
-    assert_eq!(incoming[0].initiator_house, OTHER);
-    assert_eq!(incoming[0].due_frame, Some(finish + 39));
-    assert_eq!(incoming[0].payer, None);
+    assert!(incoming.is_empty());
+    assert_eq!(m.sims[0].owner(product), Some(OTHER));
+    assert_eq!(m.sims[0].exit_product(a), Some(product));
     assert_eq!(original.len(), 1);
     assert_eq!(original[0].id, q[1].id);
     assert_eq!(original[0].initiator_house, PLAYER);
     assert_eq!(original[0].payer, q[1].payer);
 
-    assert_eq!(money(&m, &s), [old - 700, rival]);
-    advance(&mut m, finish + 38);
-    assert!(tanks(&m, &s).is_empty());
-    m.step(&[]);
+    assert_eq!(money(&m, &s)[1], rival);
     assert_eq!(tanks(&m, &s), [OTHER]);
-    assert!(m.sims[0].production_queue(a).is_empty());
     let next = single_line_finish(&mut m, b, original[0]);
-    advance(&mut m, next + 38);
+    advance(&mut m, next);
     assert_eq!(tanks(&m, &s), [OTHER]);
     m.step(&[]);
     let owners = tanks(&m, &s);
@@ -243,30 +240,29 @@ fn blocked_paid_release_survives_repeated_transfers_without_reopening_payment() 
     let [old, rival] = money(&m, &s);
     request_order(&mut m, &s, a);
     let order = m.sims[0].production_queue(a)[0];
-    let blocks = [(15, 6), (10, 8), (15, 5), (9, 5), (10, 4)]
-        .map(|(x, y)| spawn(&s, PLAYER, "TREE01", x, y));
-    m.step(&blocks);
-    let trees = find(&m.sims[0], &s, "TREE01");
-    assert_eq!(trees.len(), 5);
-    advance(&mut m, order.due_frame.unwrap() + 43);
-    assert!(tanks(&m, &s).is_empty());
+    m.step(&[spawn(&s, PLAYER, "TREE01", 14, 6)]);
+    let tree = find(&m.sims[0], &s, "TREE01")[0];
+    advance(&mut m, order.due_frame.unwrap() + 85);
+    let product = m.sims[0].exit_product(a).unwrap();
+    let inside = m.sims[0].position(product).unwrap();
+    assert_eq!(inside.cell_floor(), engine_map::CellCoord { x: 12, y: 6 });
     for _ in 0..2 {
         let source = take(&mut m, &s, a);
+        assert_eq!(tanks(&m, &s), [OTHER]);
         assert!(m.sims[0].production_queue(b).is_empty());
-        assert_eq!(m.sims[0].production_queue(a)[0].id, order.id);
+        assert!(m.sims[0].production_queue(a).is_empty());
         m.step(&[Command::Despawn { entity: source }]);
         assert_eq!(m.sims[0].owner(a), Some(PLAYER));
-        let shared = m.sims[0].production_queue(b);
-        assert_eq!(shared.len(), 1);
-        assert_eq!(shared[0].id, order.id);
-        assert_eq!(shared[0].payer, None);
+        assert_eq!(m.sims[0].exit_product(a), Some(product));
+        assert_eq!(m.sims[0].position(product), Some(inside));
         assert_eq!(money(&m, &s), [old - 700, rival]);
-        assert!(tanks(&m, &s).is_empty());
+        assert_eq!(tanks(&m, &s), [PLAYER]);
     }
-    m.step(&[Command::Despawn { entity: trees[0] }]);
-    for _ in 0..50 {
+    m.step(&[Command::Despawn { entity: tree }]);
+    for _ in 0..65 {
         m.step(&[]);
     }
+    assert!(!m.sims[0].exit_tethered(product));
     assert_eq!(tanks(&m, &s), [PLAYER]);
     assert!(m.sims[0].production_queue(b).is_empty());
     assert_eq!(money(&m, &s), [old - 700, rival]);
@@ -290,7 +286,7 @@ fn unfinished_work_stays_with_the_surviving_factory() {
     assert_eq!(m.sims[0].production_queue(b), q);
     let finish = single_line_finish(&mut m, b, q[0]);
     assert!(finish > q[0].due_frame.unwrap());
-    advance(&mut m, finish + 39);
+    advance(&mut m, finish + 1);
     assert_eq!(tanks(&m, &s), [PLAYER]);
     assert_eq!(money(&m, &s), [old - 700, rival]);
 }
@@ -306,8 +302,8 @@ fn destruction_of_transferred_exit_does_not_refund_or_cancel_the_other_line() {
     request_order(&mut m, &s, b);
     let q = m.sims[0].production_queue(a);
     advance(&mut m, q[0].due_frame.unwrap());
-    // The second order is queued (no deadline) until the first exit
-    // changes owner. Compare with the actual duration of the same product
+    // The second order is queued (no deadline) until the first product
+    // is created. Compare with the actual duration of the same product
     // on the paired line, independent of the factory bonus polling phase.
     assert_eq!(q[1].due_frame, None);
     let paired_ticks = q[0].due_frame.unwrap() - start;
@@ -319,7 +315,7 @@ fn destruction_of_transferred_exit_does_not_refund_or_cancel_the_other_line() {
     assert_eq!(m.sims[0].owner_link_count(source), 0);
     let finish = single_line_finish(&mut m, b, other[0]);
     assert!(finish > resumed + paired_ticks);
-    advance(&mut m, finish + 39);
+    advance(&mut m, finish + 1);
     assert_eq!(tanks(&m, &s), [PLAYER]);
     assert_eq!(money(&m, &s), [old - 1400, rival]);
 }
@@ -363,13 +359,9 @@ fn four_contenders_cannot_duplicate_a_paid_release() {
             usize::from(sim.owner(id) == Some(winner))
         );
     }
-    let queue = sim.production_queue(a);
-    assert_eq!(queue.len(), 1);
-    assert_eq!(queue[0].id, order.id);
-    assert_eq!(queue[0].initiator_house, winner);
-    assert_eq!(queue[0].payer, None);
-    // Release the losing manual targets before a product appears. The
-    // surviving lease must not be contested a second time.
+    assert!(sim.production_queue(a).is_empty());
+    let product = sim.exit_product(a).unwrap();
+    assert_eq!(tanks(&m, &s), [winner]);
     let stops = owners
         .iter()
         .map(|&id| Command::Stop {
@@ -378,22 +370,22 @@ fn four_contenders_cannot_duplicate_a_paid_release() {
         })
         .collect::<Vec<_>>();
     m.step(&stops);
-    advance(&mut m, finish + 38);
-    assert!(tanks(&m, &s).is_empty());
-    m.step(&[]);
-    // The next challenger can capture the vehicle in its first live frame.
-    // Its saved owner must still be the one who released the product.
+    advance(&mut m, finish + 69);
+    assert_eq!(tanks(&m, &s), [winner]);
+    assert!(m.sims[0].exit_tethered(product));
+    for _ in 0..30 {
+        if m.sims[0].owner_binding(product).is_some() {
+            break;
+        }
+        m.step(&[]);
+    }
     let sim = &m.sims[0];
-    assert_eq!(tanks(&m, &s), [HouseId(2)]);
-    let product = sim
-        .entities()
-        .find(|&id| sim.template(id) == s.template("MTNK"))
-        .unwrap();
+    assert!(!sim.exit_tethered(product));
     let Some(engine_sim::OwnerBinding::Temporary { source, since }) = sim.owner_binding(product)
     else {
         panic!("expected a new, independent control link")
     };
-    assert_eq!(since, finish + 39);
+    assert!((finish + 72..=finish + 99).contains(&since));
     assert_eq!(sim.owner(source), Some(HouseId(2)));
     assert_eq!(sim.owner(a), Some(winner));
     assert_eq!(sim.owner_link_count(source), 1);

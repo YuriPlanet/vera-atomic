@@ -108,7 +108,10 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
         while sim.frame() < finish {
             tick(&mut sim, 1);
         }
-        assert_eq!(sim.releasing_product(factory), s.template("MTNK"));
+        assert_eq!(sim.releasing_product(factory), None);
+        tick(&mut sim, 1);
+        let product = sim.exit_product(factory).unwrap();
+        assert_eq!(sim.owner(product), Some(PLAYER));
         sim.step(&[spawn(&s, rival, "YURIPR", 10, 2)]).unwrap();
         let source = sim
             .entities()
@@ -123,14 +126,16 @@ fn prime_takes_a_paid_exit_once_and_freeing_the_site_leaves_product_alone() {
         tick(&mut sim, 11);
         assert_eq!(sim.owner(factory), Some(rival), "{:?}", sim.diagnostics());
         assert_eq!(sim.owner_link_count(source), 1);
-        while sim.frame() < finish + 39 {
+        assert_eq!(sim.owner(product), Some(rival));
+        while sim.frame() < finish + 82 {
             tick(&mut sim, 1);
         }
         let tanks: Vec<_> = sim
             .entities()
             .filter(|&id| sim.template(id) == s.template("MTNK"))
             .collect();
-        assert_eq!(tanks.len(), 1);
+        assert_eq!(tanks, [product]);
+        assert!(!sim.exit_tethered(product));
         assert_eq!(sim.owner(tanks[0]), Some(rival));
         sim.step(&[Command::Despawn { entity: source }]).unwrap();
         assert_eq!(sim.owner(factory), Some(PLAYER));

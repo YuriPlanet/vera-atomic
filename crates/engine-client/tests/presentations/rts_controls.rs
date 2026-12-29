@@ -127,6 +127,7 @@ fn rules_drive_deploy_repair_placement_and_sell_through_a_saved_recording() {
             entities: vec![scout],
         },
         Command::Guard {
+            retaliate: true,
             house: HOUSE,
             entities: vec![scout],
             target: Some(CellCoord { x: 3, y: 4 }),

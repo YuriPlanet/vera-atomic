@@ -185,6 +185,10 @@ impl HouseFactories {
             .chain(self.candidates(house, ability).filter(|&x| x != preferred))
         {
             if !self.eligible(sim, house, manager, ability, candidate)
+                || (sim.rules.abilities[ability.0 as usize]
+                    .exit_track()
+                    .is_some()
+                    && sim.production.tracks.busy(candidate))
                 || sim.validate_queued_executor(candidate, ability).is_err()
             {
                 continue;

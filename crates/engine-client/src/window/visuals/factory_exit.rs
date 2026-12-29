@@ -21,7 +21,10 @@ pub(super) struct Exits {
     units: BTreeMap<Handle, Exit>,
     seated: BTreeMap<Handle, Exit>,
     open: BTreeMap<Handle, u32>,
-    closing: BTreeMap<Handle, (u64, u32)>,
+    observed: BTreeMap<Handle, u32>,
+    // Closed hosts hide their occupant. Once open they draw the occupant
+    // in their own depth band until handoff, even across altitude thresholds.
+    pub(super) occupants: BTreeMap<Handle, Option<crate::sprite::DisplayBand>>,
 }
 
 impl Exits {
@@ -34,7 +37,6 @@ impl Exits {
         self.open.clear();
         if self.units.is_empty()
             && self.seated.is_empty()
-            && self.closing.is_empty()
             && !cues
                 .iter()
                 .any(|c| matches!(c.kind, CueKind::UnitProduced { .. }))
@@ -44,9 +46,6 @@ impl Exits {
         // Only index handles referenced by a visible exit. Neither the producer
         // nor the product may survive a fog transition through this cache.
         let mut visible = BTreeMap::new();
-        for &factory in self.closing.keys() {
-            visible.insert(factory, None);
-        }
         for (&unit, exit) in self.units.iter().chain(&self.seated) {
             visible.insert(unit, None);
             visible.insert(exit.factory, None);
@@ -100,17 +99,6 @@ impl Exits {
                     producer.y.saturating_add(i64::from(y) << 24),
                     producer.z,
                 ];
-                if exit.door_ticks > 0 {
-                    self.closing.insert(
-                        factory,
-                        (
-                            frame
-                                .frame
-                                .saturating_add(ticks + u64::from(exit.door_ticks)),
-                            template,
-                        ),
-                    );
-                }
                 self.units.insert(
                     entity,
                     Exit {
@@ -125,13 +113,6 @@ impl Exits {
                 );
             }
         }
-        self.closing
-            .retain(|factory, (until, _)| frame.frame < *until && visible[factory].is_some());
-        self.open.extend(
-            self.closing
-                .iter()
-                .map(|(&factory, &(_, product))| (factory, product)),
-        );
         self.units.retain(|unit, exit| {
             if frame.frame.saturating_sub(exit.start) < exit.ticks
                 && visible[&exit.factory].is_some()
@@ -189,22 +170,52 @@ impl Exits {
         f32::from(exit.bias) * remaining as f32 / exit.ticks as f32
     }
 
-    // The cast owns the actual release phase, including blocked exits.
+    // The host draws the product only once the unloading mission begins.
     pub(super) fn opening(
         &mut self,
         host: Option<&SessionHost>,
         frame: &RenderFramePacket,
         config: Option<&VisualConfig>,
     ) {
+        self.occupants.clear();
+        let previous = std::mem::take(&mut self.observed);
+        let mut pending = BTreeMap::new();
         let (Some(host), Some(config)) = (host, config) else {
             return;
         };
         for factory in &frame.entities {
-            if factory.blueprint_pending
-                || frame
-                    .observer
-                    .is_some_and(|owner| !factory.identity.controlled_by(owner))
+            if factory.blueprint_pending || !factory.identity.identified() {
+                continue;
+            }
+            let controlled = frame
+                .observer
+                .is_none_or(|owner| factory.identity.controlled_by(owner));
+            if config
+                .layers(factory.template_id)
+                .iter()
+                .any(|layer| layer.state.unloading.is_some())
+                && let Some(id) = engine_sim::EntityId::from_wire(factory.handle.0)
             {
+                let child = host.sim().exit_product(id);
+                let band = config
+                    .definition(factory.template_id)
+                    .and_then(|def| def.display_layer)
+                    .unwrap_or_default();
+                if let Some(template) = host.sim().releasing_product(id) {
+                    if controlled || previous.get(&factory.handle) == Some(&template.0) {
+                        if let Some(child) = child {
+                            self.occupants.insert(Handle(child.to_wire()), Some(band));
+                        }
+                        self.observed.insert(factory.handle, template.0);
+                        self.open.insert(factory.handle, template.0);
+                    } else if let Some(child) = child {
+                        pending.insert(Handle(child.to_wire()), (factory.handle, template.0, band));
+                    }
+                } else if let Some(child) = child {
+                    self.occupants.insert(Handle(child.to_wire()), None);
+                }
+            }
+            if !controlled {
                 continue;
             }
             if let Some(seat) = config
@@ -231,14 +242,19 @@ impl Exits {
                     },
                 );
             }
-            if config
-                .definition(factory.template_id)
-                .and_then(|def| def.factory_exit)
-                .is_some_and(|exit| exit.door_ticks > 0)
-                && let Some(id) = engine_sim::EntityId::from_wire(factory.handle.0)
-                && let Some(template) = host.sim().releasing_product(id)
-            {
-                self.open.insert(factory.handle, template.0);
+        }
+        // Remote observers must see both identified entities. Retain only
+        // the authorized layer while this same visible door stays open.
+        if !pending.is_empty() {
+            for unit in &frame.entities {
+                if let Some(&(host, template, band)) = pending.get(&unit.handle)
+                    && unit.identity.identified()
+                    && unit.template_id == template
+                {
+                    self.occupants.insert(unit.handle, Some(band));
+                    self.observed.insert(host, template);
+                    self.open.insert(host, template);
+                }
             }
         }
     }

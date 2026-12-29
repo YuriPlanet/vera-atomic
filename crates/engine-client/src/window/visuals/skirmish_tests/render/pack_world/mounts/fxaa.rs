@@ -77,7 +77,7 @@ fn retail_naflak_fxaa_changes_only_the_visible_mounted_voxel() {
     }
 }
 
-fn draw(w: &World, scene: &SpriteScene, default_fxaa: bool) -> Vec<u8> {
+fn draw(w: &World, scene: &SpriteScene, enabled: bool) -> Vec<u8> {
     let mut geom = geometry::build_with_sprites(
         &w.camera,
         &w.index,
@@ -87,10 +87,8 @@ fn draw(w: &World, scene: &SpriteScene, default_fxaa: bool) -> Vec<u8> {
         None,
         &[],
     );
-    assert!(geom.vxl_fxaa);
-    if !default_fxaa {
-        geom.vxl_fxaa = false;
-    }
+    assert!(!geom.vxl_fxaa);
+    geom.vxl_fxaa = enabled;
     w.gpu.render(&w.camera, &w.terrain, &geom)
 }
 

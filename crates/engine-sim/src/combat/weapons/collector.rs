@@ -94,14 +94,16 @@ impl Sim {
     // A through-flight may execute its assigned attack, never acquire
     // another target. Dropped cargo remains inert even with a saved order.
     fn delivery_blocks_fire(&self, entity: SlotHandle) -> bool {
-        self.entities
-            .vector_bodies
-            .get(entity.slot)
-            .is_some_and(|body| {
-                body.resume_on_landing
-                    || (body.waypoints().is_some_and(|w| w.pass.is_some())
-                        && self.entities.force_attack.get(entity.slot).is_none())
-            })
+        self.on_exit_track(entity)
+            || self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| {
+                    body.resume_on_landing
+                        || (body.waypoints().is_some_and(|w| w.pass.is_some())
+                            && self.entities.force_attack.get(entity.slot).is_none())
+                })
     }
 
     fn collect_weapon_order<const TRACE: bool, const OBSERVE: bool>(

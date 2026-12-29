@@ -123,6 +123,7 @@ pub fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
 
 pub type Fields = BTreeMap<String, (usize, String)>;
 
+#[derive(Clone)]
 pub struct Section {
     pub name: String,
     pub line: usize,

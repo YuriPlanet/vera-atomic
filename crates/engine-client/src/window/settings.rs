@@ -20,6 +20,7 @@ pub(in crate::window) enum Setting {
     ZoomSpeed,
     ScrollSpeed,
     VxlFxaa,
+    BackgroundRecording,
     ActionLines,
     Tooltips,
     Rate,
@@ -37,6 +38,7 @@ impl Setting {
             ("SmoothZoom", Self::Smooth),
             ("ZoomSpeed", Self::ZoomSpeed),
             ("ScrollSpeed", Self::ScrollSpeed),
+            ("BackgroundRecording", Self::BackgroundRecording),
             ("VxlFXAA", Self::VxlFxaa),
             ("ActionLines", Self::ActionLines),
             ("Tooltips", Self::Tooltips),
@@ -109,10 +111,11 @@ impl PanelValues {
             Some(Setting::Smooth) => active(self.smooth).into(),
             Some(Setting::ScrollSpeed) => format!("{}%", self.scroll),
             Some(Setting::ZoomSpeed) => format!("{}%", self.zoom),
+            Some(Setting::BackgroundRecording) => active(display.background_recording).into(),
             Some(Setting::VxlFxaa) => active(display.vxl_fxaa).into(),
             Some(Setting::ActionLines) => active(display.action_lines).into(),
             Some(Setting::Tooltips) => active(display.tooltips).into(),
-            Some(Setting::Rate) => format!("{} TPS", self.tps),
+            Some(Setting::Rate) => crate::presentation::timing::rate_label(self.tps, "TPS"),
             _ if name.eq_ignore_ascii_case("ToggleFxMute") => active(self.muted[0]).into(),
             _ if name.eq_ignore_ascii_case("ToggleEvaMute") => active(self.muted[1]).into(),
             _ => return title.clone(),
@@ -220,6 +223,9 @@ impl App {
             Setting::Ui => prefs.ui = step(prefs.ui, scales),
             Setting::Font => prefs.font = step(prefs.font, scales),
             Setting::Pointer => prefs.pointer = step(prefs.pointer, scales),
+            Setting::BackgroundRecording => {
+                prefs.background_recording = !prefs.background_recording
+            }
             Setting::VxlFxaa => prefs.vxl_fxaa = !prefs.vxl_fxaa,
             Setting::ActionLines => prefs.action_lines = !prefs.action_lines,
             Setting::Tooltips => prefs.tooltips = !prefs.tooltips,
@@ -227,7 +233,7 @@ impl App {
             Setting::ScrollSpeed => camera.scroll_speed = step(camera.scroll_speed, speed),
             Setting::ZoomSpeed => camera.zoom_speed = step(camera.zoom_speed, speed),
             Setting::Rate => {
-                self.set_rate(step(self.tps, &crate::presentation::timing::RATES));
+                self.set_rate(step(self.tps, &crate::presentation::timing::SPEEDS));
             }
             Setting::Reset => {
                 prefs.ui = 100;

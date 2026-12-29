@@ -6,7 +6,7 @@
 use std::{error::Error, io, sync::Arc};
 
 use engine_map::StaticMap;
-use engine_net::{Recorder, Replay, ReplayError};
+use engine_net::{RecordedSim, Recorder, Replay, ReplayError};
 use engine_render_proto::{Cell, TerrainPacket};
 use engine_schema::{Compilation, RuleKind, Rules, Symbols};
 use engine_sim::{
@@ -27,7 +27,7 @@ pub mod ui;
 pub struct SessionHost {
     #[cfg(feature = "window")]
     pub(crate) presentation_identity: Arc<()>,
-    sim: Sim,
+    sim: RecordedSim,
     rules: Rules,
     symbols: Symbols,
     map: Arc<StaticMap>,
@@ -36,13 +36,30 @@ pub struct SessionHost {
     initial_scene: InitialScene,
     terrain: TerrainPacket,
     input_templates: Vec<input::TemplateCapabilities>,
-    capture: Option<Recorder>,
     persistent_capture: bool,
     capture_truncated: bool,
     controller: Option<ai::Controller>,
+    spectator_slots: Option<Vec<usize>>,
 }
 
 impl SessionHost {
+    /// Both endpoints must be identified in the current observation.
+    #[cfg(feature = "window")]
+    pub(crate) fn observed_sustain(
+        &self,
+        frame: u64,
+        observer: Option<u32>,
+        handle: u64,
+    ) -> Option<engine_schema::AbilityId> {
+        if self.sim().frame() != frame {
+            return None;
+        }
+        let id = engine_sim::EntityId::from_wire(handle)?;
+        self.sim()
+            .sustained_target(observer.map(engine_sim::HouseId), id)
+            .map(|(ability, _)| ability)
+    }
+
     pub fn new(
         map: StaticMap,
         compilation: Compilation,
@@ -107,7 +124,7 @@ impl SessionHost {
         Ok(Self {
             #[cfg(feature = "window")]
             presentation_identity: Arc::new(()),
-            sim,
+            sim: RecordedSim::new(sim),
             rules: compilation.rules,
             symbols: compilation.symbols,
             map,
@@ -116,10 +133,10 @@ impl SessionHost {
             initial_scene,
             terrain,
             input_templates,
-            capture: None,
             persistent_capture: false,
             capture_truncated: false,
             controller: None,
+            spectator_slots: None,
         })
     }
 
@@ -196,13 +213,58 @@ impl SessionHost {
             ),
             None => None,
         };
+        self.sim.record_impacts(self.controller.is_some());
         Ok(())
+    }
+
+    pub(crate) fn set_ai_starts(&mut self, starts: impl Iterator<Item = engine_map::CellCoord>) {
+        if let Some(ai) = &mut self.controller {
+            ai.public_starts(&starts.collect::<Vec<_>>())
+        }
+    }
+
+    pub(crate) fn set_spectator(&mut self, slots: Option<Vec<usize>>) -> io::Result<()> {
+        if self.sim.frame() != 1
+            || slots
+                .as_ref()
+                .is_some_and(|s| s.len() < 2 || s.len() > self.houses.len() || !self.has_ai())
+        {
+            return Err(io::Error::other(
+                "spectating requires at least two AI players at launch",
+            ));
+        }
+        self.spectator_slots = slots;
+        Ok(())
+    }
+
+    pub fn spectating(&self) -> bool {
+        self.spectator_slots.is_some()
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn spectator_slots(&self) -> Option<&[usize]> {
+        self.spectator_slots.as_deref()
     }
 
     pub fn has_ai(&self) -> bool {
         self.controller.is_some()
     }
 
+    /// Only the trusted, offline match observer can inspect all orders.
+    pub(crate) fn ai_commands(
+        &self,
+    ) -> impl Iterator<Item = (&Command, Option<engine_sim::CommandRejection>)> {
+        self.controller.iter().flat_map(ai::Controller::issued)
+    }
+    pub fn ai_missions(&self) -> Vec<ai::SquadStatus<'_>> {
+        self.controller
+            .as_ref()
+            .map_or_else(Vec::new, ai::Controller::missions)
+    }
+    #[cfg(test)]
+    pub(crate) fn ai_departures(&self) -> impl Iterator<Item = (bool, &'static str)> + '_ {
+        self.controller.iter().flat_map(ai::Controller::departures)
+    }
     pub fn ai_work(&self) -> ai::AiWork {
         self.controller
             .as_ref()
@@ -237,10 +299,13 @@ impl SessionHost {
         commands: &[Command],
         observer: Option<&mut dyn FrameObserver>,
     ) -> Result<AbilityReceipts, Box<dyn Error>> {
-        if observer.is_some() && self.capture.is_some() {
+        if observer.is_some() && self.sim.recording() {
             return Err(
                 io::Error::other("frame observation is unavailable while recording").into(),
             );
+        }
+        if self.spectating() && !commands.is_empty() {
+            return Err(io::Error::other("spectators cannot issue orders").into());
         }
         let human_commands = commands.len();
         let commands = match &mut self.controller {
@@ -249,28 +314,26 @@ impl SessionHost {
         };
         if self.persistent_capture
             && !self.capture_truncated
-            && let Some(capture) = &self.capture
-            && !capture.can_record(commands)?
+            && self.sim.recording()
+            && !self.sim.can_record(commands)?
         {
             self.capture_truncated = true;
         }
-        let mut receipt = if let Some(capture) = &mut self.capture
-            && !self.capture_truncated
-        {
-            if RECEIPT && human_commands > 0 {
-                capture.step_with_ability_receipts(&mut self.sim, commands)?
-            } else {
-                capture.step(&mut self.sim, commands)?;
-                AbilityReceipts::default()
-            }
+        let collect = (RECEIPT && human_commands != 0) || commands.len() > human_commands;
+        let mut receipt = if self.sim.recording() && !self.capture_truncated {
+            self.sim.record_step(commands, collect)?
         } else if let Some(observer) = observer {
-            self.sim
-                .step_observed(commands, observer)
-                .map_err(|error| {
-                    io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
-                })?;
-            AbilityReceipts::default()
-        } else if RECEIPT && human_commands > 0 {
+            if collect {
+                self.sim
+                    .step_observed_with_ability_receipts(commands, observer)
+                    .map(|(_, receipt)| receipt)
+            } else {
+                self.sim
+                    .step_observed(commands, observer)
+                    .map(|_| AbilityReceipts::default())
+            }
+            .map_err(|error| io::Error::other(format!("frame {}: {error:?}", self.sim.frame())))?
+        } else if collect {
             self.sim
                 .step_with_ability_receipts(commands)
                 .map_err(|error| {
@@ -284,7 +347,8 @@ impl SessionHost {
             AbilityReceipts::default()
         };
         if let Some(ai) = &mut self.controller {
-            ai.observe_committed_commands(&self.sim);
+            ai.observe_impacts(&self.sim);
+            ai.observe_committed_commands(human_commands, &receipt);
         }
         receipt.retain_prefix(human_commands);
         Ok(receipt)
@@ -295,18 +359,18 @@ impl SessionHost {
     }
 
     pub fn start_recording(&mut self) -> io::Result<()> {
-        if self.sim.frame() != 1 || self.capture.is_some() {
+        if self.sim.frame() != 1 || self.sim.recording() {
             return Err(io::Error::other(
                 "recording must start immediately after scenario setup",
             ));
         }
-        self.capture = Some(Recorder::new_with_scene(
+        self.sim.attach(Recorder::new_with_scene(
             &self.rules,
             Arc::clone(&self.map),
             self.houses.clone(),
             self.initial_scene.clone(),
             self.setup.clone(),
-        )?);
+        )?)?;
         self.persistent_capture = false;
         self.capture_truncated = false;
         Ok(())
@@ -319,10 +383,15 @@ impl SessionHost {
         Ok(())
     }
 
+    #[cfg(feature = "window")]
+    pub(crate) fn recording_enabled(&self) -> bool {
+        self.sim.recording()
+    }
+
     /// Preserve the active recording policy when a scenario is restarted.
     #[cfg(feature = "window")]
     pub(crate) fn recording_is_persistent(&self) -> bool {
-        self.capture.is_some() && self.persistent_capture
+        self.sim.recording() && self.persistent_capture
     }
 
     pub fn finish_recording(&mut self) -> io::Result<Replay> {
@@ -331,10 +400,7 @@ impl SessionHost {
                 "recording exceeded replay limits and no longer covers the current frame",
             ));
         }
-        self.capture
-            .take()
-            .ok_or_else(|| io::Error::other("no active recording"))?
-            .finish()
+        self.sim.finish_recording()
     }
 
     /// Copy the current recorded prefix while leaving the session running.
@@ -344,10 +410,7 @@ impl SessionHost {
                 "recording exceeded replay limits and no longer covers the current frame",
             ));
         }
-        self.capture
-            .as_ref()
-            .ok_or_else(|| io::Error::other("no active recording"))?
-            .snapshot()
+        self.sim.snapshot_recording()
     }
 
     pub fn verify(&self, replay: &Replay) -> Result<Vec<u64>, ReplayError> {

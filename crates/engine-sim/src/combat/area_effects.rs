@@ -203,6 +203,13 @@ impl Sim {
         let filter = area
             .target_filter
             .map(|id| &self.rules.filters[id.0 as usize]);
+        // Only implicit relations are free. Contact domains and explicit
+        // relation lists must still consume their original per-candidate budget.
+        let early = if contact_source {
+            None
+        } else {
+            self.implicit_relation(relation_source, filter, default_relation)
+        };
         let sort_seed = if area.sort_mode == AreaSort::DeterministicRandom {
             engine_math::mix_u64(
                 self.frame
@@ -324,6 +331,9 @@ impl Sim {
                 area.index_tag,
                 requested_lane,
                 |index| {
+                    if early.is_some_and(|gate| !gate.accepts(self, index)) {
+                        return None;
+                    }
                     let (entity, pose) = self.indexed_pose(index)?;
                     let sample = if center {
                         self.spatial
@@ -352,6 +362,9 @@ impl Sim {
             let mut candidates = Vec::new();
             self.movement
                 .visit_footprints(first, last, budget, |cell, target, budget| {
+                    if early.is_some_and(|gate| !gate.accepts(self, target.slot)) {
+                        return Ok(());
+                    }
                     let Some((indexed, pose)) = self.indexed_pose(target.slot) else {
                         return Ok(());
                     };

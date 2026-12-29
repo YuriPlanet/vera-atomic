@@ -146,17 +146,19 @@ impl Tactics {
             Phase::Attack(id) | Phase::Engage(id) => {
                 context
                     .sim
-                    .owner(id)
-                    .is_some_and(|house| context.hostile(house))
-                    && context.sim.is_alive(id)
-                    && context.sim.visible_to(context.house, id, &mut work.0) == Ok(true)
+                    .visibility_access(context.house, id, &mut work.0)
+                    .is_ok_and(|a| a.visible && a.identified)
+                    && context
+                        .sim
+                        .owner(id)
+                        .is_some_and(|house| context.hostile(house))
                     && context
                         .sim
                         .has_tag(engine_sim::ScopeTarget::Entity(id), target_tag)
             }
         };
         let mut damaging_target = false;
-        if let Phase::Attack(id) | Phase::Engage(id) = team.phase {
+        if target_alive && let Phase::Attack(id) | Phase::Engage(id) = team.phase {
             let health = context.sim.health(id).map(|(current, _)| current);
             damaging_target = health
                 .zip(team.target_health)
@@ -225,6 +227,7 @@ impl Tactics {
                 team.phase = Phase::Waiting;
                 team.progress_frame = context.frame;
                 return Some(Command::Guard {
+                    retaliate: true,
                     house: context.house,
                     entities: team.members.clone(),
                     target: None,
@@ -311,7 +314,7 @@ impl Tactics {
     }
 }
 
-fn team_move(
+pub(super) fn team_move(
     house: HouseId,
     entities: Vec<EntityId>,
     target: CellCoord,
@@ -358,6 +361,7 @@ fn recruit(
                 return None;
             }
             if unit.blueprint
+                || context.sim.exit_tethered(unit.id)
                 || !context.has(unit, tag)
                 || selected.contains(&unit.id)
                 || context.claimed.binary_search(&unit.id).is_ok()
@@ -418,10 +422,7 @@ fn hostile_target(
             if !work.spend() {
                 return None;
             }
-            if unit.blueprint
-                || !context.has(unit, tag)
-                || context.sim.visible_to(context.house, unit.id, &mut work.0) != Ok(true)
-            {
+            if unit.blueprint || !context.has(unit, tag) {
                 continue;
             }
             if after.is_none() {
@@ -441,12 +442,23 @@ fn hostile_target(
 
 /// Pick a passable cell around the anchor's complete footprint, preferring the
 /// near side. Occupancy is a snapshot; the simulation remains authoritative.
-fn approach(
+pub(super) fn approach(
     context: &Context<'_>,
     anchor: Unit,
     from: CellCoord,
     attempt: u64,
     work: &mut Work,
+) -> Option<CellCoord> {
+    approach_for(context, anchor, from, attempt, work, None)
+}
+
+pub(super) fn approach_for(
+    context: &Context<'_>,
+    anchor: Unit,
+    from: CellCoord,
+    attempt: u64,
+    work: &mut Work,
+    mover: Option<EntityId>,
 ) -> Option<CellCoord> {
     let mut occupied = BTreeSet::new();
     for units in context.units {
@@ -510,10 +522,18 @@ fn approach(
                 return None;
             }
             if occupied.contains(&cell)
-                || !context
-                    .map
-                    .cell(cell)
-                    .is_some_and(|tile| tile.allows_surface(1))
+                || mover.is_some_and(|id| {
+                    context
+                        .sim
+                        .ground_cell_pose(context.house, id, cell)
+                        .is_none()
+                })
+                || context.map.is_playable(cell) == Some(false)
+                || mover.is_none()
+                    && !context
+                        .map
+                        .cell(cell)
+                        .is_some_and(|tile| tile.allows_surface(1))
             {
                 continue;
             }

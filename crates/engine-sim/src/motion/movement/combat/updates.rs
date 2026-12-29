@@ -53,7 +53,7 @@ impl Sim {
             let post = order.points[order.index];
             let Some(target) = target else {
                 self.set_combat_paused(entity, false);
-                if kind == OrderKind::Guard {
+                if kind.is_guard() {
                     if !self
                         .weapons
                         .template_has_weapon(self.entities.templates[slot as usize])
@@ -72,7 +72,7 @@ impl Sim {
             }
             let allowance = remaining.min(COMBAT_WORK_PER_ENTITY);
             let mut budget = allowance;
-            let guard = kind == OrderKind::Guard;
+            let guard = kind.is_guard();
             let stop_in_range = !guard && !self.pursues_contact(entity);
             let valid = self.combat_move_target_valid(entity, target, &mut budget, stop_in_range);
             remaining -= allowance - budget;
@@ -320,7 +320,7 @@ impl Sim {
             unit.combat_target = None;
         }
         self.set_combat_paused(entity, false);
-        if kind == OrderKind::Guard || self.pursues_contact(entity) {
+        if kind.is_guard() || self.pursues_contact(entity) {
             self.set_temporary_destination(entity, None);
         }
     }

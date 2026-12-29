@@ -157,7 +157,9 @@ impl super::SceneVisuals {
                             (
                                 for_entity(shown, def, Some(host), Some(terrain))
                                     + self.building.exit_depth(shown.handle, current.frame),
-                                band(shown, Some(def), Some(terrain)),
+                                self.building
+                                    .exit_band(shown.handle)
+                                    .unwrap_or_else(|| band(shown, Some(def), Some(terrain))),
                                 shown.layer == Layer::Ground,
                             ),
                         )

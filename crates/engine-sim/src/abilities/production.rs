@@ -17,6 +17,7 @@ mod queued_cast;
 mod quota;
 mod registry;
 mod request;
+mod track;
 mod validation;
 mod view;
 
@@ -110,6 +111,7 @@ pub struct ProductionWork {
 
 #[derive(Default)]
 pub(crate) struct Production {
+    tracks: track::Tracks,
     house_factories: house::HouseFactories,
     registry: registry::LaneRegistry,
     lanes: Vec<Option<Lane>>,
@@ -195,6 +197,7 @@ impl Production {
             }
         }
         h.u64(u64::MAX);
+        self.tracks.hash(h);
         // The heaps are derived indices; lane anchors encode scheduled operations.
         if let Some(notice) = self.produced_notice {
             h.u8(1);

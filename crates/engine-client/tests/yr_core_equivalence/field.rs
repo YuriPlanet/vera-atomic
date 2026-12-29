@@ -21,7 +21,7 @@ mod acquisition;
 #[path = "field/engagement.rs"]
 mod engagement;
 
-fn test_yard(sim: &mut Sim, s: &Symbols) -> EntityId {
+pub(super) fn test_yard(sim: &mut Sim, s: &Symbols) -> EntityId {
     sim.step(&[spawn(s, PLAYER, "AMCV", 11, 11)]).unwrap();
     let mcv = unit(sim, s, "AMCV");
     request(sim, s, mcv, "AMCV_Deploy");

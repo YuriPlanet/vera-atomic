@@ -291,7 +291,7 @@ impl Sim {
                     || unit
                         .orders
                         .front()
-                        .is_some_and(|order| order.kind == OrderKind::Guard);
+                        .is_some_and(|order| order.kind.is_guard());
                 if persistent {
                     unit.guard_retry_at = Some(
                         self.frame
@@ -333,8 +333,7 @@ impl Sim {
                     entity.slot as usize,
                     unit.force_movement
                         || unit.orders.front().is_some_and(|order| {
-                            order.kind == OrderKind::Guard
-                                || (armed && order.kind == OrderKind::AttackMove)
+                            order.kind.is_guard() || (armed && order.kind == OrderKind::AttackMove)
                         }),
                 );
             }

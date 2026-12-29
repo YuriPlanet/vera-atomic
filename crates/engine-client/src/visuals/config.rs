@@ -157,7 +157,6 @@ pub(crate) struct VisibleSeat {
 pub(crate) struct FactoryExit {
     pub offset: [i32; 2],
     pub ticks: u8,
-    pub door_ticks: u16,
     pub depth_bias: i16,
 }
 

@@ -137,3 +137,120 @@ fn retail_skirmish_sweeping_laser_rotates_through_acquisition_charge_and_dischar
     assert_eq!(shots.len(), 2);
     assert_eq!(shots[1] - shots[0], 80);
 }
+
+#[test]
+#[ignore = "requires local retail assets and GPU"]
+fn retail_disk_drain_layer_tracks_only_the_live_channel() {
+    let mut w = World::match_view(BATTLE, "SMCV", "SMCV_Deploy", "NACNST");
+    w.host.enable_presentation();
+    let target = super::super::beams::place(&mut w, "NAPOWR", [4, 3]);
+    let disk = spawn(&mut w, "DISK", OPPONENT, [4, 3]);
+    let cell = w.host.sim().position(target).unwrap().cell_floor();
+    w.camera.center = project_cell(cell.x, cell.y, w.index.height(cell.x, cell.y));
+    w.camera.center[1] -= 50.;
+    w.camera.zoom = 2.;
+    w.camera.size = [620., 400.];
+    for tick in 0..=10 {
+        let cmd = match tick {
+            1 => vec![Command::Attack {
+                house: OPPONENT,
+                entities: vec![disk],
+                target,
+            }],
+            10 => vec![Command::Stop {
+                house: OPPONENT,
+                entities: vec![disk],
+            }],
+            _ => vec![],
+        };
+        w.host.step(&cmd).unwrap();
+        w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
+        w.draw_sample(
+            "disk_drain",
+            &format!("f{tick:02}"),
+            matches!(tick, 0 | 4 | 10),
+        );
+        let e = actor(&w, disk);
+        let linked = (1..10).contains(&tick);
+        assert_eq!(
+            w.host.sim().sustained_target(Some(PLAYER), disk).is_some(),
+            linked
+        );
+        let drawn = (0..8).any(|age| layer(&mut w, e, "Layer_Drain", age).is_some());
+        assert_eq!(drawn, linked, "frame {tick}");
+    }
+}
+
+#[test]
+#[ignore = "requires local retail assets and GPU"]
+fn retail_disk_fall_keeps_a_visible_body_and_one_landing_report() {
+    let (mut w, body) = duel_at("DISK", [9, 5], |_| {});
+    let disk = EntityId::from_wire(body.0).unwrap();
+    let wreck = w.host.symbols().template("Disc_Wreck").unwrap().0;
+    let cell = w.host.sim().position(disk).unwrap().cell_floor();
+    w.camera.center = project_cell(cell.x, cell.y, w.index.height(cell.x, cell.y));
+    w.camera.center[1] -= 48.;
+    w.camera.zoom = 2.;
+    let guns = [[5, 5], [6, 5]].map(|at| spawn(&mut w, "YTNK", PLAYER, at));
+    w.host
+        .step(&[Command::ForceAttack {
+            house: PLAYER,
+            entities: guns.to_vec(),
+            target: AbilityTarget::Entity(disk),
+        }])
+        .unwrap();
+    for _ in 0..900 {
+        if !w.host.sim().is_alive(disk) {
+            break;
+        }
+        w.host.step(&[]).unwrap();
+    }
+    assert!(!w.host.sim().is_alive(disk));
+    let mut arrivals = vec![];
+    let mut reports = vec![];
+    let mut heights = Vec::new();
+    for age in 0..=55 {
+        if age > 0 {
+            w.host.step(&[]).unwrap();
+        }
+        w.frame = w.host.snapshot_for(PLAYER, Some(&w.frame));
+        w.visuals
+            .update_with_terrain(
+                &w.frame,
+                &w.frame.transient_fx.cues,
+                &[],
+                Some(&w.index),
+                Some(&w.host),
+            )
+            .unwrap();
+        if let Some(e) = w.frame.entities.iter().find(|e| e.template_id == wreck) {
+            heights.push(e.z);
+            assert!(
+                w.visuals
+                    .sprites
+                    .instances
+                    .iter()
+                    .any(|s| s.entity == e.handle && s.primary && s.pick_through && s.opacity > 0.)
+            );
+        }
+        for cue in &w.frame.transient_fx.cues {
+            if matches!(cue.kind, CueKind::ProjectileArrived { template, .. } if template == wreck)
+            {
+                arrivals.push(age);
+            }
+        }
+        for sound in w.visuals.animation_pool.take_sounds() {
+            if sound.start && sound.name == "EXPLOMED" {
+                reports.push(age);
+            }
+        }
+        if matches!(age, 1 | 25 | 49 | 51) {
+            let pixels = w.render_scene();
+            capture::png("disk_fall", &format!("f{age:02}"), [800, 568], &pixels);
+        }
+    }
+    assert_eq!(arrivals, [50]);
+    assert_eq!(reports, [50]);
+    assert_eq!(heights.len(), 50);
+    assert!(heights.windows(2).all(|h| h[0] > h[1]));
+}

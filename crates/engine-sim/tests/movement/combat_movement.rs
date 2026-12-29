@@ -129,6 +129,7 @@ fn guard_without_post_uses_each_units_position_and_finishes_reserved_cell() {
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[move_to(ids[0], 3)]).unwrap();
     sim.step(&[Command::Guard {
+        retaliate: true,
         house: HouseId(0),
         entities: vec![ids[0], ids[2]],
         target: None,
@@ -142,6 +143,7 @@ fn guard_without_post_uses_each_units_position_and_finishes_reserved_cell() {
     sim.step(&[]).unwrap();
     assert_eq!(sim.position(ids[0]).unwrap().x.to_bits(), 2_i64 << 32);
     sim.step(&[Command::Guard {
+        retaliate: true,
         house: HouseId(0),
         entities: vec![ids[0], ids[1]],
         target: None,
@@ -366,6 +368,7 @@ fn guard_chases_within_post_radius_and_returns_after_target_leaves() {
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::Guard {
+        retaliate: true,
         house: HouseId(0),
         entities: vec![ids[0]],
         target: Some(cell(5, 1)),
@@ -432,6 +435,7 @@ fn guard_chases_around_an_unreachable_neighbor() {
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
     sim.step(&[Command::Guard {
+        retaliate: true,
         house: HouseId(0),
         entities: vec![ids[0]],
         target: Some(cell(6, 1)),

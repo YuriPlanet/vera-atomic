@@ -38,6 +38,7 @@ impl Sim {
     ) -> Option<SpatialPose> {
         let mut pose = self.spatial_pose_slot(entity)?;
         if pose.layer != Layer::Ground
+            || self.on_exit_track(entity)
             || self
                 .entities
                 .vector_bodies

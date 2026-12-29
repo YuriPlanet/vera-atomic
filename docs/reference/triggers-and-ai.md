@@ -7,7 +7,7 @@
 
 **M10 负责判断事实和结算规则，M11 负责在已知信息下做选择。** 以桥头预警和盟军反核弹战术为贯穿用例。原生 INI 作者和从 `aimd.ini` 迁入的作者共用编组、任务与命令执行。
 
-**进度。** M10-C 已在原生 INI 接入[条件订阅与操作回执](../manual/04-combat-and-events.md#watch)。M11 的现代 AI 与 `aimd.ini` 离线编译仍为规划。默认配置按[标准化主表及正式扩展](../milestones/m10-skirmish-acceptance.md#sources)核对。当前脚本语法见[遭遇战 AI](../manual/05-abilities-production-and-economy.md#遭遇战-ai)。
+**进度。** M10-C 已在原生 INI 接入[条件订阅与操作回执](../manual/04-combat-and-events.md#watch)。M11 已接入[原版配置离线编译、组队及整局回放](../milestones/m11-ai.md)，现代决策安排在 V2。默认配置按[标准化主表及正式扩展](../milestones/m10-skirmish-acceptance.md#sources)核对。当前脚本语法见[遭遇战 AI](../manual/05-abilities-production-and-economy.md#遭遇战-ai)。
 
 <a id="roles"></a>
 
@@ -131,17 +131,19 @@ flowchart TD
 
 <a id="modern-ai"></a>
 
-## M11 · 现代 AI 和导入战术共用一套执行能力
+## M11 · 原版配置 AI 与战术导入
+
+[M11 实施记录](../milestones/m11-ai.md)列出运行入口与当前证据。以下涉及局势评分、风险收益、预计到位时间、动态重分配的设计归 V2。
 
 **两种作者入口。** 原生作者用 INI 定义发展目标、策略偏好、编制和关键动作。旧作者把 `aimd.ini` 连同对应注册表、AI 参数、国家与目标包符号表交给离线前端，得到可读、可改、可重新编译的 Atomic 原生 AI 配置。二者进入相同的 `AiPlan` 编译与运行路径。
 
-**接续现状。** [指挥官配置](../../crates/engine-client/src/session/ai/config.rs) 已有 `Commander`、`Order`、条件、优先级与权重，支持 `Request / Place / Rally / Gather / Team / Cast`。当前每个指挥官最多引用 64 条行动，每条战术行动的 `Tactics` 只持有一个可选队伍。[发令调度](../../crates/engine-client/src/session/ai.rs) 共享 65,536 工作预算，已有轮转和延期。该上限描述当前调度，不能据此裁去原版战术。
+**接续现状。** [指挥官配置](../../crates/engine-client/src/session/ai/config.rs) 已有 `Commander`、`Order`、条件、优先级与权重，支持 `Request / Place / Rally / Gather / Team / Cast`。每个指挥官最多引用 64 条 Orders。战术库独立编译，Tactics 可以引用整个库，TeamLimit 限制活跃实例。[发令调度](../../crates/engine-client/src/session/ai.rs) 共享 65,536 工作预算，已有轮转和延期。该上限描述当前调度，不能据此裁去原版战术。
 
-[窗口入口](../../crates/engine-client/src/window/launch.rs)仅在普通命令行接收 `--ai`。当前[经营策略](../../crates/engine-client/src/session/ai/economy.rs)使用静态矿格。接入 CnCNet 电脑席位前，须按玩家已知矿区、侦察结果和实际生产资格决策。
+[窗口入口](../../crates/engine-client/src/window/launch.rs)支持正常游玩自动绑定和离线观战，独立场景允许用 `--ai` 覆盖配置。[经营策略](../../crates/engine-client/src/session/ai/economy.rs)从配置矿格中核对本方当前可见的余量，采集和生产仍由原有资格检查执行。
 
 <a id="decision"></a>
 
-### 从决策到执行
+### 从决策到执行（含 V2 设计）
 
 | 一次决策 | 输入和产出 | 约束 |
 | --- | --- | --- |
@@ -165,7 +167,7 @@ flowchart TD
 
 ### 标准化 aimd.ini 离线编译的验收底数
 
-以 [aimd.ini](https://gitee.com/PB_LAB/yrstandard-ini/raw/6b2d0adcba5ccaba6eacec3f4b1da26f817ad5b1/aimd.ini) 和[同提交的 rulesmd.ini](https://gitee.com/PB_LAB/yrstandard-ini/raw/6b2d0adcba5ccaba6eacec3f4b1da26f817ad5b1/rulesmd.ini) 为准，固定提交 `6b2d0adcba5ccaba6eacec3f4b1da26f817ad5b1`。静态枚举四张主表后，165 个主队引用、49 个有效副队引用及 163 支队伍的编制和脚本引用，在该输入内都能解析。尚待验证原生编译与实际执行。
+以 [aimd.ini](https://gitee.com/PB_LAB/yrstandard-ini/raw/6b2d0adcba5ccaba6eacec3f4b1da26f817ad5b1/aimd.ini) 和[同提交的 rulesmd.ini](https://gitee.com/PB_LAB/yrstandard-ini/raw/6b2d0adcba5ccaba6eacec3f4b1da26f817ad5b1/rulesmd.ini) 为准，固定提交 `6b2d0adcba5ccaba6eacec3f4b1da26f817ad5b1`。静态枚举四张主表后，165 个主队引用、49 个有效副队引用及 163 支队伍的编制和脚本引用，在该输入内都能解析。[原生编译与逐条实战](../milestones/m11-ai.md#matrix)分别记录原条件可选、难度停用和对照结果。
 
 | 标准化输入 | 静态规模 | 原生目标与核验 |
 | --- | --- | --- |
@@ -211,7 +213,7 @@ flowchart TD
 
 ### 用标准化 Allied Anti-Nuke 1 验证双队
 
-`aimd.ini` 第 7234 行要求敌方拥有 `NAMISL`。首队包含 1 名谭雅、3 名美国大兵、1 架黑鹰直升机和 1 名重装大兵，脚本 9 步。副队为 2 架入侵者，脚本 4 步。两个脚本各有目标选择，不能凭战术名称强制两队攻击同一对象。
+`aimd.ini` 第 7234 行要求敌方拥有 `NAMISL`。首队包含 1 名谭雅、3 名美国大兵、1 架夜鹰直升机和 1 名重装大兵，脚本 9 步。副队为 2 架入侵者，脚本 4 步。两个脚本各有目标选择，不能凭战术名称强制两队攻击同一对象。
 
 | 局面 | 原生运行时应能表达的行为 |
 | --- | --- |
@@ -251,7 +253,7 @@ flowchart TD
 | M10 事实与权限 | 位置变化、同盟视野、识破和失联进入同一受检条件入口 | 桥上桥下同格、目标原地显形、同帧两名观察者互换、进雾后死亡、代际复用 |
 | M10 时间与任务 | 纯 INI 跑通桥头警报、断电恢复、抵达奖励、护送超时与阶段重置 | 44 / 45 帧边界、撤销后旧信号、订单竞争、持续堵门、预算耗尽、规则重命名 |
 | M11 编译与编组 | 导入原版四表，逐条核对动作与条件。先跑通双队反核弹，再验基地防守、工程师占领、运输与超武协同 | 缺脚本、循环跳转、建筑索引高位参数、主队同名复用、单队失败、成员重复征用 |
-| M11 主动决策 | 电脑从基地车开始采矿、建造、出兵、应对反制和战损，接入命令行和 CnCNet 电脑席位 | 电力中断、矿竭、断桥、基地受袭、失去目标和载具损失。先盟苏陆图，再尤里、十国、跨海和自由交战 |
+| M11 整局验收 | 电脑席位自动绑定，双边对照从基地车开始采矿、建造、出兵直到胜负 | 电力、矿车、生产放行、战术招募、基地受袭和录像复验。V2 再扩大十国、跨海和自由交战覆盖 |
 | M12 / M13 | 在倒计时、编组和领赏后存读档，联机断线重连 | 不重复发令或派奖。快放只消费录像命令，恢复实战要能继续生成相同的新命令 |
 | M14 / M15 | 用同一编译器补齐 Mod 扩展、旧地图触发和覆盖层，随代表性整包验收 | 区分源行为差异、原生三路不一致和联机错误。人工补丁须可追溯、可重建 |
 

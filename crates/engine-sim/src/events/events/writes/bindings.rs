@@ -109,7 +109,17 @@ impl Sim {
                     release_all = true;
                 }
                 Write::TransferOwner(h) => release_all = self.owner_slot(target) != Some(h),
-                Write::Destroy | Write::ReleaseOwners | Write::RestoreOwner => release_all = true,
+                Write::RestoreOwner => {
+                    // A temporary link is the innermost owner change. Pop it
+                    // without consuming a separately recorded owner snapshot.
+                    if let Some(&Ownership::Lease { original, .. }) =
+                        self.entities.ownership.get(target.slot)
+                    {
+                        w.op = Write::TransferOwner(original);
+                    }
+                    release_all = true;
+                }
+                Write::Destroy | Write::ReleaseOwners => release_all = true,
                 _ => {}
             }
             if release_all {

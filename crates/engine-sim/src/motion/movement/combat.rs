@@ -21,6 +21,21 @@ impl Sim {
             && self.live_combat_target(entity).is_none()
     }
 
+    /// The movement queue of a posted guard stays non-empty. Only the
+    /// current owner may check that it is holding, without an active target.
+    pub fn holding_guard_post(&self, house: HouseId, id: crate::EntityId) -> bool {
+        self.registry.get(id).is_some_and(|entity| {
+            self.owner_slot(entity) == Some(house)
+                && self
+                    .movement
+                    .units
+                    .get(entity.slot)
+                    .and_then(|v| v.orders.front())
+                    .is_some_and(|order| order.kind.is_guard())
+                && self.idle_at_post(entity)
+        })
+    }
+
     pub(crate) fn live_combat_target(&self, entity: SlotHandle) -> Option<SlotHandle> {
         self.movement
             .units
@@ -127,14 +142,28 @@ impl Sim {
         }
     }
 
+    /// A local guard post requires a valid ground anchor. An aircraft on
+    /// a sortie or a passenger has no such post.
+    pub fn can_guard_post(&self, house: HouseId, id: crate::EntityId) -> bool {
+        self.registry
+            .get(id)
+            .is_some_and(|h| self.movement_actor_valid(house, h))
+    }
+
     pub(crate) fn issue_guard(
         &mut self,
         house: HouseId,
         entities: &[SlotHandle],
         target: Option<CellCoord>,
+        retaliate: bool,
     ) {
+        let kind = if retaliate {
+            OrderKind::Guard
+        } else {
+            OrderKind::Sentry
+        };
         if let Some(target) = target {
-            if self.issue_movement_kind(house, entities, &[target], false, OrderKind::Guard) {
+            if self.issue_movement_kind(house, entities, &[target], false, kind) {
                 self.note_orders(entities);
                 self.cancel_gather(entities);
             }
@@ -167,7 +196,7 @@ impl Sim {
                 .get(entity.slot)
                 .and_then(|unit| unit.reserved_cell())
                 .unwrap_or(anchor);
-            self.install_movement_order(entity, vec![post], false, OrderKind::Guard);
+            self.install_movement_order(entity, vec![post], false, kind);
         }
         self.movement.work.orders_accepted += 1;
     }
@@ -360,7 +389,7 @@ impl Sim {
         self.movement.combat.set(
             entity.slot as usize,
             unit.orders.front().is_some_and(|order| {
-                order.kind == OrderKind::Guard || (armed && order.kind == OrderKind::AttackMove)
+                order.kind.is_guard() || (armed && order.kind == OrderKind::AttackMove)
             }),
         );
     }
@@ -396,7 +425,7 @@ impl Sim {
                 && unit
                     .orders
                     .front()
-                    .is_none_or(|order| order.kind != OrderKind::Guard))
+                    .is_none_or(|order| !order.kind.is_guard()))
         {
             unit.combat_target = target;
         } else if unit.combat_target.is_none() {

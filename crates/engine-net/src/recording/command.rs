@@ -268,6 +268,7 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 handles_to(out, entities)?;
             }
             Command::Guard {
+                retaliate,
                 house,
                 entities,
                 target,
@@ -276,6 +277,7 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 u32_to(out, house.0);
                 handles_to(out, entities)?;
                 optional_cell_to(out, *target);
+                out.push(u8::from(*retaliate));
             }
             Command::ForceAttack {
                 house,
@@ -658,6 +660,7 @@ impl Input<'_> {
                 house: self.house()?,
                 entities: self.list(MAX_ENTITIES, Self::handle)?,
                 target: self.optional_cell()?,
+                retaliate: self.bool()?,
             }),
             12 => Ok(Command::ForceAttack {
                 house: self.house()?,

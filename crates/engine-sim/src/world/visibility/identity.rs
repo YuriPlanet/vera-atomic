@@ -157,8 +157,9 @@ impl Sim {
             identified: true,
             appearance: self.actual_face(target),
             controllable: owner == observer && !self.orders_blocked(target),
-            manual_attack: true,
-            auto_attack: self.identified_auto_target(observer, target, owner),
+            manual_attack: !self.on_exit_track(target),
+            auto_attack: !self.on_exit_track(target)
+                && self.identified_auto_target(observer, target, owner),
             tracking,
         };
         if self.house_setup[owner.0 as usize].alliance == setup.alliance {
@@ -183,20 +184,22 @@ impl Sim {
             .filter(|h| self.house_setup[h.0 as usize].alliance != setup.alliance);
         // Only the displayed template's public defaults are known. Do not
         // probe mutable tags on the original unit or the impersonator.
-        access.auto_attack = hostile.is_some_and(|h| {
-            self.auto_target_eligible(h, |tag| {
-                self.rules.templates()[face.template.0 as usize]
-                    .tags
-                    .contains(&tag)
-            })
-        });
+        access.auto_attack = !self.on_exit_track(target)
+            && hostile.is_some_and(|h| {
+                self.auto_target_eligible(h, |tag| {
+                    self.rules.templates()[face.template.0 as usize]
+                        .tags
+                        .contains(&tag)
+                })
+            });
         if !policy
             .blink_tag
             .is_some_and(|tag| self.has_tag_slot(SlotTarget::Entity(target), tag))
         {
             access.appearance = Some(face);
             access.identified = false;
-            access.manual_attack = policy.manual_attack || hostile.is_some();
+            access.manual_attack =
+                !self.on_exit_track(target) && (policy.manual_attack || hostile.is_some());
         }
         Ok(access)
     }
@@ -209,6 +212,9 @@ impl Sim {
         manual: bool,
         work: &mut usize,
     ) -> Result<bool, ()> {
+        if self.on_exit_track(target) {
+            return Ok(false);
+        }
         if self.entities.appearances.get(target.slot).is_none() {
             return Ok(self.visible_to_slot(observer, target, work)?
                 && (manual

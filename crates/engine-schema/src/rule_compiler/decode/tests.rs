@@ -83,7 +83,12 @@ fn explicit_variants_roundtrip_and_reject_truncation() {
             bytes[7] = 1; // Watch.Hold
         }
     });
-    check_variants::<ProductPlacement>(4, |v, bytes| {
+    check_variants::<ProductPlacement>(6, |v, bytes| {
+        if matches!(v, 4 | 5) {
+            for i in [1, 11, 13, 17, 25, 27, 29, 31, 33] {
+                bytes[i] = 1;
+            }
+        }
         if matches!(v, 2 | 3) {
             bytes[1] = 39;
         }

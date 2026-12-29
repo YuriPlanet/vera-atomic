@@ -42,10 +42,11 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 | --- | --- |
 | 三阵营、十国开局 | [126 个生产条目](docs/reference/skirmish-roster.md#summary)含原版科技和扩展 HIND。按国家、房间与实际设施判定准入，特殊能力逐项说明。 |
 | 地图与战斗 | [统一战区](docs/manual/02-entities-and-world.md#mixed-tiles)支持单图混排。桥隧、舰载机与跨层命中见[地图验收](docs/milestones/m09-map-and-naval-acceptance.md)和[空海战对照](docs/reference/skirmish-parameters.md#m10-3-ab)。 |
+| 受控出厂 | [生产与出厂](docs/reference/exit-track.md)支持厂内生成、指定出口让行、按速度驶出或垂直升空。前门与顶棚跟随仿真状态。 |
 | 高阶玩法 | [战略技能与控制](docs/milestones/m10-ability-acceptance.md)及[经济、渗透、实验室与空袭](docs/milestones/m10-04-11-combat-and-production-audit.md#closeout)有分项回归。已知差异见[差异总表](docs/reference/skirmish-behavior-audit.md)。 |
-| 对局边界 | 当前 CnCNet 入口用于本地对局，电脑槽位可作靶子。另有命令行显式加载的[原生命令脚本](docs/manual/05-abilities-production-and-economy.md#遭遇战-ai)。[真人与规模清单](docs/roadmap.md#playtest-batch)单列待验证的项目。 |
+| 对局边界 | CnCNet 本地对局按电脑席位自动加载[原生命令脚本](docs/manual/05-abilities-production-and-economy.md#遭遇战-ai)。[真人与规模清单](docs/roadmap.md#playtest-batch)单列待验证的项目。 |
 
-[M10 验收记录](docs/milestones/m10-skirmish-acceptance.md#g20)区分已测功能与待验场景。[M10.5](docs/milestones/m10-5-in-game.md) 更新局内操控、高清显示、弹窗、武器表现、[建筑动画与选框](docs/milestones/m10-5-in-game.md#building-art)、[超武开合](docs/manual/06-battlefield-visuals.md#layer-public-timer)、[桥面与雾边](docs/milestones/m10-5-in-game.md#bridge)和[两栖单位上岸](docs/manual/03-movement-and-pathfinding.md#shore)，按功能整理[预设与遭遇战包](crates/engine-client/scenarios/skirmish-pack/README.md)，逐项记录[实战差异](docs/reference/skirmish-behavior-audit.md#priority-checks)。[交火与建筑联验](docs/milestones/m10-5-in-game.md#integration)区分素材装配、事件触发、离屏画面与真人复核。AI、存档、联机和传统 Mod 迁移依次安排在 M11–M14，首发条件见 [M15](docs/roadmap.md#m15)。
+[M10 验收记录](docs/milestones/m10-skirmish-acceptance.md#g20)区分已测功能与待验场景。[M10.5](docs/milestones/m10-5-in-game.md) 更新局内操控、高清显示、弹窗、武器表现、[建筑动画与选框](docs/milestones/m10-5-in-game.md#building-art)、[超武开合](docs/manual/06-battlefield-visuals.md#layer-public-timer)、[桥面与雾边](docs/milestones/m10-5-in-game.md#bridge)和[两栖单位上岸](docs/manual/03-movement-and-pathfinding.md#shore)，按功能整理[预设与遭遇战包](crates/engine-client/scenarios/skirmish-pack/README.md)，逐项记录[实战差异](docs/reference/skirmish-behavior-audit.md#priority-checks)。[交火与建筑联验](docs/milestones/m10-5-in-game.md#integration)区分素材装配、事件触发、离屏画面与真人复核。[M11 原版配置 AI](docs/milestones/m11-ai.md) 在普通游玩和 CnCNet 单机房间中自动接管电脑席位。使用 `--watch` [观看电脑互打](docs/milestones/m11-ai.md#如何运行)。启动器速度 6 支持[仿真与渲染分别不限速](docs/milestones/m11-ai.md#throughput)。可离线导入四表，按受击来源和队形距离重组，区分驻守还击与主动索敌。提供[165 条候选的实战记录](docs/milestones/m11-ai.md#matrix)和基地车开局的有雾对战录像复验。存档、联机和传统 Mod 迁移依次安排在 M12–M14，首发条件见 [M15](docs/roadmap.md#m15)。
 
 ## 修改 Mod
 
@@ -54,7 +55,7 @@ $env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
 | 从现有单位追到生产者、武器、图像和声音 | [遭遇战包维护指南](crates/engine-client/scenarios/skirmish-pack/README.md) · [原版参数与包内实现](docs/reference/skirmish-parameters.md) |
 | 配置单位、建筑和地形 | [对象属性](docs/manual/02-entities-and-world.md#对象属性) · [移动与寻路](docs/manual/03-movement-and-pathfinding.md) |
 | 编写技能、经济和战斗规则 | [事件与效果](docs/manual/04-combat-and-events.md#事件条件与效果) · [技能与生产](docs/manual/05-abilities-production-and-economy.md) · [采矿和卸货](docs/manual/05-abilities-production-and-economy.md#采矿和卸货) |
-| 修改局内表现 | [视觉预设](docs/manual/06-battlefield-visuals.md#视觉预设) · [阵营布局](docs/manual/08-interface-and-controls.md#阵营布局) · [音效与 EVA](docs/manual/07-audio-and-eva.md) |
+| 修改局内表现 | [视觉预设](docs/manual/06-battlefield-visuals.md#视觉预设) · [跨战区建筑对位](docs/manual/06-battlefield-visuals.md#building-anchor) · [阵营布局](docs/manual/08-interface-and-controls.md#阵营布局) · [音效与 EVA](docs/manual/07-audio-and-eva.md) |
 | 复用与分发 | [YR-Core 规则库](docs/manual/09-presets-and-examples.md#yr-core) · [导出规则包](docs/manual/01-getting-started.md#导出规则包) · [Atomic Pack](docs/reference/testing-and-replays.md#atomic-pack) |
 
 日常修改直接编辑明文包。已有 YR 风格 INI 时，先核对[离线编译器支持的子集](docs/manual/10-yr-compiler.md)，再将其转换为 Atomic 包。运行时使用 Atomic 原生规则。

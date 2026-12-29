@@ -169,6 +169,8 @@ pub enum Command {
     Guard {
         house: HouseId,
         entities: Vec<EntityId>,
+        /// Permit damage-driven retaliation independently of normal acquisition.
+        retaliate: bool,
         /// With no destination, each unit guards its own movement anchor.
         target: Option<CellCoord>,
     },
@@ -327,6 +329,7 @@ pub struct Diagnostic {
 
 mod core;
 mod watch;
+pub use core::hash::StateHashWork;
 pub(crate) use core::{
     frame_observer, hash, identity, operations, runtime_support, scene, scopes, slot_deadline,
     sparse_cell, storage, trace, values, work_clock,

@@ -19,30 +19,24 @@ fn position(x: i32, y: i32) -> Position {
         y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
     }
 }
-fn setup(
-    profile: &str,
-) -> (
+type FlightFixture = (
     Sim,
     EntityId,
     EntityId,
     engine_schema::CounterId,
     engine_schema::TagId,
     engine_schema::TagId,
-) {
+);
+
+fn setup(profile: &str) -> FlightFixture {
     setup_with_fall(profile, "SpeedPerTick=0.78125\nGravity=0.5")
 }
 
-fn setup_with_fall(
-    profile: &str,
-    fall: &str,
-) -> (
-    Sim,
-    EntityId,
-    EntityId,
-    engine_schema::CounterId,
-    engine_schema::TagId,
-    engine_schema::TagId,
-) {
+fn setup_with_fall(profile: &str, fall: &str) -> FlightFixture {
+    flight_fixture(profile, fall, "", 6)
+}
+
+fn flight_fixture(profile: &str, fall: &str, orders: &str, range: u32) -> FlightFixture {
     let ini = format!(
         "\
 [Tag:Victim]\n[Tag:Landed]\n[Tag:Blocked]\n\
@@ -54,9 +48,9 @@ fn setup_with_fall(
 [Event:EndFall]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_ValueLT(Counter(Self,Switch),1)\nEffect=Eff_RemoveStatus(Self,Falling)\n\
 [Event:Landing]\nEvent=OnLanded\nEffect=Eff_SetTag(Self,Landed,true)\n\
 [Event:BlockedLanding]\nEvent=OnLandingBlocked\nEffect=Eff_SetTag(Self,Blocked,true)\n\
-[Entity:Plane]\nLocomotor=Air\nAbilities=Fire\nCounters=Switch\nEvents=BeginFall,EndFall,Landing,BlockedLanding\n\
+[Entity:Plane]\n{orders}\nLocomotor=Air\nAbilities=Fire\nCounters=Switch\nEvents=BeginFall,EndFall,Landing,BlockedLanding\n\
 [Entity:Target]\nVitality.MaxHP=100\nTags=Victim\n\
-[SearchArea:Range]\nRadius=6\n\
+[SearchArea:Range]\nRadius={range}\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Victim\n\
 [Ability:Fire]\nSearchArea=Range\nTargetFilter=Enemy\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n"
     );
@@ -117,6 +111,35 @@ fn setup_with_fall(
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
     (sim, ids[0], ids[1], switch, landed, blocked)
+}
+
+#[test]
+fn ordered_hover_pursuit_is_opt_in_and_holds_at_weapon_range_during_reload() {
+    for (orders, pursues) in [("", false), ("AttackMove.Pursue=yes", true)] {
+        let (mut sim, plane, target, ..) = flight_fixture(
+            "SpeedPerTick=0.25\nMinSpeedPerTick=0\nPreferredHeight=2\nLiftRate=0.5",
+            "SpeedPerTick=0.78125\nGravity=0.5",
+            orders,
+            1,
+        );
+        sim.step(&[Command::Attack {
+            house: HouseId(0),
+            entities: vec![plane],
+            target,
+        }])
+        .unwrap();
+        for _ in 0..16 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(
+            sim.position(plane),
+            Some(position(if pursues { 2 } else { 1 }, 1))
+        );
+        assert_eq!(
+            sim.health(target),
+            Some((if pursues { 90 } else { 100 }, 100))
+        );
+    }
 }
 
 #[test]

@@ -30,8 +30,13 @@ struct Output {
     @location(2) displacement: vec4<f32>,
     @location(3) tint: vec4<f32>
 };
-@vertex fn fullscreen(@builtin(vertex_index) i:u32) -> @builtin(position) vec4<f32> {
-    return vec4<f32>(f32(i&1u)*4.-1.,f32(i>>1u)*4.-1.,0.,1.);
+struct ScreenVertex {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+};
+@vertex fn fullscreen(@builtin(vertex_index) i: u32) -> ScreenVertex {
+    let uv = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0;
+    return ScreenVertex(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), uv);
 }
 @fragment fn copy_scene(@builtin(position) p:vec4<f32>) -> @location(0) vec4<f32> {
     return textureLoad(source,vec2<i32>(p.xy),0);
@@ -133,6 +138,12 @@ impl Layer {
         };
         let view = texture(t.format);
         let mask = masked.then(|| texture(fxaa::MASK_FORMAT));
+        let linear = d.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("VXL FXAA resolve"),
+            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let group = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("refraction source"),
             layout: background,
@@ -148,6 +159,10 @@ impl Layer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(mask.as_ref().unwrap_or(&view)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&linear),
                 },
             ],
         });
@@ -256,11 +271,11 @@ impl Cache {
             wgpu::BufferUsages::VERTEX,
         );
         let clip = transient(48, wgpu::BufferUsages::UNIFORM);
-        let sampled = |binding| wgpu::BindGroupLayoutEntry {
+        let sampled = |binding, filterable| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                sample_type: wgpu::TextureSampleType::Float { filterable },
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
             },
@@ -269,8 +284,14 @@ impl Cache {
         let background = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("refraction source"),
             entries: &[
-                sampled(0),
-                sampled(2),
+                sampled(0, true),
+                sampled(2, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,

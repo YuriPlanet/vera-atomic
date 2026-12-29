@@ -100,7 +100,73 @@ pub(crate) fn supported(rules: &Rules, id: engine_schema::FilterId) -> bool {
     })
 }
 
+/// An immutable query resolves status overrides once for all non-self targets.
+#[derive(Clone, Copy)]
+pub(crate) struct ImplicitRelation {
+    actor: Option<SlotHandle>,
+    alliance: u32,
+    own: Relation,
+    other: Option<Relation>,
+}
+
+impl ImplicitRelation {
+    #[inline]
+    pub(crate) fn accepts(self, sim: &Sim, slot: u32) -> bool {
+        // The spatial index resolves only the current generation. A live
+        // source with the same slot must be the same entity.
+        if self.actor.is_some_and(|e| e.slot == slot) {
+            return self.own == Relation::Self_;
+        }
+        let Some(expected) = self.other else {
+            return true;
+        };
+        let Some(owner) = sim.entities.owners.get(slot as usize) else {
+            return false;
+        };
+        sim.relation_to(self.alliance, *owner) == expected
+    }
+}
+
 impl Sim {
+    #[inline]
+    fn relation_to(&self, alliance: u32, owner: HouseId) -> Relation {
+        if alliance == self.house_setup[owner.0 as usize].alliance {
+            Relation::Ally
+        } else {
+            Relation::Enemy
+        }
+    }
+
+    fn other_relation(&self, source: CastActor, default: Relation) -> Option<Relation> {
+        if default == Relation::Enemy
+            && let Some(actor) = source.entity()
+        {
+            self.automatic_relation(actor)
+        } else {
+            Some(default)
+        }
+    }
+
+    pub(crate) fn implicit_relation(
+        &self,
+        source: CastActor,
+        filter: Option<&FilterDef>,
+        default: Option<Relation>,
+    ) -> Option<ImplicitRelation> {
+        let own = default?;
+        filter.filter(|f| f.allow_relation.is_empty())?;
+        let owner = match source {
+            CastActor::Entity(e) => self.owner_slot(e)?,
+            CastActor::House(h) => h,
+        };
+        Some(ImplicitRelation {
+            actor: source.entity(),
+            alliance: self.house_setup.get(owner.0 as usize)?.alliance,
+            own,
+            other: self.other_relation(source, own),
+        })
+    }
+
     pub(crate) fn target_condition(
         &self,
         event: Event,
@@ -133,18 +199,13 @@ impl Sim {
                 CastActor::House(h) => h,
             };
             let b = self.entities.owners[target.slot as usize];
-            if self.house_setup[a.0 as usize].alliance == self.house_setup[b.0 as usize].alliance {
-                Relation::Ally
-            } else {
-                Relation::Enemy
-            }
+            self.relation_to(self.house_setup[a.0 as usize].alliance, b)
         };
         let default_relation = if relation != Relation::Self_
-            && default_relation == Some(Relation::Enemy)
             && filter.is_some_and(|f| f.allow_relation.is_empty())
-            && let Some(actor) = source.entity()
+            && let Some(default) = default_relation
         {
-            self.automatic_relation(actor)
+            self.other_relation(source, default)
         } else {
             default_relation
         };

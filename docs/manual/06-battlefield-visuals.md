@@ -61,10 +61,21 @@ yr_core_fragments=yr-core/visuals/fragments.ini
 | 载具 | `YRVehicleStyle` | VXL、HVA 和独立部件 |
 | 水面舰船 | `YRHullStyle` | VXL、HVA。默认 `Wake=WAKE1` 每 8 帧；视觉入口须定义 `WAKE1`，可覆盖 `Wake.Behind` 与 `Wake.Interval`。沉没裁剪由具体 `Visual` 的 `SinkFrames` 开启（`DEST` 为 18），未开启的不裁剪。 |
 | 战机 | `YRAircraftStyle` | VXL、HVA 和专属绑定。预设只负责显示 |
-| 建筑 | `YRBuildingStyle` | 主体图像和锚点 |
+| 建筑 | `YRBuildingStyle` | 主体图像，默认按[占地北角](#building-anchor)对齐 |
 | 建筑动画 | `YRBuildingLayerStyle` | 活动图像、帧数、播放条件和阴影 |
-| 建筑状态 | `YRDamagedBodyStyle`、`YRBuildUpStyle`、`YRPoweredActivityStyle` | 受损层只填图像。展开层填写图像、锚点、帧数、节拍和触发条件。通电活动层填写图像、片段和显隐条件。 |
+| 建筑状态 | `YRDamagedBodyStyle`、`YRBuildUpStyle`、`YRPoweredActivityStyle` | 受损层只填图像。展开层填写图像、帧数、节拍和触发条件。通电活动层填写图像、片段和显隐条件。 |
 | 展开和收起 | `YRDeployStyle`、`YRUndeployStyle` | 对应形态、图像和锚点 |
+
+<a id="building-anchor"></a>
+
+### 建筑图像与占地
+
+`YRBuildingStyle` 用 `CenterAnchor=yes` 和 `Anchor=0,15` 把 SHP 画布中心对齐到占地起始格的北角。画布宽、高分别除以二向下取整，然后加上锚点偏移。正 Y 把图像往上移。切换战区、改变图像尺寸或更换帧内裁切区域时，通常无需重填坐标。
+
+- SHP 图层省略 `Anchor` 和 `CenterAnchor` 时沿用主体的坐标方式和偏移，并按**该层自己的画布**计算中心。[机场旗帜](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/radar.ini)和[超时空传送仪开合层](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/superweapons.ini)都用这种写法。
+- 层单独写 `Anchor` 时按画布左上角计算，例如维修图标。若要设置相对中心的独立偏移，同时写 `CenterAnchor=yes`。主体使用上述建筑预设时，改用绝对坐标须写 `CenterAnchor=no` 和所需的 `Anchor`。
+- [船厂](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/shipyards.ini)主体、受损主体和建造层用 `ImageDiscovery=Literal` 覆盖预设的战区换字母规则。活动层仍可按战区选图。
+- `Footprint` 决定实际占地。只需移动图像时改视觉配置，保留出厂口、维修坪和船坞滑道的通行规则。
 
 ### 同组宿主和体素动画
 
@@ -192,7 +203,7 @@ TurretOffset3D=-13,0,0  ; 模型坐标中的 X,Y,Z
 
 ### 素材发现
 
-- 在 `[VisualAssets]` 用 `SelectedProfile=名称 | Auto` 选择 `[AssetProfile:名称]`（`Auto` 按[地图区域的素材预设](02-entities-and-world.md#mixed-tiles)选择），可选 `FallbackProfile` 指定回退档案；`[AssetProfile:名称]` 按需声明 `Extension`、`Second` 和 `FallbackSecond`。SHP 视觉可用 `ImageDiscovery=Extension`、`Letters` 或 `Both` 依次尝试特化名、已配置的备用第二字符及原始 `Image`，第一个存在的素材负责加载和报错。省略 `ImageDiscovery` 时直接使用 `Image`。
+- 在 `[VisualAssets]` 用 `SelectedProfile=名称 | Auto` 选择 `[AssetProfile:名称]`（`Auto` 按[地图区域的素材预设](02-entities-and-world.md#mixed-tiles)选择），可选 `FallbackProfile` 指定回退档案；`[AssetProfile:名称]` 按需声明 `Extension`、`Second` 和 `FallbackSecond`。SHP 视觉可用 `ImageDiscovery=Extension`、`Letters` 或 `Both` 依次尝试特化名、已配置的备用第二字符及原始 `Image`，第一个存在的素材负责加载和报错。无预设提供此键时，省略 `ImageDiscovery` 直接使用 `Image`。`ImageDiscovery=Literal` 始终按原文件名加载。
 - 默认包把必需的 VXL 炮塔和炮管逐件写成图层，缺少 VXL 或配套 HVA 时在开局前报错。给 Mod 使用的自动发现适用于可选件。声明必需图层后应移除对同一件的自动发现。
 - VXL 主体声明 `Image`，可用 `VoxelParts=yes` 发现同主干名的 `TUR` 炮塔及 `BARL` 炮管。用 `Alternate.Tag` 绑定现有实体标签，选择 `WO` 替代体素。启用任一发现选项时，可省略与主体同名的 `HVA`。各部件使用成对的 VXL/HVA，自动炮塔和炮管使用独立的单帧布局。
 
@@ -231,15 +242,16 @@ When.HealthAtMost=50            ; 生命值百分比，含端点
 - `Playback=OnceThenHide` 正放后隐藏，`Playback=ReverseThenHide` 倒放后隐藏。每层选择一个起播条件。`When.Replaces` 匹配已提交的变形和原模板，`When.Event=BlueprintPlaced` 匹配落位实体，`When.Event=ProductPlaced` 匹配生产这份蓝图的可见宿主，`When.Event=UnitProduced` 匹配实际交付单位的工厂。`When.Event=Notice(标签名)` 只匹配观察者已收到的 `Eff_Notify` 锚点、模板和标签。见[研磨厂开门与收门](../../crates/engine-client/scenarios/skirmish-pack/visuals/structures/yuri.ini)。
 - 一次事件令符合触发条件的各血量片段同时起算。可见片段随血量切换并延续原有进度。可在同一个 `Slot` 用更高 `Priority` 临时替代闲置层，再次触发会重新起播。替换主体时暂隐其他附层。见[遭遇战绑定](../../crates/engine-client/scenarios/skirmish-pack/visuals.ini)。
 
-- 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。切换速度档时，图层和独立动画从当前画面和帧内进度继续播放。已落地的碎片也沿用落地片段的进度。
+- 图层可用 `Idle.TicksByRate=3,4,4,4,5,7` 指定 10、12、15、20、30、60 TPS 时每张图持续的逻辑帧数。无限制使用 60 TPS 一项。每项取 1 到 65535。省略时按 `Idle.Ticks` 播放。仅用于独立的待机动画。切换速度档时，图层和独立动画从当前画面和帧内进度继续播放。已落地的碎片也沿用落地片段的进度。
+- `When.Sustain=能力名` 仅在实体正在维持指定技能且观察方能识别连接两端时显示该图层。能力须有 `Sustain.Area`。参见[幽浮吸取光环](../../crates/engine-client/scenarios/skirmish-pack/visuals/units/yuri.ini)。
 - `When.Charging=能力名` 配合 `Playback=Once` 与固定帧间隔，读取可见对象的直接技能工作量。只接受正 `ChargeTime`、无队列的技能，暂停、切换受损片段和重新入镜沿用实际进度。开始、完成蓄能、打断三个表现事件分别为 `ChargeStarted`、`ChargeReady`、`ChargeInterrupted`，只公开来源及可见位置。实际发射仍看 `WeaponFired`。声音用 `[Cue:Charge:能力名]` 绑定一次起播，打断时不产生发射音。实战配置见 [YRPowerUpStyle](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/structures.ini)，[联动回归](../../crates/engine-client/src/window/visuals/building_event_tests/charge.rs)覆盖切换和中断。
 
 ### 工厂出口和交货
 
-- 主视觉的 `FactoryExit=768,256,39` 指定显示起点相对工厂锚点偏移 (3,1) 格，用 39 逻辑帧衔接到单位当前位置。前两项以 1/256 格计，范围 −8192 到 8192，第三项范围 1 到 255。YR-Core 的 `ProductionFacility.DoorX/Y` 和 `ProductionFacility.RallyX/Y` 分别决定实际首选出生格与集结格。
-- 主视觉配置 `FactoryExit` 后可加 `FactoryDoorTicks=39`（1 到 65535）。开门读取己方已完工订单的放行阶段。其他玩家看不到待放行产物，只在工厂与产物都可见的出厂事件后过渡。过渡结束再保留关门时长。缺省只在出厂过渡期间显示。动画不改变实际出生时刻。
+- [受控出厂](05-abilities-production-and-economy.md#exit-track)以仿真位置绘制。创建后至开始开门前隐藏产物。开门后与宿主共用深度层，按实际高度和位置绘制，解绑后恢复自身深度层。
+- 普通出口可在主视觉设 `FactoryExit=192,320,6`，从相对工厂锚点 (0.75,1.25) 格处用 6 帧过渡到实体位置。前两项以 1/256 格计，范围 −8192 到 8192，第三项范围 1 到 255。受控通道不配置这个过渡。
 - `FactoryExitDepthBias` 为出门单位初始深度修正（−128 到 128 像素，缺省 0），随过渡剩余帧数线性归零。只影响本次出门的实体及拾取，阴影仍在地面。上述设置均不改变生产耗时、占格、集结或移动。
-- `When.Unloading=yes` 在可见的出厂过渡期间显示附属层，取 `no` 时反选。需要主视觉声明 `FactoryExit`。配合 `Role=ReplaceBody` 使用可切换开门主体。可加 `When.ExitTag=标签名` 或 `When.NotExitTag=标签名`，两者互斥且要求 `When.Unloading=yes`。按产物模板的公开标签选择出口。地面门和顶棚层共用同一次放行，视野中断即丢弃缓存。
+- `When.Unloading=yes` 在可见的出厂过渡期间显示附属层，取 `no` 时反选。需要技能使用 `Track` 或主视觉声明 `FactoryExit`。配合 `Role=ReplaceBody` 使用可切换开门主体。可加 `When.ExitTag=标签名` 或 `When.NotExitTag=标签名`，两者互斥且要求 `When.Unloading=yes`。按产物模板的公开标签选择出口。地面门和顶棚层共用同一次放行，视野中断即丢弃缓存。
 
 工厂门层可复用 [YRBayFloorStyle、YRBayDoorStyle 和 YRBayDamagedStyle](../../crates/engine-client/scenarios/skirmish-pack/yr-core/visuals/structures.ini)，再用产物标签区分出口。放行等待与交接由[生产技能](05-abilities-production-and-economy.md#product-handoff)声明。
 

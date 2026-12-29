@@ -90,6 +90,7 @@ fn rally_skips_non_factory_with_same_tag() {
         units: &units,
         frame: sim.frame() + 1,
         claimed: &[],
+        contacts: &[],
         may_start: true,
         cast: None,
     };

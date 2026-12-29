@@ -332,20 +332,21 @@ pub(super) fn mode(
     source: &str,
     section: &str,
 ) -> Result<Option<DiscoveryMode>, IniError> {
-    fields
-        .remove("ImageDiscovery")
-        .map(|(line, value)| match value.as_str() {
-            "Extension" => Ok(DiscoveryMode::Extension),
-            "Letters" => Ok(DiscoveryMode::Letters),
-            "Both" => Ok(DiscoveryMode::Both),
-            _ => Err(diagnostic(
-                source,
-                section,
-                line,
-                "ImageDiscovery must be Extension, Letters or Both",
-            )),
-        })
-        .transpose()
+    let Some((line, value)) = fields.remove("ImageDiscovery") else {
+        return Ok(None);
+    };
+    match value.as_str() {
+        "Literal" => Ok(None),
+        "Extension" => Ok(Some(DiscoveryMode::Extension)),
+        "Letters" => Ok(Some(DiscoveryMode::Letters)),
+        "Both" => Ok(Some(DiscoveryMode::Both)),
+        _ => Err(diagnostic(
+            source,
+            section,
+            line,
+            "ImageDiscovery must be Literal, Extension, Letters or Both",
+        )),
+    }
 }
 
 impl AssetProfile {

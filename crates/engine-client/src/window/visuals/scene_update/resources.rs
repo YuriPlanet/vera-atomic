@@ -3,6 +3,41 @@
 
 //! Assemble observed resource bodies, projected shadows and environment layers.
 use super::*;
+use crate::visuals::ResolvedVisual;
+use engine_render_proto::ResourceCell;
+
+/// One entry per observed resource, in snapshot order. A changed amount,
+/// slope, position or observer order is a miss, never a search over the map.
+/// Only the material is reusable. Visibility, surface support and animation
+/// still run against this tick's observation.
+#[derive(Default)]
+pub(in crate::window::visuals) struct ResourceArt(Vec<(ResourceCell, u8, Option<ResolvedVisual>)>);
+
+impl ResourceArt {
+    fn resolve(
+        &mut self,
+        index: usize,
+        cell: ResourceCell,
+        ramp: u8,
+        load: impl FnOnce() -> Result<Option<ResolvedVisual>, VisualError>,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
+        if let Some((old, slope, art)) = self.0.get(index)
+            && *old == cell
+            && *slope == ramp
+        {
+            return Ok(art.clone());
+        }
+        let art = load()?;
+        let entry = (cell, ramp, art.clone());
+        if let Some(slot) = self.0.get_mut(index) {
+            *slot = entry;
+        } else {
+            debug_assert_eq!(index, self.0.len());
+            self.0.push(entry);
+        }
+        Ok(art)
+    }
+}
 
 impl SceneVisuals {
     pub(super) fn append_resources(
@@ -11,6 +46,7 @@ impl SceneVisuals {
         terrain: Option<&TerrainIndex>,
     ) -> Result<(), VisualError> {
         let now = frame.frame;
+        let mut observed = 0;
         for resource in frame
             .resources
             .iter()
@@ -27,21 +63,23 @@ impl SceneVisuals {
             let stage = ((i128::from(resource.amount.min(resource.capacity)) * 12 - 1)
                 / i128::from(resource.capacity)
                 + 1) as u8;
-            let ramp = || {
-                terrain
-                    .and_then(|t| t.ramp(resource.x, resource.y))
-                    .unwrap_or(0)
-            };
+            let ramp = terrain
+                .and_then(|t| t.ramp(resource.x, resource.y))
+                .unwrap_or(0);
             let visual = if let Some((config, assets)) = &mut self.assets {
-                let (config, mut assets) = assets.at(config, resource.x, resource.y);
-                assets.resolve_resource_at(
-                    config,
-                    resource.resource,
-                    resource.amount,
-                    resource.capacity,
-                    [resource.x, resource.y],
-                    ramp(),
-                )?
+                let visual = self.resource_art.resolve(observed, *resource, ramp, || {
+                    let (config, mut assets) = assets.at(config, resource.x, resource.y);
+                    assets.resolve_resource_at(
+                        config,
+                        resource.resource,
+                        resource.amount,
+                        resource.capacity,
+                        [resource.x, resource.y],
+                        ramp,
+                    )
+                })?;
+                observed += 1;
+                visual
             } else {
                 None
             };
@@ -110,7 +148,7 @@ impl SceneVisuals {
                     fog.get(resource.x, resource.y) == engine_render_proto::fog::FogCell::Visible
                 })
             {
-                audit.resource(config, resource, ramp(), &sprite);
+                audit.resource(config, resource, ramp, &sprite);
             }
             self.sprites.instances.push(sprite);
             if let Some((config, assets)) = &mut self.assets
@@ -138,6 +176,35 @@ impl SceneVisuals {
                 });
             }
         }
+        self.resource_art.0.truncate(observed);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cached_resource_requires_the_same_cell_amount_and_surface() {
+        let mut cache = ResourceArt::default();
+        let mut cell = ResourceCell {
+            x: 0,
+            y: 3,
+            height: 1,
+            resource: 2,
+            amount: 5,
+            capacity: 10,
+        };
+        cache.resolve(0, cell, 0, || Ok(None)).unwrap();
+        cache
+            .resolve(0, cell, 0, || panic!("unchanged material"))
+            .unwrap();
+        let miss = || Err(crate::ini::diagnostic("test", "ResourceVisual", 0, "miss"));
+        assert!(cache.resolve(0, cell, 1, miss).is_err());
+        cell.amount += 1;
+        assert!(cache.resolve(0, cell, 0, miss).is_err());
+        cell.amount -= 1;
+        cell.x += 1;
+        assert!(cache.resolve(0, cell, 0, miss).is_err());
     }
 }

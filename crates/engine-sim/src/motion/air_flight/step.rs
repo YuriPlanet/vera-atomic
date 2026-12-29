@@ -34,6 +34,31 @@ impl Sim {
         }
     }
 
+    // Explicit orders steer a hovering pursuer only until a matching weapon
+    // reaches its contact envelope. Reloading does not change that envelope.
+    fn ordered_hover_destination(
+        &self,
+        entity: SlotHandle,
+        origin: SpatialPose,
+        target: crate::weapons::ForceTarget,
+        budget: &mut usize,
+    ) -> Result<Option<CellCoord>, ()> {
+        use crate::weapons::ForceTarget;
+        if !self.ordered_attack_target_valid(entity, target, budget)?
+            || self.force_target_valid(entity, target, budget, true)?
+            || !self.force_target_valid(entity, target, budget, false)?
+        {
+            return Ok(None);
+        }
+        match target {
+            ForceTarget::Entity(id) | ForceTarget::HostileEntity(id) => Ok(self
+                .weapon_contact_pose(origin, id, budget)?
+                .map(|(_, cell)| cell)),
+            ForceTarget::Cell(cell) => Ok(Some(cell)),
+            ForceTarget::Surface(surface) => Ok(Some(surface.node.cell)),
+        }
+    }
+
     pub(crate) fn prepare_waypoint_vector(
         &mut self,
         entity: SlotHandle,
@@ -152,6 +177,20 @@ impl Sim {
             } else {
                 destination = None;
             }
+        }
+        if body.service.is_none()
+            && waypoints.pass.is_none()
+            && params.min_speed_per_tick == 0
+            && self.pursues_contact(entity)
+            && let Some(order) = self.force_attack_target(entity)
+        {
+            destination = match self.ordered_hover_destination(entity, old, order, work.0) {
+                Ok(goal) => goal,
+                Err(()) => {
+                    *work.1 = true;
+                    return None;
+                }
+            };
         }
         let goal =
             destination.or_else(|| (motion.circling_radius > 0).then_some(waypoints.holding));

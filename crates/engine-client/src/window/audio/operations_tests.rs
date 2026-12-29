@@ -425,6 +425,15 @@ fn local_switch_and_automatic_outage_have_distinct_voices() {
         ["cyur053"]
     );
     assert!(run(&mut host, &cfg, &mut feed, &[]).is_empty());
+    assert!(run(&mut host, &cfg, &mut feed, &[supply(100)]).is_empty());
+    let offline = Command::AddCounter {
+        target: ScopeTarget::House(LOCAL_HOUSE),
+        counter: host.symbols().counter("Match_GridOutage").unwrap(),
+        delta: 1,
+    };
+    assert_eq!(run(&mut host, &cfg, &mut feed, &[offline]), ["cyur053"]);
+    assert!(low_power(&cfg, &host));
+    assert!(run(&mut host, &cfg, &mut feed, &[]).is_empty());
 }
 
 #[test]

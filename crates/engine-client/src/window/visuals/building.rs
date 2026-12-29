@@ -292,6 +292,12 @@ impl Slots {
         self.deliveries.observe(host, frame, config);
         self.exits.opening(host, frame, config);
     }
+    pub fn staged_product(&self, handle: Handle) -> bool {
+        matches!(self.exits.occupants.get(&handle), Some(None))
+    }
+    pub fn exit_band(&self, handle: Handle) -> Option<crate::sprite::DisplayBand> {
+        self.exits.occupants.get(&handle).copied().flatten()
+    }
     pub fn exit_depth(&self, handle: Handle, now: u64) -> f32 {
         self.exits.exit_depth(handle, now)
     }
@@ -521,6 +527,14 @@ impl Slots {
                 && !release
                     .get_or_insert_with(|| self.release_progress(entity, host))
                     .is_some_and(|(weapon, left, total)| stage.matches(weapon, left, total))
+            {
+                continue;
+            }
+            if let Some(ability) = layer.state.sustain
+                && host.and_then(|host| {
+                    let (frame, observer) = self.event_frame?;
+                    host.observed_sustain(frame, observer, entity.handle.0)
+                }) != Some(ability)
             {
                 continue;
             }

@@ -56,12 +56,16 @@ pub(super) fn validate(
                 transfer: false,
             };
         }
-        if !ability.valid_placement(&tables.queue_managers) {
+        if !ability.valid_placement(&tables.queue_managers)
+            || !ability.valid_track_product(&tables.entities, &tables.locomotors)
+        {
             errors.push(error(
                 &section.location.source,
                 &section.location.section,
                 section.location.line,
-                if ability.controlled_service(&tables.queue_managers) || ability.activation.triggers == Some(TriggerMode::VACANCY) {
+                if ability.exit_track().is_some() {
+                    "ProductPlacement=Track requires one mobile product, a distinct non-service exit, bounded offsets and positive door ticks, polling period, samples, cost, lift divisors and contact radius. Transfer requires positive delay, no targeting steps and no PayOnCast"
+                } else if ability.controlled_service(&tables.queue_managers) || ability.activation.triggers == Some(TriggerMode::VACANCY) {
                     "Service.VacancyDelay requires a Vacancy exit product without targeting, cooldown or side effects. ChargeTime requires Service.QueueVacancies"
                 } else {
                     "ProductPlacement=Exit requires QueueManager.ExitOffsets. Transfer requires positive delay, one product, no targeting steps and no PayOnCast"

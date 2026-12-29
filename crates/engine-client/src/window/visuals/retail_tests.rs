@@ -548,12 +548,16 @@ fn retail_skirmish_map_gpu_depth_agrees_with_sprite_picking() {
         &[],
     );
     // FXAA changes colours near an edge, not the material that won depth.
-    // Test both the default output and exact palette agreement before FXAA.
+    // Test filtered edges and exact palette agreement with the unfiltered default.
     let renderer = crate::gpu::TestRenderer::new();
-    assert!(draw.vxl_fxaa);
+    assert!(!draw.vxl_fxaa);
+    draw.vxl_fxaa = true;
     let filtered = renderer.render(&camera, &cached, &draw);
     draw.vxl_fxaa = false;
     let rendered = renderer.render(&camera, &cached, &draw);
+    let size = camera.size.map(|v| v as u32);
+    super::capture::png("fxaa", "tank-off", size, &rendered);
+    super::capture::png("fxaa", "tank-on", size, &filtered);
     let ground = renderer.render(&camera, &cached, &terrain);
     let mut changed = 0;
     for (i, (a, b)) in filtered

@@ -122,6 +122,7 @@ pub enum AudioEvent {
     MoveLoop,
     /// Determined from consecutive authorized weapon-axis samples.
     TurretLoop,
+    SustainLoop,
     Ambient,
     Attack,
     /// Local voice for an accepted skill or the weapon selected by the order.
@@ -184,6 +185,7 @@ pub struct AudioConfig {
     pub(crate) watches: BTreeMap<u32, u16>,
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
+    pub(crate) power_offline_counter: Option<u32>,
     pub(crate) power_alert_condition: Option<u32>,
     pub(crate) training_tag: Option<u32>,
     pub(crate) ignore_unit_loss_tag: Option<u32>,
@@ -212,6 +214,7 @@ impl Default for AudioConfig {
             watches: BTreeMap::new(),
             power_counter: None,
             power_demand_counter: None,
+            power_offline_counter: None,
             power_alert_condition: None,
             training_tag: None,
             ignore_unit_loss_tag: None,
@@ -291,6 +294,10 @@ impl AudioConfig {
 
     pub fn power_demand_counter(&self) -> Option<u32> {
         self.power_demand_counter
+    }
+
+    pub fn power_offline_counter(&self) -> Option<u32> {
+        self.power_offline_counter
     }
 
     /// Prefer a template-specific binding, then the generic event binding.

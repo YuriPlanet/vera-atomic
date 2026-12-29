@@ -258,10 +258,12 @@ impl Sim {
         })
     }
     pub(crate) fn orders_blocked(&self, actor: SlotHandle) -> bool {
-        self.entities
-            .statuses
-            .active(actor)
-            .any(|id| self.rules.statuses[id.0 as usize].policy.block_orders)
+        self.on_exit_track(actor)
+            || self
+                .entities
+                .statuses
+                .active(actor)
+                .any(|id| self.rules.statuses[id.0 as usize].policy.block_orders)
     }
     pub(crate) fn movement_entities(&self, entities: &[EntityId]) -> Vec<SlotHandle> {
         let invalid = SlotHandle {
@@ -296,6 +298,7 @@ impl Sim {
                 generation: self.entities.generations[slot],
             })
     }
+    #[inline]
     pub(crate) fn is_alive_slot(&self, entity: SlotHandle) -> bool {
         self.entities
             .live
@@ -325,10 +328,12 @@ impl Sim {
         (self.is_alive_slot(entity) && self.is_spatial(entity))
             .then(|| self.entities.positions[entity.slot as usize])
     }
+    #[inline]
     pub(crate) fn spatial_pose_slot(&self, entity: SlotHandle) -> Option<SpatialPose> {
         (self.is_alive_slot(entity) && self.is_spatial(entity))
             .then(|| self.stored_spatial_pose(entity.slot as usize))
     }
+    #[inline]
     pub(crate) fn stored_spatial_pose(&self, i: usize) -> SpatialPose {
         SpatialPose {
             position: self.entities.positions[i],
@@ -337,6 +342,7 @@ impl Sim {
             surface_id: self.entities.surfaces[i],
         }
     }
+    #[inline]
     pub(crate) fn indexed_pose(&self, slot: u32) -> Option<(SlotHandle, SpatialPose)> {
         let entity = SlotHandle {
             slot,

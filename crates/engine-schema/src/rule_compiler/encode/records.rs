@@ -274,6 +274,74 @@ record!(RangeElevation {
     spatial
 });
 mod activation;
+impl Encode for ProductPlacement {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match *self {
+            Self::Target => out.push(0),
+            Self::Exit {
+                delay: 0,
+                transfer: false,
+            } => out.push(1),
+            Self::Track {
+                delay,
+                transfer,
+                path,
+            } => {
+                out.push(if transfer { 5 } else { 4 });
+                delay.encode(out);
+                path.encode(out);
+            }
+            Self::Exit { delay, transfer } => {
+                out.push(if transfer { 3 } else { 2 });
+                delay.encode(out);
+            }
+        }
+    }
+}
+impl Decode for ProductPlacement {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Target),
+            1 => Ok(Self::Exit {
+                delay: 0,
+                transfer: false,
+            }),
+            kind @ (2 | 3) => match u16::decode(r)? {
+                0 => Err("noncanonical zero exit delay"),
+                delay => Ok(Self::Exit {
+                    delay,
+                    transfer: kind == 3,
+                }),
+            },
+            kind @ (4 | 5) => {
+                let delay = u16::decode(r)?;
+                let path = ExitTrackDef::decode(r)?;
+                if !path.valid() || (kind == 5 && delay == 0) {
+                    return Err("invalid exit track");
+                }
+                Ok(Self::Track {
+                    delay,
+                    transfer: kind == 5,
+                    path,
+                })
+            }
+            _ => Err("invalid product placement"),
+        }
+    }
+}
+record!(ExitTrackDef {
+    origin,
+    door_ticks,
+    poll_ticks,
+    poll_jitter,
+    approach,
+    samples,
+    step_cost,
+    lift_divisor,
+    cruise_divisor,
+    contact_radius,
+    scatter
+});
 record!(AbilityDef {
     activation,
     start_conditions,

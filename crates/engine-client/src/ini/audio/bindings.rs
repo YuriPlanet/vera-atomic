@@ -34,7 +34,7 @@ pub(super) fn validate_sound(event: AudioEvent, sound: &AudioSound) -> Result<()
         Notice(_) if matches!(sound.control, AudioControl::Loop(..)) => {
             Err("notices require one-shot sounds")
         }
-        Ambient | MoveLoop | TurretLoop
+        Ambient | MoveLoop | TurretLoop | SustainLoop
             if !matches!(sound.control, AudioControl::Loop(..))
                 || sound.channel != AudioChannel::Effect =>
         {
@@ -237,6 +237,7 @@ pub(super) fn event(
         "Move" => AudioEvent::Move,
         "MoveLoop" => AudioEvent::MoveLoop,
         "TurretLoop" => AudioEvent::TurretLoop,
+        "SustainLoop" => AudioEvent::SustainLoop,
         "Ambient" => AudioEvent::Ambient,
         "MoveStart" => AudioEvent::MoveStart,
         "PassengerEntered" => AudioEvent::PassengerEntered,
@@ -385,6 +386,7 @@ pub(super) fn event(
             | AudioEvent::MoveStart
             | AudioEvent::MoveLoop
             | AudioEvent::TurretLoop
+            | AudioEvent::SustainLoop
             | AudioEvent::Ambient
             | AudioEvent::PassengerEntered
             | AudioEvent::PassengerExited

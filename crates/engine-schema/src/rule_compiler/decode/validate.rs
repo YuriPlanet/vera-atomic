@@ -91,7 +91,10 @@ pub(super) fn validate(t: &TypedTables) -> Result<(), &'static str> {
         if !ability.valid_retained_birth(&t.data_links) {
             return Err("invalid retained birth");
         }
-        if ability.invalid_timing().is_some() || !ability.valid_placement(&t.queue_managers) {
+        if ability.invalid_timing().is_some()
+            || !ability.valid_placement(&t.queue_managers)
+            || !ability.valid_track_product(&t.entities, &t.locomotors)
+        {
             return Err("invalid ability timing");
         }
         if !ability.valid_cost_scale(&t.value_exprs, &t.counters) {

@@ -290,6 +290,7 @@ fn airborne_death_delivers_only_the_selected_weapon_once_after_the_fall() {
             (airframe, PLAYER, 11, 11, Some(1)),
             ("YTNK", PLAYER, 6, 11, None),
         ]);
+        m.sims[0].set_presentation_enabled(airframe == "DISK");
         let target = unit(&m.sims[0], &s, airframe);
         let gun = unit(&m.sims[0], &s, "YTNK");
         m.until(140);
@@ -325,7 +326,22 @@ fn airborne_death_delivers_only_the_selected_weapon_once_after_the_fall() {
         let hp = |m: &Match| m.sims[0].health(witness).unwrap().0;
         assert_eq!(hp(&m), 1000, "{airframe} should not explode in midair");
         let death = m.frame;
-        m.until(death + 90);
+        if airframe == "DISK" {
+            let mut landings = vec![];
+            while m.frame < death + 90 {
+                m.step(&[]);
+                for event in m.sims[0].presentation_events() {
+                    if let engine_sim::PresentationEvent::ProjectileArrived { template, .. } = event
+                        && Some(*template) == s.template("Disc_Wreck")
+                    {
+                        landings.push(m.frame - death);
+                    }
+                }
+            }
+            assert_eq!(landings, [50]);
+        } else {
+            m.until(death + 90);
+        }
         assert_eq!(
             1000 - hp(&m),
             expected,

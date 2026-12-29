@@ -4,7 +4,6 @@
 use crate::{
     Camera,
     geometry::{CacheStats, StaticGeometry},
-    gpu::Gpu,
     presentation::{Handoff, timing},
     terrain::TerrainIndex,
 };
@@ -32,7 +31,9 @@ mod overlay;
 #[path = "../../tests/fixtures/pack_hud.rs"]
 mod pack_hud;
 mod popups;
+mod presenter;
 mod reload;
+mod samples;
 mod settings;
 mod sidebar;
 mod viewport;
@@ -68,7 +69,8 @@ fn profile_path(name: &str) -> Option<std::path::PathBuf> {
         .map(|p| p.join("VERA-Atomic").join(name))
 }
 
-const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
+// Leave space for one maximal producer frame while coalescing earlier ones.
+const PRESENTATION_QUEUE_CAPACITY: usize = 2 * engine_sim::MAX_PRESENTATION_EVENTS_PER_FRAME;
 fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
     recording && ticks == 0 && !has_order
 }
@@ -131,6 +133,7 @@ struct App {
     display: viewport::Viewport,
     frame: RenderFramePacket,
     previous_frame: RenderFramePacket,
+    view_clock: loop_events::ViewClock,
     display_frame: RenderFramePacket,
     display_sprites: crate::sprite::SpriteScene,
     presentation: Handoff,
@@ -153,7 +156,7 @@ struct App {
     terrain_geometry: StaticGeometry,
     terrain_shadows: support::retail::TerrainShadows,
     cache_stats: CacheStats,
-    gpu: Option<Gpu>,
+    gpu: Option<presenter::Presenter>,
     camera: Option<Camera>,
     camera_bounds: Option<camera_bounds::PlayableView>,
     display_camera: Option<Camera>,
@@ -184,6 +187,7 @@ struct App {
     tick_period: Duration,
     tps: u32,
     frames: Option<u64>,
+    samples: Option<samples::Samples>,
     recording: bool,
     debug_overlay: bool,
     bug_report_pending: bool,
@@ -255,7 +259,9 @@ impl App {
         )?;
         let events = self.tactical_events(&batch.cues);
         let style = self.visuals.config().and_then(|c| c.tactical.as_ref());
-        if let Some(style) = style {
+        if let Some(style) = style
+            && !self.session.host.spectating()
+        {
             self.controls.tactical.receipts(
                 style,
                 &self.frame,

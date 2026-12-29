@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Convert the resolved canvas into ordered presentation draw commands.
+mod standings;
 use crate::window::{
     minimap::{Minimap, MinimapRects},
     sidebar::LOCAL_HOUSE,
@@ -455,6 +456,9 @@ pub(super) fn canvas_draws(
                         }
                     }
                 }
+            }
+            Widget::Standings(counter) => {
+                standings::draw(&context, counter, area, &mut out, budget)
             }
             Widget::Minimap(map) => {
                 let disabled = context.disabled.contains(&node.id);

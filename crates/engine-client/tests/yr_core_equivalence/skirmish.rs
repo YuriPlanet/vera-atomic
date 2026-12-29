@@ -6,6 +6,8 @@ use std::sync::LazyLock;
 
 #[path = "battle.rs"]
 mod battle;
+#[path = "disk.rs"]
+mod disk;
 #[path = "field.rs"]
 mod field;
 #[path = "launches.rs"]

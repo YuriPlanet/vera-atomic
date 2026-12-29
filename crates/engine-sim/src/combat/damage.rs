@@ -55,8 +55,16 @@ impl ChainProgress {
     }
 }
 
+struct Impact {
+    house: HouseId,
+    victim: EntityId,
+    source: Option<EntityId>,
+}
+
 #[derive(Default)]
 pub(crate) struct Damage {
+    // Optional, one-frame projection. Never consumed by simulation or replay.
+    impacts: Option<Vec<Impact>>,
     pub(crate) context_active: bool,
     pub(crate) pending: Vec<Hit>,
     pub(crate) chains: Vec<ChainStatus>,
@@ -78,7 +86,60 @@ fn scale_damage(value: i64, factor: i64) -> i64 {
     scaled.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
+impl Sim {
+    pub fn record_impacts(&mut self, enabled: bool) {
+        self.damage.impacts = enabled.then(Vec::new);
+    }
+
+    /// Actual HP losses from an entity source this frame, for the victim's owner.
+    /// A concealed or unidentified attacker stays anonymous. Environmental
+    /// damage with no source never appears in this stream.
+    pub fn observed_impacts(
+        &self,
+        house: HouseId,
+    ) -> impl Iterator<Item = (EntityId, Option<EntityId>)> + '_ {
+        self.damage
+            .impacts
+            .iter()
+            .flatten()
+            .filter(move |hit| hit.house == house)
+            .map(|hit| (hit.victim, hit.source))
+    }
+
+    fn report_impact(&mut self, hit: Hit) {
+        if self.damage.impacts.is_none() {
+            return;
+        }
+        let (Some(house), Some(victim), Some(id)) = (
+            self.owner_slot(hit.target),
+            self.registry.id(hit.target),
+            hit.source.and_then(|s| self.registry.id(s)),
+        ) else {
+            return;
+        };
+        let mut budget = crate::MAX_ENTITIES;
+        let source = (self.owner(id) == Some(house)
+            || self
+                .visibility_access(house, id, &mut budget)
+                .is_ok_and(|a| a.visible && a.identified))
+        .then_some(id);
+        if let Some(out) = &mut self.damage.impacts {
+            out.push(Impact {
+                house,
+                victim,
+                source,
+            });
+        }
+    }
+}
+
 impl Damage {
+    pub(crate) fn clear_impacts(&mut self) {
+        if let Some(out) = &mut self.impacts {
+            out.clear();
+        }
+    }
+
     pub(crate) fn stage_counter(&self, target: SlotTarget, id: CounterId) -> Option<i64> {
         let index = self
             .stage_counters
@@ -204,6 +265,9 @@ impl Sim {
         frame_derived: &mut usize,
         fused: &mut bool,
     ) {
+        if self.on_exit_track(hit.target) {
+            return;
+        }
         let mut chain = ChainProgress {
             token: hit.chain,
             status: hit
@@ -282,6 +346,7 @@ impl Sim {
             self.entities.health.insert(hit.target.slot, next);
             self.damage.remaining = old.saturating_sub(next);
             if old > next {
+                self.report_impact(hit);
                 self.presentation_damage_applied(hit, old, next, max_hp);
             }
             self.damage_event::<TRACE>(hit, Phase::PostTake, frame_derived, fused, &mut chain);

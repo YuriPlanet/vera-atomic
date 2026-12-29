@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #![forbid(unsafe_code)]
+mod ai;
 mod ini;
 mod maps;
 mod media;
@@ -26,7 +27,7 @@ use std::{
 use templates::Index;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP:&str="vera-yr map (--input FILE|DIR|- | --official) --assets DIR [--pack DIR] [--output DIR]\nvera-yr build --input DIR --output DIR [--base DIR] [--format ini|vrules] [--strict] [--assets DIR]
+const HELP:&str="vera-yr ai --input DIR --base PACK --output DIR [--profile FILE]\nvera-yr map (--input FILE|DIR|- | --official) --assets DIR [--pack DIR] [--output DIR]\nvera-yr build --input DIR --output DIR [--base DIR] [--format ini|vrules] [--strict] [--assets DIR]
 vera-yr check --input DIR [--base DIR] [--format ini|vrules] [--strict] [--assets DIR]";
 struct Options {
     input: PathBuf,
@@ -50,6 +51,7 @@ fn run() -> Result<()> {
             );
             return Ok(());
         }
+        Some("ai") => return ai::run(args),
         Some("map") => return maps::run(args.map(Into::into)),
         Some("check") => true,
         Some("build") => false,

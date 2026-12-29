@@ -130,6 +130,58 @@ impl crate::window::App {
         let radar = hit
             .and_then(|id| self.canvas.config.node(id))
             .is_some_and(|node| matches!(node.widget, Widget::Minimap(_)));
+        if self.session.host.spectating() {
+            if self
+                .controls
+                .pointer
+                .is_some_and(|p| p.source == source && !p.radar)
+            {
+                if !down {
+                    self.controls.pointer = None;
+                }
+                return;
+            }
+            if !(radar || !down && self.dragging_minimap) {
+                if down && self.display_camera.is_some() {
+                    if let Some(
+                        a @ (Action::PanLeft
+                        | Action::PanRight
+                        | Action::PanUp
+                        | Action::PanDown
+                        | Action::ZoomIn
+                        | Action::ZoomOut
+                        | Action::View(_)
+                        | Action::SetView(_)
+                        | Action::Faster
+                        | Action::Slower
+                        | Action::TogglePause
+                        | Action::ToggleFxMute
+                        | Action::ToggleEvaMute),
+                    ) = action
+                    {
+                        self.emit(a, source, amount);
+                    } else if self.over_field()
+                        && self
+                            .hotkeys
+                            .binding(Action::Scroll)
+                            .is_some_and(|b| b.trigger == key && b.mods == self.mods())
+                    {
+                        self.controls.pointer = Some(Pointer {
+                            source,
+                            action: None,
+                            start: self.cursor,
+                            scroll: true,
+                            dragged: false,
+                            radar: false,
+                        });
+                    }
+                }
+                return;
+            }
+            if !matches!(source, Trigger::Button(_)) {
+                return;
+            }
+        }
         let modal = self.canvas.modal() || self.canvas.presented_modal();
         if let Trigger::Button(button) = source
             && self.controls.pointer.is_none()

@@ -2,11 +2,11 @@
 
 [说明书](README.md) · [字段索引](#字段索引) · [遭遇战包](../reference/testing-and-replays.md#atomic-pack)
 
-> **适用范围**　[标准化 YR 主表与正式扩展](../milestones/m10-skirmish-acceptance.md#sources)是默认包的核对依据。`aimd.ini` 的[四表编译](../reference/triggers-and-ai.md#aimd)安排在 M11，整包、地图脚本和扩展方言的[离线迁移](../roadmap.md#m14)安排在 M14。下文只列当前支持的输入。
+> **适用范围**　[标准化 YR 主表与正式扩展](../milestones/m10-skirmish-acceptance.md#sources)是默认包的核对依据。`aimd.ini` 使用独立的 [vera-yr ai 四表编译](../milestones/m11-ai.md#如何运行)，整包、地图脚本和扩展方言的[离线迁移](../roadmap.md#m14)安排在 M14。下文只列当前支持的输入。
 
 `vera-yr` 离线编译少量 YR 风格的增量修改，输出客户端可直接加载的 Atomic 包。例如，苏军可通过新注册的单位生产灰熊坦克变种，未填写的属性沿用模板。
 
-[遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/)有三个阵营。本章只介绍[编译器映射表](../../crates/engine-client/src/bin/vera-yr/catalog.ini)覆盖的盟苏子集。表外单位和特殊行为请使用[原生配置](01-getting-started.md)。不要将整份原版 INI 放入输入目录。增量编译不处理 Ares、Phobos、AI、战区或地图内联规则。地图地块的离线转换另见[统一地块](02-entities-and-world.md#mixed-tiles)。
+[遭遇战包](../../crates/engine-client/scenarios/skirmish-pack/)有三个阵营。本章只介绍[编译器映射表](../../crates/engine-client/src/bin/vera-yr/catalog.ini)覆盖的盟苏子集。表外单位和特殊行为请使用[原生配置](01-getting-started.md)。不要将整份原版 INI 放入输入目录。增量编译不处理 Ares、Phobos、AI、战区或地图内联规则。独立的 [`vera-yr ai`](../milestones/m11-ai.md#离线生成与命令流测试) 读取同源完整表。配置 `[Roster]` 后同时输出对照用的 `ai.ini` 和正常开局使用的 `roster.ini`，共享编制、脚本与战术库。地图地块的离线转换另见[统一地块](02-entities-and-world.md#mixed-tiles)。
 
 ## 安装与使用
 

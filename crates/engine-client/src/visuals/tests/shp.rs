@@ -496,6 +496,52 @@ fn layer_animation_and_optional_turret_facing_select_authored_frames() {
 }
 
 #[test]
+fn inherited_anchor_uses_each_canvas_without_moving_explicit_layers() {
+    let compiled = rules();
+    let text = "\
+[Visual:Tank]
+Kind=SHP
+Image=body.shp
+Palette=unit.pal
+Anchor=0,15
+CenterAnchor=yes
+[Layer:Tank:Flag]
+Kind=SHP
+Image=flag.shp
+Palette=unit.pal
+[Layer:Tank:Icon]
+Kind=SHP
+Image=flag.shp
+Palette=unit.pal
+Anchor=3,5
+";
+    let cfg = VisualConfig::compile("v", text, &compiled.rules, &compiled.symbols).unwrap();
+    let mut flag = shp();
+    // Same painted pixels on a larger odd canvas, with a compensating frame origin.
+    flag[2..6].copy_from_slice(&[19, 0, 17, 0]);
+    flag[8..12].copy_from_slice(&[9, 0, 8, 0]);
+    let source = Source(BTreeMap::from([
+        ("body.shp".into(), shp()),
+        ("flag.shp".into(), flag),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&cfg, &source, AssetLimits::default()).unwrap();
+    let e = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let body = assets.resolve_frame(&cfg, &e, pose).unwrap().frame;
+    assert_eq!((body.offset_x, body.offset_y), (0, -15));
+    for (slot, layer) in cfg.layers(e.template_id).iter().enumerate() {
+        let frame = assets.resolve_layer(&cfg, &e, slot, pose).unwrap().frame;
+        let expected = if layer.name == "Flag" {
+            (0, -15)
+        } else {
+            (6, 3)
+        };
+        assert_eq!((frame.offset_x, frame.offset_y), expected);
+    }
+}
+
+#[test]
 fn layers_resolve_relative_depth_and_anchor_again_when_recompiled() {
     let compiled = rules();
     let compile =

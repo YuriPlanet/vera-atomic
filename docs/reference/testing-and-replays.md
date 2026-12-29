@@ -8,8 +8,10 @@
 
 大厅、房间列表、地图选择与战役菜单由外部 CnCNet 客户端负责。`engine-client/src/app/cncnet/` 解析启动器文件，再用 Atomic 规则与地图初始化仿真。
 
-- L1 接受一个本地人类玩家及可以作为敌方靶子的电脑槽位。网络、战役、观察者和读档请求会得到显式诊断。电脑席位接入见 [M11](../roadmap.md#m11)，存档见 [M12](../roadmap.md#m12)，同引擎锁步联机和观察权限见 [M13](../roadmap.md#cncnet-l2)。
-- `spawn.ini` 的 `[Settings] Scenario` 默认为同目录的 `spawnmap.ini`。地图 `[Basic] MaxPlayer` 或 `MaxPlayers` 约束可用起点，缺省为八个。`RA2MD.INI` 提供窗口尺寸和三路音量。`GameSpeed=0..1/2/3/4/5/6` 对应客户端 60/30/20/15/12/10 TPS，显式 `--tps` 优先。仿真和录像仍以相同的逻辑步推进。
+- L1 支持一名本地玩家与电脑对战，或本地观战者观看至少两家电脑互打。[M11 开局和观战](../milestones/m11-ai.md#如何运行)由包内原生席位表自动绑定。验证录像只读录制的命令。网络、战役和读档请求仍会得到诊断，存档见 [M12](../roadmap.md#m12)，同引擎锁步联机和观察权限见 [M13](../roadmap.md#cncnet-l2)。
+- `spawn.ini` 的 `[Settings] Scenario` 默认为同目录的 `spawnmap.ini`。地图 `[Basic] MaxPlayer` 或 `MaxPlayers` 约束可用起点，缺省为八个。`RA2MD.INI` 提供窗口尺寸和三路音量。启动器显示的速度 6（最快）写入 `GameSpeed=0`，客户端不限速。写入值 1 到 6 依次为 60、30、20、15、12、10 TPS。显式 `--tps` 优先，`--tps max` 直接选择无限制。无限制档按 `FastForwardViewPercent` 自适应合帧。设为 100 可以逐步组装作对照，固定档始终逐步组装。仿真、表现事件和录像仍以相同的逻辑步推进。
+- 本地观战使用 `--frames N --sample K` 可按每 K 个逻辑步采样，末段不足 K 步也会输出。区间 TPS 和 FPS 按墙钟时长计算。P50、P95、P99 是相邻成功提交的画面之间的时间，单位为微秒，跨段间隔归入后一个区间。每段保留累计命令数、拒单数、命令摘要和当前状态哈希。命令摘要只用于同一构建内对照。采样本身有开销。总计包含收尾和最后一幅在途画面，可能与分段合计略有出入。
+- 本地 `-SPAWN` 可用 `--frames N` 限制逻辑步数，配合 `--record FILE` 保存该局。同一房间可用 `vera-headless battle` 复验，见[观战性能验收](../milestones/m11-ai.md#throughput)。退出日志的 `window_seconds` 从渲染器创建后开始计时，包含暂停和交互。`presented` 只统计成功提交的画面，`tps` 和 `fps` 分别为这段时间内的逻辑步和画面提交速率。
 
 ### CnCNet 客户端配置文件设置
 
@@ -214,7 +216,7 @@ cargo test --locked -p engine-client --no-default-features --features app --test
 
 ### `F9` 现场包和无头复现
 
-窗口会话从开局在内存记录。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。回放的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
+窗口会话默认从开局在内存记录。显示设置的后台录像开关在下局生效，玩家和观战共用。个人 `display.ini` 的 `[Display] BackgroundRecording=yes|no` 覆盖布局默认值。单次可用 `--no-record` 禁用或 `--record FILE` 强制保存，两者互斥。关闭时不创建录像工作线程，无法追溯导出。首次仿真步进后按 `F9` 保存当前帧现场，随后可以继续操作。目录名包含 UTC 时间和帧号。可用 `VERA_BUG_DIR` 指定输出位置，默认写到工作区 `target/bug-reports/` 或启动目录的 `bug-reports/`。回放的上限为 100 万帧和 64 MiB。达到上限后游戏继续，`F9` 会提示无法提供覆盖当前帧的录像。录制每帧校验状态连续性，窗口持续录制在 20,000 实体下的额外耗时尚无专项实测。
 
 | 文件 | 内容 |
 | :--- | :--- |

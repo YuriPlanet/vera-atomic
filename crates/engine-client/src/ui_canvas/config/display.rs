@@ -53,8 +53,29 @@ impl DisplayPreferences {
                 };
             }
         }
+        if let Some((line, raw)) = field(fields, "FastForwardViewPercent") {
+            self.fast_forward_view_percent = raw
+                .parse::<u8>()
+                .ok()
+                .filter(|v| (1..=100).contains(v))
+                .ok_or_else(|| {
+                    fail(
+                        source,
+                        section,
+                        line,
+                        "FastForwardViewPercent must be in 1..=100",
+                    )
+                })?;
+        }
         self.action_lines = boolean(fields, source, section, "ActionLines", self.action_lines)?;
         self.tooltips = boolean(fields, source, section, "Tooltips", self.tooltips)?;
+        self.background_recording = boolean(
+            fields,
+            source,
+            section,
+            "BackgroundRecording",
+            self.background_recording,
+        )?;
         self.vxl_fxaa = boolean(fields, source, section, "VxlFXAA", self.vxl_fxaa)?;
         Ok(self)
     }
@@ -86,8 +107,18 @@ impl DisplayPreferences {
             .map_or_else(|| "Auto".to_owned(), |[w, h]| format!("{w},{h}"));
         let aa = if self.vxl_fxaa { "yes" } else { "no" };
         format!(
-            "[Display]\nWindowMode={mode}\nWindowSize={size}\nUiScale={}\nFontScale={}\nPointerScale={}\nVxlFXAA={aa}\nActionLines={}\nTooltips={}\n",
-            self.ui, self.font, self.pointer, self.action_lines, self.tooltips
+            "[Display]\nWindowMode={mode}\nWindowSize={size}\nUiScale={}\nFontScale={}\nPointerScale={}\nVxlFXAA={aa}\nFastForwardViewPercent={}\nBackgroundRecording={}\nActionLines={}\nTooltips={}\n",
+            self.ui,
+            self.font,
+            self.pointer,
+            self.fast_forward_view_percent,
+            if self.background_recording {
+                "yes"
+            } else {
+                "no"
+            },
+            self.action_lines,
+            self.tooltips
         )
     }
 }
@@ -157,11 +188,12 @@ mod tests {
         let first = base
             .with_overrides(
                 "p",
-                "[Display]\nWindowMode=Borderless\nWindowSize=1920,1080\nFontScale=160\nVxlFXAA=no",
+                "[Display]\nWindowMode=Borderless\nWindowSize=1920,1080\nFontScale=160\nVxlFXAA=yes\nBackgroundRecording=no",
             )
             .unwrap();
         assert_eq!(first.window_size, Some([1920, 1080]));
-        assert!(first.borderless && !first.vxl_fxaa && base.vxl_fxaa);
+        assert!(base.background_recording && !first.background_recording);
+        assert!(first.borderless && first.vxl_fxaa && !base.vxl_fxaa);
         assert_eq!([first.ui, first.font, first.pointer], [100, 160, 100]);
         assert_eq!(base.with_overrides("p", &first.encode()).unwrap(), first);
         let next = first
@@ -180,6 +212,7 @@ mod tests {
             "FontScale=-50",
             "WindowMode=Exclusive",
             "VxlFXAA=maybe",
+            "BackgroundRecording=maybe",
             "WorldHeight=720",
         ] {
             assert!(
@@ -187,6 +220,26 @@ mod tests {
                     .is_err(),
                 "{invalid}"
             );
+        }
+    }
+
+    #[test]
+    fn fast_forward_view_share_is_checked_and_round_trips() {
+        let base = DisplayPreferences::default();
+        assert_eq!(base.fast_forward_view_percent, 100);
+        for value in [0, 1, 20, 100, 101, 256] {
+            let result = base.with_overrides(
+                "test",
+                &format!("[Display]\nFastForwardViewPercent={value}"),
+            );
+            assert_eq!(result.is_ok(), (1..=100).contains(&value));
+            if let Ok(config) = result {
+                assert_eq!(config.fast_forward_view_percent as i32, value);
+                assert_eq!(
+                    base.with_overrides("encoded", &config.encode()).unwrap(),
+                    config
+                );
+            }
         }
     }
 }

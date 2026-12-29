@@ -488,12 +488,14 @@ impl Sim {
     }
     // Airborne cargo is visible and targetable but has not resumed operation.
     pub(crate) fn awaiting_delivery(&self, entity: SlotHandle) -> bool {
-        self.entities
-            .vector_bodies
-            .get(entity.slot)
-            .is_some_and(|body| {
-                body.resume_on_landing || body.waypoints().is_some_and(|w| w.pass.is_some())
-            })
+        self.on_exit_track(entity)
+            || self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| {
+                    body.resume_on_landing || body.waypoints().is_some_and(|w| w.pass.is_some())
+                })
     }
     pub(crate) fn can_move_topology(&self, entity: SlotHandle) -> bool {
         if self.in_transit(entity) || self.awaiting_delivery(entity) {

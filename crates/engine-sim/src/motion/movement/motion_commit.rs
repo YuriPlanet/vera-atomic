@@ -420,7 +420,7 @@ impl Sim {
                             || unit
                                 .orders
                                 .front()
-                                .is_some_and(|order| order.kind == OrderKind::Guard)
+                                .is_some_and(|order| order.kind.is_guard())
                         {
                             unit.guard_retry_at = Some(
                                 self.frame
@@ -449,7 +449,7 @@ impl Sim {
                         movement.combat.set(
                             i,
                             unit.orders.front().is_some_and(|order| {
-                                order.kind == OrderKind::Guard
+                                order.kind.is_guard()
                                     || (armed && order.kind == OrderKind::AttackMove)
                             }),
                         );
@@ -579,10 +579,12 @@ impl Sim {
         unit.retries = 0;
         unit.replans = 0;
         if unit.chase_destination.is_some()
-            || unit
-                .orders
-                .front()
-                .is_some_and(|order| matches!(order.kind, OrderKind::Guard | OrderKind::ForceHold))
+            || unit.orders.front().is_some_and(|order| {
+                matches!(
+                    order.kind,
+                    OrderKind::Guard | OrderKind::Sentry | OrderKind::ForceHold
+                )
+            })
         {
             movement.active.set(i, false);
             return;
@@ -655,7 +657,7 @@ impl Sim {
             i,
             unit.force_movement
                 || unit.orders.front().is_some_and(|order| {
-                    order.kind == OrderKind::Guard || (armed && order.kind == OrderKind::AttackMove)
+                    order.kind.is_guard() || (armed && order.kind == OrderKind::AttackMove)
                 }),
         );
     }

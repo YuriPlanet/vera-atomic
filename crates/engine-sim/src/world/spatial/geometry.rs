@@ -154,15 +154,30 @@ impl SearchArea {
     }
 
     pub(crate) fn distance_squared(self, pose: SpatialPose) -> Option<i128> {
-        let (dx, dy) = offsets(self.origin, pose.position);
-        let mut squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
-        match self.shape {
-            AreaShape::Sphere => {
-                let dz = i128::from(self.z) - i128::from(pose.z.to_bits());
-                squared = squared.checked_add(dz.checked_mul(dz)?)?;
-                (squared <= i128::from(self.radius).pow(2)).then_some(squared)
+        // Bound each magnitude before widening. Two squares of non-negative
+        // i64 values always fit in i128, even at opposite coordinate extremes.
+        let radial = matches!(self.shape, AreaShape::Cylinder | AreaShape::Sphere);
+        if radial {
+            let dx = self.origin.x.to_bits().abs_diff(pose.position.x.to_bits());
+            let dy = self.origin.y.to_bits().abs_diff(pose.position.y.to_bits());
+            if dx.max(dy) > self.radius as u64 {
+                return None;
             }
-            AreaShape::Cylinder => (squared <= i128::from(self.radius).pow(2)).then_some(squared),
+            let limit = i128::from(self.radius).pow(2);
+            let mut squared = i128::from(dx).pow(2) + i128::from(dy).pow(2);
+            if self.shape == AreaShape::Sphere {
+                let dz = self.z.abs_diff(pose.z.to_bits());
+                if squared > limit || dz > self.radius as u64 {
+                    return None;
+                }
+                squared += i128::from(dz).pow(2);
+            }
+            return (squared <= limit).then_some(squared);
+        }
+        let (dx, dy) = offsets(self.origin, pose.position);
+        let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+        match self.shape {
+            AreaShape::Sphere | AreaShape::Cylinder => unreachable!(),
             AreaShape::GridSquare => {
                 let a = self.origin.cell_floor();
                 let b = pose.position.cell_floor();
@@ -384,6 +399,31 @@ mod tests {
         let sphere = SearchArea::world(origin, 2_i64 << 32, AreaShape::Sphere).unwrap();
         assert!(sphere.distance_squared(pose(0, 0, 2)).is_some());
         assert!(sphere.distance_squared(pose(1, 0, 2)).is_none());
+    }
+
+    #[test]
+    fn radial_checks_bound_each_axis_before_widening() {
+        let mut origin = pose(0, 0, 0);
+        origin.position.x = SimFixed::from_bits(i64::MIN);
+        origin.z = SimFixed::from_bits(i64::MIN);
+        for shape in [AreaShape::Cylinder, AreaShape::Sphere] {
+            let area = SearchArea::world(origin, i64::MAX, shape).unwrap();
+            let mut edge = origin;
+            edge.position.x = SimFixed::from_bits(-1);
+            let on_edge = Some(i128::from(i64::MAX).pow(2));
+            assert_eq!(area.distance_squared(edge), on_edge);
+            edge.z = SimFixed::from_bits(i64::MAX);
+            assert_eq!(
+                area.distance_squared(edge),
+                if shape == AreaShape::Cylinder {
+                    on_edge
+                } else {
+                    None
+                }
+            );
+            edge.position.x = SimFixed::from_bits(i64::MAX);
+            assert_eq!(area.distance_squared(edge), None);
+        }
     }
 
     #[test]

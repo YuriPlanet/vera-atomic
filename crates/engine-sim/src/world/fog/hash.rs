@@ -2,37 +2,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{FogState, Reverse};
-use crate::hash::Fnv;
+use crate::hash::HashSink;
 
 impl FogState {
-    pub(crate) fn hash(&self, h: &mut Fnv) {
+    pub(crate) fn hash(&self, h: &mut impl HashSink) {
         // Zero denotes disabled fog. Include room policy even before any
         // differences in exploration, occupancy or unit targeting occur.
         h.u8(1 + self.mode.wire());
         h.u64(self.explored.len() as u64);
-        for &mask in &self.explored {
-            h.u32(mask);
-        }
-        for &mask in &self.visible {
-            h.u32(mask);
-        }
+        h.masks(&self.explored);
+        h.masks(&self.visible);
         h.u64(self.counts.len() as u64);
-        for &count in &self.counts {
-            h.u16(count);
-        }
+        h.counts(&self.counts);
         h.u32(self.map_sight_mask);
-        for &count in &self.map_sight_counts {
-            h.u16(count);
-        }
-        for &source in &self.map_sight_sources {
-            h.u16(source);
-        }
-        for &mask in &self.map_shroud_mask {
-            h.u32(mask);
-        }
-        for &count in &self.map_shroud_counts {
-            h.u16(count);
-        }
+        h.counts(&self.map_sight_counts);
+        h.counts(&self.map_sight_sources);
+        h.masks(&self.map_shroud_mask);
+        h.counts(&self.map_shroud_counts);
         for source in &self.map_shroud_sources {
             match source {
                 Some(source) => {

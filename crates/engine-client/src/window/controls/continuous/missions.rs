@@ -15,6 +15,38 @@ fn affected(host: &SessionHost, id: EntityId, name: &str) -> bool {
 }
 
 #[test]
+fn m11_left_click_dispatches_selected_passengers_without_a_second_prompt() {
+    let mut app = battle_for("board.scene.ini");
+    let carrier = pack::entity(&app.session.host, "SHAD");
+    let passengers = tanks(&mut app);
+    let point = point(&app, 87, 54);
+    app.cursor = point;
+    assert_eq!(
+        app.context_cursor(&app.display_camera.unwrap(), Some(carrier)),
+        controls::CursorKind::Skill
+    );
+    gesture(&mut app, point, point);
+    let commands = take_batch(&mut app);
+    assert!(
+        matches!(&commands[..], [Command::DispatchAbility { entities, target: Some(engine_sim::AbilityTarget::Entity(id)), .. }] if *id == carrier && ids(entities) == passengers)
+    );
+    assert!(app.orders.is_empty() && !app.canvas_cast.active());
+    let host = &mut app.session.host;
+    let receipts = host.step_with_ability_receipts(&commands).unwrap();
+    assert_eq!(receipts.for_command(0).len(), passengers.len());
+    for _ in 0..240 {
+        if host.sim().container_templates(carrier).count() == passengers.len() {
+            break;
+        }
+        host.step(&[]).unwrap();
+    }
+    let aboard: Vec<_> = (0..passengers.len())
+        .filter_map(|i| host.sim().seat_handle(carrier, i))
+        .collect();
+    assert_eq!(ids(&aboard), passengers);
+}
+
+#[test]
 fn explicit_area_attack_pursues_a_visible_target_and_releases_around_the_shooter() {
     let mut app = battle_for("manual-area.scene.ini");
     let drone = pack::entity(&app.session.host, "CAOS");
